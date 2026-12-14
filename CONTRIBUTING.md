@@ -4,7 +4,7 @@ Bug reports and pull requests are welcome. For a security problem, follow [SECUR
 
 ## Set up
 
-You need what the [README](README.md#requirements) lists. Tests that start sessions need Herdr Core and skip themselves without it.
+You need what the [README](README.md#requirements) lists, and the build tools under [Build from source](README.md#build-from-source). Tests that start sessions need Herdr Core and skip themselves without it.
 
 ## Before you open a pull request
 
