@@ -36,8 +36,9 @@ func Send(path, topic string) {
 		return
 	}
 	defer conn.Close()
-	conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
-	conn.Write([]byte(topic))
+	// A note that does not arrive is no loss: the window asks again by itself.
+	_ = conn.SetWriteDeadline(time.Now().Add(200 * time.Millisecond))
+	_, _ = conn.Write([]byte(topic))
 }
 
 // Listen calls heard for every note sent to path until the context ends. A

@@ -135,7 +135,8 @@ func Installed(path, reporter string) (bool, error) {
 	}
 	var have, wanted any
 	if json.Unmarshal(file[entryName], &have) != nil || json.Unmarshal(want, &wanted) != nil {
-		return false, nil
+		// An entry that cannot be read is not Relay's as it is now. That is an answer, not a failure.
+		return false, nil //nolint:nilerr
 	}
 	return reflect.DeepEqual(have, wanted), nil
 }
@@ -165,7 +166,8 @@ func Install(path, reporter string) error {
 	if err != nil {
 		return fmt.Errorf("antigravity: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	// A settings folder Relay has to make is the person's alone.
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("antigravity: %w", err)
 	}
 	// A file that is there keeps who may read it. A new one is the person's alone.

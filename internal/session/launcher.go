@@ -87,8 +87,9 @@ func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error
 		return storage.Session{}, err
 	}
 	if err := l.Launch(ctx, n); err != nil {
-		l.Store.EndSession(ctx, n.ID, l.now())
-		return storage.Session{}, err
+		// A session that never started is over. If that cannot be stored
+		// either, both failures are told.
+		return storage.Session{}, errors.Join(err, l.Store.EndSession(ctx, n.ID, l.now()))
 	}
 	return n, nil
 }

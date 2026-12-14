@@ -333,7 +333,8 @@ func hunkStart(header string) (old, new int) {
 func untracked(path string) ([]Line, error) {
 	info, err := os.Lstat(path)
 	if err != nil || info.IsDir() {
-		return []Line{}, nil
+		// A file that went away since it was listed has no lines to show.
+		return []Line{}, nil //nolint:nilerr
 	}
 	if !info.Mode().IsRegular() {
 		// A link is not followed, wherever it leads, and nothing else can be read as text.

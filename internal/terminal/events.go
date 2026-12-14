@@ -138,7 +138,7 @@ func (s *Subscription) Close() error { return s.conn.Close() }
 // Next returns the next event. Duplicates and events older than the last
 // snapshot are dropped. It is safe to call again after ctx ends.
 func (s *Subscription) Next(ctx context.Context) (Event, error) {
-	stop := context.AfterFunc(ctx, func() { s.conn.SetReadDeadline(time.Unix(1, 0)) })
+	stop := context.AfterFunc(ctx, func() { _ = s.conn.SetReadDeadline(time.Unix(1, 0)) })
 	defer stop()
 	for {
 		if err := s.conn.SetReadDeadline(time.Now().Add(s.silence)); err != nil {

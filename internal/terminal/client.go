@@ -239,7 +239,7 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 		return fmt.Errorf("terminal: encode %s: %w", method, err)
 	}
 
-	stop := context.AfterFunc(ctx, func() { c.conn.SetDeadline(time.Unix(1, 0)) })
+	stop := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Unix(1, 0)) })
 	resp, err := c.roundTrip(append(line, '\n'), id)
 	if !stop() {
 		// Cancellation reached the connection, so it may be mid-message.

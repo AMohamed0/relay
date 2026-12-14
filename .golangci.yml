@@ -1,4 +1,5 @@
-# What golangci-lint checks on every pull request.
+# What golangci-lint checks on every pull request. Where a check is switched
+# off, the reason is beside it.
 version: "2"
 
 linters:
@@ -12,13 +13,26 @@ linters:
     - nilerr
     - unconvert
   settings:
+    errcheck:
+      exclude-functions:
+        # "defer tx.Rollback()" is how a transaction is given up when its
+        # function returns early. After a commit it does nothing.
+        - (*database/sql.Tx).Rollback
     gosec:
       excludes:
+        # Unhandled errors are errcheck's to find. Having both report them
+        # says everything twice.
+        - G104
         # Relay's work is to start the person's own tools and read the folders
-        # they open, so a program or a path that comes from a variable is the
-        # normal case. tests/promises lists every place a program is started.
+        # they open, so a program or a path that comes from a variable or from
+        # their settings is the normal case. tests/promises lists every place
+        # a program is started.
         - G204
         - G304
+        - G702
+        # Every length turned into a 32-bit number here is of a frame the
+        # terminal protocol already keeps under 16 MiB.
+        - G115
   exclusions:
     presets:
       - comments
@@ -29,3 +43,9 @@ linters:
         linters:
           - errcheck
           - gosec
+      # What internal/desktop returns as an error is a sentence the window
+      # shows to the person, so it is written as one: capital, full stop.
+      - path: internal/desktop/
+        text: "ST1005"
+        linters:
+          - staticcheck

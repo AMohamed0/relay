@@ -364,7 +364,8 @@ func (s *Store) LatestEvent(ctx context.Context, relaySession string) (Stored, b
 }
 
 func (s *Store) query(ctx context.Context, where string, args ...any) ([]Stored, error) {
-	rows, err := s.db.QueryContext(ctx,
+	// The condition is one of this file's own, never text from outside. What varies goes in args.
+	rows, err := s.db.QueryContext(ctx, //nolint:gosec
 		`SELECT id, relay_session, provider, session, kind, digest, turn, tool, tool_use, detail, result, helper, received_ms
 		 FROM events WHERE `+where+` ORDER BY id`, args...)
 	if err != nil {

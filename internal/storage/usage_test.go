@@ -140,7 +140,7 @@ func TestHistoryGrowsOnlyWhenALimitMoves(t *testing.T) {
 	}
 	for i := range want {
 		// The first two were stored together, so only their order may differ.
-		if got[i] != want[i] && !(i < 2 && got[i] == want[1-i]) {
+		if got[i] != want[i] && (i >= 2 || got[i] != want[1-i]) {
 			t.Fatalf("history = %v, want %v", got, want)
 		}
 	}
