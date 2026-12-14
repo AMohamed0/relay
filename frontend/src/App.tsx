@@ -7,7 +7,9 @@ import type { IconName } from "./icons";
 import { actions, activeSession, placeOf, sessionsIn, useRelay } from "./state";
 import type { Session, State, Workspace as Folder } from "./state";
 import { StatusMark, since, stateOf, states, useNow } from "./status";
+import { SettingsDialog } from "./Settings";
 import { Blank } from "./Blank";
+import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
 import { Inspector } from "./Inspector";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
@@ -21,6 +23,7 @@ export type Dialog =
   | { kind: "workspace" }
   | { kind: "forget"; workspace: Folder }
   | { kind: "search" }
+  | { kind: "settings" }
   | { kind: "status" }
   | { kind: "rename"; session: Session }
   | { kind: "end"; session: Session }
@@ -102,7 +105,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
             <div className="group" key={workspace.id}>
               <div className="folderline">
                 <button type="button" className="folder" aria-expanded={expanded} title={workspace.path} onClick={() => actions.fold(workspace.id)}>
-                  <Icon name={expanded ? "down" : "right"} />
+                  <Icon name="right" />
                   <Icon name="folder" />
                   <span>{workspace.name}</span>
                 </button>
@@ -133,6 +136,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
           {paper ? "Paper" : "Midnight"}
           <Icon name="switch" />
         </button>
+        <Mini icon="settings" label="Settings" onClick={() => open({ kind: "settings" })} />
         <Mini icon="pulse" label="Session status and motion" onClick={() => open({ kind: "status" })} />
       </div>
     </aside>
@@ -240,7 +244,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
         <Pane key={session.id} s={s} session={session} split={peer != null} focused open={open} />
         {peer && <Pane key={peer.id} s={s} session={peer} split focused={false} open={open} />}
       </main>
-      {s.inspector && !peer && <Inspector s={s} session={session} open={open} />}
+      {s.inspector && !peer && <Inspector key={session.id} s={s} session={session} open={open} />}
     </>
   );
 }
@@ -267,7 +271,10 @@ export function App() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
-      if (event.key === "n") {
+      if (event.key === ",") {
+        event.preventDefault();
+        setDialog({ kind: "settings" });
+      } else if (event.key === "n") {
         event.preventDefault();
         setDialog(null);
         actions.newSession();
@@ -285,12 +292,14 @@ export function App() {
       {s.rail && <Sidebar s={s} open={setDialog} />}
       <div className="surface">
         <Toolbar s={s} open={setDialog} />
+        <CrashBanner />
         <div className="workspace">
           <Workspace s={s} open={setDialog} />
         </div>
       </div>
       {dialog?.kind === "workspace" && <WorkspaceDialog close={close} />}
       {dialog?.kind === "search" && <SearchDialog s={s} close={close} />}
+      {dialog?.kind === "settings" && <SettingsDialog close={close} />}
       {dialog?.kind === "status" && <StatusDialog s={s} close={close} />}
       {dialog?.kind === "rename" && <RenameDialog session={dialog.session} close={close} />}
       {dialog?.kind === "end" && <EndDialog session={dialog.session} close={close} />}

@@ -26,7 +26,17 @@ body.light{
 button,input,select,textarea{font:inherit;color:inherit}
 button{border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;cursor:pointer;white-space:nowrap;padding:7px 12px;font-size:13px;font-weight:500;color:var(--fg)}
 button:enabled:hover{color:var(--text);background:var(--soft)}
-button:active{transform:translateY(1px)}
+/* Only interaction and view chrome animate. The terminal paints at its own pace. */
+:root{--ease:cubic-bezier(.2,.75,.25,1)}
+@media(prefers-reduced-motion:no-preference){
+ button,summary,select,input,textarea,.modal fieldset label,.composer,.mark,.chip,.badge{
+  transition-property:background-color,border-color,color,box-shadow,opacity,transform,filter,outline-color;
+  transition-duration:140ms;transition-timing-function:var(--ease)
+ }
+ button:enabled:active,summary:active,.modal fieldset label:active,select:enabled:active{transform:scale(.97);transition-duration:120ms}
+ :is(.group,.rail nav,.inspect,.inbox) button:enabled:active,.searchResult:enabled:active{transform:scale(.986)}
+ .mini:enabled:active,.send:enabled:active,.accept input:enabled:active{transform:scale(.92)}
+}
 button:disabled{opacity:.45;cursor:not-allowed}
 label,summary,select{cursor:pointer}
 :focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
@@ -110,7 +120,9 @@ kbd{font:11px var(--code);margin-left:auto;color:var(--dim)}
  html:not(.still) .state:is(.waiting,.approval).fresh:before{animation:attention .7s ease-in-out 2}
  html:not(.still) .state.done.fresh path{stroke-dasharray:26;animation:check-in .34s ease-out}
 }
-@media(prefers-reduced-motion:reduce){button:active{transform:none}}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after,dialog::backdrop{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
 @keyframes breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.62;transform:scale(.81)}}
 @keyframes attention{50%{opacity:.55;transform:scale(1.26)}}
 @keyframes check-in{from{stroke-dashoffset:26}to{stroke-dashoffset:0}}

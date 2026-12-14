@@ -1,9 +1,7 @@
 name: Release
 
-# Cuts a source-only GitHub Release from main. Every commit on main already
-# passed the PR Gate, so by default this plans the version and publishes right
-# away (~20s). Pass full_checks=true (or FULL=1) to re-run the full Linux and
-# Mac check suite first. Only the repository owner may run it, and only on main.
+# Only the owner may release from main. Dry runs build the same archive
+# without publishing it. Pass full_checks=true to repeat the PR checks.
 on:
   workflow_dispatch:
     inputs:
@@ -13,7 +11,7 @@ on:
         required: false
         default: ""
       dry_run:
-        description: Plan the release without creating the tag or release.
+        description: Plan and build without creating the tag or release.
         type: boolean
         required: false
         default: false
@@ -99,13 +97,53 @@ jobs:
     if: inputs.full_checks == true
     uses: ./.github/workflows/checks.yml
 
-  publish:
-    name: Publish release
+  build:
+    name: Package the Apple Silicon app
     needs: [plan, checks]
     if: >-
-      always() &&
+      !cancelled() &&
       needs.plan.result == 'success' &&
-      (needs.checks.result == 'success' || needs.checks.result == 'skipped') &&
+      (needs.checks.result == 'success' || !inputs.full_checks)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up the build tools
+        uses: ./.github/actions/setup
+
+      - name: Build and package Relay
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          test "$(uname -m)" = arm64
+          make app
+          test "$(plutil -extract CFBundleShortVersionString raw bin/Relay.app/Contents/Info.plist)" = "$VERSION"
+          codesign --verify --deep --strict bin/Relay.app
+          archive="Relay-v$VERSION-darwin-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent bin/Relay.app "$archive"
+          shasum -a 256 "$archive" > checksums.txt
+
+      - name: Save the release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: relay-macos
+          path: |
+            Relay-v${{ needs.plan.outputs.version }}-darwin-arm64.zip
+            checksums.txt
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    name: Publish release
+    needs: [plan, build]
+    if: >-
+      !cancelled() &&
+      needs.build.result == 'success' &&
       github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -119,6 +157,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Get the release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: relay-macos
+          path: ${{ runner.temp }}/dist
+
       - name: Verify tested commit is still on main and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -128,6 +172,7 @@ jobs:
           TESTED_SHA: ${{ needs.plan.outputs.sha }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
+          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c checksums.txt)
           status=$(gh api "repos/$GH_REPO/compare/$TESTED_SHA...main" --jq .status)
           if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
             echo "::error::Tested commit $TESTED_SHA is no longer on main (compare status: $status)."
@@ -155,6 +200,7 @@ jobs:
           fi
 
           gh release create "v$VERSION" \
+            "$RUNNER_TEMP/dist/Relay-v$VERSION-darwin-arm64.zip" "$RUNNER_TEMP/dist/checksums.txt" \
             --target "$TESTED_SHA" \
             --title "v$VERSION" \
             --notes-file "$notes_file"

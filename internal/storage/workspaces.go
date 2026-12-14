@@ -225,6 +225,12 @@ func (s *Store) RenameSession(ctx context.Context, id, title string) error {
 	return s.changeSession(ctx, id, `UPDATE sessions SET title = ? WHERE id = ?`, title, id)
 }
 
+// SuggestTitle leaves a manual rename or an ended session alone, even
+// if either happened while the provider was working.
+func (s *Store) SuggestTitle(ctx context.Context, id, original, title string) error {
+	return s.changeSession(ctx, id, `UPDATE sessions SET title = ? WHERE id = ? AND title = ? AND ended_ms IS NULL`, title, id, original)
+}
+
 // TakePrompt hands over a session's waiting first message and clears it in
 // one step, so two takers can never both deliver it. It returns an empty
 // string when nothing is waiting.

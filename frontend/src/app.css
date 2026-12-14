@@ -145,3 +145,31 @@ div.linked{font-size:13px;font-weight:500;color:var(--fg)}
 /* Where there is nothing to draw, a line says so. */
 .chart .none{color:var(--muted);font-size:13px;margin:26px 0 18px}
 table.rows td.none{color:var(--muted)}
+
+/* A preference changes only on Save. Keychain has its own native confirmation. */
+.preferences section{border-bottom:1px solid var(--line);padding:18px 0}
+.preferences h3{font-weight:600;font-size:14px}
+.preferences small{display:block;line-height:1.45;margin-top:3px}
+.preferences .accept{color:var(--text);font-weight:500}
+.preferences .accept small{font-weight:400}
+.preferences .credential .flex{flex-wrap:wrap;margin-top:10px;gap:5px}
+.preferences .credential button{font-size:12px}
+.preferences .credential .accept{overflow-wrap:anywhere}
+.preferences .credential .accept input{min-width:15px}
+.folder[aria-expanded=true] .icon:first-child{transform:rotate(90deg)}
+
+@media(prefers-reduced-motion:no-preference){
+ .folder .icon:first-child,.pull summary .icon{transition:transform 140ms var(--ease)}
+ .page,.welcome,.start,.plotwrap,.inspect>.card,.modal .packet,.preferences .credential,.crashBanner,#crashReport{
+  animation:reveal 160ms var(--ease)
+ }
+ .rail,.pane,.group .session,.event,.file,.linked,.searchResult,.pull details[open] ul,.rows tbody tr{
+  animation:appear 140ms var(--ease)
+ }
+ dialog[open]{animation:present 160ms var(--ease)}
+ dialog[open]::backdrop{animation:appear 140ms var(--ease)}
+}
+@keyframes appear{from{opacity:0}}
+@keyframes reveal{from{opacity:.55;translate:0 3px}}
+@keyframes present{from{opacity:0;transform:translateY(4px) scale(.988)}}
+@media(max-height:650px){.inspect .quota{position:static;box-shadow:var(--card-glow)}}

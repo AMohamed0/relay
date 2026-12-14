@@ -1,0 +1,7 @@
+.crashBanner{position:relative;flex:none;max-height:46%;overflow:auto;padding:7px 14px;background:var(--tab);border-bottom:1px solid var(--line);font-size:13px;color:var(--fg)}
+.crashBanner .buttons{flex-wrap:wrap;gap:4px}
+.crashBanner [role=status]{display:flex;align-items:center;gap:8px;margin-right:auto;padding-block:4px}
+.crashBanner .icon{color:var(--orange)}
+.crashBanner button{padding:5px 9px}
+.crashBanner p{margin:8px 0}
+.crashBanner pre{margin:8px 0;padding:10px 12px;background:var(--base);border:1px solid var(--line);border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:12px/1.5 var(--code)}

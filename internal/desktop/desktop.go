@@ -9,6 +9,8 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/AMohamed0/relay/internal/crash"
+	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 )
@@ -42,8 +44,9 @@ func init() {
 
 // Backend is what the services share.
 type Backend struct {
-	Store    *storage.Store
-	Launcher *session.Launcher
+	Preferences *integration.Preferences
+	Store       *storage.Store
+	Launcher    *session.Launcher
 	// Socket is the core's socket.
 	Socket string
 	// Home is the person's home folder, for paths typed with ~.
@@ -65,6 +68,7 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 	sessions, workspaces := &Sessions{Backend: b}, &Workspaces{Backend: b}
 	return []application.Service{
 		application.NewService(sessions),
+		application.NewService(&Settings{Backend: b}),
 		application.NewService(workspaces),
 		application.NewService(&Screens{Backend: b}),
 		application.NewService(&Providers{Backend: b}),
@@ -73,5 +77,6 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 		application.NewService(&Tasks{Backend: b}),
 		application.NewService(&Handoffs{Backend: b}),
 		application.NewService(&Usage{Backend: b}),
+		application.NewService(&Crashes{report: crash.Latest(b.Launcher.Support)}),
 	}, sessions, workspaces
 }

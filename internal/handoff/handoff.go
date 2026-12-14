@@ -55,6 +55,8 @@ type Handoffs struct {
 	// person switched on, and not approved one by one. The receiver is told
 	// which it was.
 	Auto bool
+	// Summarize optionally drafts text for a handoff the person will review.
+	Summarize func(context.Context, string, func() (string, error)) (decisions, next string)
 }
 
 // Request describes a handoff to a new session.
@@ -167,6 +169,16 @@ func (h *Handoffs) compose(ctx context.Context, p storage.Handoff) (storage.Hand
 	w, all, err := h.held(ctx, p.Sender)
 	if err != nil {
 		return storage.Handoff{}, err
+	}
+	// A manual preview may have been cancelled. Do not give its unreviewed
+	// model output to an automatic receiver.
+	if h.Auto {
+		for i, c := range all {
+			if c.Assembled && strings.HasPrefix(c.Decisions, summaryLabel) {
+				all[i].Decisions = "Auto-summary omitted from automatic handoff."
+				all[i].Next = "Review the changed files before continuing."
+			}
+		}
 	}
 	t := transfer{back: p.Return, auto: h.Auto, unseen: all, reporter: h.Launcher.Reporter}
 	if t.sender, err = h.Store.Session(ctx, p.Sender); err != nil {

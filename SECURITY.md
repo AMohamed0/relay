@@ -4,7 +4,7 @@
 
 Report it privately through **Security > Report a vulnerability** on this repository. Do not open a public issue. Include the commit you built, your macOS version, the provider tools and their versions, and the steps to reproduce.
 
-Relay is published as source. Fixes land on `main`.
+Fixes land on `main`. Releases include source and an ad-hoc signed Apple Silicon app with a SHA-256 checksum.
 
 ## Known limit, not a vulnerability
 
@@ -17,5 +17,6 @@ Relay is not a sandbox. Every session it starts runs under your account with wha
 - What Relay writes for the providers: the settings file it passes to Claude Code, the hook overrides it passes to Codex and its entry in Antigravity's hooks file.
 - The commands providers and sessions call (`relay hook`, `relay statusline`, `relay task`, `relay checkpoint`, `relay inbox`), and what a report can make Relay store, type or start.
 - How Relay runs Git in a folder it is pointed at, and the files and sockets it keeps in `~/Library/Application Support/Relay`.
+- Release downloads and verification, Keychain credentials, GitHub lookups, opt-in provider calls and anything that could leak through crash reports or issue links.
 
-Relay makes no network calls of its own and holds no credentials. Problems in Claude Code, Codex, the Antigravity CLI or Herdr Core belong with their vendors.
+Problems in Claude Code, Codex, the Antigravity CLI or Herdr Core belong with their vendors.

@@ -829,3 +829,32 @@ func TestTheReceiverIsToldWhetherAPersonOrAutopilotDecided(t *testing.T) {
 		t.Errorf("a person approving Autopilot's preview: %v, want ErrStale", err)
 	}
 }
+
+func TestOnlyManualPreviewsIncludeGeneratedSummaries(t *testing.T) {
+	ctx := t.Context()
+	b := newBench(t, ctx)
+	s := b.start(t, ctx, "claude", "Recover sessions")
+	b.write(t, b.workspace.Path, "session.go", "package session\n// tracked change\n")
+	b.write(t, b.workspace.Path, "untracked", "private")
+	b.handoffs.Summarize = func(_ context.Context, objective string, patch func() (string, error)) (string, string) {
+		diff, err := patch()
+		if err != nil || objective != s.Title || !strings.Contains(diff, "+// tracked change") || strings.Contains(diff, "private") {
+			t.Fatalf("objective %q, patch %q: %v", objective, diff, err)
+		}
+		return "Generated decision", "Generated action"
+	}
+	c, err := b.handoffs.Assemble(ctx, s.ID)
+	if err != nil || !c.Assembled || c.Decisions != summaryLabel+"Generated decision" || c.Next != summaryLabel+"Generated action" || c.Tests != "None recorded." {
+		t.Fatalf("checkpoint %+v, %v", c, err)
+	}
+	request := Request{Session: s.ID, Provider: "codex", Mode: "read-only"}
+	preview, err := b.handoffs.Preview(ctx, request)
+	if err != nil || !strings.Contains(preview.Text, summaryLabel+"Generated action") {
+		t.Fatalf("missing review: %v", err)
+	}
+	b.handoffs.Auto = true
+	auto, err := b.handoffs.Preview(ctx, request)
+	if err != nil || strings.Contains(auto.Text, "Generated") {
+		t.Fatalf("unreviewed summary in automatic handoff: %v", err)
+	}
+}

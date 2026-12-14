@@ -17,8 +17,10 @@ import (
 
 	"github.com/AMohamed0/relay/frontend"
 	"github.com/AMohamed0/relay/internal/autopilot"
+	"github.com/AMohamed0/relay/internal/crash"
 	"github.com/AMohamed0/relay/internal/desktop"
 	"github.com/AMohamed0/relay/internal/handoff"
+	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
@@ -105,6 +107,11 @@ func run(o Options) error {
 		return err
 	}
 	defer store.Close()
+	if !o.Hidden {
+		if err := crash.Start(o.Support); err != nil {
+			log.Print("Local crash reporting is unavailable.")
+		}
+	}
 
 	// The PATH a terminal would have. Without it, a copy of the app opened
 	// from Finder could not find the providers or the tools they run.
@@ -136,7 +143,8 @@ func run(o Options) error {
 	}
 
 	backend := &desktop.Backend{
-		Store: store, Socket: o.Socket, Home: o.Home,
+		Preferences: integration.Load(o.Support, o.Executable),
+		Store:       store, Socket: o.Socket, Home: o.Home,
 		Launcher: &session.Launcher{
 			Store: store, Socket: o.Socket, Reporter: reporter, Database: database, Support: o.Support,
 			Notify:     filepath.Join(o.Support, "n.sock"),
@@ -181,6 +189,11 @@ func run(o Options) error {
 	}
 	backend.Read = func() { go settle() }
 	options := application.Options{
+		// Wails recovers panics in bound methods before the Go runtime
+		// can report them. Keep the stack locations without the error value.
+		PanicHandler: func(details *application.PanicDetails) {
+			_ = crash.Capture(o.Support, "panic:\n"+details.FullStackTrace)
+		},
 		Name:        "Relay",
 		Description: "One workspace. Multiple agents.",
 		Services:    services,

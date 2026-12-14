@@ -71,7 +71,7 @@ test-ci: ## Run the Go tests as CI does: shuffled, and nothing may skip unlisted
 window-ci: ## Run the window tests as CI does: nothing may skip unlisted
 	RELAY_PROOF_WAILS=1 sh scripts/ci-test.sh tests/ci/skips-window.txt -count=1 ./tests/appsmoke/ ./tests/wailsproof/
 
-release: ## Start a source release from main (optional VERSION=0.2.0, DRY_RUN=1)
+release: ## Build and publish a release from main (optional VERSION=0.2.0, DRY_RUN=1)
 	sh scripts/trigger-release.sh
 
 clean: ## Remove what the build made

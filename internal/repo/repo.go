@@ -71,6 +71,21 @@ func (r Reader) run(ctx context.Context, dir string, args ...string) ([]byte, er
 	return out, nil
 }
 
+// Origin returns the remote URL and the fully qualified branch for this
+// checkout, or two empty strings without an origin or on a detached HEAD.
+// The URL may contain credentials. Never log it or return it to the window.
+func (r Reader) Origin(ctx context.Context, dir string) (remote, ref string) {
+	head, err := r.run(ctx, dir, "symbolic-ref", "-q", "HEAD")
+	if err != nil || !bytes.HasPrefix(head, []byte("refs/heads/")) {
+		return "", ""
+	}
+	url, err := r.run(ctx, dir, "remote", "get-url", "origin")
+	if err != nil {
+		return "", ""
+	}
+	return strings.TrimSuffix(string(url), "\n"), strings.TrimSuffix(string(head), "\n")
+}
+
 // Status reads the folder's branch and changed files.
 func (r Reader) Status(ctx context.Context, dir string) (State, error) {
 	if inside, err := r.run(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(inside)) != "true" {
@@ -158,6 +173,17 @@ func (r Reader) base(ctx context.Context, dir string) (base, revision string, er
 		return "", "", err
 	}
 	return strings.TrimSpace(string(empty)), "", nil
+}
+
+// Patch returns tracked edits, including staged changes, without invoking
+// a custom diff program or text converter. Untracked files stay private.
+func (r Reader) Patch(ctx context.Context, dir string) (string, error) {
+	base, _, err := r.base(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	data, err := r.run(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=1", base)
+	return string(data[:min(16000, len(data))]), err
 }
 
 // Fingerprint returns a digest of the folder's content as Git sees it: the

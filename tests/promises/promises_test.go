@@ -78,6 +78,9 @@ func selector(call *ast.CallExpr, pkg string, names ...string) bool {
 // moment to ask what it runs and on whose word.
 func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	allowed := map[string]int{
+		"internal/crash/monitor.go":               1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
+		"internal/desktop/pull.go":                1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
+		"internal/integration/cli.go":             1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"cmd/relay/main.go":                       1, // the person's own status line command
 		"internal/providers/antigravity/usage.go": 1, // agy usage --json
 		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits
@@ -119,7 +122,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 // writes. It never merges, pushes or deletes. The two places that run Git are
 // read for the commands they give it.
 func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
-	allowed := []string{"diff", "hash-object", "ls-files", "rev-parse", "symbolic-ref", "worktree add"}
+	allowed := []string{"diff", "hash-object", "ls-files", "remote get-url", "rev-parse", "symbolic-ref", "worktree add"}
 	_, files := source(t)
 	var used []string
 	// calls maps each file that runs Git to the function it runs it through.
@@ -144,13 +147,13 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 				return true
 			}
 			// The command is the first word given as text, and for
-			// "worktree" the word after it.
+			// "worktree" or "remote" the word after it.
 			for i, arg := range call.Args {
 				word, ok := text(arg)
 				if !ok {
 					continue
 				}
-				if word == "worktree" && i+1 < len(call.Args) {
+				if (word == "worktree" || word == "remote") && i+1 < len(call.Args) {
 					if next, ok := text(call.Args[i+1]); ok {
 						word += " " + next
 					}
@@ -281,10 +284,26 @@ func TestRelayNeverRemovesAProvidersOwnChecks(t *testing.T) {
 	}
 }
 
-// Relay makes no network calls of its own. It talks to Herdr Core and to its
-// own reporter over Unix sockets on this Mac, and reads limits through the
-// provider tools. The window loads nothing from outside the app.
-func TestRelayMakesNoNetworkCalls(t *testing.T) {
+// Only Post can use HTTP. It checks a closed list of destinations, refuses
+// redirects, and limits both time and response size. The frontend still
+// loads nothing from outside the app.
+func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
+	const client = "internal/integration/http.go"
+	const report = "internal/crash/report.go"
+	const pull = "internal/desktop/pull.go"
+	// Match exact string literals, including the two links opened by a click
+	// and the read-only matcher for GitHub origin URLs (not a destination).
+	urls := map[string][]string{
+		client: {
+			"https://api.github.com/graphql",
+			"https://api.anthropic.com/v1/messages",
+			"https://api.openai.com/v1/chat/completions",
+			"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+		},
+		report: {"https://github.com/AMohamed0/relay/issues/new?"},
+		pull:   {"https://github.com/%s/pull/%d", `(?i)^(?:https://(?:[^/@\s]+@)?github\.com(?::443)?/|git@github\.com:|ssh://git@github\.com(?::22)?/)([a-z0-9-]+)/([a-z0-9_.-]+)/?$`},
+	}
+	requests, sends := 0, 0
 	sockets := []string{
 		"internal/notify/notify.go", "internal/terminal/client.go", "internal/terminal/events.go", "internal/terminal/view.go",
 	}
@@ -294,14 +313,36 @@ func TestRelayMakesNoNetworkCalls(t *testing.T) {
 			path, _ := strconv.Unquote(spec.Path.Value)
 			switch {
 			case path == "net" && slices.Contains(sockets, name):
+			case path == "net/http" && name == client && spec.Name == nil:
+			case path == "net/url" && name == report && spec.Name == nil: // Escape the scrubbed issue fields locally.
 			case path == "net" || strings.HasPrefix(path, "net/") || path == "crypto/tls" || strings.HasPrefix(path, "golang.org/x/net"):
-				t.Errorf("%s imports %s. Relay talks only to this Mac, over the Unix sockets in %q", name, path, sockets)
+				t.Errorf("%s imports %s. outside the fixed HTTPS client, only local Unix sockets in %q may connect", name, path, sockets)
 			}
 		}
-		if !slices.Contains(sockets, name) {
-			continue
-		}
 		ast.Inspect(file, func(node ast.Node) bool {
+			if lit, ok := node.(*ast.BasicLit); ok {
+				if value, ok := text(lit); ok && (strings.Contains(value, "https://") || strings.Contains(value, "http://")) {
+					index := slices.Index(urls[name], value)
+					if index < 0 {
+						t.Errorf("%s contains an unlisted URL %q", name, value)
+					} else {
+						urls[name] = slices.Delete(urls[name], index, index+1)
+					}
+				}
+			}
+			if call, ok := node.(*ast.CallExpr); ok && name == client {
+				switch {
+				case selector(call, "http", "NewRequestWithContext"):
+					requests++
+				case selector(call, "client", "Do"):
+					sends++
+				case selector(call, "http", "Get", "Post", "Head", "PostForm", "NewRequest"), selector(call, "client", "Get", "Post", "Head", "PostForm"):
+					t.Error("use the bounded POST request only")
+				}
+			}
+			if !slices.Contains(sockets, name) {
+				return true
+			}
 			if value, ok := node.(*ast.BasicLit); ok {
 				if network, ok := text(value); ok && slices.Contains([]string{"tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6"}, network) {
 					t.Errorf("%s names the network %q. Only Unix sockets are used", name, network)
@@ -309,6 +350,14 @@ func TestRelayMakesNoNetworkCalls(t *testing.T) {
 			}
 			return true
 		})
+	}
+	if requests != 1 || sends != 1 {
+		t.Fatalf("want one bounded request site, got %d constructors and %d sends", requests, sends)
+	}
+	for name, left := range urls {
+		if len(left) != 0 {
+			t.Errorf("stale URL exceptions in %s: %q", name, left)
+		}
 	}
 	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
 	if err != nil || len(window) < 10 {

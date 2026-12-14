@@ -287,6 +287,11 @@ export const Tasks = {
 };
 
 export const Repositories = {
+  PullRequest: (workspace: string, task: string) => later(preferences.githubMode !== "off" && workspace === "w1" && !task ? {
+    number: 42, title: "Recover sessions across window restarts", draft: false, review: "APPROVED",
+    url: "https://github.com/AMohamed0/relay/pull/42", passing: 2, pending: 1, failing: 0, total: 3,
+    checks: [{ name: "Go tests", state: "SUCCESS" }, { name: "Lint", state: "SUCCESS" }, { name: "Window tests", state: "IN_PROGRESS" }],
+  } : null),
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
 };
@@ -473,4 +478,16 @@ export const Handoffs = {
   PreviewReturn: (to: string) =>
     later({ id: "h2", return: true, sender: "a1b2c3d4e5f60001", provider: find(to).provider, title: find(to).title, text: transfer, branch: "feat/session-recovery", checkpoint: 9 }),
   Approve: (id: string) => (id === "h2" ? change("a1b2c3d4e5f60003", { parked: false, status: "working" }) : Sessions.Start({ workspace: "w1", provider: "codex", title: "Session recovery", mode: "workspace-write" })),
+};
+
+export const Crashes = {
+  Pending: async () => null,
+  Dismiss: async () => {},
+};
+
+let preferences = { autoTitle: false, smartSummary: false, provider: "claude", useEnv: false, githubMode: "gh", githubEnv: false };
+export const Settings = {
+  async Get() { return preferences; },
+  async Save(next: typeof preferences) { preferences = next; },
+  async EditKey() { return false; },
 };
