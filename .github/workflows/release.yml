@@ -104,7 +104,7 @@ jobs:
       !cancelled() &&
       needs.plan.result == 'success' &&
       (needs.checks.result == 'success' || !inputs.full_checks)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       # The default checkout is the commit on main this run started from, the
