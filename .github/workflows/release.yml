@@ -1,8 +1,9 @@
 name: Release
 
-# Cuts a source-only GitHub Release from main after running the full check
-# suite on Linux and macOS. Only the repository owner may run it, and only on
-# main. Start it from the command line with "make release".
+# Cuts a source-only GitHub Release from main. Every commit on main already
+# passed the PR Gate, so by default this plans the version and publishes right
+# away (~20s). Pass full_checks=true (or FULL=1) to re-run the full Linux and
+# Mac check suite first. Only the repository owner may run it, and only on main.
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +13,12 @@ on:
         required: false
         default: ""
       dry_run:
-        description: Plan the release and run every check, but do not create the tag or release.
+        description: Plan the release without creating the tag or release.
+        type: boolean
+        required: false
+        default: false
+      full_checks:
+        description: Re-run the full Linux and Mac check suite before publishing.
         type: boolean
         required: false
         default: false
@@ -90,12 +96,18 @@ jobs:
   checks:
     name: Full checks
     needs: [plan]
+    if: inputs.full_checks == true
     uses: ./.github/workflows/checks.yml
 
   publish:
     name: Publish release
     needs: [plan, checks]
-    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    if: >-
+      always() &&
+      needs.plan.result == 'success' &&
+      (needs.checks.result == 'success' || needs.checks.result == 'skipped') &&
+      github.actor == github.repository_owner &&
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
