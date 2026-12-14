@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -315,24 +316,60 @@ func alone(t *testing.T) {
 	})
 }
 
-// build makes the hidden app and the relay reporter in dir, from the pages
-// as they are now.
-func build(t *testing.T, ctx context.Context, dir string) (program, reporter string) {
-	t.Helper()
-	run := func(in, name string, args ...string) {
-		t.Helper()
-		cmd := exec.CommandContext(ctx, name, args...)
-		cmd.Dir = in
-		cmd.Env = append(os.Environ(), "MACOSX_DEPLOYMENT_TARGET=13.0", "CGO_CFLAGS=-mmacosx-version-min=13.0", "CGO_LDFLAGS=-mmacosx-version-min=13.0")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
-		}
+var (
+	builtOnce     sync.Once
+	builtDir      string
+	builtProgram  string
+	builtReporter string
+	builtErr      error
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if builtDir != "" {
+		_ = os.RemoveAll(builtDir)
 	}
-	run("../..", "make", "frontend")
-	program, reporter = filepath.Join(dir, "appsmoke"), filepath.Join(dir, "relay")
-	run(".", "go", "build", "-tags", "appsmoke,production", "-o", program, ".")
-	run("../..", "go", "build", "-o", reporter, "./cmd/relay")
-	return program, reporter
+	os.Exit(code)
+}
+
+// build makes the hidden app and the relay reporter once per test run, from
+// the pages as they are now. Every test still gets its own temp folders and core.
+func build(t *testing.T, ctx context.Context) (program, reporter string) {
+	t.Helper()
+	builtOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "relay-appsmoke-*")
+		if err != nil {
+			builtErr = err
+			return
+		}
+		builtDir = dir
+		run := func(in, name string, args ...string) error {
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.Dir = in
+			cmd.Env = append(os.Environ(), "MACOSX_DEPLOYMENT_TARGET=13.0", "CGO_CFLAGS=-mmacosx-version-min=13.0", "CGO_LDFLAGS=-mmacosx-version-min=13.0")
+			if out, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("%s %v: %w\n%s", name, args, err, out)
+			}
+			return nil
+		}
+		if err := run("../..", "make", "frontend"); err != nil {
+			builtErr = err
+			return
+		}
+		builtProgram, builtReporter = filepath.Join(dir, "appsmoke"), filepath.Join(dir, "relay")
+		if err := run(".", "go", "build", "-tags", "appsmoke,production", "-o", builtProgram, "."); err != nil {
+			builtErr = err
+			return
+		}
+		if err := run("../..", "go", "build", "-o", builtReporter, "./cmd/relay"); err != nil {
+			builtErr = err
+			return
+		}
+	})
+	if builtErr != nil {
+		t.Fatal(builtErr)
+	}
+	return builtProgram, builtReporter
 }
 
 // TestTheWindowFromFirstLaunchToAFinishedSession drives the real window with
@@ -348,7 +385,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	program, reporter := build(t, ctx, dir)
+	program, reporter := build(t, ctx)
 
 	providers := filepath.Join(dir, "providers")
 	if err := os.MkdirAll(providers, 0o755); err != nil {
@@ -688,7 +725,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	program, reporter := build(t, ctx, dir)
+	program, reporter := build(t, ctx)
 	providers := filepath.Join(dir, "providers")
 	if err := os.MkdirAll(providers, 0o755); err != nil {
 		t.Fatal(err)
@@ -1009,7 +1046,7 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	program, reporter := build(t, ctx, dir)
+	program, reporter := build(t, ctx)
 	// The reporter's note to the app goes through a socket under here, so the path must be short.
 	support, err := os.MkdirTemp("", "rly")
 	if err != nil {
@@ -1194,7 +1231,7 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	program, reporter := build(t, ctx, dir)
+	program, reporter := build(t, ctx)
 	providers := filepath.Join(dir, "providers")
 	if err := os.MkdirAll(providers, 0o755); err != nil {
 		t.Fatal(err)
@@ -1332,7 +1369,7 @@ func TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	dir := t.TempDir()
-	program, reporter := build(t, ctx, dir)
+	program, reporter := build(t, ctx)
 	providers := filepath.Join(dir, "providers")
 	if err := os.MkdirAll(providers, 0o755); err != nil {
 		t.Fatal(err)
@@ -1435,7 +1472,7 @@ func TestARealSessionFromABareEnvironment(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
-	program, reporter := build(t, ctx, t.TempDir())
+	program, reporter := build(t, ctx)
 	// The core's socket lives under here, so the path must be short.
 	support, err := os.MkdirTemp("", "rly")
 	if err != nil {

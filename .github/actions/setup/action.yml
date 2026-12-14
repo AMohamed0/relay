@@ -17,7 +17,9 @@ runs:
       with:
         node-version: "26"
         cache: npm
-        cache-dependency-path: frontend/package-lock.json
+        cache-dependency-path: |
+          frontend/package-lock.json
+          tests/wailsproof/frontend/package-lock.json
 
     # Linux needs the libraries the window is built on, to compile the code that uses it.
     - name: Install what the window library needs on Linux

@@ -57,13 +57,14 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
+      code: ${{ steps.files.outputs.code }}
+      workflows: ${{ steps.files.outputs.workflows }}
       mac_build: ${{ steps.files.outputs.mac_build }}
       mac_window: ${{ steps.files.outputs.mac_window }}
     steps:
-      # Decide whether this pull request needs a Mac, and which Mac steps.
-      # Docs, CI-only files and pure backend packages run all Go, Herdr Core
-      # and static checks on Linux; releases and manual runs run every Mac
-      # check unconditionally.
+      # Decide which jobs and Mac steps this pull request needs.
+      # Docs-only PRs skip static analysis, Go tests, workflow lint and Mac,
+      # running only the fast privacy check on published files.
       - name: Look at the files
         id: files
         env:
@@ -73,24 +74,40 @@ jobs:
         run: |
           files=$(gh pr diff "$PR" --name-only)
           echo "$files"
+          docs_re='(\.md$|^docs/|^LICENSE$)'
+          workflows_re='^(\.github/|scripts/|docs/review/review\.command$)'
           window_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|tests/appsmoke/|tests/wailsproof/|tests/ci/skips-window\.txt$|scripts/ci-test\.sh$|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
           build_re='^build/'
+          code=false
+          workflows=false
           mac_window=false
           mac_build=false
+          if grep -qvE "$docs_re" <<< "$files"; then
+            code=true
+          fi
+          if grep -qE "$workflows_re" <<< "$files"; then
+            workflows=true
+          fi
           if grep -qE "$window_re" <<< "$files"; then
             mac_window=true
             mac_build=true
           elif grep -qE "$build_re" <<< "$files"; then
             mac_build=true
           fi
-          echo "mac_window=$mac_window" >> "$GITHUB_OUTPUT"
-          echo "mac_build=$mac_build" >> "$GITHUB_OUTPUT"
+          {
+            echo "code=$code"
+            echo "workflows=$workflows"
+            echo "mac_window=$mac_window"
+            echo "mac_build=$mac_build"
+          } >> "$GITHUB_OUTPUT"
 
   checks:
     name: Checks
     needs: [changes]
     uses: ./.github/workflows/checks.yml
     with:
+      code: ${{ needs.changes.outputs.code == 'true' }}
+      workflows: ${{ needs.changes.outputs.workflows == 'true' }}
       mac_build: ${{ needs.changes.outputs.mac_build == 'true' }}
       mac_window: ${{ needs.changes.outputs.mac_window == 'true' }}
 
