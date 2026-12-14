@@ -156,6 +156,8 @@ table.rows td.none{color:var(--muted)}
 .preferences .credential button{font-size:12px}
 .preferences .credential .accept{overflow-wrap:anywhere}
 .preferences .credential .accept input{min-width:15px}
+/* The version sits opposite the buttons and can be selected to copy. */
+.modal .buttons .version{margin-right:auto;user-select:text;font-variant-numeric:tabular-nums}
 .folder[aria-expanded=true] .icon:first-child{transform:rotate(90deg)}
 
 @media(prefers-reduced-motion:no-preference){

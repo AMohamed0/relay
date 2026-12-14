@@ -490,4 +490,5 @@ export const Settings = {
   async Get() { return preferences; },
   async Save(next: typeof preferences) { preferences = next; },
   async EditKey() { return false; },
+  async Version() { return "0.2.0"; },
 };
