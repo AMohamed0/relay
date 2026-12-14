@@ -705,3 +705,77 @@ func TestAProposalStartsNothingUntilThePersonSaysYes(t *testing.T) {
 		t.Errorf("a worker's proposal: %v, want ErrNested", err)
 	}
 }
+
+func TestRetryWaitsForAnInFlightLaunch(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+
+	task, err := b.tasks.Delegate(ctx, Request{Parent: "parent", Provider: "codex", Text: "Port the tests", Writes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, running := b.worker(t, ctx, task)
+	if _, _, err := b.tasks.Fail(ctx, Worker{Session: first.Session, Task: task.ID, Attempt: first.ID}, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.client.Kill(ctx, running.Address); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pause the first retry between NextAttempt and client.Run (the second
+	// Executable("codex") call in RetryWith, inside Launcher.Launch) while a
+	// second retry arrives concurrently on another Tasks instance sharing Store.
+	inLaunch := make(chan struct{})
+	release := make(chan struct{})
+	baseExec := b.tasks.Launcher.Executable
+	var mu sync.Mutex
+	codexCalls := 0
+	b.tasks.Launcher.Executable = func(name string) (string, error) {
+		if name == "codex" {
+			mu.Lock()
+			codexCalls++
+			call := codexCalls
+			mu.Unlock()
+			if call == 2 {
+				close(inLaunch)
+				<-release
+			}
+		}
+		return baseExec(name)
+	}
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := b.tasks.Retry(ctx, task.ID)
+		firstDone <- err
+	}()
+
+	<-inLaunch
+
+	otherLauncher := *b.tasks.Launcher
+	otherLauncher.Executable = baseExec
+	other := &Tasks{Store: b.store, Launcher: &otherLauncher}
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := other.Retry(ctx, task.ID)
+		secondDone <- err
+	}()
+
+	// Give the second retry time to race while the first is still launching.
+	time.Sleep(100 * time.Millisecond)
+	close(release)
+
+	err1 := <-firstDone
+	err2 := <-secondDone
+	if err1 != nil {
+		t.Fatalf("first retry: %v, want nil", err1)
+	}
+	if !errors.Is(err2, ErrRunning) && !errors.Is(err2, storage.ErrStale) {
+		t.Fatalf("second retry: %v, want ErrRunning or ErrStale", err2)
+	}
+	all, err := b.client.List(ctx, nil)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("%d terminals run (%v), want strictly 1 worker", len(all), err)
+	}
+}
