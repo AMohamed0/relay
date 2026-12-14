@@ -62,7 +62,7 @@ jobs:
     steps:
       # Decide whether this pull request needs a Mac, and which Mac steps.
       # Docs, CI-only files and pure backend packages run all Go, Herdr Core
-      # and static checks on Linux; nightly runs and releases run every Mac
+      # and static checks on Linux; releases and manual runs run every Mac
       # check unconditionally.
       - name: Look at the files
         id: files

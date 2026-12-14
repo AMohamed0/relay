@@ -159,9 +159,9 @@ jobs:
   mac:
     name: Mac build and window tests
     # What needs a Mac: the real app driven through its window, and the build
-    # with its signature. A night's run and a release also run every test
-    # here, on the system Relay is for.
-    if: inputs.mac_build != false || inputs.mac_window != false
+    # with its signature. Nightly runs stay on Linux; releases and manual runs
+    # run every test here on a Mac.
+    if: github.event_name != 'schedule' && (inputs.mac_build != false || inputs.mac_window != false)
     runs-on: macos-15
     timeout-minutes: 45
     concurrency:

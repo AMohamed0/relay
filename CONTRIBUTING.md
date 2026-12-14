@@ -31,13 +31,13 @@ You need what the [README](README.md#requirements) lists. Tests that start sessi
 | **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
 | **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` |
 | **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core |
-| **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. On a pull request each step runs only when files it depends on changed; nightly runs and releases always run both |
+| **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. On a pull request each step runs only when files it depends on changed; releases always run both |
 
 A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).
 
 `tests/promises` reads the source and fails if Relay gains a flag that removes a provider's checks, a Git command other than the ones it uses to look and to make a worktree, a new place that starts a program, a network call, or published data that is not a stand-in. Each has a list in that file. Adding to a list is how a change says it meant to.
 
-The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The same checks run on `main` every night, and that run also runs every test on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
+The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
 
 ## Rules a change must keep
 
