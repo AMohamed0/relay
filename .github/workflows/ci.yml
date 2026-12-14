@@ -1,0 +1,163 @@
+name: CI
+
+# The gate. Every pull request to main goes through it.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  title:
+    name: Conventional PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-title-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      # The title becomes the squash commit, and a release reads it to work out
+      # the next version. No code from the pull request runs here.
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|chore|ci|build|revert)(\([a-z0-9][a-z0-9 ,./-]*\))?!?: [^ ].*$'
+          if ! grep -Eq "$pattern" <<< "$TITLE"; then
+            echo "::error::The title must be a Conventional Commit, such as 'fix: keep the sidebar clear of the window buttons'."
+            exit 1
+          fi
+
+  dependencies:
+    name: Dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-dependencies-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fails when the pull request adds a dependency with a known vulnerability.
+      - name: Review what the pull request adds
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      mac_build: ${{ steps.files.outputs.mac_build }}
+      mac_window: ${{ steps.files.outputs.mac_window }}
+    steps:
+      # Decide whether this pull request needs a Mac, and which Mac steps.
+      # Docs, CI-only files and pure backend packages run all Go, Herdr Core
+      # and static checks on Linux; releases and manual runs run every Mac
+      # check unconditionally.
+      - name: Look at the files
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh pr diff "$PR" --name-only)
+          echo "$files"
+          window_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|tests/appsmoke/|tests/wailsproof/|tests/ci/skips-window\.txt$|scripts/ci-test\.sh$|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
+          build_re='^build/'
+          mac_window=false
+          mac_build=false
+          if grep -qE "$window_re" <<< "$files"; then
+            mac_window=true
+            mac_build=true
+          elif grep -qE "$build_re" <<< "$files"; then
+            mac_build=true
+          fi
+          echo "mac_window=$mac_window" >> "$GITHUB_OUTPUT"
+          echo "mac_build=$mac_build" >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: Checks
+    needs: [changes]
+    uses: ./.github/workflows/checks.yml
+    with:
+      mac_build: ${{ needs.changes.outputs.mac_build == 'true' }}
+      mac_window: ${{ needs.changes.outputs.mac_window == 'true' }}
+
+  gate:
+    name: Gate
+    # The one result the rule on main asks for. It runs even when a job before
+    # it failed, so that a failure is a red result and never a missing one.
+    if: always()
+    needs: [title, dependencies, changes, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every check passed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
+
+  merge:
+    name: Merge when green
+    needs: [gate]
+    # Only the owner's own pull requests merge themselves, and only in a run the owner
+    # started. Drafts wait. Pull requests from forks, bots and anyone else, and runs
+    # that someone else's push or re-run started, are merged by the owner.
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: ci-merge-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # This job runs no code from the pull request. It only calls the GitHub API.
+      - name: Squash-merge the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [ "$(gh pr view "$PR" --json state --jq .state)" != "OPEN" ]; then
+            echo "::notice::This pull request is already merged or closed."
+            exit 0
+          fi
+          # The workflow token may not change workflow files, so the owner merges those.
+          files=$(gh pr diff "$PR" --name-only)
+          if grep -q '^\.github/' <<< "$files"; then
+            echo "::notice::This pull request changes what is in .github. Merge it by hand."
+            exit 0
+          fi
+          # The checks cover main as it was when they started.
+          behind=$(gh api "repos/$GH_REPO/compare/$HEAD_SHA...main" --jq .ahead_by)
+          if [ "$behind" != "0" ]; then
+            echo "::error::main has $behind newer commits. Update the branch to test against them."
+            exit 1
+          fi
+          # Merge the commit and the title that were checked, even if either changed since.
+          # GitHub's own branch cleanup skips merges made with the workflow token.
+          # The commit is the title alone. The description stays on the pull request.
+          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" \
+            --subject "$TITLE (#$PR)" --body ""

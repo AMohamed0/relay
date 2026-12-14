@@ -92,7 +92,8 @@ func Add(ctx context.Context, store *storage.Store, home string, r Request, now 
 	case r.Create && err == nil:
 		return storage.Workspace{}, ErrExists
 	case r.Create && errors.Is(err, fs.ErrNotExist):
-		if err := os.MkdirAll(path, 0o755); err != nil {
+		// A project folder gets what a folder made by hand would: the person's settings narrow it.
+		if err := os.MkdirAll(path, 0o755); err != nil { //nolint:gosec
 			return storage.Workspace{}, fmt.Errorf("workspace: create folder: %w", err)
 		}
 	case errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()):

@@ -55,7 +55,8 @@ func Usage(ctx context.Context, executable string) ([]usage.Reading, error) {
 	// worth reporting.
 	ended := ctx.Err()
 	stop()
-	server.Wait()
+	// It was told to stop, so how it ended says nothing.
+	_ = server.Wait()
 	if err != nil {
 		return nil, fmt.Errorf("codex: usage: %w", errors.Join(ended, err))
 	}
@@ -98,7 +99,8 @@ func rateLimits(input io.Writer, output io.Reader) (json.RawMessage, error) {
 				var data struct {
 					Reason string `json:"reason"`
 				}
-				json.Unmarshal(message.Error.Data, &data)
+				// The reason is a nicety. Without one the code still says what happened.
+				_ = json.Unmarshal(message.Error.Data, &data)
 				return nil, fmt.Errorf("%s refused with code %d %s", r.Method, message.Error.Code, data.Reason)
 			}
 			return message.Result, nil

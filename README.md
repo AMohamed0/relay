@@ -15,7 +15,7 @@ Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side 
 | Operating system | macOS 13 or later on Apple Silicon |
 | Session runtime | [Herdr Core](https://github.com/herdrdev/herdr-core) 0.1.23 or later (`herdr-core` or `hc`) |
 | Providers | At least one of Claude Code (`claude`), Codex (`codex`) or the Antigravity CLI (`agy`), installed and signed in |
-| Build tools | Go 1.27, Node 26 and the Wails 3.1 CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`) |
+| Build tools | Go 1.27.5 or later, Node 26 and the Wails 3.1 CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`) |
 
 ## Quick start
 

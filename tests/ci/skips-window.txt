@@ -1,0 +1,5 @@
+# Tests that may skip when CI runs "make window-ci". One per line: the
+# package, a space, the test. Everything else must run.
+
+# This starts a real Claude Code session on the person's subscription.
+tests/appsmoke TestARealSessionFromABareEnvironment

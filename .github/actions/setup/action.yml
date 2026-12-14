@@ -1,0 +1,66 @@
+name: Set up the build tools
+description: Go, Node and the Wails tool on Linux or a Mac, and Herdr Core when the job starts sessions. Run it after actions/checkout.
+inputs:
+  herdr-core:
+    description: Install Herdr Core and, on a Mac, check who signed it
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: go.mod
+
+    - name: Set up Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "26"
+        cache: npm
+        cache-dependency-path: frontend/package-lock.json
+
+    # Linux needs the libraries the window is built on, to compile the code that uses it.
+    - name: Install what the window library needs on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
+
+    - name: Show the tools
+      shell: bash
+      run: |
+        uname -sm
+        go version
+        node --version
+
+    # The version comes from go.mod, so the tool always matches the library.
+    - name: Install the Wails command line tool
+      shell: bash
+      run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+
+    # Herdr Core keeps the sessions' terminals. Its installer checks the
+    # download against its own list. Relay looks for it in ~/.local/bin.
+    - name: Install Herdr Core
+      if: inputs.herdr-core == 'true'
+      shell: bash
+      run: |
+        curl -fsSLo "$RUNNER_TEMP/install-herdr-core.sh" https://releases.herdr.dev/core/install.sh
+        sh "$RUNNER_TEMP/install-herdr-core.sh"
+        ls -l "$HOME/.local/bin"
+
+    # On a Mac this checks again, by itself, that Apple vouches for it as
+    # Herdr's: the team and the name its documentation gives. A Linux build
+    # carries no such signature, so there the installer's checksum is all.
+    - name: Check who signed Herdr Core
+      if: inputs.herdr-core == 'true' && runner.os == 'macOS'
+      shell: bash
+      run: |
+        real="$(realpath "$HOME/.local/bin/herdr-core")"
+        bundle="${real%/Contents/MacOS/herdr-core}"
+        test "$bundle" != "$real"
+        codesign --verify --deep --strict "$bundle"
+        codesign -dv "$bundle" 2> "$RUNNER_TEMP/herdr-core-signature.txt"
+        grep -qx 'Identifier=dev.herdr.core' "$RUNNER_TEMP/herdr-core-signature.txt"
+        grep -qx 'TeamIdentifier=2W9652Q7QR' "$RUNNER_TEMP/herdr-core-signature.txt"
+        "$real" --version

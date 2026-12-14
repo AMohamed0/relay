@@ -68,7 +68,7 @@ func Attach(ctx context.Context, socket, terminal string, o ViewOptions) (*View,
 	if err != nil {
 		return nil, fmt.Errorf("terminal: connect to core: %w", err)
 	}
-	stop := context.AfterFunc(ctx, func() { conn.SetDeadline(time.Unix(1, 0)) })
+	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
 	v := &View{conn: conn, r: bufio.NewReader(conn)}
 	if err := v.open(terminal, o); err != nil {
 		conn.Close()
@@ -208,8 +208,9 @@ func (v *View) Close() error {
 		return nil
 	}
 	v.closed = true
-	v.conn.SetWriteDeadline(time.Now().Add(time.Second))
-	v.conn.Write(encodeFrame(v.channel, frameClose, nil))
+	// A goodbye the core does not get costs nothing: closing the connection ends the view too.
+	_ = v.conn.SetWriteDeadline(time.Now().Add(time.Second))
+	_, _ = v.conn.Write(encodeFrame(v.channel, frameClose, nil))
 	return v.conn.Close()
 }
 
