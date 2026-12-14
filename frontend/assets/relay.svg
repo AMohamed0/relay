@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512" role="img" aria-labelledby="title">
+  <title id="title">Relay</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#262d4b"/>
+      <stop offset=".74" stop-color="#0d0f19"/>
+    </linearGradient>
+    <linearGradient id="sheen" gradientUnits="userSpaceOnUse" x1="14" y1="0" x2="50" y2="20">
+      <stop offset=".3" stop-color="#b9c4ff" stop-opacity="0"/>
+      <stop offset=".5" stop-color="#b9c4ff" stop-opacity=".14"/>
+      <stop offset=".7" stop-color="#b9c4ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="6" y1="0" x2="58" y2="0">
+      <stop offset="0" stop-color="#ff9a3d"/>
+      <stop offset=".34" stop-color="#ff4f6d"/>
+      <stop offset=".68" stop-color="#b45cff"/>
+      <stop offset="1" stop-color="#4f9dff"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#tile)"/>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#sheen)"/>
+  <rect x="2.5" y="2.5" width="59" height="59" rx="13.5" fill="none" stroke="#fff" stroke-opacity=".12"/>
+  <g transform="translate(32 32) scale(.68) translate(-32 -32)" fill="none" stroke-linecap="round" stroke-width="9.5">
+    <path d="M6 48C20 50 34 46 41 33 48 19 35 6 26 18" stroke="url(#ribbon)"/>
+    <path d="M26 18C17 31 36 50 58 42" stroke="#06080f" stroke-opacity=".55" stroke-width="14"/>
+    <path d="M26 18C17 31 36 50 58 42" stroke="url(#ribbon)"/>
+  </g>
+</svg>

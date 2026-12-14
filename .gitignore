@@ -1,0 +1,22 @@
+# Personal Claude Code settings for this folder
+.claude/settings.local.json
+
+# Worktrees that agents work in
+.claude/worktrees
+
+# macOS
+.DS_Store
+
+# Built or generated for the typed event proof
+tests/wailsproof/frontend/node_modules
+tests/wailsproof/frontend/dist/*
+!tests/wailsproof/frontend/dist/.gitkeep
+tests/wailsproof/frontend/bindings
+
+# Built or generated for the app
+frontend/node_modules
+frontend/dist/*
+!frontend/dist/.gitkeep
+frontend/bindings
+frontend/dist-preview
+bin

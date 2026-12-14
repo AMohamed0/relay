@@ -1,0 +1,308 @@
+// Package app puts Relay together: its database, its own core, the services
+// the window calls and the window itself.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
+
+	"github.com/AMohamed0/relay/frontend"
+	"github.com/AMohamed0/relay/internal/autopilot"
+	"github.com/AMohamed0/relay/internal/desktop"
+	"github.com/AMohamed0/relay/internal/handoff"
+	"github.com/AMohamed0/relay/internal/notify"
+	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/task"
+	"github.com/AMohamed0/relay/internal/terminal"
+)
+
+// Options change how Relay is put together. The zero value is the app as
+// people run it. Tests set fields to run the same wiring out of sight and
+// away from the person's own data.
+type Options struct {
+	// Support is the folder for the database, the core and the settings
+	// files Relay writes. Empty means Relay's folder in Application Support.
+	Support string
+	// Socket is a core that is already running. Empty means Relay starts
+	// and uses its own.
+	Socket string
+	// Executable finds a program by name. Nil means the login shell's PATH.
+	Executable func(name string) (string, error)
+	// Home is the person's home folder. Empty means the real one.
+	Home string
+	// Hidden keeps the window and the Dock icon off the screen.
+	Hidden bool
+	// Middleware sees requests to the page's own server before the pages do.
+	Middleware application.Middleware
+	// Started is called once the window exists, before the app runs.
+	Started func(app *application.App, window *application.WebviewWindow)
+}
+
+// Run starts Relay and returns when the app quits. When Relay cannot start,
+// the person is told why in a dialog before the error is returned: an app
+// opened from Finder has no terminal to print to.
+func Run(o Options) error {
+	err := run(o)
+	var cannot *startError
+	if errors.As(err, &cannot) && !o.Hidden {
+		explain(cannot)
+	}
+	return err
+}
+
+// startError is a reason Relay cannot start that the person can put right.
+type startError struct {
+	// say is the reason in plain words, with what to do about it.
+	say string
+	err error
+}
+
+func (e *startError) Error() string { return e.err.Error() }
+func (e *startError) Unwrap() error { return e.err }
+
+// explain shows why Relay could not start, then lets the app quit.
+func explain(cannot *startError) {
+	app := application.New(application.Options{Name: "Relay"})
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		app.Dialog.Error().SetTitle("Relay could not start").SetMessage(cannot.say).Show()
+		app.Quit()
+	})
+	if err := app.Run(); err != nil {
+		log.Print(err)
+	}
+}
+
+func run(o Options) error {
+	ctx := context.Background()
+	if o.Home == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		o.Home = home
+	}
+	database, err := storage.DefaultPath()
+	if err != nil {
+		return err
+	}
+	if o.Support == "" {
+		o.Support = filepath.Dir(database)
+	} else {
+		database = filepath.Join(o.Support, "relay.db")
+	}
+	store, err := storage.Open(ctx, database)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	// The PATH a terminal would have. Without it, a copy of the app opened
+	// from Finder could not find the providers or the tools they run.
+	path, err := session.LoginPath(ctx, os.Getenv("SHELL"), o.Home)
+	if err != nil {
+		log.Printf("using a fallback PATH: %v", err)
+	}
+	if o.Executable == nil {
+		o.Executable = func(name string) (string, error) { return session.Find(path, name) }
+	}
+	// restart brings Relay's own core back if it has gone. A core that was
+	// handed in belongs to whoever started it.
+	restart := func(context.Context) error { return nil }
+	if o.Socket == "" {
+		core, err := terminal.FindCore(ctx)
+		if err != nil {
+			return &startError{err: err, say: "Relay runs its sessions in Herdr Core, which is not installed on this Mac. Install Herdr Core (the hc command), then open Relay again."}
+		}
+		runtime := terminal.Runtime{Bin: core, Dir: filepath.Join(o.Support, "core"), Session: "relay"}
+		restart = func(ctx context.Context) error { return runtime.Start(ctx, coreEnvironment(path)) }
+		if err := restart(ctx); err != nil {
+			return &startError{err: err, say: "Relay could not start its session runtime, Herdr Core. The reason it gave: " + err.Error()}
+		}
+		o.Socket = runtime.Socket()
+	}
+	reporter, err := findReporter()
+	if err != nil {
+		return &startError{err: err, say: "This copy of Relay is incomplete: its reporter is missing from inside the app. Install Relay again."}
+	}
+
+	backend := &desktop.Backend{
+		Store: store, Socket: o.Socket, Home: o.Home,
+		Launcher: &session.Launcher{
+			Store: store, Socket: o.Socket, Reporter: reporter, Database: database, Support: o.Support,
+			Notify:     filepath.Join(o.Support, "n.sock"),
+			Env:        map[string]string{"PATH": path},
+			Executable: o.Executable,
+		},
+	}
+	// A delegation whose launch was cut short, by a crash or a quit, is
+	// settled before anything else starts: its worker is adopted if it runs,
+	// and marked as not started if it does not.
+	if err := (&task.Tasks{Store: store, Launcher: backend.Launcher}).Reconcile(ctx); err != nil {
+		log.Printf("settling unfinished delegations: %v", err)
+	}
+	// A review that was being started when the app last stopped is started again.
+	if _, err := store.ReleaseReviewClaims(ctx); err != nil {
+		log.Printf("freeing unfinished review starts: %v", err)
+	}
+	services, sessions, workspaces := backend.Services()
+	tasks := &task.Tasks{Store: store, Launcher: backend.Launcher}
+	engine := &autopilot.Engine{
+		Store: store, Socket: o.Socket,
+		Router:   &autopilot.Router{Store: store, Tasks: tasks},
+		Handoffs: &handoff.Handoffs{Store: store, Launcher: backend.Launcher, Auto: true},
+	}
+	// settle lets Autopilot act, in the workspaces where it is on, and then
+	// shows the window what it did. One pass runs at a time.
+	var settling sync.Mutex
+	settle := func() {
+		if !settling.TryLock() {
+			return
+		}
+		defer settling.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := engine.Settle(ctx); err != nil {
+			log.Printf("autopilot: %v", err)
+		}
+		if err := desktop.TellAll(ctx, sessions); err != nil {
+			log.Printf("telling the window what Autopilot did: %v", err)
+		}
+		desktop.TellInbox(backend)
+	}
+	backend.Read = func() { go settle() }
+	options := application.Options{
+		Name:        "Relay",
+		Description: "One workspace. Multiple agents.",
+		Services:    services,
+		Assets:      application.AssetOptions{Handler: application.AssetFileServerFS(frontend.Assets), Middleware: o.Middleware},
+		// Closing the window quits the app. Sessions keep running in the core.
+		Mac: application.MacOptions{ApplicationShouldTerminateAfterLastWindowClosed: true},
+	}
+	if o.Hidden {
+		options.Mac = application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory}
+	}
+	app := application.New(options)
+	backend.Emit = func(event string, data any) { app.Event.Emit(event, data) }
+	workspaces.Choose = func() (string, error) {
+		return app.Dialog.OpenFile().
+			SetTitle("Open a folder as a workspace").
+			CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true).
+			PromptForSingleSelection()
+	}
+	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: "Relay", Width: 1440, Height: 900, MinWidth: 720, MinHeight: 480,
+		Hidden: o.Hidden,
+		// The page draws its own title bar. The traffic lights sit over it.
+		Mac:              application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified},
+		BackgroundColour: application.NewRGB(13, 15, 25),
+		URL:              "/",
+	})
+	if o.Started != nil {
+		o.Started(app, window)
+	}
+
+	// The reporter says when it has written a provider's report. The window
+	// is then told about that session, with what the report added. The one
+	// note that is not a session says Claude Code's limits were stored.
+	go func() {
+		err := notify.Listen(app.Context(), backend.Launcher.Notify, func(id string) {
+			// Two notes are not sessions: a worker's report or a new task, and
+			// limits the status line stored.
+			if id == notify.Inbox {
+				desktop.TellInbox(backend)
+				// A failed task may be one Autopilot moves to another list.
+				go settle()
+				return
+			}
+			if id == notify.Usage {
+				if err := desktop.TellUsage(app.Context(), backend); err != nil {
+					log.Printf("telling the window about usage limits: %v", err)
+				}
+				// A limit may have reached the point where Autopilot hands work on.
+				go settle()
+				return
+			}
+			if err := desktop.Tell(app.Context(), sessions, id); err != nil {
+				log.Printf("telling the window about %s: %v", id, err)
+			}
+		})
+		if app.Context().Err() == nil {
+			log.Printf("no longer hearing from the reporter: %v", err)
+		}
+	}()
+
+	// Codex and Antigravity are asked for their limits now and every five
+	// minutes while the app is open. A provider that cannot be read is no
+	// reason to stop: its limits simply stay unknown.
+	go desktop.WatchUsage(app.Context(), backend, desktop.Readers, func(err error) {
+		log.Printf("reading usage limits: %v", err)
+	})
+
+	// Follow the core for as long as the app runs. A lost stream is opened
+	// again, and the window is told of every session afresh.
+	go func() {
+		for app.Context().Err() == nil {
+			err := desktop.Watch(app.Context(), sessions)
+			if app.Context().Err() != nil {
+				return
+			}
+			log.Printf("lost the core's events, watching again: %v", err)
+			time.Sleep(time.Second)
+			if err := restart(app.Context()); err != nil {
+				log.Printf("could not start the core: %v", err)
+			}
+		}
+	}()
+	return app.Run()
+}
+
+// coreEnvironment is what Relay's core starts with, and so what every
+// session's program inherits unless the session says otherwise.
+func coreEnvironment(path string) []string {
+	env := []string{"PATH=" + path, "TERM=xterm-256color"}
+	for _, name := range []string{"HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK"} {
+		if value, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+value)
+		}
+	}
+	// An app opened from Finder has no language set. Programs need UTF-8.
+	language := os.Getenv("LANG")
+	if language == "" {
+		language = "en_US.UTF-8"
+	}
+	return append(env, "LANG="+language)
+}
+
+// findReporter returns the relay command that providers' hooks run. It is
+// shipped inside the app, beside the app's own program.
+func findReporter() (string, error) {
+	if path := os.Getenv("RELAY_REPORTER"); path != "" {
+		return path, nil
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return "", err
+	}
+	for _, candidate := range []string{
+		filepath.Join(filepath.Dir(self), "..", "Helpers", "relay"),
+		filepath.Join(filepath.Dir(self), "helpers", "relay"),
+	} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return filepath.Clean(candidate), nil
+		}
+	}
+	return "", errors.New(fmt.Sprint("the relay reporter is missing from the app: expected it beside ", self))
+}

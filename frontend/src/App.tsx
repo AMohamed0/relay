@@ -1,0 +1,304 @@
+// The window: the sidebar of workspaces and sessions, the toolbar, and
+// whatever the selected workspace shows.
+import { useEffect, useLayoutEffect, useState } from "react";
+import type { ReactNode } from "react";
+import { Agent, Icon, RelayMark } from "./icons";
+import type { IconName } from "./icons";
+import { actions, activeSession, placeOf, sessionsIn, useRelay } from "./state";
+import type { Session, State, Workspace as Folder } from "./state";
+import { StatusMark, since, stateOf, states, useNow } from "./status";
+import { Blank } from "./Blank";
+import { Pane } from "./Pane";
+import { Inspector } from "./Inspector";
+import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
+import { pages } from "./pages";
+import { HandoffDialog, HistoryDialog } from "./Checkpoint";
+import { DelegateDialog } from "./Delegate";
+import { delegatedBy, nested } from "./Delegations";
+
+// Which dialog is open, and for what.
+export type Dialog =
+  | { kind: "workspace" }
+  | { kind: "forget"; workspace: Folder }
+  | { kind: "search" }
+  | { kind: "status" }
+  | { kind: "rename"; session: Session }
+  | { kind: "end"; session: Session }
+  | { kind: "diff"; workspace: string; path: string }
+  | { kind: "history"; session: Session }
+  | { kind: "handoff"; session: Session; back?: boolean }
+  | { kind: "delegate"; session: Session }
+  | null;
+
+export function Mini({ icon, label, on = false, onClick }: { icon: IconName; label: string; on?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className={"mini" + (on ? " on" : "")} aria-label={label} title={label} aria-pressed={on || undefined} onClick={onClick}>
+      <Icon name={icon} />
+    </button>
+  );
+}
+
+export function providerName(s: State, id: string): string {
+  return s.providers.find((p) => p.id === id)?.name ?? id;
+}
+
+function SessionRow({ s, session, child, now }: { s: State; session: Session; child: boolean; now: number }) {
+  const state = stateOf(session);
+  const on = s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id;
+  const branch = session.branch || s.repos[session.workspace]?.branch || "No branch";
+  const label = [session.title, providerName(s, session.provider), delegatedBy(s, session), states[state].name].filter(Boolean).join(" · ");
+  return (
+    <button type="button" className={"session" + (child ? " child" : "") + (on ? " on" : "")} aria-label={label} title={label} aria-current={on || undefined} onClick={() => actions.pick(session)}>
+      <Agent provider={session.provider} />
+      <span className="st">
+        <b>{session.title}</b>
+        <small>
+          <span className="branch">{branch}</span> <span>· {since(session.changedMs, now)}</span>
+        </small>
+      </span>
+      <StatusMark state={state} word />
+    </button>
+  );
+}
+
+function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
+  const now = useNow();
+  const paper = s.theme === "paper";
+  return (
+    <aside className="rail" aria-label="Sessions">
+      <div className="wordmark">
+        <span className="lights" aria-hidden="true" />
+        <RelayMark />
+        Relay
+        <span className="gap" />
+        <Mini icon="panel" label="Hide sidebar" onClick={() => actions.rail(false)} />
+      </div>
+      <nav>
+        <button type="button" onClick={actions.newSession}>
+          <Icon name="compose" />
+          New session<kbd>⌘ N</kbd>
+        </button>
+        <button type="button" onClick={() => open({ kind: "search" })}>
+          <Icon name="search" />
+          Search<kbd>⌘ K</kbd>
+        </button>
+        {pages.map((page) => {
+          const count = page.badge?.(s) ?? 0;
+          return (
+            <button type="button" key={page.id} className={s.screen === page.id ? "on" : undefined} aria-current={s.screen === page.id ? "page" : undefined} onClick={() => actions.show(page.id)}>
+              <Icon name={page.icon} />
+              {page.label}
+              {count > 0 && <span className="badge">{count}</span>}
+            </button>
+          );
+        })}
+      </nav>
+      <div className="sectionTitle">Workspaces</div>
+      <div className="groups">
+        {s.workspaces.map((workspace) => {
+          const expanded = !s.closed.includes(workspace.id);
+          const rows = sessionsIn(s, workspace.id);
+          return (
+            <div className="group" key={workspace.id}>
+              <div className="folderline">
+                <button type="button" className="folder" aria-expanded={expanded} title={workspace.path} onClick={() => actions.fold(workspace.id)}>
+                  <Icon name={expanded ? "down" : "right"} />
+                  <Icon name="folder" />
+                  <span>{workspace.name}</span>
+                </button>
+                <button type="button" className="forget" aria-label={"Remove " + workspace.name + " from Relay"} title="Remove workspace" onClick={() => open({ kind: "forget", workspace })}>
+                  <Icon name="x" />
+                </button>
+              </div>
+              {expanded &&
+                (rows.length ? (
+                  nested(rows).map(({ session, child }) => <SessionRow key={session.id} s={s} session={session} child={child} now={now} />)
+                ) : (
+                  <button type="button" className={"emptylink" + (s.screen === "workspace" && workspace.id === s.workspace ? " on" : "")} onClick={() => actions.openWorkspace(workspace.id)}>
+                    Open workspace
+                  </button>
+                ))}
+            </div>
+          );
+        })}
+      </div>
+      <button type="button" className="create" onClick={() => open({ kind: "workspace" })}>
+        <Icon name="folderPlus" />
+        New workspace
+      </button>
+      <div className="gap" />
+      <div className="railfoot">
+        <button type="button" className="appearance" aria-label="Switch theme" title="Switch theme" onClick={actions.theme}>
+          <Icon name={paper ? "sun" : "moon"} />
+          {paper ? "Paper" : "Midnight"}
+          <Icon name="switch" />
+        </button>
+        <Mini icon="pulse" label="Session status and motion" onClick={() => open({ kind: "status" })} />
+      </div>
+    </aside>
+  );
+}
+
+function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
+  const page = pages.find((one) => one.id === s.screen);
+  const session = page ? null : activeSession(s);
+  const workspace = s.workspaces.find((w) => w.id === s.workspace);
+  const place = placeOf(s, s.workspace);
+  const peers = session != null && sessionsIn(s, session.workspace).length > 1;
+  return (
+    <header className="toolbar">
+      {!s.rail && (
+        <>
+          <span className="lights" aria-hidden="true" />
+          <Mini icon="panel" label="Show sidebar" onClick={() => actions.rail(true)} />
+        </>
+      )}
+      <div className="crumb">
+        <Icon name="folder" />
+        <span title={page ? undefined : workspace?.path}>{page ? "Relay" : (workspace?.name ?? "Relay")}</span>
+        <Icon name="right" />
+        <b>{page ? page.label : session ? session.title : workspace ? "New session" : "Welcome"}</b>
+      </div>
+      <span className="gap" />
+      {page && (
+        <button type="button" className="line" onClick={() => actions.show("workspace")}>
+          <Icon name="back" />
+          Back to workspace
+        </button>
+      )}
+      {session && (
+        <>
+          {!place.split && !session.parent && (
+            <>
+              <button type="button" className="pill" onClick={() => open({ kind: "delegate", session })}>
+                <Icon name="delegate" />
+                Delegate
+              </button>
+              <span className="separator" />
+            </>
+          )}
+          {peers && <Mini icon="split" label={place.split ? "Close split" : "Split view"} on={place.split} onClick={actions.split} />}
+          <Mini icon="inspector" label="Toggle inspector" on={s.inspector && !place.split} onClick={actions.inspector} />
+        </>
+      )}
+    </header>
+  );
+}
+
+// What the middle of the window shows before there is anything to work in.
+function Welcome({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <main className="blank">
+      <div className="welcome">
+        <h1>{title}</h1>
+        {children}
+      </div>
+    </main>
+  );
+}
+
+function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
+  if (!s.loaded) {
+    return (
+      <Welcome title="Starting Relay">
+        <p role="status">Connecting to the session runtime.</p>
+      </Welcome>
+    );
+  }
+  if (s.problem) {
+    return (
+      <Welcome title="Relay could not start">
+        <p role="alert">{s.problem}</p>
+        <button type="button" className="solid" onClick={() => void actions.reload()}>
+          Try again
+        </button>
+      </Welcome>
+    );
+  }
+  const page = pages.find((one) => one.id === s.screen);
+  if (page) return <page.Component s={s} open={open} />;
+  const workspace = s.workspaces.find((w) => w.id === s.workspace);
+  if (!workspace) {
+    return (
+      <Welcome title="Open a workspace">
+        <p>A workspace is a folder Relay works in. Sessions you start there keep running when you close this window.</p>
+        <button type="button" className="solid" onClick={() => open({ kind: "workspace" })}>
+          New workspace
+        </button>
+      </Welcome>
+    );
+  }
+  const session = activeSession(s);
+  if (!session) return <Blank s={s} workspace={workspace} />;
+  const place = placeOf(s, s.workspace);
+  const others = sessionsIn(s, workspace.id).filter((one) => one.id !== session.id);
+  // A split pairs a worker with its parent, and a parent with its first delegation, when it has one.
+  const peer = place.split ? (others.find((one) => one.id === session.parent) ?? others.find((one) => one.parent === session.id) ?? others[0]) : undefined;
+  return (
+    <>
+      <main className="panes">
+        <Pane key={session.id} s={s} session={session} split={peer != null} focused open={open} />
+        {peer && <Pane key={peer.id} s={s} session={peer} split focused={false} open={open} />}
+      </main>
+      {s.inspector && !peer && <Inspector s={s} session={session} open={open} />}
+    </>
+  );
+}
+
+export function App() {
+  const s = useRelay();
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const close = () => setDialog(null);
+
+  // The New session form is ready to type into whenever it is what the window
+  // shows: after another workspace is picked, and once a dialog over it has gone.
+  useEffect(() => {
+    if (!dialog) document.getElementById("firstMessage")?.focus();
+  }, [dialog, s.workspace, s.screen]);
+
+  // The theme and the motion setting live on the page itself, where the design's rules look for them.
+  // They are set before any other effect runs: a session's screen reads its colours from the page
+  // when the theme changes, and must find the new ones there.
+  useLayoutEffect(() => {
+    document.body.classList.toggle("light", s.theme === "paper");
+    document.documentElement.classList.toggle("still", s.still);
+  }, [s.theme, s.still]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
+      if (event.key === "n") {
+        event.preventDefault();
+        setDialog(null);
+        actions.newSession();
+      } else if (event.key === "k") {
+        event.preventDefault();
+        setDialog({ kind: "search" });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  return (
+    <>
+      {s.rail && <Sidebar s={s} open={setDialog} />}
+      <div className="surface">
+        <Toolbar s={s} open={setDialog} />
+        <div className="workspace">
+          <Workspace s={s} open={setDialog} />
+        </div>
+      </div>
+      {dialog?.kind === "workspace" && <WorkspaceDialog close={close} />}
+      {dialog?.kind === "search" && <SearchDialog s={s} close={close} />}
+      {dialog?.kind === "status" && <StatusDialog s={s} close={close} />}
+      {dialog?.kind === "rename" && <RenameDialog session={dialog.session} close={close} />}
+      {dialog?.kind === "end" && <EndDialog session={dialog.session} close={close} />}
+      {dialog?.kind === "forget" && <ForgetDialog s={s} workspace={dialog.workspace} close={close} />}
+      {dialog?.kind === "diff" && <DiffDialog workspace={dialog.workspace} path={dialog.path} close={close} />}
+      {dialog?.kind === "history" && <HistoryDialog s={s} session={dialog.session} close={close} />}
+      {dialog?.kind === "handoff" && <HandoffDialog s={s} session={dialog.session} back={dialog.back ?? false} close={close} />}
+      {dialog?.kind === "delegate" && <DelegateDialog s={s} session={dialog.session} close={close} />}
+    </>
+  );
+}

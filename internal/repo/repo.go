@@ -1,0 +1,360 @@
+// Package repo reads what Git knows about a workspace folder: its branch, the
+// commit it has checked out and the files changed since that commit. It only
+// ever reads.
+package repo
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// State is a folder's Git state.
+type State struct {
+	// Repository is false when the folder is not inside a Git repository.
+	Repository bool
+	// Branch is the checked-out branch, or empty when HEAD is detached.
+	Branch string
+	// Revision is the commit that is checked out, by its full ID. It is empty
+	// in a repository that has no commit yet.
+	Revision string
+	// Files are the files that differ from the last commit, by path.
+	Files []File
+}
+
+// File is one changed file.
+type File struct {
+	Path string
+	// Kind is modified, added, deleted, renamed or untracked.
+	Kind string
+	// Added and Removed count lines. They are zero for binary files.
+	Added, Removed int
+}
+
+// Reader runs Git.
+type Reader struct {
+	// Git is the absolute path of the git program.
+	Git string
+}
+
+// maxUntracked keeps Relay from counting the lines of a huge new file.
+const maxUntracked = 1 << 20
+
+// quiet switches off what a folder's own Git settings could have Git run
+// while Relay only looks: the file system monitor that "git status" asks, and
+// hooks. A folder is looked at as soon as it is opened as a workspace, before
+// anyone has said they trust what is in it. A clean filter the folder names
+// for some of its files cannot be switched off this way, and still runs when
+// Git has to compare such a file.
+var quiet = []string{"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}
+
+func (r Reader) run(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, r.Git, append(append([]string{"-C", dir, "--no-optional-locks"}, quiet...), args...)...)
+	// Never wait for a password or an editor: this only reads.
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("repo: git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return out, nil
+}
+
+// Status reads the folder's branch and changed files.
+func (r Reader) Status(ctx context.Context, dir string) (State, error) {
+	if inside, err := r.run(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(inside)) != "true" {
+		var exit *exec.ExitError
+		if err == nil || errors.As(err, &exit) {
+			return State{}, nil
+		}
+		return State{}, err
+	}
+	state := State{Repository: true, Files: []File{}}
+	// The branch has a name even before its first commit. A detached HEAD has none.
+	if branch, err := r.run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+		state.Branch = strings.TrimSpace(string(branch))
+	}
+	base, revision, err := r.base(ctx, dir)
+	if err != nil {
+		return State{}, err
+	}
+	state.Revision = revision
+	// Kinds and line counts come from the same comparison, so a rename is a
+	// rename in both.
+	names, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", base)
+	if err != nil {
+		return State{}, err
+	}
+	byPath := map[string]int{}
+	fields := strings.Split(string(names), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		letter, path := fields[i], fields[i+1]
+		kind := map[byte]string{'A': "added", 'D': "deleted", 'R': "renamed", 'C': "added"}[letter[0]]
+		if kind == "" {
+			kind = "modified"
+		}
+		if (letter[0] == 'R' || letter[0] == 'C') && i+2 < len(fields) {
+			// A rename or copy lists the old path, then the new one.
+			path = fields[i+2]
+			i++
+		}
+		byPath[path] = len(state.Files)
+		state.Files = append(state.Files, File{Path: path, Kind: kind})
+	}
+	counts, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", base)
+	if err != nil {
+		return State{}, err
+	}
+	fields = strings.Split(string(counts), "\x00")
+	for i := 0; i < len(fields); i++ {
+		parts := strings.SplitN(fields[i], "\t", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		path := parts[2]
+		if path == "" && i+2 < len(fields) {
+			path = fields[i+2]
+			i += 2
+		}
+		if at, ok := byPath[path]; ok {
+			// A binary file's counts are dashes, which leave these at zero.
+			state.Files[at].Added, _ = strconv.Atoi(parts[0])
+			state.Files[at].Removed, _ = strconv.Atoi(parts[1])
+		}
+	}
+	// Files Git does not track yet are in no comparison. Ignored files stay out.
+	others, err := r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return State{}, err
+	}
+	for _, path := range strings.Split(string(others), "\x00") {
+		if path != "" {
+			state.Files = append(state.Files, File{Path: path, Kind: "untracked", Added: countLines(filepath.Join(dir, path))})
+		}
+	}
+	return state, nil
+}
+
+// base is what the working tree is compared with: the last commit, or the
+// empty tree in a repository that has no commit yet. With a commit it also
+// returns that commit's ID.
+func (r Reader) base(ctx context.Context, dir string) (base, revision string, err error) {
+	if head, err := r.run(ctx, dir, "rev-parse", "--verify", "-q", "HEAD"); err == nil {
+		return "HEAD", strings.TrimSpace(string(head)), nil
+	}
+	empty, err := r.run(ctx, dir, "hash-object", "-t", "tree", os.DevNull)
+	if err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(string(empty)), "", nil
+}
+
+// Fingerprint returns a digest of the folder's content as Git sees it: the
+// commit that is checked out and everything that differs from it, tracked or
+// not. Two readings with the same digest saw the same content, so a preview
+// made from one still holds at the other. The changed files and their line
+// counts cannot say that: an edit can leave both as they were. It is empty
+// outside a repository.
+func (r Reader) Fingerprint(ctx context.Context, dir string) (string, error) {
+	if inside, err := r.run(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(inside)) != "true" {
+		var exit *exec.ExitError
+		if err == nil || errors.As(err, &exit) {
+			return "", nil
+		}
+		return "", err
+	}
+	base, revision, err := r.base(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	// The person's own diff tools and filters are left out: the digest has to
+	// come from the files alone.
+	changes, err := r.run(ctx, dir, "diff", "--binary", "--no-color", "--no-ext-diff", "--no-textconv", base)
+	if err != nil {
+		return "", err
+	}
+	others, err := r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", err
+	}
+	digest := sha256.New()
+	fmt.Fprintf(digest, "revision %s\nchanges %d\n", revision, len(changes))
+	digest.Write(changes)
+	for _, path := range strings.Split(string(others), "\x00") {
+		if path == "" {
+			continue
+		}
+		content, err := contentDigest(filepath.Join(dir, path))
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(digest, "untracked %q %s\n", path, content)
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// contentDigest is a digest of one new file: of its bytes, or of where it
+// points when it is a symbolic link. A file that went away while this ran
+// has none, which differs from any reading that still saw it.
+func contentDigest(path string) (string, error) {
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "gone", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("repo: %w", err)
+	}
+	digest := sha256.New()
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		target, err := os.Readlink(path)
+		if err != nil {
+			return "", fmt.Errorf("repo: %w", err)
+		}
+		fmt.Fprintf(digest, "link %s", target)
+	case info.Mode().IsRegular():
+		file, err := os.Open(path)
+		if err != nil {
+			return "", fmt.Errorf("repo: %w", err)
+		}
+		defer file.Close()
+		if _, err := io.Copy(digest, file); err != nil {
+			return "", fmt.Errorf("repo: %w", err)
+		}
+	default:
+		// A folder Git lists whole, such as another repository inside this one.
+		fmt.Fprintf(digest, "other %s", info.Mode().Type())
+	}
+	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// countLines counts the lines of a new file, or returns zero for one that is
+// large, unreadable or not text.
+func countLines(path string) int {
+	// Only a plain file is read. A link could lead out of the folder, and a
+	// pipe or a device would never finish being read.
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxUntracked {
+		return 0
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || bytes.IndexByte(data, 0) >= 0 {
+		return 0
+	}
+	lines := bytes.Count(data, []byte("\n"))
+	if len(data) > 0 && data[len(data)-1] != '\n' {
+		lines++
+	}
+	return lines
+}
+
+// Line is one line of a file's diff.
+type Line struct {
+	// Kind is context, plus, minus or hunk.
+	Kind string
+	// Old and New are the line's numbers before and after, or zero.
+	Old, New int
+	Text     string
+}
+
+// maxDiff keeps one file's diff to a size the window can show.
+const maxDiff = 2000
+
+// Diff returns a changed file's lines against the last commit. A new file
+// that Git does not track yet comes back whole, as added lines.
+func (r Reader) Diff(ctx context.Context, dir, path string) ([]Line, error) {
+	if filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
+		return nil, errors.New("repo: a diff needs a path inside the folder")
+	}
+	base, _, err := r.base(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	out, err := r.run(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", base, "--", path)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return untracked(filepath.Join(dir, path))
+	}
+	lines := []Line{}
+	var old, new int
+	scanner := bufio.NewScanner(bytes.NewReader(out))
+	scanner.Buffer(nil, 1<<20)
+	started := false
+	for scanner.Scan() && len(lines) < maxDiff {
+		text := scanner.Text()
+		switch {
+		case strings.HasPrefix(text, "@@"):
+			started = true
+			old, new = hunkStart(text)
+			lines = append(lines, Line{Kind: "hunk", Text: text})
+		case !started:
+		case strings.HasPrefix(text, "+"):
+			lines = append(lines, Line{Kind: "plus", New: new, Text: text[1:]})
+			new++
+		case strings.HasPrefix(text, "-"):
+			lines = append(lines, Line{Kind: "minus", Old: old, Text: text[1:]})
+			old++
+		case strings.HasPrefix(text, " "):
+			lines = append(lines, Line{Kind: "context", Old: old, New: new, Text: text[1:]})
+			old++
+			new++
+		}
+	}
+	return lines, scanner.Err()
+}
+
+// hunkStart reads the first old and new line numbers from "@@ -a,b +c,d @@".
+func hunkStart(header string) (old, new int) {
+	for _, field := range strings.Fields(header) {
+		number, _, _ := strings.Cut(strings.TrimLeft(field, "-+"), ",")
+		switch {
+		case strings.HasPrefix(field, "-"):
+			old, _ = strconv.Atoi(number)
+		case strings.HasPrefix(field, "+"):
+			new, _ = strconv.Atoi(number)
+		}
+	}
+	return old, new
+}
+
+func untracked(path string) ([]Line, error) {
+	info, err := os.Lstat(path)
+	if err != nil || info.IsDir() {
+		return []Line{}, nil
+	}
+	if !info.Mode().IsRegular() {
+		// A link is not followed, wherever it leads, and nothing else can be read as text.
+		return []Line{{Kind: "hunk", Text: "This new file is a link or a special file, and is not shown."}}, nil
+	}
+	if info.Size() > maxUntracked {
+		return []Line{{Kind: "hunk", Text: "This new file is too large to show."}}, nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("repo: %w", err)
+	}
+	if bytes.IndexByte(data, 0) >= 0 {
+		return []Line{{Kind: "hunk", Text: "This new file is not text."}}, nil
+	}
+	lines := []Line{}
+	for i, text := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		if i >= maxDiff {
+			break
+		}
+		lines = append(lines, Line{Kind: "plus", New: i + 1, Text: text})
+	}
+	return lines, nil
+}

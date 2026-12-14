@@ -1,0 +1,97 @@
+// Package events defines what a provider can tell Relay about a session.
+// Each provider adapter turns its own hook payloads into these events, so the
+// rest of Relay never depends on one provider's wording.
+package events
+
+import "errors"
+
+// ErrIgnored means a report is one Relay does not listen to. It is not a failure.
+var ErrIgnored = errors.New("events: report ignored")
+
+// ErrUnsafeID means a report named its conversation with an ID Relay will not
+// keep, because it could be read as something else on a command line.
+var ErrUnsafeID = errors.New("events: the conversation ID is not one Relay accepts")
+
+// SafeID reports whether a provider's conversation ID may be stored and later
+// handed back to that provider's program as an argument when a session is
+// resumed. The ID arrives in a report, which anything running in a session
+// can send. It must start with a letter or a digit, so it can never be read
+// as an option, and hold only letters, digits, dots, dashes and underscores.
+// Every provider's own IDs do.
+func SafeID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for i, c := range []byte(id) {
+		letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+		if !letter && (i == 0 || (c != '-' && c != '_' && c != '.')) {
+			return false
+		}
+	}
+	return true
+}
+
+// Kind says what happened.
+type Kind string
+
+const (
+	SessionStarted    Kind = "session_started"
+	SessionEnded      Kind = "session_ended"
+	PromptSubmitted   Kind = "prompt_submitted"
+	ToolStarted       Kind = "tool_started"
+	ToolFinished      Kind = "tool_finished"
+	ToolFailed        Kind = "tool_failed"
+	ApprovalRequested Kind = "approval_requested"
+	ApprovalDenied    Kind = "approval_denied"
+	// Attention is the provider saying it is waiting on the person.
+	Attention   Kind = "attention"
+	Interrupted Kind = "interrupted"
+	// TurnEnded carries the result of a turn. It does not mean the task passed.
+	TurnEnded     Kind = "turn_ended"
+	TurnFailed    Kind = "turn_failed"
+	HelperStarted Kind = "helper_started"
+	HelperEnded   Kind = "helper_ended"
+)
+
+// Event is one report from a provider. Fields a provider does not supply stay empty.
+type Event struct {
+	Kind     Kind
+	Provider string
+	// Session is the provider's own conversation ID.
+	Session string
+	// Turn is the provider's ID for the prompt this belongs to.
+	Turn string
+	Tool string
+	// ToolUse is the provider's ID for one tool call.
+	ToolUse string
+	// Detail is what an approval is for, why a session ended or was
+	// interrupted, or which kind of attention is wanted.
+	Detail string
+	// Result is the provider's final message for a turn.
+	Result string
+	// Helper is the provider's ID for one of its own subagents.
+	Helper string
+	// Digest identifies the exact payload this event came from.
+	Digest string
+}
+
+// Key is the identity a provider gives an event, or empty when it gives none.
+// A second report with the same key is the same event. Without a key the
+// store can only recognise an immediate repeat, by its digest.
+func (e Event) Key() string {
+	switch e.Kind {
+	case ToolStarted, ToolFinished, ToolFailed:
+		if e.ToolUse != "" {
+			return string(e.Kind) + ":" + e.ToolUse
+		}
+	case HelperStarted, HelperEnded:
+		if e.Helper != "" {
+			return string(e.Kind) + ":" + e.Helper
+		}
+	case PromptSubmitted, TurnEnded, TurnFailed:
+		if e.Turn != "" {
+			return string(e.Kind) + ":" + e.Turn
+		}
+	}
+	return ""
+}

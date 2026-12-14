@@ -1,0 +1,303 @@
+// What the window knows and what it remembers about how the person left it.
+//
+// Sessions and workspaces come from Go and are never invented here. The
+// layout (theme, open panels, the session picked in each workspace) is kept
+// in this browser's storage so the window reopens as it was closed.
+import { useSyncExternalStore } from "react";
+import { Events } from "@wailsio/runtime";
+import { RelayInboxChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
+import { Autopilot, Handoffs, Providers, Repositories, Sessions, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Allowance, InboxItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+
+export type { Allowance, InboxItem, Proposal, Provider, Repository, Session, Task, Workspace };
+
+type Place = { active: string | null; split: boolean };
+
+type Layout = {
+  theme: "midnight" | "paper";
+  rail: boolean;
+  inspector: boolean;
+  // still pauses the status animations for people who asked for that here.
+  still: boolean;
+  workspace: string | null;
+  // closed lists the workspace groups the person folded away.
+  closed: string[];
+  places: Record<string, Place>;
+  provider: string;
+  modes: Record<string, string>;
+};
+
+export type State = Layout & {
+  // screen is what the middle of the window shows: the selected workspace,
+  // or one of the pages listed in pages.tsx, by its ID.
+  screen: string;
+  loaded: boolean;
+  // problem is why the window cannot show anything real, in plain words.
+  problem: string;
+  workspaces: Workspace[];
+  sessions: Session[];
+  providers: Provider[];
+  // repos holds what Git says about each workspace folder, by workspace ID.
+  repos: Record<string, Repository>;
+  // inbox holds every report from a delegation, newest first.
+  inbox: InboxItem[];
+  // proposals are delegations a session asked for that wait for a yes.
+  proposals: Proposal[];
+  // usage is each provider's allowance as Go last worded it, one entry for each model group.
+  usage: Allowance[];
+};
+
+const key = "relay.layout.v1";
+
+const defaults: Layout = {
+  theme: "midnight",
+  rail: true,
+  inspector: true,
+  still: false,
+  workspace: null,
+  closed: [],
+  places: {},
+  provider: "claude",
+  modes: {},
+};
+
+function remembered(): Layout {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return { ...defaults, ...(saved && typeof saved === "object" ? saved : {}) };
+  } catch {
+    return defaults;
+  }
+}
+
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], usage: [] };
+const listeners = new Set<() => void>();
+
+function set(change: Partial<State>) {
+  state = { ...state, ...change };
+  const { theme, rail, inspector, still, workspace, closed, places, provider, modes } = state;
+  localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, still, workspace, closed, places, provider, modes }));
+  for (const listener of listeners) listener();
+}
+
+export function useRelay(): State {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => state,
+  );
+}
+
+// message turns whatever a call rejected with into a line for the person.
+export function message(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return text.replace(/^(Error: )+/, "");
+}
+
+// Open sessions are the ones the person has not ended, oldest first.
+export function sessionsIn(s: State, workspace: string): Session[] {
+  return s.sessions.filter((one) => one.workspace === workspace && !one.ended);
+}
+
+export function placeOf(s: State, workspace: string | null): Place {
+  return (workspace && s.places[workspace]) || { active: null, split: false };
+}
+
+// The session on screen: the one picked in this workspace, if it is still open.
+export function activeSession(s: State): Session | null {
+  if (!s.workspace) return null;
+  const open = sessionsIn(s, s.workspace);
+  return open.find((one) => one.id === placeOf(s, s.workspace).active) ?? null;
+}
+
+function place(workspace: string, change: Partial<Place>) {
+  set({ places: { ...state.places, [workspace]: { ...placeOf(state, workspace), ...change } } });
+}
+
+function merge(changed: Session) {
+  const before = state.sessions.find((one) => one.id === changed.id);
+  set({ sessions: before ? state.sessions.map((one) => (one.id === changed.id ? changed : one)) : [...state.sessions, changed] });
+  // A turn that ends, or a program that stops, may have changed files.
+  const wasBusy = !before || before.status === "working" || before.live !== changed.live;
+  if (wasBusy && changed.status !== "working") void refreshRepo(changed.workspace);
+}
+
+// refreshRepo asks Git about one workspace again. A folder that is not a
+// repository, or a Mac without Git, simply shows no branch and no changes.
+async function refreshRepo(workspace: string) {
+  try {
+    const repo = await Repositories.Status(workspace);
+    set({ repos: { ...state.repos, [workspace]: repo } });
+  } catch {
+    const { [workspace]: _gone, ...rest } = state.repos;
+    set({ repos: rest });
+  }
+}
+
+// refreshInbox reads the inbox again. Go says when: after every report, and
+// after anything this window or the relay command does to a task.
+async function refreshInbox() {
+  try {
+    const [inbox, proposals] = await Promise.all([Tasks.Inbox(), Tasks.Proposals()]);
+    set({ inbox, proposals });
+  } catch {
+    // The inbox on screen stays until the next change brings a fresh one.
+  }
+}
+
+let following = false;
+
+// load asks Go for everything once, then follows each session as it changes.
+export async function load() {
+  if (!following) {
+    following = true;
+    Events.On(RelaySessionChanged, (event) => merge(event.data));
+    Events.On(RelayInboxChanged, () => void refreshInbox());
+    Events.On(RelayUsageChanged, (event) => set({ usage: event.data }));
+    // Files may have changed while the person was in another app.
+    window.addEventListener("focus", () => {
+      if (state.workspace) void refreshRepo(state.workspace);
+    });
+  }
+  try {
+    const [workspaces, sessions, providers, inbox, proposals] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Proposals()]);
+    const workspace = workspaces.some((w) => w.id === state.workspace) ? state.workspace : (workspaces[0]?.id ?? null);
+    const provider = providers.find((p) => p.id === state.provider && p.installed) ?? providers.find((p) => p.installed);
+    set({ workspaces, sessions, providers, inbox, proposals, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
+    for (const one of workspaces) void refreshRepo(one.id);
+    // Limits are an extra: the window opens without them, and shows them once they are read.
+    void Usage.List().then(
+      (usage) => set({ usage }),
+      () => undefined,
+    );
+  } catch (error) {
+    set({ loaded: true, problem: message(error) });
+  }
+}
+
+export const actions = {
+  reload: load,
+  refreshRepo,
+  // show switches the middle of the window to a page, or back to the workspace.
+  show(screen: string) {
+    set({ screen });
+  },
+  // newSession shows the New session form of the selected workspace.
+  newSession() {
+    set({ screen: "workspace" });
+    if (state.workspace) place(state.workspace, { active: null, split: false });
+  },
+  theme() {
+    set({ theme: state.theme === "midnight" ? "paper" : "midnight" });
+  },
+  rail(open = !state.rail) {
+    set({ rail: open });
+  },
+  inspector() {
+    set({ inspector: !state.inspector });
+  },
+  still(on: boolean) {
+    set({ still: on });
+  },
+  fold(workspace: string) {
+    const closed = state.closed.includes(workspace) ? state.closed.filter((id) => id !== workspace) : [...state.closed, workspace];
+    set({ closed });
+  },
+  // openWorkspace shows a workspace's New session form.
+  openWorkspace(workspace: string) {
+    set({ screen: "workspace", workspace, closed: state.closed.filter((id) => id !== workspace) });
+    place(workspace, { active: null, split: false });
+  },
+  pick(session: Session) {
+    set({ screen: "workspace", workspace: session.workspace, closed: state.closed.filter((id) => id !== session.workspace) });
+    place(session.workspace, { active: session.id });
+  },
+  split() {
+    if (state.workspace) place(state.workspace, { split: !placeOf(state, state.workspace).split });
+  },
+  provider(id: string) {
+    set({ provider: id });
+  },
+  // autopilot turns Autopilot on or off for a workspace.
+  async autopilot(workspace: string, on: boolean) {
+    const changed = await Autopilot.Set(workspace, on);
+    set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
+  },
+  // connectAntigravity adds Relay's entry to the person's Antigravity hooks file.
+  async connectAntigravity() {
+    set({ providers: await Providers.ConnectAntigravity() });
+  },
+  mode(provider: string, mode: string) {
+    set({ modes: { ...state.modes, [provider]: mode } });
+  },
+  async addWorkspace(request: { folder: string; create: boolean; name: string }) {
+    const made = await Workspaces.Add(request);
+    set({ workspaces: [...state.workspaces, made] });
+    actions.openWorkspace(made.id);
+    void refreshRepo(made.id);
+  },
+  // removeWorkspace takes a workspace out of Relay. Its folder stays.
+  async removeWorkspace(workspace: string) {
+    await Workspaces.Remove(workspace);
+    const workspaces = state.workspaces.filter((one) => one.id !== workspace);
+    const next = state.workspace === workspace ? (workspaces[0]?.id ?? null) : state.workspace;
+    set({ workspaces, workspace: next, closed: state.closed.filter((id) => id !== workspace) });
+  },
+  async start(request: { workspace: string; provider: string; mode: string; prompt: string }) {
+    const prompt = request.prompt.trim();
+    const title = prompt.length > 48 ? prompt.slice(0, 47).trimEnd() + "…" : prompt;
+    const started = await Sessions.Start({ ...request, prompt, title, model: "" });
+    merge(started);
+    actions.pick(started);
+  },
+  async resume(id: string) {
+    merge(await Sessions.Resume(id));
+  },
+  async restart(id: string) {
+    merge(await Sessions.Restart(id));
+  },
+  async end(id: string) {
+    const ended = await Sessions.End(id);
+    merge(ended);
+    // The window moves on to a session that is still open, if the workspace has one.
+    if (placeOf(state, ended.workspace).active === id) {
+      place(ended.workspace, { active: sessionsIn(state, ended.workspace).at(-1)?.id ?? null, split: false });
+    }
+  },
+  async rename(id: string, title: string) {
+    merge(await Sessions.Rename(id, title));
+  },
+  // delegate hands a task to a new session and shows that session.
+  async delegate(request: { session: string; provider: string; task: string; writes: boolean }) {
+    const worker = await Tasks.Delegate({ ...request, mode: "" });
+    merge(worker);
+    actions.pick(worker);
+  },
+  // retry starts a new worker on a task. The inbox stays on screen.
+  async retry(task: string) {
+    merge(await Tasks.Retry(task));
+  },
+  async markRead(id: number) {
+    await Tasks.MarkRead(id);
+  },
+  async markAllRead() {
+    await Tasks.MarkAllRead();
+  },
+  // approveHandoff carries out a handoff or a return the person has read, and shows the receiver.
+  async approveHandoff(id: string) {
+    const receiver = await Handoffs.Approve(id);
+    merge(receiver);
+    actions.pick(receiver);
+  },
+  // approve says yes to a delegation a session asked for, and shows its worker.
+  async approve(id: number) {
+    const worker = await Tasks.Approve(id);
+    merge(worker);
+    actions.pick(worker);
+  },
+  async decline(id: number) {
+    await Tasks.Decline(id);
+  },
+};

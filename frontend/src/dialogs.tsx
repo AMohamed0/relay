@@ -1,0 +1,371 @@
+// The window's dialogs. Each is a native dialog element, so Escape closes it
+// and focus stays inside while it is open.
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { Repositories, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { DiffLine } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Agent, Icon } from "./icons";
+import { actions, message } from "./state";
+import type { Session, State, Workspace } from "./state";
+import { StatusMark, states } from "./status";
+import type { StateKey } from "./status";
+import { Mini, providerName } from "./App";
+
+export function Modal({ title, close, wide = false, children }: { title: string; close: () => void; wide?: boolean; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  // What the dialog holds is drawn once it is open. A field that asks for the
+  // focus can only take it then: nothing inside a closed dialog can.
+  const [shown, setShown] = useState(false);
+  useLayoutEffect(() => {
+    if (!ref.current!.open) ref.current!.showModal();
+    setShown(true);
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={wide ? "wide" : undefined}
+      aria-labelledby="dialogTitle"
+      onClose={close}
+      // A click on the backdrop lands on the dialog element itself.
+      onClick={(event) => event.target === ref.current && close()}
+    >
+      <div className="modal">
+        <div className="between">
+          <h2 id="dialogTitle">{title}</h2>
+          <Mini icon="x" label="Close" onClick={close} />
+        </div>
+        {shown && children}
+      </div>
+    </dialog>
+  );
+}
+
+export function WorkspaceDialog({ close }: { close: () => void }) {
+  const [create, setCreate] = useState(true);
+  const [name, setName] = useState("");
+  const [folder, setFolder] = useState("~/Developer");
+  const [preview, setPreview] = useState({ path: "", name: "", problem: "" });
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState("");
+  const folderInput = useRef<HTMLInputElement>(null);
+
+  // Go works out where the request would land, so the form and the app can never disagree.
+  useEffect(() => {
+    let current = true;
+    void Workspaces.Preview({ folder, create, name }).then((result) => current && setPreview(result));
+    return () => {
+      current = false;
+    };
+  }, [folder, create, name]);
+
+  function mode(next: boolean) {
+    setCreate(next);
+    setFolder(next ? "~/Developer" : "");
+    setFailed("");
+    if (!next) folderInput.current?.focus();
+  }
+
+  async function choose() {
+    const picked = await Workspaces.ChooseFolder();
+    if (picked) setFolder(picked);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || preview.problem) return;
+    setBusy(true);
+    setFailed("");
+    try {
+      await actions.addWorkspace({ folder, create, name });
+      close();
+    } catch (error) {
+      setFailed(message(error));
+      setBusy(false);
+    }
+  }
+
+  // An empty form is not yet a mistake, so it shows the hint and not an error.
+  const empty = create ? !name.trim() : !folder.trim();
+  const problem = failed || (empty ? "" : preview.problem);
+  const hint = problem || (create ? "Relay creates this folder." : "Open this folder in place. Files stay where they are.");
+  return (
+    <Modal title="New workspace" close={close}>
+      <form id="workspaceForm" onSubmit={submit}>
+        <fieldset>
+          <legend>Folder</legend>
+          <label>
+            <input type="radio" name="mode" checked={create} onChange={() => mode(true)} />
+            New folder
+          </label>
+          <label>
+            <input type="radio" name="mode" checked={!create} onChange={() => mode(false)} />
+            Existing folder
+          </label>
+        </fieldset>
+        {create && (
+          <label>
+            Workspace name
+            <input maxLength={80} placeholder="Atlas" required autoComplete="off" autoFocus value={name} onChange={(event) => setName(event.target.value)} />
+          </label>
+        )}
+        <label>
+          {create ? "Create in" : "Folder path"}
+          <input ref={folderInput} required autoComplete="off" maxLength={512} placeholder="~/Developer/Atlas" value={folder} onChange={(event) => setFolder(event.target.value)} />
+        </label>
+        <div className="locations">
+          <button type="button" className="line" onClick={() => setFolder(create ? "~/Developer" : "~/Developer/")}>
+            Developer
+          </button>
+          <button type="button" className="line" onClick={() => setFolder(create ? "~/Desktop" : "~/Desktop/")}>
+            Desktop
+          </button>
+          <button type="button" className="line" onClick={() => void choose()}>
+            Browse
+          </button>
+        </div>
+        <div className="pathBox">
+          <Icon name="folder" />
+          <output>{preview.path || (create && !name.trim() ? "Name the workspace to see its folder" : "Choose a folder")}</output>
+        </div>
+        <p id="hint" className={problem ? "red" : undefined} aria-live="polite">
+          {hint}
+        </p>
+        <div className="buttons">
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="solid" disabled={busy || empty || !!preview.problem}>
+            {create ? "Create workspace" : "Open workspace"}
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function SearchDialog({ s, close }: { s: State; close: () => void }) {
+  const [query, setQuery] = useState("");
+  const wanted = query.trim().toLowerCase();
+  const matches = s.sessions.filter((session) => {
+    if (session.ended) return false;
+    const workspace = s.workspaces.find((w) => w.id === session.workspace)?.name ?? "";
+    return [session.title, workspace, providerName(s, session.provider)].join(" ").toLowerCase().includes(wanted);
+  });
+  const pick = (session: Session) => {
+    actions.pick(session);
+    close();
+  };
+  return (
+    <Modal title="Find session" close={close}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (matches[0]) pick(matches[0]);
+        }}
+      >
+        <input aria-label="Search sessions" placeholder="Search by task, workspace or provider" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </form>
+      <div>
+        {matches.map((session) => (
+          <button type="button" className="searchResult" key={session.id} onClick={() => pick(session)}>
+            <Agent provider={session.provider} />
+            {session.title}
+            <small>{s.workspaces.find((w) => w.id === session.workspace)?.name}</small>
+          </button>
+        ))}
+        {matches.length === 0 && <p>{s.sessions.some((one) => !one.ended) ? "No matching sessions." : "No sessions yet."}</p>}
+      </div>
+    </Modal>
+  );
+}
+
+export function StatusDialog({ s, close }: { s: State; close: () => void }) {
+  const system = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  return (
+    <Modal title="Session status" close={close}>
+      {(Object.keys(states) as StateKey[]).map((key) => (
+        <div className="keyline" key={key}>
+          <StatusMark state={key} />
+          <strong>{states[key].name}</strong>
+          <small>{states[key].hint}</small>
+        </div>
+      ))}
+      <label className="accept">
+        <input type="checkbox" checked={system || s.still} disabled={system} onChange={(event) => actions.still(event.target.checked)} />
+        {system ? "Reduce Motion is enabled on your device." : "Pause status animations"}
+      </label>
+      <div className="buttons">
+        <button type="button" className="line" onClick={close}>
+          Done
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function RenameDialog({ session, close }: { session: Session; close: () => void }) {
+  const [title, setTitle] = useState(session.title);
+  const [problem, setProblem] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      await actions.rename(session.id, title);
+      close();
+    } catch (error) {
+      setProblem(message(error));
+    }
+  }
+  return (
+    <Modal title="Rename session" close={close}>
+      <form onSubmit={submit}>
+        <label>
+          Title
+          <input maxLength={120} required autoFocus autoComplete="off" value={title} onChange={(event) => setTitle(event.target.value)} onFocus={(event) => event.target.select()} />
+        </label>
+        {problem && (
+          <p className="problem" role="alert">
+            {problem}
+          </p>
+        )}
+        <div className="buttons">
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="solid" disabled={!title.trim()}>
+            Rename
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function EndDialog({ session, close }: { session: Session; close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  async function end() {
+    setBusy(true);
+    try {
+      await actions.end(session.id);
+      close();
+    } catch (error) {
+      setProblem(message(error));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="End this session?" close={close}>
+      <p>
+        {session.live ? "Its program stops now. " : ""}
+        “{session.title}” leaves the sidebar. Files in the workspace stay exactly as they are.
+      </p>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="buttons">
+        <button type="button" autoFocus onClick={close}>
+          Keep session
+        </button>
+        <button type="button" className="line deny" disabled={busy} onClick={() => void end()}>
+          End session
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+// ForgetDialog asks before a workspace leaves Relay. Only Relay's own list
+// changes: the folder is never touched.
+export function ForgetDialog({ s, workspace, close }: { s: State; workspace: Workspace; close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const open = s.sessions.filter((session) => session.workspace === workspace.id && !session.ended).length;
+  async function forget() {
+    setBusy(true);
+    try {
+      await actions.removeWorkspace(workspace.id);
+      close();
+    } catch (error) {
+      setProblem(message(error));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={"Remove " + workspace.name + "?"} close={close}>
+      <p>
+        {workspace.name} leaves the sidebar. Its folder and every file in it stay exactly as they are, and you can open it again later.
+      </p>
+      <div className="pathBox">
+        <Icon name="folder" />
+        <code>{workspace.path}</code>
+      </div>
+      {open > 0 && (
+        <p className="problem" role="alert">
+          End its {open === 1 ? "session" : open + " sessions"} first. Relay never stops a program you did not ask it to stop.
+        </p>
+      )}
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="buttons">
+        <button type="button" autoFocus onClick={close}>
+          Keep workspace
+        </button>
+        <button type="button" className="line deny" disabled={busy || open > 0} onClick={() => void forget()}>
+          Remove workspace
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function DiffDialog({ workspace, path, close }: { workspace: string; path: string; close: () => void }) {
+  const [lines, setLines] = useState<DiffLine[] | null>(null);
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    let current = true;
+    Repositories.Diff(workspace, path).then(
+      (result) => current && setLines(result),
+      (error) => current && setProblem(message(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [workspace, path]);
+  return (
+    <Modal title={path} close={close} wide>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      {!problem && lines === null && <p role="status">Reading the changes.</p>}
+      {lines && lines.length === 0 && <p>This file has no changes to show. It may be empty, binary or only renamed.</p>}
+      {lines && lines.length > 0 && (
+        <div className="diff" role="group" aria-label={"Changes to " + path} tabIndex={0}>
+          {lines.map((line, index) =>
+            line.kind === "hunk" ? (
+              <div className="hunk" key={index}>
+                {line.text}
+              </div>
+            ) : (
+              <div className={line.kind === "context" ? undefined : line.kind} key={index}>
+                <em>{line.kind === "minus" ? line.old : line.new}</em>
+                {line.kind === "plus" ? <i>+</i> : line.kind === "minus" ? <i>−</i> : " "} {line.text}
+              </div>
+            ),
+          )}
+        </div>
+      )}
+      <div className="buttons">
+        <button type="button" className="line" onClick={close}>
+          Done
+        </button>
+      </div>
+    </Modal>
+  );
+}

@@ -1,0 +1,391 @@
+// Package storage keeps Relay's durable state in one local SQLite file.
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/events"
+
+	_ "modernc.org/sqlite"
+)
+
+// migrations run in order, each once. The position in this list is the schema version.
+var migrations = []string{
+	`CREATE TABLE events (
+		id INTEGER PRIMARY KEY,
+		relay_session TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		session TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		key TEXT NOT NULL,
+		digest TEXT NOT NULL,
+		turn TEXT NOT NULL,
+		tool TEXT NOT NULL,
+		tool_use TEXT NOT NULL,
+		detail TEXT NOT NULL,
+		result TEXT NOT NULL,
+		helper TEXT NOT NULL,
+		received_ms INTEGER NOT NULL
+	);
+	CREATE UNIQUE INDEX events_identity ON events (provider, session, key) WHERE key <> '';
+	CREATE INDEX events_by_session ON events (provider, session, id);`,
+	`CREATE INDEX events_by_relay_session ON events (relay_session, id);`,
+	`CREATE TABLE workspaces (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL,
+		path TEXT NOT NULL UNIQUE,
+		created_ms INTEGER NOT NULL
+	);
+	CREATE TABLE sessions (
+		id TEXT PRIMARY KEY,
+		workspace TEXT NOT NULL REFERENCES workspaces (id),
+		provider TEXT NOT NULL,
+		title TEXT NOT NULL,
+		model TEXT NOT NULL,
+		mode TEXT NOT NULL,
+		created_ms INTEGER NOT NULL,
+		ended_ms INTEGER
+	);
+	CREATE INDEX sessions_by_workspace ON sessions (workspace, created_ms);`,
+	`ALTER TABLE sessions ADD COLUMN prompt TEXT NOT NULL DEFAULT '';`,
+	`CREATE TABLE usage_readings (
+		provider TEXT NOT NULL,
+		account TEXT NOT NULL,
+		model_group TEXT NOT NULL,
+		key TEXT NOT NULL,
+		label TEXT NOT NULL,
+		amount REAL NOT NULL,
+		verified INTEGER NOT NULL,
+		reset_ms INTEGER,
+		read_ms INTEGER NOT NULL,
+		PRIMARY KEY (provider, account, model_group, key)
+	) WITHOUT ROWID;
+	CREATE TABLE usage_history (
+		id INTEGER PRIMARY KEY,
+		provider TEXT NOT NULL,
+		account TEXT NOT NULL,
+		model_group TEXT NOT NULL,
+		key TEXT NOT NULL,
+		amount REAL NOT NULL,
+		verified INTEGER NOT NULL,
+		reset_ms INTEGER,
+		read_ms INTEGER NOT NULL
+	);
+	CREATE INDEX usage_history_by_limit ON usage_history (provider, account, model_group, key, read_ms);`,
+	`CREATE TABLE tasks (
+		id TEXT PRIMARY KEY,
+		workspace TEXT NOT NULL REFERENCES workspaces (id),
+		parent TEXT NOT NULL REFERENCES sessions (id),
+		provider TEXT NOT NULL,
+		text TEXT NOT NULL,
+		worktree TEXT NOT NULL,
+		state TEXT NOT NULL,
+		attempt TEXT NOT NULL REFERENCES attempts (id) DEFERRABLE INITIALLY DEFERRED,
+		created_ms INTEGER NOT NULL
+	);
+	CREATE INDEX tasks_by_parent ON tasks (parent, created_ms);
+	CREATE TABLE attempts (
+		id TEXT PRIMARY KEY,
+		task TEXT NOT NULL REFERENCES tasks (id),
+		session TEXT NOT NULL UNIQUE REFERENCES sessions (id),
+		state TEXT NOT NULL,
+		created_ms INTEGER NOT NULL
+	);
+	CREATE INDEX attempts_by_task ON attempts (task, created_ms);
+	CREATE TABLE worktrees (
+		path TEXT PRIMARY KEY,
+		workspace TEXT NOT NULL REFERENCES workspaces (id),
+		branch TEXT NOT NULL,
+		writer TEXT NOT NULL REFERENCES sessions (id),
+		reserved_ms INTEGER NOT NULL
+	);
+	CREATE TABLE inbox (
+		id INTEGER PRIMARY KEY,
+		task TEXT NOT NULL REFERENCES tasks (id),
+		attempt TEXT NOT NULL REFERENCES attempts (id),
+		kind TEXT NOT NULL,
+		text TEXT NOT NULL,
+		created_ms INTEGER NOT NULL,
+		read_ms INTEGER,
+		UNIQUE (task, attempt, kind)
+	);`,
+	`ALTER TABLE workspaces ADD COLUMN autopilot INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE autopilot_log (
+		id INTEGER PRIMARY KEY,
+		workspace TEXT NOT NULL REFERENCES workspaces (id),
+		kind TEXT NOT NULL,
+		text TEXT NOT NULL,
+		at_ms INTEGER NOT NULL
+	);
+	CREATE INDEX autopilot_log_by_workspace ON autopilot_log (workspace, id);`,
+	`CREATE TABLE proposals (
+		id INTEGER PRIMARY KEY,
+		parent TEXT NOT NULL REFERENCES sessions (id),
+		provider TEXT NOT NULL,
+		model TEXT NOT NULL,
+		mode TEXT NOT NULL,
+		title TEXT NOT NULL,
+		text TEXT NOT NULL,
+		writes INTEGER NOT NULL,
+		decision TEXT NOT NULL DEFAULT '',
+		created_ms INTEGER NOT NULL,
+		decided_ms INTEGER
+	);
+	CREATE INDEX proposals_undecided ON proposals (decision, id);`,
+	`CREATE TABLE checkpoints (
+		work TEXT NOT NULL,
+		number INTEGER NOT NULL,
+		session TEXT NOT NULL REFERENCES sessions (id),
+		assembled INTEGER NOT NULL,
+		objective TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		baseline TEXT NOT NULL,
+		files TEXT NOT NULL,
+		decisions TEXT NOT NULL,
+		tests TEXT NOT NULL,
+		next TEXT NOT NULL,
+		created_ms INTEGER NOT NULL,
+		PRIMARY KEY (work, number)
+	) WITHOUT ROWID;
+	CREATE TABLE assignments (
+		session TEXT PRIMARY KEY REFERENCES sessions (id),
+		work TEXT NOT NULL,
+		seen INTEGER NOT NULL,
+		pending INTEGER NOT NULL
+	) WITHOUT ROWID;
+	CREATE TABLE holders (
+		work TEXT PRIMARY KEY,
+		session TEXT NOT NULL REFERENCES sessions (id)
+	) WITHOUT ROWID;
+	CREATE TABLE handoffs (
+		id TEXT PRIMARY KEY,
+		work TEXT NOT NULL,
+		sender TEXT NOT NULL REFERENCES sessions (id),
+		receiver TEXT NOT NULL,
+		back INTEGER NOT NULL,
+		attempt TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		model TEXT NOT NULL,
+		mode TEXT NOT NULL,
+		title TEXT NOT NULL,
+		text TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		revision TEXT NOT NULL,
+		fingerprint TEXT NOT NULL,
+		checkpoint INTEGER NOT NULL,
+		created_ms INTEGER NOT NULL,
+		approved_ms INTEGER
+	);`,
+	`CREATE TABLE autopilot_work (
+		task TEXT PRIMARY KEY REFERENCES tasks (id),
+		role TEXT NOT NULL,
+		model TEXT NOT NULL,
+		moved_up INTEGER NOT NULL DEFAULT 0,
+		settled INTEGER NOT NULL DEFAULT 0
+	);`,
+	`ALTER TABLE sessions ADD COLUMN effort TEXT NOT NULL DEFAULT '';`,
+	// A removed workspace keeps its rows, so what happened in it stays on record.
+	`ALTER TABLE workspaces ADD COLUMN removed_ms INTEGER;`,
+	// Work that finished before Autopilot reviewed anything is left as it is.
+	`ALTER TABLE autopilot_work ADD COLUMN reviews TEXT NOT NULL DEFAULT '';
+	ALTER TABLE autopilot_work ADD COLUMN review TEXT NOT NULL DEFAULT '';
+	ALTER TABLE autopilot_work ADD COLUMN rounds INTEGER NOT NULL DEFAULT 0;
+	UPDATE autopilot_work SET settled = 1 WHERE task IN (SELECT id FROM tasks WHERE state = 'completed');
+	CREATE TABLE autopilot_returns (
+		handoff TEXT PRIMARY KEY REFERENCES handoffs (id),
+		work TEXT NOT NULL,
+		parked TEXT NOT NULL REFERENCES sessions (id),
+		holder TEXT NOT NULL,
+		provider TEXT NOT NULL,
+		account TEXT NOT NULL,
+		model_group TEXT NOT NULL,
+		key TEXT NOT NULL,
+		reset_ms INTEGER NOT NULL,
+		status TEXT NOT NULL
+	) WITHOUT ROWID;`,
+}
+
+// Store is Relay's database. It is safe for use from several processes: the
+// app and each provider's hook reporter open the same file.
+type Store struct {
+	db *sql.DB
+}
+
+// DefaultPath is where the database lives unless RELAY_DB says otherwise.
+func DefaultPath() (string, error) {
+	if path := os.Getenv("RELAY_DB"); path != "" {
+		return path, nil
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return "", fmt.Errorf("storage: no place for the database: %w", err)
+	}
+	return filepath.Join(dir, "Relay", "relay.db"), nil
+}
+
+// Open opens the database at path, creating it and bringing its schema up to date.
+func Open(ctx context.Context, path string) (*Store, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("storage: create folder: %w", err)
+	}
+	// The database holds what sessions said and did. It is its owner's alone,
+	// whatever the folder around it allows, and SQLite gives the files it
+	// keeps beside it the same permissions.
+	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("storage: open: %w", err)
+	}
+	if err := errors.Join(file.Chmod(0o600), file.Close()); err != nil {
+		return nil, fmt.Errorf("storage: open: %w", err)
+	}
+	// Writers wait for each other for up to five seconds instead of failing.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, fmt.Errorf("storage: open: %w", err)
+	}
+	store := &Store{db: db}
+	if err := store.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return store, nil
+}
+
+// Close releases the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate(ctx context.Context) error {
+	// BEGIN IMMEDIATE takes the write lock first, so two processes starting
+	// together cannot both apply the same migration.
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("storage: migrate: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("storage: migrate: %w", err)
+	}
+	var version int
+	err = conn.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version)
+	if err == nil && (version < 0 || version > len(migrations)) {
+		err = fmt.Errorf("database is at version %d, this Relay knows %d", version, len(migrations))
+	}
+	for ; err == nil && version < len(migrations); version++ {
+		if _, err = conn.ExecContext(ctx, migrations[version]); err == nil {
+			_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+1))
+		}
+	}
+	if err != nil {
+		_, rollbackErr := conn.ExecContext(ctx, "ROLLBACK")
+		return fmt.Errorf("storage: migrate: %w", errors.Join(err, rollbackErr))
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("storage: migrate: %w", err)
+	}
+	return nil
+}
+
+// Record stores one provider event for a Relay session and reports whether it
+// was new. A repeat is recognised by the provider's own identity for the event
+// or, when there is none, by being identical to the last event of its session.
+func (s *Store) Record(ctx context.Context, relaySession string, e events.Event, at time.Time) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("storage: record: %w", err)
+	}
+	defer tx.Rollback()
+
+	key := e.Key()
+	if key == "" {
+		var last string
+		err := tx.QueryRowContext(ctx,
+			"SELECT digest FROM events WHERE provider = ? AND session = ? ORDER BY id DESC LIMIT 1",
+			e.Provider, e.Session).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, fmt.Errorf("storage: record: %w", err)
+		}
+		if last == e.Digest {
+			return false, nil
+		}
+	}
+	result, err := tx.ExecContext(ctx,
+		`INSERT INTO events (relay_session, provider, session, kind, key, digest, turn, tool, tool_use, detail, result, helper, received_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT DO NOTHING`,
+		relaySession, e.Provider, e.Session, string(e.Kind), key, e.Digest, e.Turn, e.Tool, e.ToolUse, e.Detail, e.Result, e.Helper, at.UnixMilli())
+	if err != nil {
+		return false, fmt.Errorf("storage: record: %w", err)
+	}
+	stored, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("storage: record: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return false, fmt.Errorf("storage: record: %w", err)
+	}
+	return stored == 1, nil
+}
+
+// Stored is an event as it sits in the database.
+type Stored struct {
+	ID           int64
+	RelaySession string
+	Received     time.Time
+	events.Event
+}
+
+// Events returns a provider session's events in the order they arrived,
+// starting after the given ID. Pass 0 for all of them.
+func (s *Store) Events(ctx context.Context, provider, session string, after int64) ([]Stored, error) {
+	return s.query(ctx, "provider = ? AND session = ? AND id > ?", provider, session, after)
+}
+
+// SessionEvents returns everything reported for one Relay session, whichever
+// provider conversations it came from, in the order it arrived, starting
+// after the given ID. Pass 0 for all of it.
+func (s *Store) SessionEvents(ctx context.Context, relaySession string, after int64) ([]Stored, error) {
+	return s.query(ctx, "relay_session = ? AND id > ?", relaySession, after)
+}
+
+// LatestEvent returns the newest event filed under a Relay session, or false
+// when there is none.
+func (s *Store) LatestEvent(ctx context.Context, relaySession string) (Stored, bool, error) {
+	found, err := s.query(ctx, "id = (SELECT MAX(id) FROM events WHERE relay_session = ?)", relaySession)
+	if err != nil || len(found) == 0 {
+		return Stored{}, false, err
+	}
+	return found[0], true, nil
+}
+
+func (s *Store) query(ctx context.Context, where string, args ...any) ([]Stored, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, relay_session, provider, session, kind, digest, turn, tool, tool_use, detail, result, helper, received_ms
+		 FROM events WHERE `+where+` ORDER BY id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("storage: events: %w", err)
+	}
+	defer rows.Close()
+	var out []Stored
+	for rows.Next() {
+		var item Stored
+		var kind string
+		var received int64
+		if err := rows.Scan(&item.ID, &item.RelaySession, &item.Provider, &item.Session, &kind, &item.Digest, &item.Turn,
+			&item.Tool, &item.ToolUse, &item.Detail, &item.Result, &item.Helper, &received); err != nil {
+			return nil, fmt.Errorf("storage: events: %w", err)
+		}
+		item.Kind = events.Kind(kind)
+		item.Received = time.UnixMilli(received)
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("storage: events: %w", err)
+	}
+	return out, nil
+}

@@ -1,0 +1,343 @@
+// Package session starts provider sessions under Relay's core, carries them
+// on after their program has gone, and ends them.
+package session
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/providers/antigravity"
+	"github.com/AMohamed0/relay/internal/providers/claude"
+	"github.com/AMohamed0/relay/internal/providers/codex"
+	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/terminal"
+)
+
+// ErrRunning means the session already has a live program, so starting
+// another for it would put two writers in one conversation.
+var ErrRunning = errors.New("session: already running")
+
+// ErrNoConversation means the provider never reported a conversation ID for
+// the session, so there is nothing of its own to resume.
+var ErrNoConversation = errors.New("session: the provider never named a conversation")
+
+// ErrNotWriter means the session's task has moved on and its worktree now
+// belongs to another session. A worktree has one writer.
+var ErrNotWriter = errors.New("session: another session writes in this worktree now")
+
+// Launcher starts and ends sessions.
+type Launcher struct {
+	Store *storage.Store
+	// Socket is the core's socket.
+	Socket string
+	// Reporter is the absolute path of the relay command that providers'
+	// hooks run, and Database is the file it reports into.
+	Reporter string
+	Database string
+	// Notify is the socket the reporter tells the app on after it has
+	// written a report. Empty means nobody is told.
+	Notify string
+	// Support is a folder of Relay's own, for the settings files it writes
+	// for providers and the worktrees of delegated tasks.
+	Support string
+	// Env is given to every session's program on top of the core's own
+	// environment: the person's PATH, which an app opened from Finder lacks.
+	Env map[string]string
+	// Executable finds a program by name: a provider's, which is claude,
+	// codex or agy, or git.
+	Executable func(name string) (string, error)
+	// Now is the clock. Nil means time.Now.
+	Now func() time.Time
+}
+
+// Request describes a new session.
+type Request struct {
+	Workspace string
+	Provider  string
+	Title     string
+	// Model is the provider's own name for a model. Empty means its default.
+	Model string
+	// Prompt is the first message for the provider. It is kept with the
+	// session and typed once the provider says it is ready.
+	Prompt string
+	// Effort is the thinking level to start the provider at. Empty means the
+	// person's own default.
+	Effort string
+	// Mode is how much the provider may do without asking, in its own terms:
+	// a permission mode for Claude Code, a sandbox for Codex, an agent mode
+	// for Antigravity. Relay always states one and never offers a mode that
+	// removes the provider's own checks.
+	Mode string
+}
+
+// Start stores a new session and starts its provider in the workspace folder.
+func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error) {
+	n, err := l.Prepare(ctx, r)
+	if err != nil {
+		return storage.Session{}, err
+	}
+	// Stored first: a program that starts and is then forgotten would run unseen.
+	if err := l.Store.CreateSession(ctx, n); err != nil {
+		return storage.Session{}, err
+	}
+	if err := l.Launch(ctx, n); err != nil {
+		l.Store.EndSession(ctx, n.ID, l.now())
+		return storage.Session{}, err
+	}
+	return n, nil
+}
+
+// Prepare builds the session a request asks for, with its ID, without storing
+// or starting it. A request Relay cannot run is refused here, so a caller
+// that stores more than the session can do so before anything starts.
+func (l *Launcher) Prepare(ctx context.Context, r Request) (storage.Session, error) {
+	workspace, err := l.Store.Workspace(ctx, r.Workspace)
+	if err != nil {
+		return storage.Session{}, err
+	}
+	id, err := newID()
+	if err != nil {
+		return storage.Session{}, err
+	}
+	n := storage.Session{
+		ID: id, Workspace: workspace.ID, Provider: r.Provider, Title: r.Title, Model: r.Model, Mode: r.Mode,
+		Prompt: r.Prompt, Effort: r.Effort, Created: time.UnixMilli(l.now().UnixMilli()),
+	}
+	if _, err := l.argv(n, ""); err != nil {
+		return storage.Session{}, err
+	}
+	return n, nil
+}
+
+// Launch starts the provider for a stored session on a new conversation.
+func (l *Launcher) Launch(ctx context.Context, n storage.Session) error {
+	workspace, err := l.Store.Workspace(ctx, n.Workspace)
+	if err != nil {
+		return err
+	}
+	argv, err := l.argv(n, "")
+	if err != nil {
+		return err
+	}
+	return l.run(ctx, n, workspace, argv)
+}
+
+// Resume starts the provider again for a session whose program has gone,
+// carrying on the conversation the provider itself last named.
+func (l *Launcher) Resume(ctx context.Context, id string) error {
+	n, err := l.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	workspace, err := l.Store.Workspace(ctx, n.Workspace)
+	if err != nil {
+		return err
+	}
+	conversation, err := l.Store.Conversation(ctx, id)
+	if err != nil {
+		return err
+	}
+	if conversation == "" {
+		return fmt.Errorf("session %s: %w", id, ErrNoConversation)
+	}
+	argv, err := l.argv(n, conversation)
+	if err != nil {
+		return err
+	}
+	return l.run(ctx, n, workspace, argv)
+}
+
+// Restart starts the provider afresh for a session whose program has gone,
+// in a new conversation. It is for a session with nothing to resume.
+func (l *Launcher) Restart(ctx context.Context, id string) error {
+	n, err := l.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	workspace, err := l.Store.Workspace(ctx, n.Workspace)
+	if err != nil {
+		return err
+	}
+	argv, err := l.argv(n, "")
+	if err != nil {
+		return err
+	}
+	return l.run(ctx, n, workspace, argv)
+}
+
+// End stops a session's program, if it still runs, and records the session as
+// over. Closing a view of the session is different and stops nothing.
+func (l *Launcher) End(ctx context.Context, id string) error {
+	client, err := terminal.Dial(ctx, l.Socket)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	terminals, err := client.List(ctx, map[string]string{terminal.LabelSession: id})
+	if err != nil {
+		return err
+	}
+	for _, t := range terminals {
+		if !t.Live() {
+			continue
+		}
+		if _, err := client.Kill(ctx, t.Address); err != nil && !terminal.IsKind(err, terminal.KindNotFound) {
+			return err
+		}
+	}
+	return l.Store.EndSession(ctx, id, l.now())
+}
+
+// run starts the session's program, refusing when one is already live.
+func (l *Launcher) run(ctx context.Context, n storage.Session, workspace storage.Workspace, argv []string) error {
+	cwd, env, err := l.place(ctx, n, workspace)
+	if err != nil {
+		return err
+	}
+	client, err := terminal.Dial(ctx, l.Socket)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	label := map[string]string{terminal.LabelSession: n.ID}
+	running, err := client.List(ctx, label)
+	if err != nil {
+		return err
+	}
+	for _, t := range running {
+		if t.Live() {
+			return fmt.Errorf("session %s: %w", n.ID, ErrRunning)
+		}
+	}
+	_, err = client.Run(ctx, terminal.RunParams{Argv: argv, Cwd: cwd, Labels: label, Env: env})
+	return err
+}
+
+// place says where a session's program runs and what it is told about
+// itself. A delegation's worker is told its task and attempt, and runs in
+// the task's worktree when it has one, but only while it is that worktree's
+// writer: after its task moved on, carrying it on there would put two
+// writers in one folder.
+func (l *Launcher) place(ctx context.Context, n storage.Session, workspace storage.Workspace) (string, map[string]string, error) {
+	env := map[string]string{"RELAY_SESSION": n.ID, "RELAY_DB": l.Database, "RELAY_SOCKET": l.Socket, "RELAY_NOTIFY": l.Notify}
+	for name, value := range l.Env {
+		env[name] = value
+	}
+	attempt, err := l.Store.WorkerAttempt(ctx, n.ID)
+	if errors.Is(err, storage.ErrNotFound) {
+		return workspace.Path, env, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	task, err := l.Store.Task(ctx, attempt.Task)
+	if err != nil {
+		return "", nil, err
+	}
+	env["RELAY_TASK"], env["RELAY_ATTEMPT"] = task.ID, attempt.ID
+	if task.Worktree == "" {
+		return workspace.Path, env, nil
+	}
+	tree, err := l.Store.Worktree(ctx, task.Worktree)
+	if err != nil {
+		return "", nil, err
+	}
+	if tree.Writer != n.ID {
+		return "", nil, fmt.Errorf("session %s in %s: %w", n.ID, tree.Path, ErrNotWriter)
+	}
+	return tree.Path, env, nil
+}
+
+// argv builds the provider's command line. A conversation to resume is the
+// provider's own ID for it. Without one, a new conversation starts.
+// programs names each provider's command.
+var programs = map[string]string{claude.Provider: "claude", codex.Provider: "codex", antigravity.Provider: "agy"}
+
+// Installed reports whether a provider's program can be found on this Mac.
+func (l *Launcher) Installed(provider string) bool {
+	program, known := programs[provider]
+	if !known {
+		return false
+	}
+	_, err := l.Executable(program)
+	return err == nil
+}
+
+func (l *Launcher) argv(n storage.Session, resume string) ([]string, error) {
+	switch n.Provider {
+	case claude.Provider:
+		executable, err := l.Executable("claude")
+		if err != nil {
+			return nil, err
+		}
+		settings, err := claude.Settings(l.Reporter)
+		if err != nil {
+			return nil, err
+		}
+		path := filepath.Join(l.Support, "claude-settings.json")
+		if err := writePrivate(path, settings); err != nil {
+			return nil, err
+		}
+		return claude.Launch{Executable: executable, Settings: path, Mode: n.Mode, Model: n.Model, Effort: n.Effort, Resume: resume}.Argv()
+	case codex.Provider:
+		executable, err := l.Executable("codex")
+		if err != nil {
+			return nil, err
+		}
+		return codex.Launch{Executable: executable, Reporter: l.Reporter, Sandbox: n.Mode, Model: n.Model, Effort: n.Effort, Resume: resume}.Argv()
+	case antigravity.Provider:
+		executable, err := l.Executable("agy")
+		if err != nil {
+			return nil, err
+		}
+		return antigravity.Launch{Executable: executable, Mode: n.Mode, Model: n.Model, Effort: n.Effort, Conversation: resume}.Argv()
+	default:
+		return nil, fmt.Errorf("session: no provider named %q", n.Provider)
+	}
+}
+
+func (l *Launcher) now() time.Time {
+	if l.Now != nil {
+		return l.Now()
+	}
+	return time.Now()
+}
+
+// writePrivate writes a file only its owner can read, replacing it whole so a
+// provider never reads half of one.
+func writePrivate(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("session: %w", err)
+	}
+	// The name is new each time and the file must not exist yet, so nothing
+	// put there beforehand, a link least of all, is written through. A file
+	// made this way is its owner's alone from the start.
+	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return fmt.Errorf("session: %w", err)
+	}
+	defer os.Remove(temporary.Name())
+	_, err = temporary.Write(data)
+	if err = errors.Join(err, temporary.Close()); err != nil {
+		return fmt.Errorf("session: %w", err)
+	}
+	if err := os.Rename(temporary.Name(), path); err != nil {
+		return fmt.Errorf("session: %w", err)
+	}
+	return nil
+}
+
+// newID returns a random session ID.
+func newID() (string, error) {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("session: %w", err)
+	}
+	return hex.EncodeToString(b[:]), nil
+}

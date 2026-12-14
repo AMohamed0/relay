@@ -1,0 +1,292 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// ErrExists means the thing being created is already there.
+var ErrExists = errors.New("storage: already exists")
+
+// ErrNotFound means nothing has the ID that was asked for.
+var ErrNotFound = errors.New("storage: not found")
+
+// ErrInUse is returned for a workspace that still has sessions.
+var ErrInUse = errors.New("storage: the workspace still has sessions")
+
+// Workspace is a folder the person works in with Relay.
+type Workspace struct {
+	ID   string
+	Name string
+	// Path is the folder, absolute and with symbolic links resolved, so one
+	// folder cannot become two workspaces.
+	Path    string
+	Created time.Time
+	// Autopilot means Relay follows the routing in this workspace without
+	// asking. New workspaces start with it off.
+	Autopilot bool
+}
+
+// Session is one conversation with a provider in a workspace. Its ID is
+// Relay's own: the provider's conversation ID arrives with its reports, and
+// the terminal is found by the label that carries this ID.
+type Session struct {
+	ID        string
+	Workspace string
+	Provider  string
+	Title     string
+	// Model and Mode are what the provider was started with. An empty model
+	// means the person's own default.
+	Model string
+	Mode  string
+	// Prompt is the first message for the provider, waiting until it is ready
+	// to be typed to. It is empty once delivered.
+	Prompt string
+	// Effort is the thinking level the provider is started at. Empty means
+	// the person's own default.
+	Effort  string
+	Created time.Time
+	// Ended is when Relay stopped expecting a terminal for the session. Zero
+	// means it has not ended.
+	Ended time.Time
+}
+
+// CreateWorkspace stores a new workspace. A second workspace for the same
+// folder is refused with ErrExists.
+func (s *Store) CreateWorkspace(ctx context.Context, w Workspace) error {
+	result, err := s.db.ExecContext(ctx,
+		`INSERT INTO workspaces (id, name, path, created_ms) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		w.ID, w.Name, w.Path, w.Created.UnixMilli())
+	if err != nil {
+		return fmt.Errorf("storage: create workspace: %w", err)
+	}
+	if stored, err := result.RowsAffected(); err != nil || stored == 0 {
+		return fmt.Errorf("storage: create workspace for %s: %w", w.Path, errors.Join(ErrExists, err))
+	}
+	return nil
+}
+
+// RestoreWorkspace brings back the workspace that was removed for a folder,
+// under the name given, with Autopilot off. It reports false when the folder
+// has no removed workspace.
+func (s *Store) RestoreWorkspace(ctx context.Context, path, name string) (Workspace, bool, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx,
+		`UPDATE workspaces SET removed_ms = NULL, name = ? WHERE path = ? AND removed_ms IS NOT NULL RETURNING id`, name, path).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Workspace{}, false, nil
+	}
+	if err != nil {
+		return Workspace{}, false, fmt.Errorf("storage: restore workspace for %s: %w", path, err)
+	}
+	w, err := s.Workspace(ctx, id)
+	return w, err == nil, err
+}
+
+// RemoveWorkspace takes a workspace out of the list. Its folder is not
+// touched and its history stays stored. A workspace with a session that has
+// not ended is refused with ErrInUse: sessions are ended by the person.
+func (s *Store) RemoveWorkspace(ctx context.Context, id string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("storage: remove workspace: %w", err)
+	}
+	defer tx.Rollback()
+	var open int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sessions WHERE workspace = ? AND ended_ms IS NULL`, id).Scan(&open); err != nil {
+		return fmt.Errorf("storage: remove workspace: %w", err)
+	}
+	if open > 0 {
+		return fmt.Errorf("storage: workspace %s: %w", id, ErrInUse)
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE workspaces SET removed_ms = ?, autopilot = 0 WHERE id = ? AND removed_ms IS NULL`, now.UnixMilli(), id)
+	if err != nil {
+		return fmt.Errorf("storage: remove workspace: %w", err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return fmt.Errorf("storage: workspace %s: %w", id, errors.Join(ErrNotFound, err))
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("storage: remove workspace: %w", err)
+	}
+	return nil
+}
+
+// Workspaces returns every workspace that has not been removed, oldest first.
+func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
+	if err != nil {
+		return nil, fmt.Errorf("storage: workspaces: %w", err)
+	}
+	defer rows.Close()
+	out := []Workspace{}
+	for rows.Next() {
+		var w Workspace
+		var created int64
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot); err != nil {
+			return nil, fmt.Errorf("storage: workspaces: %w", err)
+		}
+		w.Created = time.UnixMilli(created)
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("storage: workspaces: %w", err)
+	}
+	return out, nil
+}
+
+// Workspace returns one workspace by ID.
+func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
+	w := Workspace{ID: id}
+	var created int64
+	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Workspace{}, fmt.Errorf("storage: workspace %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Workspace{}, fmt.Errorf("storage: workspace: %w", err)
+	}
+	w.Created = time.UnixMilli(created)
+	return w, nil
+}
+
+// CreateSession stores a new session in its workspace.
+func (s *Store) CreateSession(ctx context.Context, n Session) error {
+	return insertSession(ctx, s.db, n)
+}
+
+// insertSession stores a session, on its own or as part of a transaction.
+func insertSession(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, n Session) error {
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO sessions (id, workspace, provider, title, model, mode, prompt, effort, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, n.Workspace, n.Provider, n.Title, n.Model, n.Mode, n.Prompt, n.Effort, n.Created.UnixMilli())
+	if err != nil {
+		return fmt.Errorf("storage: create session: %w", err)
+	}
+	return nil
+}
+
+const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, ended_ms`
+
+func scanSession(row interface{ Scan(...any) error }) (Session, error) {
+	var n Session
+	var created int64
+	var ended sql.NullInt64
+	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &ended); err != nil {
+		return Session{}, err
+	}
+	n.Created = time.UnixMilli(created)
+	if ended.Valid {
+		n.Ended = time.UnixMilli(ended.Int64)
+	}
+	return n, nil
+}
+
+// Sessions returns every session, ended ones included, oldest first.
+func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionColumns+` FROM sessions ORDER BY created_ms, id`)
+	if err != nil {
+		return nil, fmt.Errorf("storage: sessions: %w", err)
+	}
+	defer rows.Close()
+	out := []Session{}
+	for rows.Next() {
+		n, err := scanSession(rows)
+		if err != nil {
+			return nil, fmt.Errorf("storage: sessions: %w", err)
+		}
+		out = append(out, n)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("storage: sessions: %w", err)
+	}
+	return out, nil
+}
+
+// Session returns one session by ID.
+func (s *Store) Session(ctx context.Context, id string) (Session, error) {
+	n, err := scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Session{}, fmt.Errorf("storage: session %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return Session{}, fmt.Errorf("storage: session: %w", err)
+	}
+	return n, nil
+}
+
+// RenameSession gives a session a new title.
+func (s *Store) RenameSession(ctx context.Context, id, title string) error {
+	return s.changeSession(ctx, id, `UPDATE sessions SET title = ? WHERE id = ?`, title, id)
+}
+
+// TakePrompt hands over a session's waiting first message and clears it in
+// one step, so two takers can never both deliver it. It returns an empty
+// string when nothing is waiting.
+func (s *Store) TakePrompt(ctx context.Context, id string) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", fmt.Errorf("storage: take prompt: %w", err)
+	}
+	defer tx.Rollback()
+	var prompt string
+	// The update comes first so this transaction holds the write lock before it reads.
+	err = tx.QueryRowContext(ctx, `UPDATE sessions SET prompt = prompt WHERE id = ? RETURNING prompt`, id).Scan(&prompt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("storage: session %s: %w", id, ErrNotFound)
+	}
+	if err != nil {
+		return "", fmt.Errorf("storage: take prompt: %w", err)
+	}
+	if prompt == "" {
+		return "", nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET prompt = '' WHERE id = ?`, id); err != nil {
+		return "", fmt.Errorf("storage: take prompt: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return "", fmt.Errorf("storage: take prompt: %w", err)
+	}
+	return prompt, nil
+}
+
+// RestorePrompt puts a first message back after a delivery that failed.
+func (s *Store) RestorePrompt(ctx context.Context, id, prompt string) error {
+	return s.changeSession(ctx, id, `UPDATE sessions SET prompt = ? WHERE id = ?`, prompt, id)
+}
+
+// EndSession records that a session is over. The first time is the one kept.
+func (s *Store) EndSession(ctx context.Context, id string, at time.Time) error {
+	return s.changeSession(ctx, id, `UPDATE sessions SET ended_ms = COALESCE(ended_ms, ?) WHERE id = ?`, at.UnixMilli(), id)
+}
+
+func (s *Store) changeSession(ctx context.Context, id, statement string, args ...any) error {
+	result, err := s.db.ExecContext(ctx, statement, args...)
+	if err != nil {
+		return fmt.Errorf("storage: session %s: %w", id, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return fmt.Errorf("storage: session %s: %w", id, errors.Join(ErrNotFound, err))
+	}
+	return nil
+}
+
+// Conversation returns the provider's own ID for a session's conversation, as
+// its latest report named it. It is empty until the provider has reported.
+// Only a report from the session's own provider counts: an ID another
+// provider's report named is never handed to this one's program.
+func (s *Store) Conversation(ctx context.Context, session string) (string, error) {
+	var conversation string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT e.session FROM events e JOIN sessions s ON s.id = e.relay_session
+		WHERE e.relay_session = ? AND e.provider = s.provider ORDER BY e.id DESC LIMIT 1`, session).Scan(&conversation)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("storage: conversation: %w", err)
+	}
+	return conversation, nil
+}

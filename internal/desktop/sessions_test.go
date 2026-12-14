@@ -1,0 +1,647 @@
+package desktop
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/terminal"
+	"github.com/AMohamed0/relay/internal/terminal/coretest"
+	"github.com/AMohamed0/relay/internal/usage"
+)
+
+// emitted is one event sent to the window.
+type emitted struct {
+	event string
+	data  any
+}
+
+// bench is a backend on a throwaway core. Its providers are stand-ins: a
+// shell loop that answers each line it is sent, so no subscription is used.
+type bench struct {
+	backend   *Backend
+	sessions  *Sessions
+	window    chan emitted
+	workspace Workspace
+	home      string
+}
+
+const standIn = `#!/bin/sh
+echo "ready in $(pwd)"
+while read line; do
+  case "$line" in
+    flood) i=0; while [ $i -lt 40000 ]; do echo "flood line $i padded so that the stream is heavy enough"; i=$((i+1)); done; echo flood-over;;
+    bye) exit 0;;
+    *) echo "heard $line";;
+  esac
+done
+`
+
+// reporting is a stand-in that reports its status to the core as the real
+// providers do. It opens on a prompt of its own, which any line answers. A
+// turn ends idle, or done when the line asks for that.
+const reporting = `#!/bin/sh
+say() { printf '\033]7501;state=%s\033\\' "$1"; }
+echo "Trust this folder?"
+say blocked:kind=permission
+read answer
+say idle
+while read line; do
+  say working
+  echo "heard $line"
+  case "$line" in
+    *"and finish"*) say done;;
+    *) say idle;;
+  esac
+done
+`
+
+func newBench(t *testing.T, ctx context.Context) *bench {
+	t.Helper()
+	core := coretest.Start(t)
+	dir := t.TempDir()
+	database := filepath.Join(dir, "relay.db")
+	store, err := storage.Open(ctx, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, script := range map[string]string{"claude": standIn, "codex": standIn, "agy": reporting} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &bench{window: make(chan emitted, 4096), home: home}
+	b.backend = &Backend{
+		Store: store, Socket: core.Socket, Home: home,
+		Launcher: &session.Launcher{
+			Store: store, Socket: core.Socket, Reporter: filepath.Join(bin, "relay"), Database: database,
+			Support:    filepath.Join(dir, "support"),
+			Executable: func(name string) (string, error) { return filepath.Join(bin, name), nil },
+		},
+		Emit: func(event string, data any) { b.window <- emitted{event, data} },
+	}
+	b.sessions = &Sessions{Backend: b.backend}
+	made, err := (&Workspaces{Backend: b.backend}).Add(ctx, WorkspaceRequest{Folder: "~", Create: true, Name: "Atlas"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.workspace = made
+	return b
+}
+
+// change waits for a SessionChanged event that settles the question.
+func (b *bench) change(t *testing.T, what string, settles func(Session) bool) Session {
+	t.Helper()
+	timeout := time.After(15 * time.Second)
+	for {
+		select {
+		case e := <-b.window:
+			if s, ok := e.data.(Session); ok && e.event == SessionChanged && settles(s) {
+				return s
+			}
+		case <-timeout:
+			t.Fatalf("the window was never told %s", what)
+		}
+	}
+}
+
+func TestTheWindowFollowsASessionFromStartToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	watching, stop := context.WithCancel(ctx)
+	stopped := make(chan error, 1)
+	go func() { stopped <- Watch(watching, b.sessions) }()
+	// A terminal that is not Relay's must never reach the window.
+	stranger := terminal.RunParams{Argv: []string{"/bin/sleep", "600"}, Cwd: b.home}
+	client, err := terminal.Dial(ctx, b.backend.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Run(ctx, stranger); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "  ", Mode: "manual"}); err == nil {
+		t.Error("a session without a title was started")
+	}
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: " Fix the parser ", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !started.Live || started.Title != "Fix the parser" || started.Workspace != b.workspace.ID || started.Terminal == "" || started.Ended {
+		t.Fatalf("started %+v", started)
+	}
+	b.change(t, "that the session is live", func(s Session) bool { return s.ID == started.ID && s.Live })
+
+	// A message from the window reaches the program.
+	if err := b.sessions.Send(ctx, started.ID, "hello from the window"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		read, err := client.Read(ctx, started.Terminal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(read.Text, "heard hello from the window") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the message never reached the program; screen:\n%s", read.Text)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	renamed, err := b.sessions.Rename(ctx, started.ID, "Fix the date parser")
+	if err != nil || renamed.Title != "Fix the date parser" {
+		t.Fatalf("renamed %+v, %v", renamed, err)
+	}
+	b.change(t, "the new title", func(s Session) bool { return s.Title == "Fix the date parser" })
+
+	// The program dies on its own. The session is not over, and can carry on.
+	running, err := client.Get(ctx, started.Terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(running.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	died := b.change(t, "that the program died", func(s Session) bool { return s.ID == started.ID && !s.Live })
+	if died.Ended || died.Reason != "exited" || died.Signal == nil || *died.Signal != int(syscall.SIGKILL) {
+		t.Errorf("after the program died: %+v, want an open session whose program exited on signal 9", died)
+	}
+	if err := b.sessions.Send(ctx, started.ID, "anyone there"); err == nil {
+		t.Error("a message was accepted for a program that is not running")
+	}
+
+	all, err := b.sessions.List(ctx)
+	if err != nil || len(all) != 1 || all[0].ID != started.ID || all[0].Live {
+		t.Fatalf("List = %+v, %v; want the one session, not live", all, err)
+	}
+	ended, err := b.sessions.End(ctx, started.ID)
+	if err != nil || !ended.Ended {
+		t.Fatalf("ended %+v, %v", ended, err)
+	}
+	b.change(t, "that the session ended", func(s Session) bool { return s.ID == started.ID && s.Ended })
+
+	stop()
+	if err := <-stopped; err == nil {
+		t.Error("Watch returned no error after its context ended")
+	}
+}
+
+func TestAScreenShowsTypesAndNeverStopsTheProgram(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	screens := &Screens{Backend: b.backend}
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "codex", Title: "Port the tests", Mode: "workspace-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := screens.Open(ctx, started.ID, 100, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// painted collects what the view shows until it has shown want. With ack,
+	// it tells the service what it has shown, as the window does.
+	var shown bytes.Buffer
+	painted := func(want string, ack bool) {
+		t.Helper()
+		timeout := time.After(20 * time.Second)
+		for !strings.Contains(shown.String(), want) {
+			select {
+			case e := <-b.window:
+				switch data := e.data.(type) {
+				case Paint:
+					if data.View != view {
+						t.Fatalf("paint for view %s, want %s", data.View, view)
+					}
+					shown.Write(data.Data)
+					if ack {
+						screens.Shown(view, len(data.Data))
+					}
+				case string:
+					if e.event == ScreenEnded {
+						t.Fatalf("the view ended before showing %q", want)
+					}
+				}
+			case <-timeout:
+				t.Fatalf("the view never showed %q; it showed %d bytes ending %q", want, shown.Len(), tail(shown.String()))
+			}
+		}
+	}
+	painted("ready in "+b.workspace.Path, true)
+	if err := screens.Type(ctx, view, []byte("typed in the window\r")); err != nil {
+		t.Fatal(err)
+	}
+	painted("heard typed in the window", true)
+
+	// A window that stops showing what it is sent holds up only its own view:
+	// the paints stop coming, and start again once it catches up.
+	if err := screens.Type(ctx, view, []byte("flood\r")); err != nil {
+		t.Fatal(err)
+	}
+	quiet := time.NewTimer(1500 * time.Millisecond)
+	unshown := 0
+waiting:
+	for {
+		select {
+		case e := <-b.window:
+			if data, ok := e.data.(Paint); ok {
+				shown.Write(data.Data)
+				unshown += len(data.Data)
+				quiet.Reset(1500 * time.Millisecond)
+			}
+		case <-quiet.C:
+			break waiting
+		}
+	}
+	if strings.Contains(shown.String(), "flood-over") || unshown > behind+2<<20 {
+		t.Fatalf("the view sent %d unshown bytes: it never waited for the window", unshown)
+	}
+	screens.Shown(view, unshown)
+	painted("flood-over", true)
+
+	// Closing the view leaves the program running, ready for the next view.
+	screens.Close(view)
+	if err := screens.Type(ctx, view, []byte("x")); err == nil {
+		t.Error("a closed view accepted typing")
+	}
+	if now, err := b.sessions.current(ctx, started.ID); err != nil || !now.Live {
+		t.Fatalf("after closing the view: %+v, %v; want the program still running", now, err)
+	}
+	view, err = screens.Open(ctx, started.ID, 100, 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown.Reset()
+	painted("flood-over", true)
+
+	// When the program ends, the window is told the view is over.
+	if err := screens.Type(ctx, view, []byte("bye\r")); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.After(15 * time.Second)
+	for over := false; !over; {
+		select {
+		case e := <-b.window:
+			over = e.event == ScreenEnded && e.data == view
+		case <-timeout:
+			t.Fatal("the window was never told the view ended")
+		}
+	}
+	if _, err := screens.Open(ctx, started.ID, 100, 30); err == nil {
+		t.Error("a view was opened on a program that is not running")
+	}
+}
+
+func TestWorkspacePreviewSpeaksPlainly(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t, ctx)
+	workspaces := &Workspaces{Backend: b.backend}
+	if got := workspaces.Preview(WorkspaceRequest{Folder: "~/Developer", Create: true, Name: "Relay"}); got.Path != filepath.Join(b.home, "Developer", "Relay") || got.Name != "Relay" || got.Problem != "" {
+		t.Errorf("preview = %+v", got)
+	}
+	if got := workspaces.Preview(WorkspaceRequest{Folder: "Developer", Create: true, Name: "Relay"}); got.Problem != "Use an absolute folder path starting with ~/ or /." {
+		t.Errorf("problem = %q", got.Problem)
+	}
+	if _, err := workspaces.Add(ctx, WorkspaceRequest{Folder: "~", Create: true, Name: "atlas"}); err == nil || err.Error() != "That name or folder is already in Workspaces." {
+		t.Errorf("a second Atlas: %v", err)
+	}
+	all, err := workspaces.List(ctx)
+	if err != nil || len(all) != 1 || all[0] != b.workspace {
+		t.Errorf("List = %+v, %v; want only %+v", all, err, b.workspace)
+	}
+}
+
+func tail(text string) string {
+	if len(text) > 200 {
+		return text[len(text)-200:]
+	}
+	return text
+}
+
+func TestTheFirstMessageWaitsUntilTheProviderIsReady(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	watching, stop := context.WithCancel(ctx)
+	defer stop()
+	go Watch(watching, b.sessions)
+	client, err := terminal.Dial(ctx, b.backend.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "Review", Mode: "plan", Prompt: " check the reconnect test "})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The provider opens on a prompt of its own. Nothing may be typed into it.
+	asking := b.change(t, "that the provider is asking", func(s Session) bool { return s.ID == started.ID && s.Status == "blocked" })
+	if asking.Kind != "permission" {
+		t.Errorf("the provider asks for %q, want permission", asking.Kind)
+	}
+	if err := b.sessions.Send(ctx, started.ID, "do something else"); err == nil || !strings.Contains(err.Error(), "answer it in the session first") {
+		t.Errorf("a message sent while the provider asks: %v, want a refusal that says why", err)
+	}
+	if read, _ := client.Read(ctx, started.Terminal); strings.Contains(read.Text, "heard") {
+		t.Fatalf("something was typed into the provider's own prompt:\n%s", read.Text)
+	}
+	if waiting, err := b.backend.Store.Session(ctx, started.ID); err != nil || waiting.Prompt != "check the reconnect test" {
+		t.Fatalf("while the provider asks, the first message is %q, %v; want it kept", waiting.Prompt, err)
+	}
+
+	// The person answers in the session's own screen. Only then is the message typed.
+	screens := &Screens{Backend: b.backend}
+	view, err := screens.Open(ctx, started.ID, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer screens.Close(view)
+	if err := screens.Type(ctx, view, []byte("yes\r")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		read, err := client.Read(ctx, started.Terminal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(read.Text, "heard check the reconnect test") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the first message never arrived; screen:\n%s", read.Text)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	// Later turns come and go. The first message is never typed again.
+	if err := b.sessions.Send(ctx, started.ID, "and the timeout case"); err != nil {
+		t.Fatal(err)
+	}
+	b.change(t, "that the second turn is over", func(s Session) bool { return s.ID == started.ID && s.Status == "idle" })
+	time.Sleep(300 * time.Millisecond)
+	read, err := client.Read(ctx, started.Terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(read.Text, "heard check the reconnect test"); n != 1 {
+		t.Errorf("the first message was typed %d times, want once; screen:\n%s", n, read.Text)
+	}
+	if delivered, err := b.backend.Store.Session(ctx, started.ID); err != nil || delivered.Prompt != "" {
+		t.Errorf("after delivery the first message is still kept as %q, %v", delivered.Prompt, err)
+	}
+}
+
+func TestAMessageThatWaitsIsTypedWhenATurnEnds(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	watching, stop := context.WithCancel(ctx)
+	defer stop()
+	go Watch(watching, b.sessions)
+	client, err := terminal.Dial(ctx, b.backend.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "Review", Mode: "plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.change(t, "that the provider is asking", func(s Session) bool { return s.ID == started.ID && s.Status == "blocked" })
+	screens := &Screens{Backend: b.backend}
+	view, err := screens.Open(ctx, started.ID, 80, 24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer screens.Close(view)
+	if err := screens.Type(ctx, view, []byte("yes\r")); err != nil {
+		t.Fatal(err)
+	}
+	b.change(t, "that the provider is ready", func(s Session) bool { return s.ID == started.ID && s.Status == "idle" })
+
+	// Something is left for the session while it is in a turn, as a review's
+	// findings are. It is typed when the turn is over, which a provider
+	// reports as done.
+	if err := b.sessions.Send(ctx, started.ID, "write the test and finish"); err != nil {
+		t.Fatal(err)
+	}
+	b.change(t, "that the turn is over", func(s Session) bool { return s.ID == started.ID && s.Status == "done" })
+	// Nothing waited then. What arrives now is typed at the end of the next turn.
+	time.Sleep(300 * time.Millisecond)
+	if err := b.backend.Store.RestorePrompt(ctx, started.ID, "fix what the review found"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.sessions.Send(ctx, started.ID, "run it again and finish"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		read, err := client.Read(ctx, started.Terminal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(read.Text, "heard fix what the review found") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("what waited for the session was never typed; screen:\n%s", read.Text)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if delivered, err := b.backend.Store.Session(ctx, started.ID); err != nil || delivered.Prompt != "" {
+		t.Errorf("after delivery the message is still kept as %q, %v", delivered.Prompt, err)
+	}
+}
+
+func TestEveryListedModeIsOneTheLaunchAccepts(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	providers := (&Providers{Backend: b.backend}).List()
+	if len(providers) != 3 {
+		t.Fatalf("providers = %+v, want three", providers)
+	}
+	for _, p := range providers {
+		if !p.Installed || len(p.Modes) == 0 {
+			t.Errorf("%s: installed %v with %d modes", p.Name, p.Installed, len(p.Modes))
+		}
+		for _, mode := range p.Modes {
+			started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: p.ID, Title: mode.Label, Mode: mode.ID})
+			if err != nil {
+				t.Errorf("%s in mode %q: %v", p.Name, mode.ID, err)
+				continue
+			}
+			if _, err := b.sessions.End(ctx, started.ID); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	b.backend.Launcher.Executable = func(string) (string, error) { return "", os.ErrNotExist }
+	for _, p := range (&Providers{Backend: b.backend}).List() {
+		if p.Installed {
+			t.Errorf("%s is listed as installed when its program cannot be found", p.Name)
+		}
+	}
+}
+
+func TestTheWindowIsToldWhatAProviderAsksToDo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	watching, stop := context.WithCancel(ctx)
+	defer stop()
+	go Watch(watching, b.sessions)
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "Push the fix", Mode: "plan"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.change(t, "that the provider is asking", func(s Session) bool { return s.ID == started.ID && s.Status == "blocked" })
+
+	// The provider's own report names the command. The reporter then says so, and the window is told.
+	asked := events.Event{Kind: events.ApprovalRequested, Provider: "codex", Session: "c-1", Tool: "Bash", Detail: "git push origin feat/usage", Digest: "a"}
+	if _, err := b.backend.Store.Record(ctx, started.ID, asked, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := Tell(ctx, b.sessions, started.ID); err != nil {
+		t.Fatal(err)
+	}
+	told := b.change(t, "what the provider asks", func(s Session) bool { return s.ID == started.ID && s.Asks != "" })
+	if told.Asks != "git push origin feat/usage" || !told.Resumable {
+		t.Errorf("told %+v, want the command and a conversation to resume", told)
+	}
+	// Any later report means the question was answered.
+	next := events.Event{Kind: events.Interrupted, Provider: "codex", Session: "c-1", Digest: "b"}
+	if _, err := b.backend.Store.Record(ctx, started.ID, next, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := b.sessions.current(ctx, started.ID); err != nil || now.Asks != "" {
+		t.Errorf("after a later report: %+v, %v; want nothing asked", now, err)
+	}
+	if err := Tell(ctx, b.sessions, "no-such-session"); err != nil {
+		t.Errorf("a note about a session Relay does not know: %v", err)
+	}
+}
+
+func TestAntigravityReportsOnlyOnceThePersonConnectsIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	providers := &Providers{Backend: b.backend}
+	find := func(list []Provider) Provider {
+		for _, p := range list {
+			if p.ID == "antigravity" {
+				return p
+			}
+		}
+		t.Fatal("Antigravity is not listed")
+		return Provider{}
+	}
+	file := filepath.Join(b.home, ".gemini", "config", "hooks.json")
+	if before := find(providers.List()); before.Reports != "missing" || before.HooksFile != file {
+		t.Fatalf("before connecting: %+v, want its reports missing and the person's own hooks file named", before)
+	}
+	// Listing never writes: the file appears only when the person asks.
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("the hooks file exists before anyone asked for it: %v", err)
+	}
+	connected, err := providers.ConnectAntigravity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := find(connected); after.Reports != "ready" {
+		t.Errorf("after connecting: %+v, want its reports ready", after)
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(raw), "hook antigravity") {
+		t.Errorf("the hooks file holds %q, %v; want Relay's entry", raw, err)
+	}
+	for _, p := range providers.List() {
+		if p.ID != "antigravity" && (p.Reports != "" || p.HooksFile != "") {
+			t.Errorf("%s is told at launch and needs no hooks file, but lists %+v", p.Name, p)
+		}
+	}
+}
+
+func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	pilot := &Autopilot{Backend: b.backend}
+	find := func(routes []Route, role string) Route {
+		for _, r := range routes {
+			if r.Role == role {
+				return r
+			}
+		}
+		t.Fatalf("no %s route in %+v", role, routes)
+		return Route{}
+	}
+	// With nothing read yet, no number is shown and the first model is next.
+	routes, err := pilot.Routes(ctx)
+	if err != nil || len(routes) != 5 {
+		t.Fatalf("routes = %+v, %v", routes, err)
+	}
+	feature := find(routes, "Feature")
+	if len(feature.Models) != 3 || !feature.Models[0].Next || feature.Models[0].Known || feature.Hint == "" {
+		t.Errorf("with no readings: %+v, want Neon next and no allowance known", feature)
+	}
+	// Antigravity's Gemini models are used up, and Claude Code is running low.
+	now := time.Now()
+	readings := []usage.Reading{
+		{Provider: "antigravity", Account: usage.LocalAccount, Group: "Gemini Models", Key: usage.Week, Label: "Weekly limit", Left: 0, Verified: true, Reset: now.Add(48 * time.Hour), Read: now},
+		{Provider: "claude", Account: usage.LocalAccount, Key: usage.FiveHour, Label: "5-hour window", Left: 8, Verified: true, Reset: now.Add(time.Hour), Read: now},
+	}
+	if err := b.backend.Store.RecordUsage(ctx, readings, now); err != nil {
+		t.Fatal(err)
+	}
+	routes, err = pilot.Routes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feature = find(routes, "Feature")
+	neon, opus, sol := feature.Models[0], feature.Models[1], feature.Models[2]
+	if !neon.Blocked || neon.Next || !opus.Next || !opus.Low || opus.Left != 8 || sol.Known || sol.Next {
+		t.Errorf("Feature = %+v, want Neon blocked, Opus next and low at 8%%, Sol unknown", feature.Models)
+	}
+
+	// Autopilot is off until the person turns it on, for one workspace.
+	on, err := pilot.Set(ctx, b.workspace.ID, true)
+	if err != nil || !on.Autopilot {
+		t.Fatalf("turning Autopilot on: %+v, %v", on, err)
+	}
+	if err := b.backend.Store.LogStep(ctx, storage.Step{Workspace: b.workspace.ID, Kind: "feature", Text: `"Session recovery" went to Opus, alone`, At: now}); err != nil {
+		t.Fatal(err)
+	}
+	steps, err := pilot.Steps(ctx, b.workspace.ID)
+	if err != nil || len(steps) != 1 || steps[0].Kind != "feature" {
+		t.Errorf("today's steps = %+v, %v", steps, err)
+	}
+	if _, err := pilot.Set(ctx, "no-such-workspace", true); err == nil {
+		t.Error("Autopilot was turned on for a workspace that does not exist")
+	}
+}
