@@ -107,10 +107,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
+      # The default checkout is the commit on main this run started from, the
+      # same one the plan read. The build stops if the two ever differ.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
       - name: Set up the build tools
@@ -119,7 +120,9 @@ jobs:
       - name: Build and package Relay
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          PLANNED_SHA: ${{ needs.plan.outputs.sha }}
         run: |
+          test "$(git rev-parse HEAD)" = "$PLANNED_SHA"
           test "$(uname -m)" = arm64
           make app
           test "$(plutil -extract CFBundleShortVersionString raw bin/Relay.app/Contents/Info.plist)" = "$VERSION"
