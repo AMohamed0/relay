@@ -46,31 +46,14 @@ Run `make` on its own to list every target.
 
 ### Session states
 
-Status comes from each provider's hooks and runtime status, never from scraping screen text. Active worker sessions show as **Delegated** instead of **Working**.
+Every session shows one state. It comes from the provider's own reports, never from reading its screen.
 
-```mermaid
-stateDiagram-v2
-    state "Needs approval" as Approval
-    state "Needs input" as Input
-
-    [*] --> Starting
-    Starting --> Ready
-    Ready --> Working: message
-    Working --> Approval: permission prompt
-    Working --> Input: question
-    Approval --> Working: you answer
-    Input --> Working: you answer
-    Working --> Complete: turn ends
-    Working --> Error: provider error
-    Complete --> Working: next message
-    Complete --> Parked: hand off
-    Ready --> Parked: hand off
-    Parked --> Ready: return
-    Complete --> Exited: clean exit
-    Working --> Stopped: crash or signal
-    Exited --> Starting: resume
-    Stopped --> Starting: resume or restart
-```
+| When | States | Meaning |
+|---|---|---|
+| **Running** | Starting, Ready, Working, Complete | The provider is starting up, waiting for a message, in a turn, or has finished one. A worker shows **Delegated** while it works. |
+| **Waiting on you** | Needs approval, Needs input | The provider asked before running something, or asked you a question. Answer in its screen. |
+| **Set aside** | Parked | Its work was handed to another session. It comes back with a return. |
+| **Ended** | Exited, Stopped, Error | The program quit, ended unexpectedly, or reported an error. Resume or restart it. |
 
 ### Delegation and Inbox
 
