@@ -73,7 +73,7 @@ type Handoffs struct {
 }
 
 func (h *Handoffs) handoffs() *handoff.Handoffs {
-	return &handoff.Handoffs{Store: h.Backend.Store, Launcher: h.Backend.Launcher}
+	return &handoff.Handoffs{Store: h.Backend.Store, Launcher: h.Backend.Launcher, Summarize: h.Backend.Preferences.Summary}
 }
 
 // Work returns where a session stands with its work, and the work's checkpoints.

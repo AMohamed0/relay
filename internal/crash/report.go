@@ -1,0 +1,148 @@
+package crash
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"time"
+)
+
+// Never save free text, even from the panic message. Paths, function
+// arguments, environment values, credentials, prompts and code all drop
+// out. Only known Relay source locations can cross this boundary.
+const source = `(?:cmd/relay-desktop/main|internal/(?:` +
+	`app/app|autopilot/(?:engine|returns|review|router|routing)|crash/(?:monitor|report)|` +
+	`desktop/(?:autopilot|crashes|desktop|handoffs|providers|pull|repositories|screens|sessions|settings|tasks|usage|workspaces)|` +
+	`events/events|handoff/(?:checkpoint|handoff|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
+	`notify/notify|providers/(?:antigravity/(?:antigravity|usage)|claude/(?:hooks|launch|statusline)|codex/(?:codex|usage))|` +
+	`repo/(?:repo|diff)|session/(?:deliver|environment|launcher)|storage/(?:autopilot|checkpoints|handoffs|proposals|store|tasks|usage|workspaces)|` +
+	`task/(?:proposal|task)|terminal/(?:client|core|events|types|view)|usage/(?:limits|return|usage)|workspace/workspace` +
+	`))\.go:[1-9][0-9]{0,5}`
+
+var (
+	frame    = regexp.MustCompile(`(?m)^\t[^\n]*/(` + source + `)(?: \+0x[0-9a-f]+)?$`)
+	location = regexp.MustCompile(`^` + source + `$`)
+	revision = regexp.MustCompile(`^[a-f0-9]{12}$`)
+	filename = regexp.MustCompile(`^report-[0-9]+-[A-Z2-7]+\.json$`)
+)
+
+type Report struct {
+	When    time.Time
+	Kind    string
+	Build   string
+	Frames  []string
+	support string
+	name    string
+}
+
+// Capture saves only the diagnostics needed to locate a crash.
+func Capture(support, trace string) error {
+	r := Report{When: time.Now().UTC(), Kind: "Runtime crash"}
+	if strings.HasPrefix(trace, "panic:") {
+		r.Kind = "Panic"
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" && len(setting.Value) >= 12 && revision.MatchString(setting.Value[:12]) {
+				r.Build = setting.Value[:12]
+			}
+		}
+	}
+	for _, match := range frame.FindAllStringSubmatch(trace, 8) {
+		r.Frames = append(r.Frames, match[1])
+	}
+	root, err := os.OpenRoot(support)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll("crashes", 0o700); err != nil {
+		return err
+	}
+	name := fmt.Sprintf("crashes/report-%d-%s.json", r.When.UnixNano(), rand.Text())
+	file, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	err = json.NewEncoder(file).Encode(r)
+	return errors.Join(err, file.Close())
+}
+
+// Latest snapshots a single pending report. Neither its name nor its
+// contents are supplied by the webview. Skip corrupt or incomplete files.
+func Latest(support string) *Report {
+	root, err := os.OpenRoot(support)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	entries, _ := fs.ReadDir(root.FS(), "crashes")
+	for i := len(entries) - 1; i >= 0; i-- {
+		entry := entries[i]
+		if !entry.Type().IsRegular() || !filename.MatchString(entry.Name()) {
+			continue
+		}
+		name := filepath.Join("crashes", entry.Name())
+		file, err := root.Open(name)
+		if err != nil {
+			continue
+		}
+		var r Report
+		err = json.NewDecoder(io.LimitReader(file, 4096)).Decode(&r)
+		_ = file.Close()
+		if err == nil && !r.When.IsZero() {
+			r.support, r.name = support, name
+			return &r
+		}
+	}
+	return nil
+}
+
+// Text rebuilds the public report from the allowlist, even if the local
+// file has been edited since the crash. The banner and issue share it.
+func (r *Report) Text() string {
+	kind := "Runtime crash"
+	if r.Kind == "Panic" {
+		kind = r.Kind
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s in Relay on %s/%s\n%s", kind, runtime.GOOS, runtime.GOARCH, r.When.UTC().Format(time.RFC3339))
+	if revision.MatchString(r.Build) {
+		fmt.Fprintf(&b, "\nBuild %s", r.Build)
+	}
+	for _, site := range r.Frames[:min(len(r.Frames), 8)] {
+		if location.MatchString(site) {
+			fmt.Fprintf(&b, "\n%s", site)
+		}
+	}
+	return b.String()
+}
+
+// IssueURL only constructs a link. Opening it requires a click in the banner.
+func (r *Report) IssueURL() string {
+	query := url.Values{"title": {"Relay crash"}, "body": {r.Text()}}
+	return "https://github.com/AMohamed0/relay/issues/new?" + query.Encode()
+}
+
+func (r *Report) Dismiss() error {
+	root, err := os.OpenRoot(r.support)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	err = root.Remove(r.name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}

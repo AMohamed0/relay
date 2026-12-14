@@ -7,6 +7,7 @@ import type { Dialog } from "./App";
 import { CheckpointCard } from "./Checkpoint";
 import { Delegations } from "./Delegations";
 import { Allowance } from "./Allowance";
+import { PullRequestCard } from "./PullRequest";
 
 // twoTone sets the second half of a title in the muted colour, as the design does.
 function TwoTone({ text }: { text: string }) {
@@ -77,6 +78,9 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           ))
         )}
       </section>
+      {(session.worktree || repo?.branch) && (
+        <PullRequestCard key={session.worktree || session.workspace + "/" + repo.branch} workspace={session.workspace} task={session.worktree ? session.task : ""} />
+      )}
       <section className="card">
         <div className="between">
           <h3>Session</h3>

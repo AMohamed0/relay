@@ -3,6 +3,12 @@
 type Listener = (event: { name: string; data: unknown }) => void;
 const listeners = new Map<string, Set<Listener>>();
 
+export const Browser = {
+  async OpenURL(url: string) {
+    window.open(url, "_blank", "noopener,noreferrer");
+  },
+};
+
 export const Events = {
   On(name: string, listener: Listener): () => void {
     if (!listeners.has(name)) listeners.set(name, new Set());

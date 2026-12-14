@@ -1,0 +1,118 @@
+package integration
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"time"
+)
+
+const (
+	GitHubURL    = "https://api.github.com/graphql"
+	anthropicURL = "https://api.anthropic.com/v1/messages"
+	openAIURL    = "https://api.openai.com/v1/chat/completions"
+	geminiURL    = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+)
+
+// Post sends one bounded request to a fixed service. No redirects (including
+// same-host redirects), error bodies, or header values reach the caller.
+func Post(ctx context.Context, endpoint string, headers map[string]string, body, result any) error {
+	switch endpoint {
+	case GitHubURL, anthropicURL, openAIURL, geminiURL:
+	default:
+		return errors.New("unknown service")
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return errors.New("invalid request")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return errors.New("invalid request")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	response, err := client.Do(req)
+	if err != nil {
+		return errors.New("service unavailable")
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return errors.New("request declined")
+	}
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+	if err != nil || len(data) > limit || json.Unmarshal(data, result) != nil {
+		return errors.New("invalid response")
+	}
+	return nil
+}
+
+func api(ctx context.Context, c Config, prompt string) string {
+	env := envKeys[c.Provider]
+	if env == "" {
+		return ""
+	}
+	var key string
+	if c.UseEnv {
+		key = os.Getenv(env)
+	} else {
+		key = readKey(c.Provider)
+	}
+	if key == "" {
+		return ""
+	}
+	messages := []map[string]string{{"role": "user", "content": prompt}}
+	switch c.Provider {
+	case "anthropic":
+		// Haiku 5.5 thinks by default, so a reply can open with thinking
+		// blocks. Low effort keeps that short, and the answer is read by type.
+		var reply struct {
+			StopReason string `json:"stop_reason"`
+			Content    []struct{ Type, Text string }
+		}
+		body := map[string]any{"model": "claude-haiku-5-5", "messages": messages, "max_tokens": 1024, "output_config": map[string]string{"effort": "low"}}
+		if Post(ctx, anthropicURL, map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01"}, body, &reply) == nil && reply.StopReason == "end_turn" {
+			for _, block := range reply.Content {
+				if block.Type == "text" {
+					return block.Text
+				}
+			}
+		}
+	case "openai":
+		var reply struct {
+			Choices []struct{ Message struct{ Content string } }
+		}
+		body := map[string]any{"model": "gpt-6-luna", "messages": messages, "max_completion_tokens": 512, "reasoning_effort": "none", "store": false}
+		if Post(ctx, openAIURL, map[string]string{"Authorization": "Bearer " + key}, body, &reply) == nil && len(reply.Choices) > 0 {
+			return reply.Choices[0].Message.Content
+		}
+	case "gemini":
+		var reply struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text    string
+						Thought bool
+					}
+				}
+			}
+		}
+		body := map[string]any{"contents": []any{map[string]any{"parts": []any{map[string]string{"text": prompt}}}}, "generationConfig": map[string]int{"maxOutputTokens": 1024}}
+		if Post(ctx, geminiURL, map[string]string{"x-goog-api-key": key}, body, &reply) == nil && len(reply.Candidates) > 0 {
+			for _, part := range reply.Candidates[0].Content.Parts {
+				if !part.Thought && part.Text != "" {
+					return part.Text
+				}
+			}
+		}
+	}
+	return ""
+}

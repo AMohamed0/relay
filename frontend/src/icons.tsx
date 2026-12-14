@@ -3,6 +3,7 @@ import { useId } from "react";
 
 const paths = {
   alert: "M12 3a9 9 0 1 0 .01 0M12 7v6m0 3v.1",
+  settings: "M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M13 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   pulse: "M2 12h5l3-8 4 16 3-8h5",
   compose: "M15 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-9M10 11l9-9 3 3-9 9-4 1z",
   folderPlus: "M3 7a2 2 0 0 1 2-2h5l2 2h8a1 1 0 0 1 1 1v11H3zM12 10v6m-3-3h6",

@@ -6,9 +6,13 @@ import (
 	"log"
 
 	"github.com/AMohamed0/relay/internal/app"
+	"github.com/AMohamed0/relay/internal/crash"
 )
 
 func main() {
+	if crash.Monitor() {
+		return
+	}
 	if err := app.Run(app.Options{}); err != nil {
 		log.Fatal(err)
 	}

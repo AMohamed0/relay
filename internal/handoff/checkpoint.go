@@ -67,6 +67,8 @@ func (h *Handoffs) Save(ctx context.Context, session string, m Milestone) (stora
 	})
 }
 
+const summaryLabel = "Auto-summarized - review before handoff: "
+
 // Assemble stores a checkpoint for work whose session cannot be asked for
 // one, because it was interrupted or ran into its limit. Relay puts it
 // together itself, from the last checkpoint the session saved and from Git
@@ -97,6 +99,12 @@ func (h *Handoffs) Assemble(ctx context.Context, session string) (storage.Checkp
 		return storage.Checkpoint{}, err
 	}
 	c := Assembled(objective, last, state)
+	if !h.Auto && h.Summarize != nil && state.Repository {
+		decisions, next := h.Summarize(ctx, c.Objective, func() (string, error) { return reader.Patch(ctx, folder) })
+		if decisions != "" && next != "" {
+			c.Decisions, c.Next = summaryLabel+decisions, summaryLabel+next
+		}
+	}
 	c.Session, c.Created = session, h.now()
 	return h.Store.SaveCheckpoint(ctx, c)
 }

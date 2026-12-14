@@ -1,0 +1,19 @@
+.inspect .pull{container-type:inline-size;overflow-wrap:anywhere}
+.pull .role.green{color:var(--green);border-color:color-mix(in srgb,var(--green) 40%,var(--card-line))}
+.pull .owner{margin-top:5px}
+.pull .actions .icon{width:14px;height:14px;transform:rotate(-45deg)}
+.pull details{margin-top:8px;color:var(--muted);font-size:12px}
+.pull summary{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:4px 6px;margin-inline:-6px;border-radius:6px}
+.pull summary::-webkit-details-marker{display:none}
+.pull summary:hover{background:var(--soft)}
+.pull details[open] summary .icon{transform:rotate(180deg)}
+.pull ul{list-style:none;padding:0;margin:4px 0}
+.pull li{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-block:5px}
+.pull li span:first-child{color:var(--fg)}
+.pull li span+span{text-align:right;flex:none}
+.pull summary span{white-space:nowrap}
+.pull summary b{font-weight:600}
+@container (width < 230px){
+ .pull summary span{text-align:center}
+ .pull summary b{display:block}
+}

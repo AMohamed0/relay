@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/crash"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -411,6 +412,18 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Errorf("the sidebar offers %s", nav)
 	}
 
+	// Helpers stay off on first launch and are independent after saving.
+	p.do(`smoke.click("Settings")`)
+	p.until("both helpers off", `document.querySelectorAll(".preferences input").length === 2 && !document.querySelector(".preferences input:checked") && smoke.field("Inspector access").value === "gh"`)
+	p.do(`smoke.field("Smart checkpoint summaries").click(); smoke.fill("Helper provider","gemini")`)
+	p.until("an explicit API key source", `smoke.button("Set key in Keychain") && !smoke.field("Use GEMINI_API_KEY").checked`)
+	p.do(`smoke.click("Save settings")`)
+	p.until("settings saved", `!document.querySelector("dialog[open]")`)
+	p.do(`smoke.click("Settings")`)
+	p.until("summary only", `document.querySelector(".preferences") && smoke.field("Smart checkpoint summaries").checked && !smoke.field("Auto-title sessions").checked && smoke.field("Helper provider").value === "gemini"`)
+	p.do(`smoke.field("Smart checkpoint summaries").click(); smoke.click("Save settings")`)
+	p.until("settings closed", `!document.querySelector("dialog[open]")`)
+
 	// A new workspace: the form previews the folder, refuses a bad name, then creates it.
 	p.do(`smoke.click("New workspace")`)
 	p.until("the workspace form", `document.querySelector("dialog[open] #workspaceForm")`)
@@ -632,8 +645,23 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Fatalf("before quitting the core runs %d programs, %v; want 2", len(before), err)
 	}
 	quit()
+	support := filepath.Join(dir, "support")
+	if err := crash.Capture(support, "panic: private prompt\n\t/Users/sam/Relay/internal/app/app.go:43"); err != nil {
+		t.Fatal(err)
+	}
 	p, quit = launch(t, ctx, program, env, false)
 	defer quit()
+	p.until("the crash banner", `smoke.button("Review report") && smoke.button("Open GitHub issue")`)
+	p.do(`smoke.click("Review report")`)
+	p.until("the scrubbed report", `document.querySelector("#crashReport:not([hidden]) pre")?.textContent.includes("internal/app/app.go:43")`)
+	if got := p.read(`document.querySelector("#crashReport pre").textContent`); strings.Contains(got, "private") || strings.Contains(got, "/Users/") {
+		t.Error("the report displayed private text")
+	}
+	p.do(`smoke.click("Dismiss")`)
+	p.until("the banner to close", `!document.querySelector(".crashBanner")`)
+	if crash.Latest(support) != nil {
+		t.Error("a dismissed report is still pending")
+	}
 	p.until("the same sessions after reopening", `smoke.text(".session b").join() === "review the change,tidy the plan"`)
 	p.until("the session it was on", `document.querySelector(".crumb b").textContent === "tidy the plan" && document.querySelector(".pane .xterm")`)
 	// That screen opened before this test could stand in for the hidden

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/session"
@@ -158,7 +159,22 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	return s.current(ctx, n.ID)
+	started, err := s.current(ctx, n.ID)
+	if err == nil && s.Backend.Preferences.Current().AutoTitle {
+		go s.suggestTitle(context.WithoutCancel(ctx), n.ID, title, r.Prompt)
+	}
+	return started, err
+}
+
+// The window call ends immediately. A suggestion has its own deadline and
+// can update only a still-open session with the original title.
+func (s *Sessions) suggestTitle(parent context.Context, id, original, prompt string) {
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	title := s.Backend.Preferences.Title(ctx, prompt)
+	if title != "" && s.Backend.Store.SuggestTitle(ctx, id, original, title) == nil {
+		_, _ = s.tell(ctx, id)
+	}
 }
 
 // Resume starts the provider again for a session whose program has gone.
