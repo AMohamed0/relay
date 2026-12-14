@@ -1,0 +1,31 @@
+# What golangci-lint checks on every pull request.
+version: "2"
+
+linters:
+  # errcheck, govet, ineffassign, staticcheck and unused.
+  default: standard
+  enable:
+    - bodyclose
+    - copyloopvar
+    - gosec
+    - misspell
+    - nilerr
+    - unconvert
+  settings:
+    gosec:
+      excludes:
+        # Relay's work is to start the person's own tools and read the folders
+        # they open, so a program or a path that comes from a variable is the
+        # normal case. tests/promises lists every place a program is started.
+        - G204
+        - G304
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+      - common-false-positives
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - gosec

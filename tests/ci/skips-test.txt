@@ -1,0 +1,23 @@
+# Tests that may skip when CI runs "make test-ci". One per line: the package,
+# a space, the test. Everything else must run.
+
+# These send a prompt to a real provider on the person's subscription.
+cmd/relay TestClaudeCodeReportsThroughRelay
+cmd/relay TestAntigravityReportsThroughRelay
+tests/delegation TestARealWorkerReportsWithoutThePerson/claude_reads
+tests/delegation TestARealWorkerReportsWithoutThePerson/claude_writes
+tests/delegation TestARealWorkerReportsWithoutThePerson/codex_reads
+tests/delegation TestARealWorkerReportsWithoutThePerson/antigravity_reads
+
+# These read the limits of a provider tool that is installed and signed in.
+internal/providers/antigravity TestUsageReadsTheInstalledAntigravity
+internal/providers/codex TestUsageReadsTheInstalledCodex
+
+# These drive the real window. "make window-ci" runs them.
+tests/appsmoke TestTheWindowFromFirstLaunchToAFinishedSession
+tests/appsmoke TestADelegationFromTheWindowToItsReportInTheInbox
+tests/appsmoke TestTheWindowShowsWhatIsLeftOfEachProvider
+tests/appsmoke TestWorkIsHandedToAnotherProviderAndBackFromTheWindow
+tests/appsmoke TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes
+tests/appsmoke TestARealSessionFromABareEnvironment
+tests/wailsproof TestSessionChangeReachesTypeScriptTyped

@@ -13,11 +13,31 @@ You need what the [README](README.md#requirements) lists. Tests that start sessi
 | `make check` | Formatting, `go vet`, the TypeScript types and the browser preview build |
 | `make test` | The Go tests under the race detector and the usage rule tests |
 | `make window` | The real window, hidden, with stand-in providers. Run it if you changed the window or how the app is wired |
+| `make test-ci`, `make window-ci` | The same two as CI runs them: shuffled, and no test may skip unless `tests/ci` lists it |
 
 - Give the pull request a [Conventional Commit](https://www.conventionalcommits.org/) title, such as `fix: keep the sidebar clear of the window buttons`.
 - If the window changed, look at it in the built app (`make run`), in both themes.
 - Keep real account data, home paths, session identifiers and raw provider output out of fixtures and screenshots.
 - Say so if an AI coding agent helped, and review its diff yourself.
+
+## What a pull request goes through
+
+`main` changes only through pull requests, and each one must pass the gate. The gate is one required result made of these checks, run by GitHub Actions with read-only access and no account credentials:
+
+| Check | What it does |
+|---|---|
+| **Conventional PR title** | The title becomes the commit on `main`, and a release reads it to work out the next version |
+| **Lint workflows and scripts** | actionlint, ShellCheck, and zizmor for security mistakes in the workflows |
+| **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
+| **Static analysis and build** | `make check`, tidy module files, golangci-lint, govulncheck, `npm audit`, then `make app` from a clean checkout |
+| **Tests** | `make test-ci`: the race detector, shuffled order, real sessions in a real Herdr Core |
+| **Window tests** | `make window-ci`: the real app, hidden, with stand-in providers |
+
+A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).
+
+`tests/promises` reads the source and fails if Relay gains a flag that removes a provider's checks, a Git command other than the ones it uses to look and to make a worktree, a new place that starts a program, a network call, or published data that is not a stand-in. Each has a list in that file. Adding to a list is how a change says it meant to.
+
+The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The same gate runs on `main` every night.
 
 ## Rules a change must keep
 

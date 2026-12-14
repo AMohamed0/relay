@@ -1,0 +1,385 @@
+// Package promises holds the checks that keep Relay to what its README says
+// it will not do. They read the source: a change that breaks a promise fails
+// here even when every other test still passes.
+//
+// Each check has a list of what is allowed. Adding to a list is how a change
+// says, in review, that it meant to widen what Relay does.
+package promises
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// root is the repository's top folder.
+const root = "../.."
+
+// source parses every Go file of the app and the reporter, tests left out.
+func source(t *testing.T) (*token.FileSet, map[string]*ast.File) {
+	t.Helper()
+	set := token.NewFileSet()
+	files := map[string]*ast.File{}
+	for _, dir := range []string{"cmd", "internal"} {
+		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return err
+			}
+			file, err := parser.ParseFile(set, path, nil, parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			name, _ := filepath.Rel(root, path)
+			files[filepath.ToSlash(name)] = file
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(files) < 30 {
+		t.Fatalf("only %d source files were found, so the checks would pass on nothing", len(files))
+	}
+	return set, files
+}
+
+// text returns a string literal's value, or false for anything else.
+func text(node ast.Expr) (string, bool) {
+	lit, ok := node.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return "", false
+	}
+	value, err := strconv.Unquote(lit.Value)
+	return value, err == nil
+}
+
+// selector reports whether a call is to pkg.name, such as exec.Command.
+func selector(call *ast.CallExpr, pkg string, names ...string) bool {
+	sel, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	from, ok := sel.X.(*ast.Ident)
+	return ok && from.Name == pkg && slices.Contains(names, sel.Sel.Name)
+}
+
+// Relay starts other programs in a handful of places: Git, Herdr Core, a
+// provider's own usage command, the login shell for its PATH and the
+// person's own status line. A new place has to be added here, which is the
+// moment to ask what it runs and on whose word.
+func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
+	allowed := map[string]int{
+		"cmd/relay/main.go":                       1, // the person's own status line command
+		"internal/providers/antigravity/usage.go": 1, // agy usage --json
+		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits
+		"internal/repo/repo.go":                   1, // git, to look
+		"internal/session/environment.go":         1, // the login shell, for its PATH
+		"internal/task/task.go":                   1, // git, to make a worktree
+		"internal/terminal/core.go":               2, // Herdr Core: its version, and its own commands
+	}
+	_, files := source(t)
+	found := map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			if selector(call, "exec", "Command", "CommandContext") {
+				found[name]++
+			}
+			if selector(call, "os", "StartProcess") || selector(call, "syscall", "Exec", "ForkExec", "StartProcess") {
+				t.Errorf("%s starts a program without os/exec, which nothing in Relay may do", name)
+			}
+			return true
+		})
+	}
+	for name, count := range found {
+		if allowed[name] != count {
+			t.Errorf("%s starts a program in %d places, and %d are listed. Check what it runs, then list it here", name, count, allowed[name])
+		}
+	}
+	for name, count := range allowed {
+		if found[name] != count {
+			t.Errorf("%s is listed as starting a program in %d places and does so in %d. Bring the list up to date", name, count, found[name])
+		}
+	}
+}
+
+// Relay runs Git to look, and to make a worktree and branch for a worker that
+// writes. It never merges, pushes or deletes. The two places that run Git are
+// read for the commands they give it.
+func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
+	allowed := []string{"diff", "hash-object", "ls-files", "rev-parse", "symbolic-ref", "worktree add"}
+	_, files := source(t)
+	var used []string
+	// calls maps each file that runs Git to the function it runs it through.
+	for name, function := range map[string]string{"internal/repo/repo.go": "run", "internal/task/task.go": "git"} {
+		file, ok := files[name]
+		if !ok {
+			t.Fatalf("%s is gone. Say here where Git is run now", name)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			called := ""
+			switch fun := call.Fun.(type) {
+			case *ast.Ident:
+				called = fun.Name
+			case *ast.SelectorExpr:
+				called = fun.Sel.Name
+			}
+			if called != function {
+				return true
+			}
+			// The command is the first word given as text, and for
+			// "worktree" the word after it.
+			for i, arg := range call.Args {
+				word, ok := text(arg)
+				if !ok {
+					continue
+				}
+				if word == "worktree" && i+1 < len(call.Args) {
+					if next, ok := text(call.Args[i+1]); ok {
+						word += " " + next
+					}
+				}
+				used = append(used, word)
+				break
+			}
+			return true
+		})
+	}
+	sort.Strings(used)
+	used = slices.Compact(used)
+	if !slices.Equal(used, allowed) {
+		t.Errorf("Relay gives Git the commands %q, and the ones it may give are %q", used, allowed)
+	}
+	// Nowhere else looks Git up to run it.
+	lookups := map[string]bool{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			call, ok := node.(*ast.CallExpr)
+			if !ok || len(call.Args) != 1 {
+				return true
+			}
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Executable" {
+				if program, ok := text(call.Args[0]); ok && program == "git" {
+					lookups[name] = true
+				}
+			}
+			return true
+		})
+	}
+	want := []string{"internal/desktop/repositories.go", "internal/handoff/checkpoint.go", "internal/task/task.go"}
+	var got []string
+	for name := range lookups {
+		got = append(got, name)
+	}
+	sort.Strings(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("Git is looked up in %q, and the places listed are %q. A new one must go through the two functions read above", got, want)
+	}
+}
+
+// Relay never starts a provider in a mode that removes its own checks, and
+// never names a flag that would. The modes it may pass are read from the
+// source, and every piece of text in the app is searched for the flags.
+func TestRelayNeverRemovesAProvidersOwnChecks(t *testing.T) {
+	_, files := source(t)
+	lists := map[string][]string{
+		"internal/providers/claude/launch.go:modes":           {"acceptEdits", "auto", "manual", "plan"},
+		"internal/providers/codex/codex.go:sandboxes":         {"read-only", "workspace-write"},
+		"internal/providers/antigravity/antigravity.go:modes": {"accept-edits", "auto", "plan"},
+	}
+	for key, want := range lists {
+		name, variable, _ := strings.Cut(key, ":")
+		var got []string
+		found := false
+		for _, decl := range files[name].Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value := spec.(*ast.ValueSpec)
+				if len(value.Names) != 1 || value.Names[0].Name != variable || len(value.Values) != 1 {
+					continue
+				}
+				list, ok := value.Values[0].(*ast.CompositeLit)
+				if !ok {
+					continue
+				}
+				found = true
+				for _, element := range list.Elts {
+					if mode, ok := text(element); ok {
+						got = append(got, mode)
+					}
+				}
+			}
+		}
+		sort.Strings(got)
+		if !found || !slices.Equal(got, want) {
+			t.Errorf("%s lists %q, and the modes Relay may start that provider in are %q", key, got, want)
+		}
+	}
+
+	forbidden := []string{
+		"dangerously", "bypasspermissions", "bypass-permissions", "danger-full-access", "dontask",
+		"skip-permissions", "yolo", "--no-verify", "--force", "full-auto",
+	}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			lit, ok := node.(*ast.BasicLit)
+			if !ok {
+				return true
+			}
+			value, ok := text(lit)
+			if !ok {
+				return true
+			}
+			lower := strings.ToLower(value)
+			for _, word := range forbidden {
+				if strings.Contains(lower, word) {
+					t.Errorf("%s holds the text %q, which names a way around a provider's checks (%s)", name, value, word)
+				}
+			}
+			// Codex's approval policy "never" would stop it asking at all.
+			if value == "never" {
+				t.Errorf("%s holds the text \"never\". As Codex's approval policy it stops Codex from asking the person", name)
+			}
+			return true
+		})
+	}
+	// The window is searched the same way, as plain text.
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lower := strings.ToLower(string(data))
+		for _, word := range forbidden {
+			if strings.Contains(lower, word) {
+				t.Errorf("%s names a way around a provider's checks (%s)", filepath.Base(path), word)
+			}
+		}
+	}
+}
+
+// Relay makes no network calls of its own. It talks to Herdr Core and to its
+// own reporter over Unix sockets on this Mac, and reads limits through the
+// provider tools. The window loads nothing from outside the app.
+func TestRelayMakesNoNetworkCalls(t *testing.T) {
+	sockets := []string{
+		"internal/notify/notify.go", "internal/terminal/client.go", "internal/terminal/events.go", "internal/terminal/view.go",
+	}
+	_, files := source(t)
+	for name, file := range files {
+		for _, spec := range file.Imports {
+			path, _ := strconv.Unquote(spec.Path.Value)
+			switch {
+			case path == "net" && slices.Contains(sockets, name):
+			case path == "net" || strings.HasPrefix(path, "net/") || path == "crypto/tls" || strings.HasPrefix(path, "golang.org/x/net"):
+				t.Errorf("%s imports %s. Relay talks only to this Mac, over the Unix sockets in %q", name, path, sockets)
+			}
+		}
+		if !slices.Contains(sockets, name) {
+			continue
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			if value, ok := node.(*ast.BasicLit); ok {
+				if network, ok := text(value); ok && slices.Contains([]string{"tcp", "tcp4", "tcp6", "udp", "udp4", "udp6", "ip", "ip4", "ip6"}, network) {
+					t.Errorf("%s names the network %q. Only Unix sockets are used", name, network)
+				}
+			}
+			return true
+		})
+	}
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	calls := regexp.MustCompile(`\bfetch\(|XMLHttpRequest|new WebSocket|EventSource\(|sendBeacon|https?://`)
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if found := calls.Find(data); found != nil {
+			t.Errorf("%s reaches outside the app with %q", filepath.Base(path), found)
+		}
+	}
+}
+
+// What is published holds nobody's real data: no address but a stand-in, no
+// home folder but a made-up person's, and in the captured payloads only
+// identifiers that were replaced with stand-ins of the same shape.
+func TestNothingPublishedHoldsRealData(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git is not installed")
+	}
+	listed, err := exec.Command(git, "-C", root, "ls-files", "-z").Output()
+	if err != nil {
+		t.Skipf("this is not a Git checkout: %v", err)
+	}
+	addresses := regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}`)
+	homes := regexp.MustCompile(`/(Users|home)/([A-Za-z0-9._-]+)`)
+	identifiers := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|toolu_[A-Za-z0-9]+`)
+	standIns := regexp.MustCompile(`^(10000000-0000-4000-8000-\d{12}|01900000-0000-7000-8000-\d{12}|00000000-0000-4000-8000-000000000000|550e8400-e29b-41d4-a716-446655440000|toolu_01Example\d+)$`)
+	checked := 0
+	for _, name := range strings.Split(strings.TrimRight(string(listed), "\x00"), "\x00") {
+		switch filepath.Ext(name) {
+		case ".png", ".icns", ".ttf", ".sum":
+			continue
+		}
+		if strings.HasSuffix(name, "package-lock.json") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		checked++
+		for _, address := range addresses.FindAllString(string(data), -1) {
+			_, domain, _ := strings.Cut(strings.ToLower(address), "@")
+			// A package name with a version, such as wails3@v3.1.0, is not an address.
+			if regexp.MustCompile(`^v?\d`).MatchString(domain) {
+				continue
+			}
+			if !slices.Contains([]string{"example.com", "example.invalid", "users.noreply.github.com"}, domain) {
+				t.Errorf("%s holds the address %s. Only stand-in addresses are published", name, address)
+			}
+		}
+		for _, home := range homes.FindAllStringSubmatch(string(data), -1) {
+			if !slices.Contains([]string{"sam", "pat", "runner"}, home[2]) {
+				t.Errorf("%s names the home folder %s. Examples use a made-up person's", name, home[0])
+			}
+		}
+		if strings.HasPrefix(name, "tests/fixtures/") {
+			for _, id := range identifiers.FindAllString(string(data), -1) {
+				if !standIns.MatchString(id) {
+					t.Errorf("%s holds the identifier %s, which is not one of the stand-ins a captured payload is given", name, id)
+				}
+			}
+		}
+	}
+	if checked < 100 {
+		t.Fatalf("only %d files were read, so the check would pass on nothing", checked)
+	}
+}

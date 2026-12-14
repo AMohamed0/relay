@@ -9,10 +9,10 @@ export CGO_LDFLAGS := -mmacosx-version-min=13.0
 WAILS := $(shell go env GOPATH)/bin/wails3
 APP := bin/Relay.app
 
-.PHONY: help app run check test window bindings frontend preview clean
+.PHONY: help app run check test window test-ci window-ci bindings frontend preview clean
 
 help: ## Show this list
-	@grep -E '^[a-z]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z]+):.*## (.*)/  make \1\t\2/'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z-]+):.*## (.*)/  make \1\t\2/'
 
 bindings: ## Generate the window's TypeScript bindings from the Go services
 	$(WAILS) generate bindings -ts -d frontend/bindings ./cmd/relay-desktop
@@ -58,6 +58,15 @@ test: ## Run the Go and usage tests
 
 window: ## Run the tests that drive the real window, hidden
 	RELAY_PROOF_WAILS=1 go test -count=1 ./tests/appsmoke/ ./tests/wailsproof/
+
+# CI runs the tests through these two. A test that skips fails the run unless
+# tests/ci lists it, and the order is shuffled so no test leans on another.
+test-ci: ## Run the Go and usage tests as CI does: shuffled, and nothing may skip unlisted
+	sh scripts/ci-test.sh tests/ci/skips-test.txt -race -count=1 -shuffle=on ./...
+	node --test frontend/usage/*.test.mjs
+
+window-ci: ## Run the window tests as CI does: nothing may skip unlisted
+	RELAY_PROOF_WAILS=1 sh scripts/ci-test.sh tests/ci/skips-window.txt -count=1 ./tests/appsmoke/ ./tests/wailsproof/
 
 clean: ## Remove what the build made
 	rm -rf bin frontend/dist/assets frontend/dist/index.html frontend/bindings
