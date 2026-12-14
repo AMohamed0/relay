@@ -50,8 +50,10 @@ export function SettingsDialog({ close }: { close: () => void }) {
   const [config, setConfig] = useState<Config>();
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState("");
   useEffect(() => {
     void Settings.Get().then(setConfig, (error) => setProblem(message(error)));
+    void Settings.Version().then(setVersion, () => setVersion(""));
   }, []);
   async function save() {
     if (!config || busy) return;
@@ -113,6 +115,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
       )}
       {problem && <p className="problem" role="alert">{problem}</p>}
       <div className="buttons">
+        {version && <small className="version">Relay {version}</small>}
         <button type="button" onClick={close}>Cancel</button>
         <button type="button" className="solid" disabled={busy || !config} onClick={() => void save()}>Save settings</button>
       </div>

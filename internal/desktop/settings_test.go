@@ -3,6 +3,7 @@ package desktop
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/integration"
@@ -34,5 +35,29 @@ func TestSuggestedTitleReachesTheWindowWithoutOverwritingARename(t *testing.T) {
 	b.sessions.suggestTitle(ctx, s.ID, s.Title, "Opening")
 	if got, err := b.backend.Store.Session(ctx, s.ID); err != nil || got.Title != "Manual" {
 		t.Fatal("stale title overwrote the manual rename", err)
+	}
+}
+
+func TestTheVersionComesFromTheBundleRelayRunsIn(t *testing.T) {
+	dir := t.TempDir()
+	program := filepath.Join(dir, "Relay.app", "Contents", "MacOS", "Relay")
+	if err := os.MkdirAll(filepath.Dir(program), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := bundleVersion(program); got != "" {
+		t.Fatalf("outside a bundle the version is %q", got)
+	}
+	template, err := os.ReadFile(filepath.Join("..", "..", "build", "Info.plist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plist := filepath.Join(dir, "Relay.app", "Contents", "Info.plist")
+	for stamped, want := range map[string]string{"0.2.0": "0.2.0", "12.0.31": "12.0.31", "__VERSION__": "", "<b>1.0.0</b>": ""} {
+		if err := os.WriteFile(plist, []byte(strings.ReplaceAll(string(template), "__VERSION__", stamped)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := bundleVersion(program); got != want {
+			t.Errorf("a bundle stamped %q reads as %q, want %q", stamped, got, want)
+		}
 	}
 }
