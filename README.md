@@ -1,50 +1,93 @@
 # Relay
 
-One workspace. Multiple agents.
+**One workspace. Multiple agents.**
 
-Relay is a Mac app that runs Claude Code, Codex and Antigravity sessions side by side in the folders you work in. Sessions keep running when you close the window, and you come back to the same ones. Relay uses the tools you already have installed and signed in to. It never answers their permission prompts for you.
+Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side by side in the folders you work in. Sessions keep running when you close the window, using the tools you already have installed and signed in to. Relay never answers their permission prompts for you.
 
 ![The Relay workspace: sessions in the sidebar, a provider's own screen in the middle, and the inspector with changes, checkpoint, delegations and allowance on the right](docs/images/workspace.png)
 
-## What it does
-
-- **Workspaces.** Open an existing folder in place or create a new one. Each holds its own sessions. Removing one from Relay never touches its folder.
-- **Sessions.** Start a session with a provider and a first message. The provider's own screen is shown live, and you type into it or send a message from the box below.
-- **Status at a glance.** Every session shows whether it is working, done, waiting for an approval, parked or stopped. The state comes from the provider's own report, never from reading its screen.
-- **Leave and come back.** Quit the app and the programs keep running. Open it again and they are where you left them. A program that ended can be resumed in the same conversation.
-- **Changes.** The inspector lists the files that differ from the last commit and shows each diff. A worker that writes does so in a worktree of its own, and its changes are not in that list.
-- **Delegation and the Inbox.** A session hands a task to a worker session, from the Delegate button or with `relay task delegate`. The worker reports back once, into the Inbox. A session that asks to delegate by itself waits there for your yes. A Claude Code worker that writes reports without stopping to ask: the settings Relay passes to the Claude Code sessions it starts allow one command, Relay's own `relay task`, which also covers `relay task delegate`. A Claude Code worker that only reads runs in plan mode and may still stop at Claude Code's own plan prompt, and Codex and Antigravity workers ask as they always do. A delegation that only reads is never started in a mode that edits.
-- **Usage limits.** Relay reads each provider's own limits, works out which one is in charge, and shows them in the inspector and on the Usage page.
-- **Checkpoints and handoff.** When a provider runs low, hand the work to another one. You read the exact text that will be sent, tick the box that releases the first session, and the new session takes over in the same folder. The same steps bring the work back.
-- **Autopilot.** Off until you switch it on for a workspace. Then Relay starts a session's delegations without asking, picks the model from fixed lists by kind of work and by what each provider has left, hands work on at the last 5% and brings it back once a fresh reading shows the limit has reset, has each finished feature that it routed reviewed by another model and sends the findings back, and writes down every step. A delegation that names its provider goes there as asked and is not reviewed. A limit kept for one group of models, or one with no reset time, is not watched: that return is yours to make. A model whose provider is not installed is passed over.
-
 ## Requirements
 
-- macOS 13 or later on Apple Silicon
-- [Herdr Core](https://github.com/herdrdev/herdr-core) 0.1.23 or later (`hc`), which keeps the sessions' terminals alive
-- At least one of Claude Code, Codex or the Antigravity CLI, installed and signed in
-- To build: Go 1.27, Node 26 and the Wails 3.1 command line tool (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`)
+| Need | Requirement |
+|---|---|
+| Operating system | macOS 13 or later on Apple Silicon |
+| Session runtime | [Herdr Core](https://github.com/herdrdev/herdr-core) 0.1.23 or later (`herdr-core` or `hc`), which keeps session terminals alive. Its own documentation says how to install it |
+| Providers | At least one of Claude Code (`claude`), Codex (`codex`) or the Antigravity CLI (`agy`), installed and signed in |
+| Build tools | Go 1.27, Node 26 and the Wails 3.1 CLI (`go install github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0`) |
 
-## Build and run
+## Quick start
+
+Relay is published as source only. There are no prebuilt downloads: you build the app on your own Mac, and the build ad-hoc signs `bin/Relay.app` for that machine.
 
 ```sh
-make app     # builds bin/Relay.app
-make run     # builds it and opens it
+make app   # builds bin/Relay.app
+make run   # builds and opens it
 ```
 
-`make` on its own lists every target.
+Run `make` on its own to list every target.
 
-Relay is published as source. There is no download: you build the app on your own Mac, and the build signs it for that Mac.
+## What Relay does
+
+- **Workspaces.** Open an existing folder in place or create a new one. Each workspace holds its own sessions. Removing one from Relay never touches the folder on disk.
+- **Persistent sessions.** Start a session with a provider and an opening message, then type directly into its live screen or send messages from the box below. Quit the app and the providers keep running; reopen it to pick up where you left off, or resume an exited session in the same conversation.
+- **Provider-reported status.** Every session shows whether it is working, done, waiting for approval, parked or stopped. State comes from each provider's own hooks and runtime status, never from scraping screen text.
+- **Git changes.** The inspector lists files that differ from the last commit and shows each diff. Workers that write run in their own Git worktree, kept separate from the workspace change list.
+- **Delegation and Inbox.** Delegate tasks from the **Delegate** button or with `relay task delegate`. Each worker reports back once into the Inbox; a session that asks to delegate on its own waits there for your approval. A read-only delegation is never started in an editing mode.
+- **Usage limits.** Reads each provider's own subscription limits, determines which limit is in charge, and shows them in the inspector and on the Usage page.
+- **Checkpoints and handoff.** When a provider runs low, hand the work to another one in the same folder. You read the exact handoff text and check the box that releases the first session before anything moves. The same flow brings the work back.
+- **Autopilot (off by default).** Opt-in per workspace. Approves delegations automatically, routes work by role and remaining allowance, hands off at the last 5% and returns after a verified reset, has finished routed features reviewed by another model, and logs every step.
+
+<details>
+<summary>Delegation and worker permission details</summary>
+
+- **Claude Code workers:** Relay passes a per-launch settings file that allows one command, Relay's own `relay task` (which also covers `relay task delegate`). A Claude Code worker that writes can therefore report its result without stopping to ask. A Claude Code worker that only reads runs in `plan` mode and may still stop at Claude Code's own plan prompt.
+- **Codex and Antigravity workers:** Relay grants no extra allow rules; workers ask for permission as they normally do.
+- **Write isolation:** A writing delegation requires a Git repository and runs in its own worktree and `relay/<task-id>` branch under Relay's support folder. Only one level of delegation is allowed (a worker cannot delegate further).
+
+</details>
+
+<details>
+<summary>Autopilot routing, handoff and review details</summary>
+
+- **Model routing:** Tasks delegated with `--role` (`feature`, `quick`, `hard` or `review`) pick the first model on a fixed list whose provider is installed and has more than 5% left on its governing limit. Models whose provider is not installed are skipped.
+- **Named providers:** A delegation that explicitly names `--provider` goes to that provider as requested and is not automatically reviewed.
+- **Automatic handoff and return:** Active sessions hand off at 5% or less remaining. One piece of work moves at most 3 times, handoffs and returns together. Work returns automatically only after a fresh verified reading shows the exhausted limit has reset and has more than 10% left. Limits scoped to a model group, or without a reset time, are not watched for automatic return - those returns stay manual.
+- **Cross-model review and escalation:** Finished routed features are reviewed by a different model, and findings are sent back to the implementer. Work that cannot finish or fails review twice moves up one list (`quick` to `feature`, `feature` to `hard`, once), then stops in the Inbox for you.
+
+</details>
+
+## What Relay will not do
+
+- **Answer, bypass or auto-approve a provider's permission prompt.** One command is allowed ahead of time, and only in Claude Code sessions Relay starts: Relay's own `relay task` command (which also covers `relay task delegate`), so a worker can report.
+- **Start a provider in a mode that removes its own checks.** Every launch specifies a bounded mode (`manual`, `acceptEdits`, `plan` or `auto` for Claude Code; `read-only` or `workspace-write` with `--ask-for-approval on-request` for Codex; `plan`, `accept-edits` or `auto` for Antigravity).
+- **Type an answer into a provider's prompt.** Relay only types a session's first message, a handoff or return, and a review's findings, and only while the provider reports that it is at rest. Prompts a provider does not report, such as Codex's folder trust prompt, are ones Relay cannot see.
+- **Merge, push or delete.** Relay runs Git read-only to inspect changes, and runs `git worktree add` to create a worktree and branch for a worker that writes.
+- **Change your provider settings without asking.** Antigravity's hooks file (`~/.gemini/config/hooks.json`) is touched only when you click the button that says so.
+
+## What Relay is not
+
+> [!IMPORTANT]
+> **Relay is not a sandbox.** Read this before pointing it at work you do not trust.
+
+- **Sessions run as you.** Every program Relay starts runs under your macOS account with whatever its provider's mode allows. A worker in an editing mode can delete files in its worktree and can run Git if its provider lets it. Relay's rules govern what Relay itself does, not what the provider can do.
+- **Sessions can reach Relay.** A session is given the paths to Relay's database and sockets so it can report. Relay checks that a report comes from the worker it is about, but nothing stops a process running as you from going around that. Do not treat one session as isolated from another.
+- **Opening a folder inspects it with Git.** Relay disables `core.fsmonitor`, hooks (`core.hooksPath=/dev/null`), external diff tools and text converters while reading status and diffs. A clean filter named by the repository can still run, and creating a worktree for a writing worker runs the folder's checkout hook. Open folders you trust, as you would with any Git tool.
+- **One session's words reach another.** Review findings are typed into the session that wrote the change, and a handoff carries checkpoint text. Treat cross-session text like any other text a model reads.
 
 ## Check your changes
 
 ```sh
-make check   # formatting, vet and type checks
-make test    # Go tests and the usage rule tests
-make window  # drives the real window, hidden, from first launch to a finished session
+make check    # gofmt, go vet, TypeScript check and browser preview build
+make test     # Go tests (-race) and frontend usage rule tests
+make window   # drives the real window, hidden, using stand-in providers
 ```
 
-The window tests use stand-in providers, so they cost nothing. A few proofs run the real tools with one small prompt each. They are skipped unless you name a folder the tool already trusts:
+To inspect the window in a browser with built-in preview fixtures, run `make preview` and serve `frontend/dist-preview`. Run `make clean` to remove generated build files.
+
+<details>
+<summary>Real-provider proofs (opt-in, uses your subscription)</summary>
+
+`make window` uses stand-in providers and costs nothing. A few opt-in proofs send one small prompt each to a real provider and are skipped unless you point them at a folder the tool already trusts:
 
 ```sh
 RELAY_PROOF_DIR=/path/claude/trusts go test ./cmd/relay/ -run ClaudeCode
@@ -52,59 +95,45 @@ RELAY_PROOF_AGY_DIR=/path/antigravity/trusts go test ./cmd/relay/ -run Antigravi
 RELAY_PROOF_WAILS=1 RELAY_PROOF_DIR=/path/claude/trusts go test ./tests/appsmoke/ -run RealSession
 ```
 
-To look at the window in a browser with demo data, run `make preview` and serve `frontend/dist-preview`.
+There is also a real-worker delegation proof in `tests/delegation/` (`go test ./tests/delegation/ -run RealWorker`), gated by `RELAY_PROOF_DIR`, `RELAY_PROOF_CODEX_DIR` and `RELAY_PROOF_AGY_DIR`.
+
+</details>
 
 ## How it is put together
 
 ```mermaid
 flowchart LR
     Window[React window] <-->|typed events and calls| App[Go app]
-    App <--> Core[Relay's own Herdr Core]
-    Core <--> Tools[Claude Code, Codex, Antigravity]
+    App <--> Core["Relay's own Herdr Core"]
+    Core <--> Tools["Claude Code, Codex, Antigravity"]
     Tools -->|hooks| Reporter[relay command]
     Reporter --> DB[(SQLite)]
     App <--> DB
-    Reporter -.->|tells the app| App
+    Reporter -.->|notifies app| App
 ```
 
-| Folder | What is in it |
+Relay keeps its SQLite database, settings files, worker worktrees and its own Herdr Core instance under `~/Library/Application Support/Relay`, separate from any Herdr Core you run yourself.
+
+| Path | Role |
 |---|---|
-| `cmd/relay-desktop` | The app |
-| `cmd/relay` | The small command the providers' hooks run, also used for `relay task`, `relay inbox` and `relay checkpoint` |
-| `internal/app` | Puts the app together |
-| `internal/desktop` | What the window may call, and the events it follows |
-| `internal/session` | Starts, resumes and ends provider sessions |
-| `internal/terminal` | The client for Herdr Core |
-| `internal/providers` | One adapter per provider: how to launch it and how to read its reports |
-| `internal/storage` | The SQLite database |
-| `internal/task`, `internal/handoff` | Delegation, checkpoints and handoff |
-| `internal/usage`, `internal/autopilot` | Usage limit rules, routing rules and what Autopilot does |
-| `frontend` | The window |
-| `tests` | End-to-end tests and the payloads captured from the real tools |
-
-Relay keeps its data in `~/Library/Application Support/Relay`. Its Herdr Core is its own, apart from any you run yourself.
-
-## What Relay will not do
-
-- Answer, bypass or auto-approve a provider's own permission prompt. One command is allowed ahead of time, and only in Claude Code sessions Relay starts: Relay's own `relay task`, with which a worker reports
-- Start a provider in a mode that removes its own checks
-- Type an answer into a provider's prompt. What Relay types is a session's first message, a handoff or return, and a review's findings, and only while the provider reports that it is at rest. A prompt the provider does not report, as with Codex's folder trust, is one Relay cannot see
-- Merge, push or delete. Relay runs Git to look, and to make a worktree and branch for a worker that writes
-- Change your provider settings without asking. Antigravity's hooks file is touched only when you click the button that says so
-
-## What Relay is not
-
-Relay is not a sandbox. Read this before pointing it at work you do not trust.
-
-- **Sessions run as you.** Every program Relay starts runs under your account with what its provider's mode allows. A worker in an editing mode can delete files in its worktree, and can run Git, if its provider lets it. Relay's rules are about what Relay itself does.
-- **Sessions can reach Relay.** A session is given where Relay's database and sockets are, so that it can report. Relay checks that a report comes from the worker it is about, but nothing stops a program running as you from going around that. Do not treat one session as isolated from another.
-- **Opening a folder looks at it with Git.** Relay switches off the file system monitor, hooks, external diff tools and text converters that a folder's own Git settings name. A clean filter the folder names for some of its files can still run, and making a worktree for a worker runs the folder's checkout hook. Open folders you trust, as you would with any Git tool.
-- **One session's words reach another.** A review's findings are typed to the session that wrote the change, and a handoff carries a checkpoint's text. Treat them as you would any text a model reads.
+| `cmd/relay-desktop` | Desktop app entry point |
+| `cmd/relay` | CLI invoked by provider hooks, Claude Code's status line, and `relay task` / `relay inbox` / `relay checkpoint` |
+| `internal/app` | Wires the database, Herdr Core, services, Autopilot engine and Wails window |
+| `internal/desktop` | Wails services exposed to the window and typed events emitted to it |
+| `internal/session` | Starts, resumes, delivers messages to and ends provider sessions |
+| `internal/terminal` | JSON-RPC client and runtime manager for Herdr Core |
+| `internal/providers` | Adapters for Claude Code, Codex and Antigravity (launch args, hooks and usage readers) |
+| `internal/storage` | Local SQLite store and migrations |
+| `internal/workspace`, `internal/repo` | Workspace folder management and read-only Git status/diff reader |
+| `internal/task`, `internal/handoff` | Delegation, worktrees, checkpoints and handoffs |
+| `internal/usage`, `internal/autopilot` | Allowance rules, fixed routing lists and Autopilot engine |
+| `frontend` | React + TypeScript UI, xterm.js terminal panes and browser preview |
+| `tests` | End-to-end window tests, delegation proofs and captured provider fixtures |
 
 ## Status
 
-Relay is in development. `HANDOFF.md` records what has been verified and what is still to build, and `Relay_Project_Plan.md` is the plan. The approved design walkthrough is in `docs/review`.
+Relay is in development.
 
 ## Licence
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).
