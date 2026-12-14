@@ -198,7 +198,7 @@ jobs:
     # with its signature. Nightly runs stay on Linux; releases and manual runs
     # run every test here on a Mac.
     if: github.event_name != 'schedule' && (inputs.mac_build != false || inputs.mac_window != false)
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     concurrency:
       group: ci-mac-${{ github.event.pull_request.number || github.run_id }}
