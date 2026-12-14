@@ -1,0 +1,21 @@
+# Security
+
+## Reporting a vulnerability
+
+Report it privately through **Security > Report a vulnerability** on this repository. Do not open a public issue. Include the commit you built, your macOS version, the provider tools and their versions, and the steps to reproduce.
+
+Relay is published as source. Fixes land on `main`.
+
+## Known limit, not a vulnerability
+
+Relay is not a sandbox. Every session it starts runs under your account with what its provider's mode allows, and can reach Relay's own database and sockets. The README's "What Relay is not" says more. One session affecting another by acting as you, outside Relay's own commands, is that limit.
+
+## In scope
+
+- Relay answering, bypassing or pre-approving a provider's own permission prompt, beyond the one allow rule the README names, or starting a provider in a mode that removes its checks.
+- Relay merging, pushing or deleting without the person.
+- What Relay writes for the providers: the settings file it passes to Claude Code, the hook overrides it passes to Codex and its entry in Antigravity's hooks file.
+- The commands providers and sessions call (`relay hook`, `relay statusline`, `relay task`, `relay checkpoint`, `relay inbox`), and what a report can make Relay store, type or start.
+- How Relay runs Git in a folder it is pointed at, and the files and sockets it keeps in `~/Library/Application Support/Relay`.
+
+Relay makes no network calls of its own and holds no credentials. Problems in Claude Code, Codex, the Antigravity CLI or Herdr Core belong with their vendors.

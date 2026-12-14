@@ -4,6 +4,8 @@
 
 Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side by side in your folders. Sessions keep running when you close the window, using the tools you already have installed and signed in to. Relay never answers their permission prompts for you.
 
+> Relay is in development. It is published as source: you build it on your own Mac.
+
 ![The Relay workspace: sessions in the sidebar, a provider's own screen in the middle, and the inspector with changes, checkpoint, delegations and allowance on the right](docs/images/workspace.png)
 
 ## Requirements
@@ -17,7 +19,7 @@ Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side 
 
 ## Quick start
 
-Relay is published as source only. `make app` builds and ad-hoc signs `bin/Relay.app` for your Mac.
+`make app` builds and ad-hoc signs `bin/Relay.app` for your Mac.
 
 ```sh
 make app   # build bin/Relay.app
@@ -25,6 +27,12 @@ make run   # build and open it
 ```
 
 Run `make` on its own to list every target.
+
+### First run
+
+1. Click **New workspace** and open an existing folder, or create one.
+2. Pick a provider, type what it should work on and press Return.
+3. Answer the provider's own prompts, such as folder trust, in its screen. Relay never does.
 
 ## What Relay does
 
@@ -81,59 +89,7 @@ flowchart LR
     Rep --> Inbox["Inbox (once per task)"]
 ```
 
-<details>
-<summary>Worker permissions by provider</summary>
-
-| Provider | Read-only worker | Writing worker | Extra allow rules |
-|---|---|---|---|
-| **Claude Code** | `plan` mode (may stop at Claude Code's plan prompt) | `acceptEdits` in worktree | Allows `relay task` only (also covers `relay task delegate`), so writing workers report without asking |
-| **Codex** | `read-only` | `workspace-write` in worktree | None; asks as usual |
-| **Antigravity** | `plan` | `accept-edits` in worktree | None; asks as usual |
-
-</details>
-
-### Checkpoints, handoff and return
-
-Under Autopilot, one piece of work moves at most 3 times, handoffs and returns together, before Relay stops and asks.
-
-```mermaid
-sequenceDiagram
-    participant A as Session A
-    participant R as Relay
-    participant B as Session B
-
-    R->>R: Preview checkpoint and Git fingerprint
-    Note over A,B: By hand, you read the exact text and tick release. Autopilot acts at 5% left or less.
-    R->>A: Check at rest (idle, done or exited) and park
-    R->>B: Start in same folder with checkpoint text
-    Note over A,B: After reset (manual, or Autopilot with verified reading over 10% left)
-    R->>B: Check at rest and park
-    R->>A: Return with unseen checkpoints and Git state
-```
-
-### Autopilot routing
-
-Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard` or `review`.
-
-| Kind | `--role` | Models (in order) | Notes |
-|---|---|---|---|
-| **Plan** | Main session only | Fable (Claude), Astra (Codex) | Splits goals into features; not delegable |
-| **Hard** | `hard` | Fable (Claude), Astra (Codex) | Writes in worktree; stops in Inbox if it fails |
-| **Feature** | `feature` | Neon (Antigravity), Opus (Claude), Sol (Codex) | Writes in worktree; reviewed by another model |
-| **Quick** | `quick` | Haiku (Claude), Luna (Codex), Terra (Codex), Hydrogen (Antigravity) | Writes in worktree; medium thinking, never low; not reviewed |
-| **Review** | `review` | Astra (Codex), Fable (Claude) | Read-only; never the model that wrote the change |
-
-<details>
-<summary>Autopilot selection, escalation and return rules</summary>
-
-| Rule | Behaviour |
-|---|---|
-| **Selection** | Picks the first installed model with over 5% left on its governing limit. Unknown allowance is treated as having room; uninstalled providers are skipped. |
-| **Named `--provider`** | Runs on that provider as asked and is not automatically reviewed. |
-| **Escalation** | Failed `quick` moves to `feature`. Failed `feature` or 2 failed reviews moves to `hard` (once). Failure on `hard` stops in the Inbox. |
-| **Auto-handoff & return** | Hands off at 5% left or less (at most 3 moves total, handoffs and returns together). Returns automatically only after a verified reading of the exhausted limit taken after reset, within 10 minutes, with over 10% left. Limits scoped to a model group (`Gemini Models`) or without a reset time return manually. |
-
-</details>
+Worker permissions, handoff and return, and Autopilot's routing lists are in [docs/how-it-works.md](docs/how-it-works.md).
 
 ## What Relay will not do
 
@@ -157,7 +113,7 @@ Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard` or `rev
 | **Opening a folder runs Git** | Read-only checks switch off `core.fsmonitor`, hooks (`core.hooksPath=/dev/null`), external diff tools and text converters. A repository's clean filter can still run, and making a worktree for a writing worker runs the folder's checkout hook. Open only folders you trust. |
 | **Cross-session text** | Review findings are typed into the implementing session, and handoffs carry checkpoint text. Treat cross-session text like any other text a model reads. |
 
-## Check your changes
+## Development
 
 ```sh
 make check    # gofmt, go vet, TypeScript check and browser preview build
@@ -165,22 +121,7 @@ make test     # Go tests (-race) and frontend usage rule tests
 make window   # drives the real window, hidden, using stand-in providers
 ```
 
-Run `make preview` and serve `frontend/dist-preview` to view the UI in a browser. Run `make clean` to remove generated build files.
-
-<details>
-<summary>Real-provider proofs (opt-in, uses your subscription)</summary>
-
-`make window` uses stand-in providers and costs nothing. These proofs send one small prompt each to a real provider and are skipped unless you name a folder the tool already trusts:
-
-```sh
-RELAY_PROOF_DIR=/path/claude/trusts go test ./cmd/relay/ -run ClaudeCode
-RELAY_PROOF_AGY_DIR=/path/antigravity/trusts go test ./cmd/relay/ -run Antigravity
-RELAY_PROOF_WAILS=1 RELAY_PROOF_DIR=/path/claude/trusts go test ./tests/appsmoke/ -run RealSession
-```
-
-`tests/delegation/` also has a real-worker proof (`go test ./tests/delegation/ -run RealWorker`), gated by `RELAY_PROOF_DIR`, `RELAY_PROOF_CODEX_DIR` and `RELAY_PROOF_AGY_DIR`.
-
-</details>
+[CONTRIBUTING.md](CONTRIBUTING.md) has the rest, including the opt-in proofs that run the real providers.
 
 ## How it is put together
 
@@ -197,21 +138,13 @@ flowchart LR
 
 Data, settings, worker worktrees and Relay's isolated Herdr Core live under `~/Library/Application Support/Relay`.
 
-| Path | Role |
-|---|---|
-| `cmd/relay-desktop`, `cmd/relay` | Desktop app entry point and hook/statusline/task/inbox/checkpoint CLI |
-| `internal/app`, `internal/desktop` | Wiring, Wails services and typed window events |
-| `internal/session`, `internal/terminal` | Session lifecycle, message delivery and Herdr Core JSON-RPC client |
-| `internal/providers` | Claude Code, Codex and Antigravity launch, hooks and usage adapters |
-| `internal/storage` | Local SQLite store and migrations |
-| `internal/workspace`, `internal/repo` | Workspace folders and read-only Git status/diff reader |
-| `internal/task`, `internal/handoff` | Delegation, worktrees, checkpoints and handoffs |
-| `internal/usage`, `internal/autopilot` | Allowance rules, fixed routing lists and Autopilot engine |
-| `frontend`, `tests` | React + TypeScript UI, xterm.js panes, browser preview and end-to-end tests |
+The folder map is in [docs/how-it-works.md](docs/how-it-works.md#where-things-are).
 
-## Status
+## Help and contributing
 
-Relay is in development.
+- **Bugs and questions:** open an [issue](https://github.com/AMohamed0/relay/issues).
+- **Security:** report privately, as [SECURITY.md](SECURITY.md) says.
+- **Changes:** see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licence
 

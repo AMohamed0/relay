@@ -1,0 +1,65 @@
+# How Relay works
+
+The detail behind the [README](../README.md): what a worker may do, how work moves between providers, and how Autopilot picks a model.
+
+## Worker permissions by provider
+
+| Provider | Read-only worker | Writing worker | Extra allow rules |
+|---|---|---|---|
+| **Claude Code** | `plan` mode (may stop at Claude Code's plan prompt) | `acceptEdits` in worktree | Allows `relay task` only (also covers `relay task delegate`), so writing workers report without asking |
+| **Codex** | `read-only` | `workspace-write` in worktree | None; asks as usual |
+| **Antigravity** | `plan` | `accept-edits` in worktree | None; asks as usual |
+
+## Checkpoints, handoff and return
+
+Under Autopilot, one piece of work moves at most 3 times, handoffs and returns together, before Relay stops and asks.
+
+```mermaid
+sequenceDiagram
+    participant A as Session A
+    participant R as Relay
+    participant B as Session B
+
+    R->>R: Preview checkpoint and Git fingerprint
+    Note over A,B: By hand, you read the exact text and tick release. Autopilot acts at 5% left or less.
+    R->>A: Check at rest (idle, done or exited) and park
+    R->>B: Start in same folder with checkpoint text
+    Note over A,B: After reset (manual, or Autopilot with verified reading over 10% left)
+    R->>B: Check at rest and park
+    R->>A: Return with unseen checkpoints and Git state
+```
+
+## Autopilot routing
+
+Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard` or `review`.
+
+| Kind | `--role` | Models (in order) | Notes |
+|---|---|---|---|
+| **Plan** | Main session only | Fable (Claude), Astra (Codex) | Splits goals into features; not delegable |
+| **Hard** | `hard` | Fable (Claude), Astra (Codex) | Writes in worktree; stops in Inbox if it fails |
+| **Feature** | `feature` | Neon (Antigravity), Opus (Claude), Sol (Codex) | Writes in worktree; reviewed by another model |
+| **Quick** | `quick` | Haiku (Claude), Luna (Codex), Terra (Codex), Hydrogen (Antigravity) | Writes in worktree; medium thinking, never low; not reviewed |
+| **Review** | `review` | Astra (Codex), Fable (Claude) | Read-only; never the model that wrote the change |
+
+### Autopilot selection, escalation and return rules
+
+| Rule | Behaviour |
+|---|---|
+| **Selection** | Picks the first installed model with over 5% left on its governing limit. Unknown allowance is treated as having room; uninstalled providers are skipped. |
+| **Named `--provider`** | Runs on that provider as asked and is not automatically reviewed. |
+| **Escalation** | Failed `quick` moves to `feature`. Failed `feature` or 2 failed reviews moves to `hard` (once). Failure on `hard` stops in the Inbox. |
+| **Auto-handoff & return** | Hands off at 5% left or less (at most 3 moves total, handoffs and returns together). Returns automatically only after a verified reading of the exhausted limit taken after reset, within 10 minutes, with over 10% left. Limits scoped to a model group (`Gemini Models`) or without a reset time return manually. |
+
+## Where things are
+
+| Path | Role |
+|---|---|
+| `cmd/relay-desktop`, `cmd/relay` | Desktop app entry point and hook/statusline/task/inbox/checkpoint CLI |
+| `internal/app`, `internal/desktop` | Wiring, Wails services and typed window events |
+| `internal/session`, `internal/terminal` | Session lifecycle, message delivery and Herdr Core JSON-RPC client |
+| `internal/providers` | Claude Code, Codex and Antigravity launch, hooks and usage adapters |
+| `internal/storage` | Local SQLite store and migrations |
+| `internal/workspace`, `internal/repo` | Workspace folders and read-only Git status/diff reader |
+| `internal/task`, `internal/handoff` | Delegation, worktrees, checkpoints and handoffs |
+| `internal/usage`, `internal/autopilot` | Allowance rules, fixed routing lists and Autopilot engine |
+| `frontend`, `tests` | React + TypeScript UI, xterm.js panes, browser preview and end-to-end tests |
