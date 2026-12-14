@@ -1,10 +1,13 @@
 # Builds and checks Relay. Run "make" to see what is here.
 
 # Go 1.27 targets macOS 13. The C parts of the window are built for the same
-# release, which keeps the linker from warning about a mismatch.
+# release, which keeps the linker from warning about a mismatch. The checks
+# also run on Linux, whose compiler does not know these settings.
+ifeq ($(shell uname -s),Darwin)
 export MACOSX_DEPLOYMENT_TARGET := 13.0
 export CGO_CFLAGS := -mmacosx-version-min=13.0
 export CGO_LDFLAGS := -mmacosx-version-min=13.0
+endif
 
 WAILS := $(shell go env GOPATH)/bin/wails3
 APP := bin/Relay.app
