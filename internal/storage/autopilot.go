@@ -125,7 +125,8 @@ func (s *Store) Routed(ctx context.Context, task string) (RoutedWork, error) {
 // match a condition, oldest first.
 func (s *Store) routed(ctx context.Context, what, where string, args ...any) ([]RoutedWork, error) {
 	// The condition is one of this file's own, never text from outside. What varies goes in args.
-	rows, err := s.db.QueryContext(ctx, //nolint:gosec
+	//nolint:gosec
+	rows, err := s.db.QueryContext(ctx,
 		`SELECT `+routedColumns+` FROM autopilot_work w JOIN tasks t ON t.id = w.task
 		 WHERE w.settled = 0 AND `+where+` ORDER BY t.created_ms, w.task`, args...)
 	if err != nil {
