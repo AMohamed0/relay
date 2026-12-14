@@ -29,9 +29,7 @@ You need what the [README](README.md#requirements) lists. Tests that start sessi
 | **Conventional PR title** | The title becomes the commit on `main`, and a release reads it to work out the next version |
 | **Lint workflows and scripts** | actionlint, ShellCheck, and zizmor for security mistakes in the workflows |
 | **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
-| **Static analysis and build** | `make check`, tidy module files, golangci-lint, govulncheck, `npm audit`, then `make app` from a clean checkout |
-| **Tests** | `make test-ci`: the race detector, shuffled order, real sessions in a real Herdr Core |
-| **Window tests** | `make window-ci`: the real app, hidden, with stand-in providers |
+| **Mac checks** | On one Mac, in this order: `make check`, tidy module files, golangci-lint, govulncheck, `npm audit`, `make test-ci` (the race detector, shuffled order, real sessions in a real Herdr Core), `make window-ci` (the real app, hidden, with stand-in providers), then `make app` |
 
 A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).
 

@@ -65,12 +65,15 @@ jobs:
           shellcheck scripts/*.sh docs/review/review.command
           zizmor --offline .github
 
-  static:
-    name: Static analysis and build
+  mac:
+    name: Mac checks
+    # Everything that needs a Mac, in one job: one wait for a machine, one
+    # setup and one build that the later steps reuse. The quick checks come
+    # first, so a mistake shows up before the long ones start.
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     concurrency:
-      group: ci-static-${{ github.event.pull_request.number || github.run_id }}
+      group: ci-mac-${{ github.event.pull_request.number || github.run_id }}
       cancel-in-progress: true
     steps:
       - name: Checkout
@@ -80,6 +83,8 @@ jobs:
 
       - name: Set up the build tools
         uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
 
       - name: Format, vet and type checks
         run: make check
@@ -123,56 +128,20 @@ jobs:
           (cd frontend && npm audit --audit-level=high)
           (cd tests/wailsproof/frontend && npm audit --package-lock-only --audit-level=high)
 
-      - name: Build the app from this checkout
-        run: |
-          make app
-          codesign --verify --deep --strict bin/Relay.app
-          test -x bin/Relay.app/Contents/MacOS/Relay
-          test -x bin/Relay.app/Contents/Helpers/relay
-
-  test:
-    name: Tests
-    runs-on: macos-26
-    timeout-minutes: 30
-    concurrency:
-      group: ci-test-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the build tools
-        uses: ./.github/actions/setup
-        with:
-          herdr-core: "true"
-
       # Under the race detector, in shuffled order, with real sessions in a
       # real Herdr Core. A test that skips fails the run unless tests/ci lists
       # it: the only ones listed need a provider signed in to an account.
       - name: Test
         run: make test-ci
 
-  window:
-    name: Window tests
-    runs-on: macos-26
-    timeout-minutes: 30
-    concurrency:
-      group: ci-window-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the build tools
-        uses: ./.github/actions/setup
-        with:
-          herdr-core: "true"
-
       # The real app, hidden, driven from first launch to a finished session
       # with stand-in providers.
       - name: Drive the real window
         run: make window-ci
+
+      - name: Build the app from this checkout
+        run: |
+          make app
+          codesign --verify --deep --strict bin/Relay.app
+          test -x bin/Relay.app/Contents/MacOS/Relay
+          test -x bin/Relay.app/Contents/Helpers/relay
