@@ -6,8 +6,6 @@ import (
 	"time"
 )
 
-// These tests follow frontend/usage/return.test.mjs one for one.
-
 var (
 	active = Assignment{Task: "42", Attempt: "b"}
 	// The window ran out and was due back a second ago.

@@ -22,8 +22,7 @@ type Charge struct {
 }
 
 // InCharge reads the limits of one provider account for sessions in one
-// model group. It mirrors verified and inCharge in frontend/usage/limits.mjs,
-// which the window gives one provider's rows at a time.
+// model group.
 //
 // A provider can have several limits at once. The verified limit with the
 // least left is in charge, and any verified limit at zero blocks the

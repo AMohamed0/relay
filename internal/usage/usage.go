@@ -1,10 +1,8 @@
 // Package usage holds what Relay knows about a provider's subscription
 // allowance and the rules that decide what a reading means.
 //
-// The rules are the ones the window already uses, in frontend/usage. Each
-// function names the JavaScript it mirrors, and the tests follow the
-// JavaScript tests case for case, so a change to one side that is not made on
-// the other fails a test.
+// The rules were first worked out in JavaScript for the design walkthrough.
+// This package is now the only copy.
 //
 // Subscription allowance is the only thing kept here. How full a
 // conversation's context window is belongs to the session, never to a limit.
@@ -62,9 +60,7 @@ type Reading struct {
 	Read time.Time
 }
 
-// Check reports what is wrong with a reading, or nil. It mirrors the checks
-// in readSnapshot in frontend/usage/usage.mjs. That function also reads
-// Clearance's file format, which stays in the window.
+// Check reports what is wrong with a reading, or nil.
 func (r Reading) Check(now time.Time) error {
 	switch {
 	case r.Provider == "" || r.Account == "" || r.Key == "":
@@ -79,8 +75,7 @@ func (r Reading) Check(now time.Time) error {
 	return nil
 }
 
-// State is what a reading means right now. The values are the words
-// frontend/usage/usage.mjs uses.
+// State is what a reading means right now.
 type State string
 
 const (
@@ -101,8 +96,7 @@ const (
 	Unknown State = "Unknown"
 )
 
-// StateOf says what a reading means at the given time. It mirrors stateFor in
-// frontend/usage/usage.mjs.
+// StateOf says what a reading means at the given time.
 func StateOf(r Reading, now time.Time) State {
 	switch {
 	case !r.Reset.IsZero() && !r.Reset.After(now):
@@ -122,8 +116,7 @@ func StateOf(r Reading, now time.Time) State {
 }
 
 // Change is how much a limit moved between two readings of the same reset
-// period, and whether the two can be compared at all. It mirrors change in
-// frontend/usage/usage.mjs.
+// period, and whether the two can be compared at all.
 func Change(current, previous Reading) (float64, bool) {
 	same := current.Provider == previous.Provider && current.Account == previous.Account &&
 		current.Group == previous.Group && current.Key == previous.Key && current.Verified == previous.Verified

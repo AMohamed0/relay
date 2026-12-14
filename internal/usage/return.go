@@ -27,9 +27,7 @@ type Watch struct {
 	Status string
 }
 
-// ShouldPromptReturn reports whether to offer bringing the work back. It
-// mirrors shouldPromptReturn in frontend/usage/return.mjs, where one key
-// stands for the group and the limit together.
+// ShouldPromptReturn reports whether to offer bringing the work back.
 //
 // The offer needs a verified reading of the very limit that ran out, taken
 // after its reset and no more than ten minutes ago, with more than 10% left

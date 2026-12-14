@@ -102,7 +102,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 
 ```sh
 make check    # gofmt, go vet, TypeScript check and browser preview build
-make test     # Go tests (-race) and frontend usage rule tests
+make test     # Go tests under the race detector
 make window   # drives the real window, hidden, using stand-in providers
 ```
 

@@ -5,10 +5,8 @@ import (
 	"time"
 )
 
-// The first eight tests follow frontend/usage/limits.test.mjs one for one.
-
-// limit is a fresh, verified reading. Like the JavaScript fixture, the week
-// resets in 50 hours and everything else in two.
+// limit is a fresh, verified reading. The week resets in 50 hours and
+// everything else in two.
 func limit(key string, left float64, patch func(*Reading)) Reading {
 	reset := 2 * time.Hour
 	if key == Week {

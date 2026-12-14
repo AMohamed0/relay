@@ -109,7 +109,7 @@ jobs:
           actionlint -version
           zizmor --version
           actionlint
-          shellcheck scripts/*.sh docs/review/review.command
+          shellcheck scripts/*.sh
           zizmor --offline .github
 
   static:
