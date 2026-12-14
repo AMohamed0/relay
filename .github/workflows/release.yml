@@ -1,0 +1,148 @@
+name: Release
+
+# Cuts a source-only GitHub Release from main after running the full check
+# suite on Linux and macOS. Only the repository owner may run it, and only on
+# main. Start it from the command line with "make release".
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version without v (for example 0.2.0). Leave empty to compute from commits.
+        type: string
+        required: false
+        default: ""
+      dry_run:
+        description: Plan the release and run every check, but do not create the tag or release.
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Plan release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      last_tag: ${{ steps.plan.outputs.last_tag }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - name: Verify owner and main branch
+        env:
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$ACTOR" != "$OWNER" ]; then
+            echo "::error::Only the repository owner ($OWNER) may release (started by $ACTOR)."
+            exit 1
+          fi
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "::error::Only main may be released (started on $REF)."
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Compute next version
+        id: plan
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          last_tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          if [ -n "$last_tag" ]; then
+            commits=$(git log "${last_tag}..HEAD" --format=%s)
+          else
+            commits=$(git log --format=%s)
+          fi
+          version=$(printf '%s\n' "$commits" | sh scripts/release.sh next "$last_tag" "$REQUESTED_VERSION")
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::Tag v$version already exists."
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "last_tag=$last_tag"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Release plan"
+            echo ""
+            echo "- Version: \`v$version\`"
+            echo "- Target commit: \`$sha\`"
+            echo "- Previous tag: \`${last_tag:-none}\`"
+            echo "- Dry run: \`$DRY_RUN\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  checks:
+    name: Full checks
+    needs: [plan]
+    uses: ./.github/workflows/checks.yml
+
+  publish:
+    name: Publish release
+    needs: [plan, checks]
+    if: github.actor == github.repository_owner && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tested commit is still on main and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          LAST_TAG: ${{ needs.plan.outputs.last_tag }}
+          TESTED_SHA: ${{ needs.plan.outputs.sha }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          status=$(gh api "repos/$GH_REPO/compare/$TESTED_SHA...main" --jq .status)
+          if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
+            echo "::error::Tested commit $TESTED_SHA is no longer on main (compare status: $status)."
+            exit 1
+          fi
+          if [ -n "$LAST_TAG" ]; then
+            commits=$(git log "${LAST_TAG}..${TESTED_SHA}" --format=%s)
+          else
+            commits=$(git log "$TESTED_SHA" --format=%s)
+          fi
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n' "$commits" | sh scripts/release.sh notes > "$notes_file"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run: would create release v$VERSION targeting $TESTED_SHA"
+            cat "$notes_file"
+            {
+              echo "## Dry run complete (nothing published)"
+              echo ""
+              echo "Would create \`v$VERSION\` at \`$TESTED_SHA\` with notes:"
+              echo ""
+              cat "$notes_file"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh release create "v$VERSION" \
+            --target "$TESTED_SHA" \
+            --title "v$VERSION" \
+            --notes-file "$notes_file"

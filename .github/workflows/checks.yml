@@ -230,6 +230,10 @@ jobs:
         if: inputs.mac_build != false
         run: |
           make app
+          if grep -q '__VERSION__' bin/Relay.app/Contents/Info.plist; then
+            echo "::error::Info.plist version was not stamped."
+            exit 1
+          fi
           codesign --verify --deep --strict bin/Relay.app
           test -x bin/Relay.app/Contents/MacOS/Relay
           test -x bin/Relay.app/Contents/Helpers/relay

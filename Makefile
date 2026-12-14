@@ -12,7 +12,7 @@ endif
 WAILS := $(shell go env GOPATH)/bin/wails3
 APP := bin/Relay.app
 
-.PHONY: help app run check test window test-ci window-ci bindings frontend preview clean
+.PHONY: help app run check test window test-ci window-ci bindings frontend preview release clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z-]+):.*## (.*)/  make \1\t\2/'
@@ -36,7 +36,8 @@ app: frontend ## Build bin/Relay.app
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers $(APP)/Contents/Resources
 	go build -tags production -trimpath -o $(APP)/Contents/MacOS/Relay ./cmd/relay-desktop
 	go build -trimpath -o $(APP)/Contents/Helpers/relay ./cmd/relay
-	cp build/Info.plist $(APP)/Contents/Info.plist
+	@version=$$(sh scripts/release.sh app-version); \
+	sed "s/__VERSION__/$$version/g" build/Info.plist > $(APP)/Contents/Info.plist
 	cp frontend/assets/icon/Relay.icns $(APP)/Contents/Resources/Relay.icns
 	# Signing refuses files that carry extended attributes.
 	xattr -cr $(APP)
@@ -69,6 +70,9 @@ test-ci: ## Run the Go tests as CI does: shuffled, and nothing may skip unlisted
 
 window-ci: ## Run the window tests as CI does: nothing may skip unlisted
 	RELAY_PROOF_WAILS=1 sh scripts/ci-test.sh tests/ci/skips-window.txt -count=1 ./tests/appsmoke/ ./tests/wailsproof/
+
+release: ## Start a source release from main (optional VERSION=0.2.0, DRY_RUN=1)
+	sh scripts/trigger-release.sh
 
 clean: ## Remove what the build made
 	rm -rf bin frontend/dist/assets frontend/dist/index.html frontend/bindings
