@@ -62,6 +62,10 @@ The diagram of how a session moves between them is in [docs/how-it-works.md](doc
 Only one level of delegation is allowed: a worker cannot delegate further.
 
 ```mermaid
+---
+config:
+  look: handDrawn
+---
 flowchart LR
     Trigger["Delegate button or relay task delegate"] --> Gate{"From the Delegate button, or Autopilot on?"}
     Gate -->|No| Prop["Inbox proposal (waits for yes)"]
@@ -111,6 +115,10 @@ make window   # drives the real window, hidden, using stand-in providers
 ## How it is put together
 
 ```mermaid
+---
+config:
+  look: handDrawn
+---
 flowchart LR
     Window["React window"] <-->|"typed events and calls"| App["Go app"]
     App <--> Core["Relay's own Herdr Core"]
