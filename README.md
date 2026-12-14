@@ -55,6 +55,8 @@ Every session shows one state. It comes from the provider's own reports, never f
 | **Set aside** | Parked | Its work was handed to another session. It comes back with a return. |
 | **Ended** | Exited, Stopped, Error | The program quit, ended unexpectedly, or reported an error. Resume or restart it. |
 
+The diagram of how a session moves between them is in [docs/how-it-works.md](docs/how-it-works.md#session-states).
+
 ### Delegation and Inbox
 
 Only one level of delegation is allowed: a worker cannot delegate further.

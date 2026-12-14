@@ -1,6 +1,34 @@
 # How Relay works
 
-The detail behind the [README](../README.md): what a worker may do, how work moves between providers, and how Autopilot picks a model.
+The detail behind the [README](../README.md): how a session moves between states, what a worker may do, how work moves between providers, and how Autopilot picks a model.
+
+## Session states
+
+How a session moves from one state to the next. The state comes from the provider's own reports, never from reading its screen. A worker shows **Delegated** where another session shows **Working**.
+
+```mermaid
+stateDiagram-v2
+    state "Needs approval" as Approval
+    state "Needs input" as Input
+
+    [*] --> Starting
+    Starting --> Ready
+    Ready --> Working: message
+    Working --> Approval: permission prompt
+    Working --> Input: question
+    Approval --> Working: you answer
+    Input --> Working: you answer
+    Working --> Complete: turn ends
+    Working --> Error: provider error
+    Complete --> Working: next message
+    Complete --> Parked: hand off
+    Ready --> Parked: hand off
+    Parked --> Ready: return
+    Complete --> Exited: clean exit
+    Working --> Stopped: crash or signal
+    Exited --> Starting: resume
+    Stopped --> Starting: resume or restart
+```
 
 ## Worker permissions by provider
 
