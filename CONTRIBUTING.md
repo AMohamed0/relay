@@ -31,7 +31,7 @@ You need what the [README](README.md#requirements) lists. Tests that start sessi
 | **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
 | **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` |
 | **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core |
-| **Mac build and window tests** | On a Mac: `make window-ci`, the real app driven hidden with stand-in providers, then `make app` and its signature. A pull request that changes only documents leaves this one out |
+| **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. On a pull request each step runs only when files it depends on changed; nightly runs and releases always run both |
 
 A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).
 

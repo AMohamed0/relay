@@ -9,8 +9,12 @@ name: Checks
 on:
   workflow_call:
     inputs:
-      mac:
-        description: Run the job that needs a Mac. A pull request that only changes documents leaves it out.
+      mac_build:
+        description: Build and verify the signature of bin/Relay.app on a Mac.
+        type: boolean
+        default: true
+      mac_window:
+        description: Drive the real window on a Mac with make window-ci.
         type: boolean
         default: true
   schedule:
@@ -157,8 +161,8 @@ jobs:
     # What needs a Mac: the real app driven through its window, and the build
     # with its signature. A night's run and a release also run every test
     # here, on the system Relay is for.
-    if: inputs.mac != false
-    runs-on: macos-26
+    if: inputs.mac_build != false || inputs.mac_window != false
+    runs-on: macos-15
     timeout-minutes: 45
     concurrency:
       group: ci-mac-${{ github.event.pull_request.number || github.run_id }}
@@ -172,11 +176,12 @@ jobs:
       - name: Set up the build tools
         uses: ./.github/actions/setup
         with:
-          herdr-core: "true"
+          herdr-core: ${{ (inputs.mac_window != false || github.event_name != 'pull_request') && 'true' || 'false' }}
 
       # The real app, hidden, driven from first launch to a finished session
       # with stand-in providers.
       - name: Drive the real window
+        if: inputs.mac_window != false
         run: make window-ci
 
       - name: Every test, on a Mac
@@ -186,6 +191,7 @@ jobs:
           make test-ci
 
       - name: Build the app from this checkout
+        if: inputs.mac_build != false
         run: |
           make app
           codesign --verify --deep --strict bin/Relay.app

@@ -57,10 +57,13 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      code: ${{ steps.files.outputs.code }}
+      mac_build: ${{ steps.files.outputs.mac_build }}
+      mac_window: ${{ steps.files.outputs.mac_window }}
     steps:
-      # A pull request that changes only documents has nothing for a Mac to
-      # build or drive. Anything else, the workflows included, counts as code.
+      # Decide whether this pull request needs a Mac, and which Mac steps.
+      # Docs, CI-only files and pure backend packages run all Go, Herdr Core
+      # and static checks on Linux; nightly runs and releases run every Mac
+      # check unconditionally.
       - name: Look at the files
         id: files
         env:
@@ -70,18 +73,26 @@ jobs:
         run: |
           files=$(gh pr diff "$PR" --name-only)
           echo "$files"
-          if grep -qvE '(\.md$|^docs/|^LICENSE$)' <<< "$files"; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
+          window_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|tests/appsmoke/|tests/wailsproof/|tests/ci/skips-window\.txt$|scripts/ci-test\.sh$|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
+          build_re='^build/'
+          mac_window=false
+          mac_build=false
+          if grep -qE "$window_re" <<< "$files"; then
+            mac_window=true
+            mac_build=true
+          elif grep -qE "$build_re" <<< "$files"; then
+            mac_build=true
           fi
+          echo "mac_window=$mac_window" >> "$GITHUB_OUTPUT"
+          echo "mac_build=$mac_build" >> "$GITHUB_OUTPUT"
 
   checks:
     name: Checks
     needs: [changes]
     uses: ./.github/workflows/checks.yml
     with:
-      mac: ${{ needs.changes.outputs.code == 'true' }}
+      mac_build: ${{ needs.changes.outputs.mac_build == 'true' }}
+      mac_window: ${{ needs.changes.outputs.mac_window == 'true' }}
 
   gate:
     name: Gate
