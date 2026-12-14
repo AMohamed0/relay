@@ -1,0 +1,7 @@
+# What zizmor leaves out when it reads the workflows.
+rules:
+  # It asks for "$/path" in place of "./path" for an action or workflow in this
+  # repository. actionlint does not accept that form yet. Switch this back on
+  # and change the references once it does.
+  self-repository:
+    disable: true

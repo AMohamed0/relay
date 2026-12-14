@@ -1,18 +1,11 @@
 name: CI
 
-# The gate. Every pull request to main goes through it, main goes through it
-# again each night, and a release runs it once more before it tags anything.
+# The gate. Every pull request to main goes through it.
 on:
   pull_request:
     branches:
       - main
     types: [opened, edited, synchronize, reopened, ready_for_review]
-  schedule:
-    # Every night, to catch what no pull request caused: a new Herdr Core, a
-    # new runner image, a newly published vulnerability.
-    - cron: "17 9 * * *"
-  workflow_dispatch:
-  workflow_call:
 
 permissions:
   contents: read
@@ -20,7 +13,6 @@ permissions:
 jobs:
   title:
     name: Conventional PR title
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     concurrency:
@@ -39,60 +31,8 @@ jobs:
             exit 1
           fi
 
-  workflows:
-    name: Lint workflows and scripts
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    concurrency:
-      group: ci-workflows-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Dependabot does not track these pins. Raise each version with its checksum.
-      - name: Install actionlint
-        env:
-          VERSION: 1.7.12
-          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLo actionlint.tar.gz \
-            "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
-          echo "$SHA256  actionlint.tar.gz" | sha256sum -c -
-          mkdir actionlint
-          tar -xzf actionlint.tar.gz -C actionlint actionlint
-          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
-
-      # zizmor reads the workflows for security mistakes: code that could be
-      # injected, tokens with more access than a job needs, actions not pinned.
-      - name: Install zizmor
-        env:
-          VERSION: 1.33.1
-          SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLo zizmor.tar.gz \
-            "https://github.com/zizmorcore/zizmor/releases/download/v$VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
-          echo "$SHA256  zizmor.tar.gz" | sha256sum -c -
-          mkdir zizmor
-          tar -xzf zizmor.tar.gz -C zizmor
-          dirname "$(find "$RUNNER_TEMP/zizmor" -type f -name zizmor | head -n 1)" >> "$GITHUB_PATH"
-
-      - name: Lint
-        run: |
-          shellcheck --version
-          actionlint -version
-          zizmor --version
-          actionlint
-          shellcheck scripts/*.sh docs/review/review.command
-          zizmor --offline .github
-
   dependencies:
     name: Dependency review
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -110,141 +50,25 @@ jobs:
         with:
           fail-on-severity: moderate
 
-  static:
-    name: Static analysis and build
-    runs-on: macos-26
-    timeout-minutes: 30
-    concurrency:
-      group: ci-static-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the build tools
-        uses: ./.github/actions/setup
-
-      - name: Format, vet and type checks
-        run: make check
-
-      - name: The module files are tidy and what they name is unchanged
-        run: |
-          go mod tidy -diff
-          go mod verify
-
-      # Dependabot does not track this pin. Raise the version with its checksum.
-      - name: Install golangci-lint
-        env:
-          VERSION: 2.15.0
-          SHA256: d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLo golangci-lint.tar.gz \
-            "https://github.com/golangci/golangci-lint/releases/download/v$VERSION/golangci-lint-$VERSION-darwin-arm64.tar.gz"
-          echo "$SHA256  golangci-lint.tar.gz" | shasum -a 256 -c -
-          tar -xzf golangci-lint.tar.gz
-          echo "$RUNNER_TEMP/golangci-lint-$VERSION-darwin-arm64" >> "$GITHUB_PATH"
-
-      - name: Deeper static analysis
-        env:
-          MACOSX_DEPLOYMENT_TARGET: "13.0"
-          CGO_CFLAGS: -mmacosx-version-min=13.0
-          CGO_LDFLAGS: -mmacosx-version-min=13.0
-        run: |
-          golangci-lint version
-          golangci-lint config verify
-          golangci-lint run ./...
-
-      # Fails only for a vulnerability in code Relay actually calls.
-      - name: Known vulnerabilities in the Go code
-        env:
-          VERSION: v1.10.0
-        run: go run "golang.org/x/vuln/cmd/govulncheck@$VERSION" ./...
-
-      - name: Known vulnerabilities in the window's packages
-        run: |
-          (cd frontend && npm audit --audit-level=high)
-          (cd tests/wailsproof/frontend && npm audit --package-lock-only --audit-level=high)
-
-      - name: Build the app from this checkout
-        run: |
-          make app
-          codesign --verify --deep --strict bin/Relay.app
-          test -x bin/Relay.app/Contents/MacOS/Relay
-          test -x bin/Relay.app/Contents/Helpers/relay
-
-  test:
-    name: Tests
-    runs-on: macos-26
-    timeout-minutes: 30
-    concurrency:
-      group: ci-test-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the build tools
-        uses: ./.github/actions/setup
-        with:
-          herdr-core: "true"
-
-      # Under the race detector, in shuffled order, with real sessions in a
-      # real Herdr Core. A test that skips fails the run unless tests/ci lists
-      # it: the only ones listed need a provider signed in to an account.
-      - name: Test
-        run: make test-ci
-
-  window:
-    name: Window tests
-    runs-on: macos-26
-    timeout-minutes: 30
-    concurrency:
-      group: ci-window-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the build tools
-        uses: ./.github/actions/setup
-        with:
-          herdr-core: "true"
-
-      # The real app, hidden, driven from first launch to a finished session
-      # with stand-in providers.
-      - name: Drive the real window
-        run: make window-ci
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
 
   gate:
     name: Gate
     # The one result the rule on main asks for. It runs even when a job before
     # it failed, so that a failure is a red result and never a missing one.
     if: always()
-    needs: [title, workflows, dependencies, static, test, window]
+    needs: [title, dependencies, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Every check passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
-          # These run for every event and must have passed.
-          echo "$RESULTS" | jq -e '[.workflows, .static, .test, .window] | all(.result == "success")' > /dev/null
-          # These two look at a pull request. They may be skipped only when there is none.
-          if [ "$EVENT" = "pull_request" ]; then
-            echo "$RESULTS" | jq -e '[.title, .dependencies] | all(.result == "success")' > /dev/null
-          else
-            echo "$RESULTS" | jq -e '[.title, .dependencies] | all(.result == "success" or .result == "skipped")' > /dev/null
-          fi
+          echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
 
   merge:
     name: Merge when green
@@ -253,7 +77,6 @@ jobs:
     # started. Drafts wait. Pull requests from forks, bots and anyone else, and runs
     # that someone else's push or re-run started, are merged by the owner.
     if: >-
-      github.event_name == 'pull_request' &&
       !github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login == github.repository_owner &&

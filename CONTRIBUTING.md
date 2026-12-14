@@ -37,7 +37,7 @@ A test that skips fails the run unless `tests/ci` lists it. The only ones listed
 
 `tests/promises` reads the source and fails if Relay gains a flag that removes a provider's checks, a Git command other than the ones it uses to look and to make a worktree, a new place that starts a program, a network call, or published data that is not a stand-in. Each has a list in that file. Adding to a list is how a change says it meant to.
 
-The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The same gate runs on `main` every night.
+The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The same checks run on `main` every night.
 
 ## Rules a change must keep
 

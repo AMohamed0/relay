@@ -1,0 +1,178 @@
+name: Checks
+
+# The checks themselves. Every pull request runs them through CI, main runs
+# them again each night, and a release runs them once more before it tags.
+on:
+  workflow_call:
+  schedule:
+    # Every night, to catch what no pull request caused: a new Herdr Core, a
+    # new runner image, a newly published vulnerability.
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    name: Lint workflows and scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-workflows-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Dependabot does not track these pins. Raise each version with its checksum.
+      - name: Install actionlint
+        env:
+          VERSION: 1.7.12
+          SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v$VERSION/actionlint_${VERSION}_linux_amd64.tar.gz"
+          echo "$SHA256  actionlint.tar.gz" | sha256sum -c -
+          mkdir actionlint
+          tar -xzf actionlint.tar.gz -C actionlint actionlint
+          echo "$RUNNER_TEMP/actionlint" >> "$GITHUB_PATH"
+
+      # zizmor reads the workflows for security mistakes: code that could be
+      # injected, tokens with more access than a job needs, actions not pinned.
+      - name: Install zizmor
+        env:
+          VERSION: 1.33.1
+          SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo zizmor.tar.gz \
+            "https://github.com/zizmorcore/zizmor/releases/download/v$VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  zizmor.tar.gz" | sha256sum -c -
+          mkdir zizmor
+          tar -xzf zizmor.tar.gz -C zizmor
+          dirname "$(find "$RUNNER_TEMP/zizmor" -type f -name zizmor | head -n 1)" >> "$GITHUB_PATH"
+
+      - name: Lint
+        run: |
+          shellcheck --version
+          actionlint -version
+          zizmor --version
+          actionlint
+          shellcheck scripts/*.sh docs/review/review.command
+          zizmor --offline .github
+
+  static:
+    name: Static analysis and build
+    runs-on: macos-26
+    timeout-minutes: 30
+    concurrency:
+      group: ci-static-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the build tools
+        uses: ./.github/actions/setup
+
+      - name: Format, vet and type checks
+        run: make check
+
+      - name: The module files are tidy and what they name is unchanged
+        run: |
+          go mod tidy -diff
+          go mod verify
+
+      # Dependabot does not track this pin. Raise the version with its checksum.
+      - name: Install golangci-lint
+        env:
+          VERSION: 2.15.0
+          SHA256: d1e409481a8ca846c4bc97e781eb5cb1bd5c23353a0b3977a1cbda1b1b6447d5
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo golangci-lint.tar.gz \
+            "https://github.com/golangci/golangci-lint/releases/download/v$VERSION/golangci-lint-$VERSION-darwin-arm64.tar.gz"
+          echo "$SHA256  golangci-lint.tar.gz" | shasum -a 256 -c -
+          tar -xzf golangci-lint.tar.gz
+          echo "$RUNNER_TEMP/golangci-lint-$VERSION-darwin-arm64" >> "$GITHUB_PATH"
+
+      - name: Deeper static analysis
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "13.0"
+          CGO_CFLAGS: -mmacosx-version-min=13.0
+          CGO_LDFLAGS: -mmacosx-version-min=13.0
+        run: |
+          golangci-lint version
+          golangci-lint config verify
+          golangci-lint run ./...
+
+      # Fails only for a vulnerability in code Relay actually calls.
+      - name: Known vulnerabilities in the Go code
+        env:
+          VERSION: v1.10.0
+        run: go run "golang.org/x/vuln/cmd/govulncheck@$VERSION" ./...
+
+      - name: Known vulnerabilities in the window's packages
+        run: |
+          (cd frontend && npm audit --audit-level=high)
+          (cd tests/wailsproof/frontend && npm audit --package-lock-only --audit-level=high)
+
+      - name: Build the app from this checkout
+        run: |
+          make app
+          codesign --verify --deep --strict bin/Relay.app
+          test -x bin/Relay.app/Contents/MacOS/Relay
+          test -x bin/Relay.app/Contents/Helpers/relay
+
+  test:
+    name: Tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    concurrency:
+      group: ci-test-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the build tools
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+
+      # Under the race detector, in shuffled order, with real sessions in a
+      # real Herdr Core. A test that skips fails the run unless tests/ci lists
+      # it: the only ones listed need a provider signed in to an account.
+      - name: Test
+        run: make test-ci
+
+  window:
+    name: Window tests
+    runs-on: macos-26
+    timeout-minutes: 30
+    concurrency:
+      group: ci-window-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the build tools
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+
+      # The real app, hidden, driven from first launch to a finished session
+      # with stand-in providers.
+      - name: Drive the real window
+        run: make window-ci

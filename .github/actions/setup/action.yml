@@ -34,6 +34,7 @@ runs:
     # Herdr Core keeps the sessions' terminals. Its installer checks the
     # download against its own list. This checks again, by itself, that Apple
     # vouches for it as Herdr's: the team and the name its documentation gives.
+    # Relay looks for it in ~/.local/bin, where the installer puts it.
     - name: Install Herdr Core
       if: inputs.herdr-core == 'true'
       shell: bash
@@ -49,4 +50,3 @@ runs:
         grep -qx 'Identifier=dev.herdr.core' "$RUNNER_TEMP/herdr-core-signature.txt"
         grep -qx 'TeamIdentifier=2W9652Q7QR' "$RUNNER_TEMP/herdr-core-signature.txt"
         "$core" --version
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
