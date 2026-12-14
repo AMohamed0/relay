@@ -9,6 +9,14 @@ name: Checks
 on:
   workflow_call:
     inputs:
+      code:
+        description: Run static analysis and the Go test suite on Linux.
+        type: boolean
+        default: true
+      workflows:
+        description: Lint GitHub Actions workflows and shell scripts.
+        type: boolean
+        default: true
       mac_build:
         description: Build and verify the signature of bin/Relay.app on a Mac.
         type: boolean
@@ -27,8 +35,34 @@ permissions:
   contents: read
 
 jobs:
+  docs:
+    name: Privacy check on docs
+    # Docs-only PRs skip the full build and test jobs, but still verify no real
+    # email address or home folder path slipped into published files.
+    if: inputs.code == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ci-docs-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Check published files for real data
+        run: go test -count=1 ./tests/promises/ -run TestNothingPublishedHoldsRealData
+
   workflows:
     name: Lint workflows and scripts
+    if: inputs.workflows != false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency:
@@ -80,6 +114,7 @@ jobs:
 
   static:
     name: Static analysis
+    if: inputs.code != false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
@@ -134,6 +169,7 @@ jobs:
 
   test:
     name: Tests
+    if: inputs.code != false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     concurrency:
