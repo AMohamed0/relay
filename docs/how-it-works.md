@@ -7,6 +7,10 @@ The detail behind the [README](../README.md): how a session moves between states
 How a session moves from one state to the next. The state comes from the provider's own reports, never from reading its screen. A worker shows **Delegated** where another session shows **Working**.
 
 ```mermaid
+---
+config:
+  look: handDrawn
+---
 stateDiagram-v2
     state "Needs approval" as Approval
     state "Needs input" as Input
@@ -43,6 +47,10 @@ stateDiagram-v2
 Under Autopilot, one piece of work moves at most 3 times, handoffs and returns together, before Relay stops and asks.
 
 ```mermaid
+---
+config:
+  look: handDrawn
+---
 sequenceDiagram
     participant A as Session A
     participant R as Relay
