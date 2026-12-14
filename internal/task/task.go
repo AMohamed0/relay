@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
@@ -46,6 +47,47 @@ var (
 	// ErrNoText means a task or a report was given without any words.
 	ErrNoText = errors.New("task: there is no text")
 )
+
+type taskKey struct {
+	store *storage.Store
+	task  string
+}
+
+type taskLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+var (
+	taskLocksMu sync.Mutex
+	taskLocks   = map[taskKey]*taskLock{}
+)
+
+// lockTask serialises launches, retries and reconciliation of the same task
+// within this process so a concurrent retry cannot mistake an in-flight launch
+// for a dead worker.
+func lockTask(store *storage.Store, id string) func() {
+	key := taskKey{store: store, task: id}
+	taskLocksMu.Lock()
+	entry := taskLocks[key]
+	if entry == nil {
+		entry = &taskLock{}
+		taskLocks[key] = entry
+	}
+	entry.refs++
+	taskLocksMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		taskLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(taskLocks, key)
+		}
+		taskLocksMu.Unlock()
+	}
+}
 
 // Tasks delegates tasks and takes in what their workers report.
 type Tasks struct {
@@ -165,6 +207,8 @@ func (t *Tasks) Delegate(ctx context.Context, r Request) (storage.Task, error) {
 		return storage.Task{}, err
 	}
 	task.Created = worker.Created
+	unlock := lockTask(t.Store, id)
+	defer unlock()
 	if err := t.Store.CreateDelegation(ctx, task, worker, branch); err != nil {
 		return storage.Task{}, err
 	}
@@ -185,6 +229,8 @@ func (t *Tasks) Retry(ctx context.Context, id string) (storage.Task, error) {
 // RetryWith is Retry with a note for the new worker, which it is given
 // after the task: what a review found wrong with the earlier attempt.
 func (t *Tasks) RetryWith(ctx context.Context, id, note string) (storage.Task, error) {
+	unlock := lockTask(t.Store, id)
+	defer unlock()
 	task, err := t.Store.Task(ctx, id)
 	if err != nil {
 		return storage.Task{}, err
@@ -235,7 +281,10 @@ func (t *Tasks) Reconcile(ctx context.Context) error {
 		return err
 	}
 	for _, attempt := range uncertain {
-		if _, err := t.settle(ctx, attempt); err != nil && !errors.Is(err, storage.ErrStale) {
+		unlock := lockTask(t.Store, attempt.Task)
+		_, err := t.settle(ctx, attempt)
+		unlock()
+		if err != nil && !errors.Is(err, storage.ErrStale) {
 			return err
 		}
 	}
