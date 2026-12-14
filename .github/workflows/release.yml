@@ -1,7 +1,11 @@
 name: Release
 
-# Only the owner may release from main. Dry runs build the same archive
-# without publishing it. Pass full_checks=true to repeat the PR checks.
+# Only the owner may release from main, and "make release" is how. That
+# command builds the app on the owner's Mac, because GitHub's Mac runners are
+# often not available, then starts this workflow. The workflow works out the
+# version, writes the notes and creates the release as a draft. The command
+# attaches the app to the draft and publishes it. Pass full_checks=true to
+# repeat the PR checks first.
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +15,7 @@ on:
         required: false
         default: ""
       dry_run:
-        description: Plan and build without creating the tag or release.
+        description: Plan without creating the release.
         type: boolean
         required: false
         default: false
@@ -97,56 +101,13 @@ jobs:
     if: inputs.full_checks == true
     uses: ./.github/workflows/checks.yml
 
-  build:
-    name: Package the Apple Silicon app
+  draft:
+    name: Draft the release
     needs: [plan, checks]
     if: >-
       !cancelled() &&
       needs.plan.result == 'success' &&
-      (needs.checks.result == 'success' || !inputs.full_checks)
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      # The default checkout is the commit on main this run started from, the
-      # same one the plan read. The build stops if the two ever differ.
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up the build tools
-        uses: ./.github/actions/setup
-
-      - name: Build and package Relay
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-          PLANNED_SHA: ${{ needs.plan.outputs.sha }}
-        run: |
-          test "$(git rev-parse HEAD)" = "$PLANNED_SHA"
-          test "$(uname -m)" = arm64
-          make app
-          test "$(plutil -extract CFBundleShortVersionString raw bin/Relay.app/Contents/Info.plist)" = "$VERSION"
-          codesign --verify --deep --strict bin/Relay.app
-          archive="Relay-v$VERSION-darwin-arm64.zip"
-          ditto -c -k --sequesterRsrc --keepParent bin/Relay.app "$archive"
-          shasum -a 256 "$archive" > checksums.txt
-
-      - name: Save the release files
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: relay-macos
-          path: |
-            Relay-v${{ needs.plan.outputs.version }}-darwin-arm64.zip
-            checksums.txt
-          if-no-files-found: error
-          compression-level: 0
-
-  publish:
-    name: Publish release
-    needs: [plan, build]
-    if: >-
-      !cancelled() &&
-      needs.build.result == 'success' &&
+      (needs.checks.result == 'success' || !inputs.full_checks) &&
       github.actor == github.repository_owner &&
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -160,13 +121,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Get the release files
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: relay-macos
-          path: ${{ runner.temp }}/dist
-
-      - name: Verify tested commit is still on main and publish
+      - name: Verify the commit is still on main and draft the release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -175,7 +130,6 @@ jobs:
           TESTED_SHA: ${{ needs.plan.outputs.sha }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          (cd "$RUNNER_TEMP/dist" && shasum -a 256 -c checksums.txt)
           status=$(gh api "repos/$GH_REPO/compare/$TESTED_SHA...main" --jq .status)
           if [ "$status" != "identical" ] && [ "$status" != "ahead" ]; then
             echo "::error::Tested commit $TESTED_SHA is no longer on main (compare status: $status)."
@@ -190,7 +144,7 @@ jobs:
           printf '%s\n' "$commits" | sh scripts/release.sh notes > "$notes_file"
 
           if [ "$DRY_RUN" = "true" ]; then
-            echo "Dry run: would create release v$VERSION targeting $TESTED_SHA"
+            echo "Dry run: would draft release v$VERSION targeting $TESTED_SHA"
             cat "$notes_file"
             {
               echo "## Dry run complete (nothing published)"
@@ -202,8 +156,12 @@ jobs:
             exit 0
           fi
 
+          # A draft left by a release that stopped halfway makes way for this one.
+          if [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" = "true" ]; then
+            gh release delete "v$VERSION" --yes
+          fi
           gh release create "v$VERSION" \
-            "$RUNNER_TEMP/dist/Relay-v$VERSION-darwin-arm64.zip" "$RUNNER_TEMP/dist/checksums.txt" \
+            --draft \
             --target "$TESTED_SHA" \
             --title "v$VERSION" \
             --notes-file "$notes_file"
