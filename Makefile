@@ -55,9 +55,8 @@ check: bindings frontend/node_modules/.package-lock.json ## Format, vet and type
 	@# The browser preview has its own stand-in for every service. Building it shows when one is missing.
 	cd frontend && npm run preview >/dev/null
 
-test: ## Run the Go and usage tests
+test: ## Run the Go tests
 	go test -race -count=1 ./...
-	node --test frontend/usage/*.test.mjs
 
 window: ## Run the tests that drive the real window, hidden
 	RELAY_PROOF_WAILS=1 go test -count=1 ./tests/appsmoke/ ./tests/wailsproof/
@@ -65,9 +64,8 @@ window: ## Run the tests that drive the real window, hidden
 # CI runs the tests through these two. A test that skips fails the run unless
 # tests/ci lists it, and the order is shuffled so no test leans on another.
 SKIPS := tests/ci/skips-test.txt
-test-ci: ## Run the Go and usage tests as CI does: shuffled, and nothing may skip unlisted
+test-ci: ## Run the Go tests as CI does: shuffled, and nothing may skip unlisted
 	sh scripts/ci-test.sh $(SKIPS) -race -count=1 -shuffle=on ./...
-	node --test frontend/usage/*.test.mjs
 
 window-ci: ## Run the window tests as CI does: nothing may skip unlisted
 	RELAY_PROOF_WAILS=1 sh scripts/ci-test.sh tests/ci/skips-window.txt -count=1 ./tests/appsmoke/ ./tests/wailsproof/

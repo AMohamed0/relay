@@ -1,5 +1,5 @@
-/* The approved workspace design, as drawn in docs/review/Relay_Desktop.html. Rules for the
-   parts only the app has, such as the live terminal, are in app.css. */
+/* The approved workspace design. Rules for the parts only the app has, such as
+   the live terminal, are in app.css. */
 /* Schibsted Grotesk is embedded under the SIL Open Font License 1.1. See frontend/assets/fonts/OFL.txt. */
 @font-face{font-family:"Schibsted Grotesk";src:url("../assets/fonts/SchibstedGrotesk.ttf") format("truetype");font-weight:400 900;font-display:swap}
 

@@ -7,10 +7,7 @@ import (
 	"time"
 )
 
-// These tests follow frontend/usage/usage.test.mjs. Two of its tests have no
-// counterpart here: the one for Clearance's file format, which only the
-// window reads, and the one for late snapshots, which the store answers and
-// internal/storage tests.
+// Late readings are the store's to answer, and internal/storage tests them.
 
 var now = time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
 

@@ -90,8 +90,7 @@ func TestAPartialUpdateLeavesTheOtherLimitsAndTheirTimesAlone(t *testing.T) {
 	}
 }
 
-// This is the Go side of "late snapshots cannot undo newer readings" in
-// frontend/usage/usage.test.mjs.
+// A reading that arrives late cannot undo a newer one.
 func TestALateReadingCannotUndoANewerOne(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "relay.db"))
 	recordUsage(t, s, reading(usage.Week, 40, usageNow.Add(time.Second)))

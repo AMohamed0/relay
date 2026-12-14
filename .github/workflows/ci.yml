@@ -75,7 +75,7 @@ jobs:
           files=$(gh pr diff "$PR" --name-only)
           echo "$files"
           docs_re='(\.md$|^docs/|^LICENSE$)'
-          workflows_re='^(\.github/|scripts/|docs/review/review\.command$)'
+          workflows_re='^(\.github/|scripts/)'
           window_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|tests/appsmoke/|tests/wailsproof/|tests/ci/skips-window\.txt$|scripts/ci-test\.sh$|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
           build_re='^build/'
           code=false

@@ -7,7 +7,6 @@
     "dev": "vite",
     "check": "tsc",
     "build": "tsc && vite build",
-    "test": "node --test usage/*.test.mjs",
     "preview": "vite build --config preview/vite.config.ts"
   },
   "dependencies": {

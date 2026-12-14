@@ -11,7 +11,7 @@ You need what the [README](README.md#requirements) lists. Tests that start sessi
 | Command | What it checks |
 |---|---|
 | `make check` | Formatting, `go vet`, the TypeScript types and the browser preview build |
-| `make test` | The Go tests under the race detector and the usage rule tests |
+| `make test` | The Go tests under the race detector |
 | `make window` | The real window, hidden, with stand-in providers. Run it if you changed the window or how the app is wired |
 | `make test-ci`, `make window-ci` | The same two as CI runs them: shuffled, and no test may skip unless `tests/ci` lists it |
 
