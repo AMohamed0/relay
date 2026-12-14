@@ -61,8 +61,9 @@ window: ## Run the tests that drive the real window, hidden
 
 # CI runs the tests through these two. A test that skips fails the run unless
 # tests/ci lists it, and the order is shuffled so no test leans on another.
+SKIPS := tests/ci/skips-test.txt
 test-ci: ## Run the Go and usage tests as CI does: shuffled, and nothing may skip unlisted
-	sh scripts/ci-test.sh tests/ci/skips-test.txt -race -count=1 -shuffle=on ./...
+	sh scripts/ci-test.sh $(SKIPS) -race -count=1 -shuffle=on ./...
 	node --test frontend/usage/*.test.mjs
 
 window-ci: ## Run the window tests as CI does: nothing may skip unlisted
