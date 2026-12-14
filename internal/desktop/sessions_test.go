@@ -223,12 +223,13 @@ func TestAScreenShowsTypesAndNeverStopsTheProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	// painted collects what the view shows until it has shown want. With ack,
-	// it tells the service what it has shown, as the window does.
+	// it tells the service what it has shown, as the window does. A long line
+	// such as a macOS temp path wraps across rows with \r\n at the view width.
 	var shown bytes.Buffer
 	painted := func(want string, ack bool) {
 		t.Helper()
 		timeout := time.After(20 * time.Second)
-		for !strings.Contains(shown.String(), want) {
+		for !strings.Contains(strings.ReplaceAll(shown.String(), "\r\n", ""), want) {
 			select {
 			case e := <-b.window:
 				switch data := e.data.(type) {
