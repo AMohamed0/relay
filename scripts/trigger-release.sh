@@ -3,7 +3,8 @@
 #
 # Environment:
 #   VERSION  Optional MAJOR.MINOR.PATCH version (default: computed from commits)
-#   DRY_RUN  Set to 1 or true to plan and run checks without tagging or publishing
+#   DRY_RUN  Set to 1 or true to plan without tagging or publishing
+#   FULL     Set to 1 or true to re-run the full Linux and Mac check suite first
 set -eu
 
 version=${VERSION:-}
@@ -17,11 +18,21 @@ case "${DRY_RUN:-}" in
         ;;
 esac
 
+full_checks=false
+case "${FULL:-}" in
+    1|true|yes|TRUE|YES) full_checks=true ;;
+    ""|0|false|no|FALSE|NO) full_checks=false ;;
+    *)
+        printf 'FULL must be 1/true or 0/false, got %s\n' "$FULL" >&2
+        exit 2
+        ;;
+esac
+
 before=$(gh run list --workflow release.yml --branch main --limit 1 --json databaseId --jq '.[0].databaseId // 0')
 if [ -n "$version" ]; then
-    gh workflow run release.yml --ref main -f "version=$version" -f "dry_run=$dry_run"
+    gh workflow run release.yml --ref main -f "version=$version" -f "dry_run=$dry_run" -f "full_checks=$full_checks"
 else
-    gh workflow run release.yml --ref main -f "dry_run=$dry_run"
+    gh workflow run release.yml --ref main -f "dry_run=$dry_run" -f "full_checks=$full_checks"
 fi
 
 run_id=""
