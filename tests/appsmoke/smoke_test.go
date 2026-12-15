@@ -45,8 +45,8 @@ done
 // helpers is put on the page once. It finds things the way a person would:
 // by the words on them.
 const helpers = `
-// A hidden window is given no animation frames, and the terminal draws on
-// them. A timer stands in, so its screen can be read like a visible one.
+// A hidden window is given no animation frames, and the conversation may
+// draw on them. A timer stands in, so it can be read like a visible one.
 window.requestAnimationFrame = (draw) => setTimeout(() => draw(performance.now()), 16);
 window.cancelAnimationFrame = (timer) => clearTimeout(timer);
 window.smoke = {
@@ -80,13 +80,19 @@ window.smoke = {
   text(selector) {
     return [...document.querySelectorAll(selector)].map((e) => e.textContent.trim());
   },
+  // The conversation on screen, as its words.
   screen() {
-    return [...document.querySelectorAll(".xterm-rows > div")].map((row) => row.textContent).join("\n");
+    return document.querySelector(".pane .chat")?.innerText ?? "";
   },
-  paste(text) {
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    document.querySelector(".xterm-helper-textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true }));
+  // The person answers what the provider asks with a button in the conversation.
+  answer(option) {
+    const b = [...document.querySelectorAll('.pane .chat button[data-option="' + option + '"]')].find((one) => !one.disabled);
+    if (!b) throw new Error("the conversation offers no " + option + " to click");
+    b.click();
+  },
+  // The person says they trust the folder a first session is about to start in.
+  trust() {
+    smoke.click("Trust this folder");
   },
 };
 return true;
@@ -370,11 +376,32 @@ func build(t *testing.T, ctx context.Context) (program, reporter string) {
 			builtErr = err
 			return
 		}
+		// The host that runs the tests' stand-in providers.
+		if err := run(".", "go", "build", "-tags", "appsmoke", "-o", filepath.Join(dir, "standin"), "./standin"); err != nil {
+			builtErr = err
+			return
+		}
 	})
 	if builtErr != nil {
 		t.Fatal(builtErr)
 	}
 	return builtProgram, builtReporter
+}
+
+// trust says, as the person would on the New session screen, that the
+// workspace's folder is one they trust. Nothing starts in it before that.
+func (p *page) trust() {
+	p.t.Helper()
+	p.do(`smoke.trust()`)
+	p.until("the folder trusted", `!smoke.button("Trust this folder")`)
+}
+
+// standIn is the host that runs a stand-in provider for a session, in place
+// of Relay's own, which runs a real one.
+func standIn(t *testing.T, ctx context.Context) string {
+	t.Helper()
+	build(t, ctx)
+	return filepath.Join(builtDir, "standin")
 }
 
 // TestTheWindowFromFirstLaunchToAFinishedSession drives the real window with
@@ -407,7 +434,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+filepath.Join(dir, "support"), "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 
 	// First launch: nothing exists yet, and the window says what to do.
@@ -453,19 +480,27 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// Start a session. The provider opens on a prompt of its own: the window
 	// shows it as needing approval and types nothing into it.
+	// Nothing starts in a folder until the person says they trust it.
+	if start := p.read(`smoke.field("What should Claude Code work on?").closest("form").querySelector("[type=submit]").disabled`); start != "true" {
+		t.Errorf("before the folder is trusted, the start button's disabled is %s", start)
+	}
+	p.do(`smoke.trust()`)
+	p.until("the folder trusted", `!smoke.button("Trust this folder")`)
 	p.do(`smoke.fill("What should Claude Code work on?", "check the reconnect test"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the session in the sidebar", `smoke.text(".session b").includes("check the reconnect test")`)
-	p.until("the provider's own prompt on its screen", `smoke.screen().includes("Trust this folder?")`)
+	p.until("what the provider asks, in the conversation", `smoke.screen().includes("Trust this folder?") && document.querySelector('.pane .chat .item.ask button[data-option="allow"]')`)
 	p.until("the approval mark", `smoke.text(".session .mark em").includes("Approval")`)
-	if held := p.read(`document.querySelector(".pane .composer textarea").placeholder + "|" + document.querySelector(".pane .composer textarea").disabled`); held != `"Answer the approval in the session first|true"` {
-		t.Errorf("while the provider asks, the message box is %s", held)
-	}
+	// A message is never an answer: one sent now is refused, and the first
+	// message still waits.
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "yes"); smoke.submit(smoke.field("Message Claude Code in check the reconnect test"))`)
+	p.until("the message refused as an answer", `document.querySelector(".pane [role=alert]")?.textContent.includes("not one")`)
 	if strings.Contains(p.read(`smoke.screen()`), "heard") {
-		t.Fatal("something was typed into the provider's own prompt")
+		t.Fatal("something reached the provider while it waited for an answer")
 	}
 
-	// The person answers in the session's own screen. Only then does the first message go in.
-	p.do(`smoke.paste("yes\n")`)
+	// The person answers with the button in the conversation. Only then does the first message go in.
+	p.do(`smoke.answer("allow")`)
+	p.until("the answer shown where it was asked", `smoke.screen().includes("Allowed")`)
 	p.until("the first message on the screen", `smoke.screen().includes("heard check the reconnect test")`)
 	p.until("the session ready again", `!document.querySelector(".pane .composer textarea").disabled`)
 
@@ -558,17 +593,15 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	if saved := p.read(`JSON.parse(localStorage.getItem("relay.layout.v1")).theme`); saved != `"paper"` {
 		t.Errorf("the remembered theme is %s", saved)
 	}
-	// The session's own screen changes with the window around it: Paper's text,
-	// and nothing still painted in Midnight's page colour, which is #10121e.
-	p.until("a session's screen", `document.querySelector(".screen .xterm-rows")`)
-	if screen := p.read(`(() => {
+	// The conversation changes with the window around it: nothing in it is
+	// still painted in Midnight's page colour, which is #10121e.
+	p.until("the conversation", `document.querySelector(".pane .chat .item")`)
+	if chat := p.read(`(() => {
   const page = getComputedStyle(document.querySelector(".surface")).backgroundColor;
-  const text = getComputedStyle(document.body).color;
-  const inside = [...document.querySelectorAll(".screen .xterm, .screen .xterm *")].map((part) => getComputedStyle(part).backgroundColor).filter((colour) => colour === "rgb(16, 18, 30)");
-  const rows = getComputedStyle(document.querySelector(".screen .xterm-rows")).color;
-  return rows !== text ? "its text is " + rows + " and the window's is " + text : inside.length ? "it is painted " + inside[0] + " on a page that is " + page : "paper";
-})()`); screen != `"paper"` {
-		t.Errorf("the session's screen after the switch to Paper: %s", screen)
+  const inside = [...document.querySelectorAll(".pane .chat, .pane .chat *")].map((part) => getComputedStyle(part).backgroundColor).filter((colour) => colour === "rgb(16, 18, 30)");
+  return inside.length ? "it is painted " + inside[0] + " on a page that is " + page : "paper";
+})()`); chat != `"paper"` {
+		t.Errorf("the conversation after the switch to Paper: %s", chat)
 	}
 
 	// Ending a session asks first, then stops its program and takes it out of the sidebar.
@@ -672,7 +705,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("a dismissed report is still pending")
 	}
 	p.until("the same sessions after reopening", `smoke.text(".session b").join() === "review the change,tidy the plan"`)
-	p.until("the session it was on", `document.querySelector(".crumb b").textContent === "tidy the plan" && document.querySelector(".pane .xterm")`)
+	p.until("the session it was on", `document.querySelector(".crumb b").textContent === "tidy the plan" && document.querySelector(".pane .chat")`)
 	// That screen opened before this test could stand in for the hidden
 	// window's animation frames, so look at each session's screen afresh.
 	p.do(`[...document.querySelectorAll(".session")][0].click()`)
@@ -783,7 +816,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 
@@ -843,6 +876,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 	p.until("the folder preview", `!smoke.button("Create workspace").disabled`)
 	p.do(`smoke.click("Create workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in Atlas"`)
+	p.trust()
 	p.do(`smoke.fill("What should Claude Code work on?", "plan the parser"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the parent's first message on its screen", `smoke.screen().includes("heard plan the parser")`)
 
@@ -1125,7 +1159,7 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	}
 
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 	p.do(limitsHelpers)
@@ -1191,6 +1225,7 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	p.until("the folder preview", `document.querySelector(".pathBox output").textContent.endsWith("/Developer/Atlas") && !smoke.button("Create workspace").disabled`)
 	p.do(`smoke.click("Create workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in Atlas"`)
+	p.trust()
 	p.do(`smoke.click("Claude Code")`)
 	p.until("Claude Code chosen", `document.querySelector('[aria-label="What should Claude Code work on?"]')`)
 	p.do(`smoke.fill("What should Claude Code work on?", "check the limits"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
@@ -1309,7 +1344,7 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 
@@ -1322,9 +1357,10 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.until("the folder accepted", `!smoke.button("Open workspace").disabled`)
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in recovery"`)
+	p.trust()
 	p.do(`smoke.fill("What should Claude Code work on?", "restore the sessions"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the provider's own prompt", `smoke.screen().includes("Trust this folder?")`)
-	p.do(`smoke.paste("yes\n")`)
+	p.do(`smoke.answer("allow")`)
 	p.until("the first session at rest", `smoke.screen().includes("heard restore the sessions") && !document.querySelector(".pane .composer textarea").disabled`)
 
 	// The work has no checkpoint yet, and the session that holds it can hand it off.
@@ -1357,7 +1393,7 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	if strings.Contains(p.read(`smoke.screen()`), "heard") {
 		t.Fatal("something was typed into the receiver's own prompt")
 	}
-	p.do(`smoke.paste("yes\n")`)
+	p.do(`smoke.answer("allow")`)
 	p.until("the approved text on the receiver's screen", `smoke.screen().includes("heard") && smoke.screen().includes("plan.md")`)
 
 	// The parked session says where its work went, takes no messages, and offers the way back.
@@ -1436,7 +1472,7 @@ func TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 
@@ -1449,6 +1485,7 @@ func TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes(t *testing.T) {
 	p.until("the folder accepted", `!smoke.button("Open workspace").disabled`)
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in atlas"`)
+	p.trust()
 	p.do(`smoke.fill("What should Claude Code work on?", "plan the importer"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the planner's first message on its screen", `smoke.screen().includes("heard plan the importer")`)
 
@@ -1548,6 +1585,7 @@ func TestARealSessionFromABareEnvironment(t *testing.T) {
 	p.until("the folder accepted", `!smoke.button("Open workspace").disabled`)
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent.startsWith("New session in ")`)
+	p.trust()
 	// Claude Code is not on the bare PATH. Finding it proves the login shell was asked.
 	if disabled := p.read(`smoke.button("Claude Code").disabled`); disabled != "false" {
 		t.Fatal("Claude Code was not found from a bare environment")

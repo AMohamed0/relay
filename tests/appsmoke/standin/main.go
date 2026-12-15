@@ -148,6 +148,12 @@ func (b *bridge) write(line string) error {
 
 func (b *bridge) Send(text string) error {
 	b.mu.Lock()
+	if b.ask != nil {
+		// The script reads its next line as the answer. A message must
+		// never be that line.
+		b.mu.Unlock()
+		return errors.New("the stand-in is waiting for an answer, and a message is not one")
+	}
 	id := b.id("user")
 	b.mu.Unlock()
 	b.to.Put(chat.Item{ID: id, Kind: chat.KindUser, Text: text, Done: true})
