@@ -275,6 +275,12 @@ var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // Efforts returns the reasoning efforts Relay passes to Antigravity.
 func Efforts() []string { return slices.Clone(efforts) }
 
+// Check reports what Relay will not start Antigravity with, or nil.
+func (l Launch) Check() error {
+	_, err := l.Argv()
+	return err
+}
+
 // Argv returns the program and arguments to hand to the terminal host.
 func (l Launch) Argv() ([]string, error) {
 	if !filepath.IsAbs(l.Executable) {

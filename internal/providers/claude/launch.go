@@ -116,6 +116,20 @@ func Settings(reporter string) ([]byte, error) {
 	}, "", "  ")
 }
 
+// ChatSettings returns the settings file for Claude Code run without its
+// screen. There the host tells Relay what happens, so no hooks are needed,
+// and Claude Code draws no status line. What is left is the one allow rule
+// described at Settings: a session may run Relay's own task command without
+// being asked, which is how a worker reports by itself.
+func ChatSettings(reporter string) ([]byte, error) {
+	if !filepath.IsAbs(reporter) {
+		return nil, errors.New("claude: settings need an absolute reporter path")
+	}
+	return json.MarshalIndent(map[string]any{
+		"permissions": map[string][]string{"allow": {"Bash(" + shellQuote(reporter) + " task *)"}},
+	}, "", "  ")
+}
+
 // shellQuote makes a path safe as one word of a POSIX shell command.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"

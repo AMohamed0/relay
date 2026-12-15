@@ -112,6 +112,23 @@ var efforts = []string{"low", "medium", "high", "xhigh"}
 // Efforts returns the reasoning efforts Relay passes to Codex.
 func Efforts() []string { return slices.Clone(efforts) }
 
+// Check reports what Relay will not start Codex with, or nil.
+func (l Launch) Check() error {
+	if !filepath.IsAbs(l.Executable) {
+		return errors.New("codex: launch needs an absolute executable path")
+	}
+	if !slices.Contains(sandboxes, l.Sandbox) {
+		return errors.New("codex: launch needs a sandbox Relay supports")
+	}
+	if l.Resume != "" && !events.SafeID(l.Resume) {
+		return fmt.Errorf("codex: launch: %w", events.ErrUnsafeID)
+	}
+	if l.Effort != "" && !slices.Contains(efforts, l.Effort) {
+		return errors.New("codex: launch needs a reasoning effort Relay supports")
+	}
+	return nil
+}
+
 // Argv returns the program and arguments to hand to the terminal host. The
 // hooks travel as config overrides, so nothing is written to the person's
 // Codex files. Codex shows its own "Hooks need review" prompt until the
