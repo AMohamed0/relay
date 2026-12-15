@@ -12,6 +12,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 	"github.com/AMohamed0/relay/internal/terminal/coretest"
@@ -91,6 +92,7 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 	b.backend = &Backend{
 		Store: store, Socket: core.Socket, Home: home,
 		Launcher: &session.Launcher{
+			Host:  sessiontest.Direct,
 			Store: store, Socket: core.Socket, Reporter: filepath.Join(bin, "relay"), Database: database,
 			Support:    filepath.Join(dir, "support"),
 			Executable: func(name string) (string, error) { return filepath.Join(bin, name), nil },
@@ -101,6 +103,10 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 	made, err := (&Workspaces{Backend: b.backend}).Add(ctx, WorkspaceRequest{Folder: "~", Create: true, Name: "Atlas"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The person says they trust the folder, as the New session screen asks them to.
+	if made, err = (&Workspaces{Backend: b.backend}).Trust(ctx, made.ID); err != nil || !made.Trusted {
+		t.Fatalf("trusting the workspace: %+v, %v", made, err)
 	}
 	b.workspace = made
 	return b
@@ -681,5 +687,29 @@ func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
 	}
 	if _, err := pilot.Set(ctx, "no-such-workspace", true); err == nil {
 		t.Error("Autopilot was turned on for a workspace that does not exist")
+	}
+}
+
+func TestNothingStartsInAFolderThePersonHasNotTrusted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	workspaces := &Workspaces{Backend: b.backend}
+	fresh, err := workspaces.Add(ctx, WorkspaceRequest{Folder: "~", Create: true, Name: "Unknown"})
+	if err != nil || fresh.Trusted {
+		t.Fatalf("a new workspace = %+v, %v; want it not yet trusted", fresh, err)
+	}
+	request := StartRequest{Workspace: fresh.ID, Provider: "claude", Title: "Look around", Mode: "manual"}
+	if _, err := b.sessions.Start(ctx, request); err == nil || !strings.Contains(err.Error(), "trust") {
+		t.Fatalf("starting in a folder nobody trusted: %v, want a refusal that says why", err)
+	}
+	if all, err := b.sessions.List(ctx); err != nil || len(all) != 0 {
+		t.Errorf("the refused start left %d sessions, %v", len(all), err)
+	}
+	if _, err := workspaces.Trust(ctx, fresh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if started, err := b.sessions.Start(ctx, request); err != nil || !started.Live {
+		t.Errorf("starting once the folder is trusted: %+v, %v", started, err)
 	}
 }

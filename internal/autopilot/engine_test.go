@@ -244,7 +244,7 @@ func TestQuickWorkStartsAtMediumThinking(t *testing.T) {
 	if err != nil || model.Name != "Luna" {
 		t.Fatalf("the quick fix went to %s, %v; want Luna", model.Name, err)
 	}
-	if argv := b.started(t, ctx, quick); !slices.Contains(argv, `model_reasoning_effort="medium"`) || !slices.Contains(argv, "gpt-6-luna") {
+	if argv := b.started(t, ctx, quick); !slices.Contains(argv, "medium") || !slices.Contains(argv, "gpt-6-luna") {
 		t.Errorf("the quick fix runs %q, want Luna at medium thinking", argv)
 	}
 	// Other work keeps the provider's own level.

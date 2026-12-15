@@ -184,6 +184,7 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 	tasks := &task.Tasks{Store: store, Launcher: &session.Launcher{
 		Store: store, Socket: socket, Reporter: reporter, Database: database, Support: filepath.Dir(database),
 		Notify:     os.Getenv("RELAY_NOTIFY"),
+		App:        os.Getenv("RELAY_APP"),
 		Env:        map[string]string{"PATH": path},
 		Executable: func(name string) (string, error) { return session.Find(path, name) },
 	}}

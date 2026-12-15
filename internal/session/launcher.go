@@ -52,6 +52,9 @@ type Launcher struct {
 	// Executable finds a program by name: a provider's, which is claude,
 	// codex or agy, or git.
 	Executable func(name string) (string, error)
+	// App is the path of the app's own program. A session's host lets only
+	// that program follow its conversation and answer what the provider asks.
+	App string
 	// Host builds the command line that runs a provider without its screen,
 	// from the provider's name and what it is started with. Nil means the
 	// relay command's own host, which is what the app uses.
@@ -230,7 +233,7 @@ func (l *Launcher) run(ctx context.Context, n storage.Session, workspace storage
 // writer: after its task moved on, carrying it on there would put two
 // writers in one folder.
 func (l *Launcher) place(ctx context.Context, n storage.Session, workspace storage.Workspace) (string, map[string]string, error) {
-	env := map[string]string{"RELAY_SESSION": n.ID, "RELAY_DB": l.Database, "RELAY_SOCKET": l.Socket, "RELAY_NOTIFY": l.Notify, "RELAY_CHATS": l.Chats()}
+	env := map[string]string{"RELAY_SESSION": n.ID, "RELAY_DB": l.Database, "RELAY_SOCKET": l.Socket, "RELAY_NOTIFY": l.Notify, "RELAY_CHATS": l.Chats(), "RELAY_APP": l.App}
 	for name, value := range l.Env {
 		env[name] = value
 	}

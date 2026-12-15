@@ -38,7 +38,8 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 		t.Fatal(err)
 	}
 	const standIn = "#!/bin/sh\necho \"session=$RELAY_SESSION db=$RELAY_DB tool=$TOOLS\"\necho \"task=$RELAY_TASK attempt=$RELAY_ATTEMPT\"\necho \"core=$RELAY_SOCKET\"\necho \"cwd=$(pwd)\"\nsleep 600\n"
-	for _, name := range []string{"claude", "codex", "agy"} {
+	// The relay command is a stand-in too: every session's program is its host.
+	for _, name := range []string{"claude", "codex", "agy", "relay"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(standIn), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +54,7 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 	}
 	b.launcher = &Launcher{
 		Store: store, Socket: core.Socket,
-		Reporter: "/Applications/Relay.app/Contents/MacOS/relay", Database: filepath.Join(dir, "relay.db"),
+		Reporter: filepath.Join(bin, "relay"), Database: filepath.Join(dir, "relay.db"),
 		Support: filepath.Join(dir, "support"),
 		Env:     map[string]string{"TOOLS": "from-the-login-shell"},
 		Executable: func(name string) (string, error) {
@@ -116,7 +117,8 @@ func TestStartRunsTheProviderInItsWorkspace(t *testing.T) {
 	running := b.terminalOf(t, ctx, n.ID)
 	program, _ := b.launcher.Executable("claude")
 	settings := filepath.Join(b.launcher.Support, "claude-settings.json")
-	want := []string{program, "--settings", settings, "--permission-mode", "manual", "--model", "haiku"}
+	// What the core starts is Relay's host, which is told how to run Claude Code.
+	want := []string{b.launcher.Reporter, "host", "claude", "--executable", program, "--mode", "manual", "--settings", settings, "--model", "haiku"}
 	if !slices.Equal(running.Argv, want) || running.Cwd != b.workspace.Path {
 		t.Errorf("started %q in %s\nwant    %q in %s", running.Argv, running.Cwd, want, b.workspace.Path)
 	}
@@ -137,7 +139,7 @@ func TestStartRunsTheProviderInItsWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if beside := b.terminalOf(t, ctx, other.ID); beside.Address == running.Address || beside.Argv[2] != "plan" {
+	if beside := b.terminalOf(t, ctx, other.ID); beside.Address == running.Address || beside.Argv[2] != "antigravity" || beside.Argv[len(beside.Argv)-1] != "plan" {
 		t.Errorf("the second session runs %q on %s", beside.Argv, beside.Address)
 	}
 }
@@ -203,8 +205,8 @@ func TestEndStopsTheProgramAndResumeCarriesOn(t *testing.T) {
 	if second.Address == "" || second.Address == first.Address {
 		t.Fatalf("after resuming, the live terminal is %+v", second)
 	}
-	if second.Argv[1] != "resume" || second.Argv[len(second.Argv)-1] != "0199-conversation" {
-		t.Errorf("resumed with %q, want codex resume … 0199-conversation", second.Argv)
+	if n := len(second.Argv); second.Argv[2] != "codex" || second.Argv[n-2] != "--resume" || second.Argv[n-1] != "0199-conversation" {
+		t.Errorf("resumed with %q, want the host for codex with --resume 0199-conversation", second.Argv)
 	}
 
 	if err := b.launcher.End(ctx, n.ID); err != nil {

@@ -29,6 +29,11 @@ type Host struct {
 	// Limits stores subscription limits. Either may be nil.
 	Record func(events.Event)
 	Limits func([]usage.Reading)
+	// Allow says whether a connection may follow the conversation and act
+	// in it. An answer to an ask is the person's alone to give, so the app
+	// lets in the window and nothing else: least of all the provider, which
+	// could otherwise approve its own requests. Nil lets nobody in.
+	Allow func(net.Conn) bool
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
@@ -215,6 +220,10 @@ func (h *Host) Serve(ctx context.Context, on net.Listener) error {
 				return nil
 			}
 			return err
+		}
+		if h.Allow == nil || !h.Allow(conn) {
+			conn.Close()
+			continue
 		}
 		go h.follow(ctx, conn)
 	}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -68,9 +69,20 @@ func host(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 	told := os.Getenv("RELAY_NOTIFY")
+	// The window is the only thing let in. RELAY_APP names the app's own
+	// program, as the app set it when it started this session.
+	app, _ := filepath.EvalSymlinks(os.Getenv("RELAY_APP"))
 	one := &chat.Host{
 		Driver:   driver,
 		Terminal: os.Stdout,
+		Allow: func(conn net.Conn) bool {
+			from, err := chat.PeerProgram(conn)
+			if err != nil || app == "" {
+				return false
+			}
+			from, err = filepath.EvalSymlinks(from)
+			return err == nil && from == app
+		},
 		Record: func(e events.Event) {
 			// Stored, the ID is given back to the provider when the session is resumed.
 			if !events.SafeID(e.Session) {

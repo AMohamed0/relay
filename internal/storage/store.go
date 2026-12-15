@@ -211,6 +211,11 @@ var migrations = []string{
 	) WITHOUT ROWID;`,
 	// Handoffs made before the thinking level could be chosen start at the default.
 	`ALTER TABLE handoffs ADD COLUMN effort TEXT NOT NULL DEFAULT '';`,
+	// When the person said they trust a workspace's folder. A workspace that
+	// already had a session was trusted in its provider's own screen, which
+	// asked before this column existed.
+	`ALTER TABLE workspaces ADD COLUMN trusted_ms INTEGER;
+	UPDATE workspaces SET trusted_ms = created_ms WHERE id IN (SELECT workspace FROM sessions);`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

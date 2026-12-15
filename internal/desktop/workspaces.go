@@ -17,10 +17,13 @@ type Workspace struct {
 	CreatedMs int64  `json:"createdMs"`
 	// Autopilot means Relay follows the routing here without asking.
 	Autopilot bool `json:"autopilot"`
+	// Trusted means the person said they trust the folder. Sessions start
+	// only in a trusted workspace.
+	Trusted bool `json:"trusted"`
 }
 
 func shown(w storage.Workspace) Workspace {
-	return Workspace{ID: w.ID, Name: w.Name, Path: w.Path, CreatedMs: w.Created.UnixMilli(), Autopilot: w.Autopilot}
+	return Workspace{ID: w.ID, Name: w.Name, Path: w.Path, CreatedMs: w.Created.UnixMilli(), Autopilot: w.Autopilot, Trusted: w.Trusted}
 }
 
 // WorkspaceRequest is what the New workspace form holds.
@@ -79,6 +82,17 @@ func (w *Workspaces) Add(ctx context.Context, r WorkspaceRequest) (Workspace, er
 		return Workspace{}, errors.New(sentence(err))
 	}
 	return shown(made), nil
+}
+
+// Trust records that the person trusts a workspace's folder. A provider run
+// without its screen never asks whether a folder is trusted, and it runs the
+// folder's own hooks and tools, so Relay asks instead, once for each workspace.
+func (w *Workspaces) Trust(ctx context.Context, id string) (Workspace, error) {
+	if err := w.Backend.Store.TrustWorkspace(ctx, id, time.Now()); err != nil {
+		return Workspace{}, errors.New("That workspace is no longer in Relay.")
+	}
+	trusted, err := w.Backend.Store.Workspace(ctx, id)
+	return shown(trusted), err
 }
 
 // Remove takes a workspace out of Relay. Its folder and files are not

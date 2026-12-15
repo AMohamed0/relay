@@ -20,6 +20,7 @@ import (
 	"github.com/AMohamed0/relay/internal/desktop"
 	"github.com/AMohamed0/relay/internal/handoff"
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -138,6 +139,7 @@ func TestATaskGoesToAnotherProviderAndComesBack(t *testing.T) {
 	gate := filepath.Join(dir, "acknowledge-now")
 	path := filepath.Dir(git) + ":/usr/bin:/bin"
 	launcher := &session.Launcher{
+		Host:  sessiontest.Direct,
 		Store: store, Socket: core.Socket, Reporter: reporter, Database: database, Support: dir,
 		Env: map[string]string{"GATE": gate, "PATH": path},
 		Executable: func(name string) (string, error) {

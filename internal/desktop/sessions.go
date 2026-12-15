@@ -158,6 +158,14 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	if title == "" {
 		return Session{}, errors.New("give the session a title")
 	}
+	// Nothing is started in a folder the person has not said they trust. A
+	// session's worker starts in its session's workspace, which is trusted
+	// by then.
+	if in, err := s.Backend.Store.Workspace(ctx, r.Workspace); err != nil {
+		return Session{}, err
+	} else if !in.Trusted {
+		return Session{}, errors.New("Say that you trust this folder before a session starts in it.")
+	}
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
 		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Effort: r.Effort, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
 	})

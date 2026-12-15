@@ -137,6 +137,12 @@ func run(o Options) error {
 		}
 		o.Socket = runtime.Socket()
 	}
+	// The app's own program is the only one a session's host lets follow its
+	// conversation.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	reporter, err := findReporter()
 	if err != nil {
 		return &startError{err: err, say: "This copy of Relay is incomplete: its reporter is missing from inside the app. Install Relay again."}
@@ -147,6 +153,7 @@ func run(o Options) error {
 		Store:       store, Socket: o.Socket, Home: o.Home,
 		Launcher: &session.Launcher{
 			Store: store, Socket: o.Socket, Reporter: reporter, Database: database, Support: o.Support,
+			App:        self,
 			Notify:     filepath.Join(o.Support, "n.sock"),
 			Env:        map[string]string{"PATH": path},
 			Executable: o.Executable,
