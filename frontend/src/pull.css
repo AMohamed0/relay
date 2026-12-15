@@ -9,7 +9,9 @@
 .pull details[open] summary .icon{transform:rotate(180deg)}
 .pull ul{list-style:none;padding:0;margin:4px 0}
 .pull li{display:flex;align-items:baseline;justify-content:space-between;gap:8px;border-top:1px solid var(--line);padding-block:5px}
-.pull li span:first-child{color:var(--fg)}
+.pull li>:first-child{color:var(--fg);min-width:0;overflow-wrap:anywhere}
+.pull .checkLink{padding:0;height:auto;min-width:0;justify-content:flex-start;text-align:left;white-space:normal;color:var(--fg);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.pull .checkLink:enabled:hover{background:none;color:var(--text);text-decoration-color:currentColor}
 .pull li span+span{text-align:right;flex:none}
 .pull summary span{white-space:nowrap}
 .pull summary b{font-weight:600}

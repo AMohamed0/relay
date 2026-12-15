@@ -50,6 +50,10 @@ const helpers = `
 window.requestAnimationFrame = (draw) => setTimeout(() => draw(performance.now()), 16);
 window.cancelAnimationFrame = (timer) => clearTimeout(timer);
 window.smoke = {
+  // The menu bar owns the shortcuts and sends each choice to the page as a command. This is that command arriving.
+  command(name) {
+    window._wails.dispatchWailsEvent({ name: "relay:command", data: name });
+  },
   button(name) {
     return [...document.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") || "").trim() === name || b.textContent.trim() === name);
   },
@@ -453,7 +457,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("the session in the sidebar", `smoke.text(".session b").includes("check the reconnect test")`)
 	p.until("the provider's own prompt on its screen", `smoke.screen().includes("Trust this folder?")`)
 	p.until("the approval mark", `smoke.text(".session .mark em").includes("Approval")`)
-	if held := p.read(`document.querySelector(".pane .composer input").placeholder + "|" + document.querySelector(".pane .composer input").disabled`); held != `"Answer the approval in the session first|true"` {
+	if held := p.read(`document.querySelector(".pane .composer textarea").placeholder + "|" + document.querySelector(".pane .composer textarea").disabled`); held != `"Answer the approval in the session first|true"` {
 		t.Errorf("while the provider asks, the message box is %s", held)
 	}
 	if strings.Contains(p.read(`smoke.screen()`), "heard") {
@@ -463,7 +467,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	// The person answers in the session's own screen. Only then does the first message go in.
 	p.do(`smoke.paste("yes\n")`)
 	p.until("the first message on the screen", `smoke.screen().includes("heard check the reconnect test")`)
-	p.until("the session ready again", `!document.querySelector(".pane .composer input").disabled`)
+	p.until("the session ready again", `!document.querySelector(".pane .composer textarea").disabled`)
 
 	// A message from the box below the screen.
 	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "edit the notes"); smoke.submit(smoke.field("Message Claude Code in check the reconnect test"))`)
@@ -482,7 +486,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("the new title everywhere", `smoke.text(".session b").includes("Reconnect test") && document.querySelector(".crumb b").textContent === "Reconnect test" && !document.querySelector("dialog[open]")`)
 
 	// A second session beside it, then both on screen in a split.
-	p.do(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, bubbles: true }))`)
+	p.do(`smoke.command("new-session")`)
 	p.until("the New session form again", `document.querySelector("h1")?.textContent === "New session in Atlas"`)
 	p.do(`smoke.click("Codex"); `)
 	p.until("Codex chosen", `document.querySelector('[aria-label="What should Codex work on?"]')`)
@@ -514,8 +518,13 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Errorf("the narrow split's headings are not level: %s (height/top of each)", tops)
 	}
 	// The message field says why it is held, and in a pane this narrow the line is cut with dots.
-	if cut := p.read(`getComputedStyle(document.querySelector(".pane .prompt input")).textOverflow`); cut != `"ellipsis"` {
-		t.Errorf("a long line in the message field is cut with %s, want ellipsis", cut)
+	// The page cannot ask for a placeholder's computed style, so the rule that styles this field's is read.
+	if cut := p.read(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]).filter((rule) => rule.selectorText?.endsWith("::placeholder") && box.matches(rule.selectorText.slice(0, -"::placeholder".length)));
+  return rules.map((rule) => rule.style.whiteSpace + "/" + rule.style.textOverflow).join(" ");
+})()`); cut != `"nowrap/ellipsis"` {
+		t.Errorf("a long line in the message field is cut with %s, want it on one line and cut with an ellipsis", cut)
 	}
 	p.do(`smoke.click("Close split")`)
 	p.until("one pane again", `document.querySelectorAll(".pane").length === 1`)
@@ -534,7 +543,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.size(1440, 900)
 
 	// Search finds a session by its words and opens it.
-	p.do(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))`)
+	p.do(`smoke.command("search")`)
 	p.until("the search box", `document.querySelector('dialog[open] [aria-label="Search sessions"]')`)
 	p.do(`smoke.fill("Search sessions", "reconnect")`)
 	p.until("one match", `smoke.text(".searchResult").length === 1`)
@@ -583,7 +592,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.until("the stopped session", `document.querySelector(".gone .callout")?.textContent.includes("stopped by signal 9") && smoke.text(".session .mark em").includes("Stopped")`)
-	if held := p.read(`document.querySelector(".pane .composer input").placeholder`); held != `"Not running"` {
+	if held := p.read(`document.querySelector(".pane .composer textarea").placeholder`); held != `"Not running"` {
 		t.Errorf("with its program gone, the message box says %s", held)
 	}
 	p.do(`smoke.click("Start again")`)
@@ -1227,7 +1236,7 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	})
 
 	// A Codex session beside it shows Codex's allowance.
-	p.do(`document.dispatchEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, bubbles: true }))`)
+	p.do(`smoke.command("new-session")`)
 	p.until("the New session form again", `document.querySelector("h1")?.textContent === "New session in Atlas"`)
 	p.do(`smoke.click("Codex")`)
 	p.until("Codex chosen", `document.querySelector('[aria-label="What should Codex work on?"]')`)
@@ -1316,7 +1325,7 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.do(`smoke.fill("What should Claude Code work on?", "restore the sessions"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the provider's own prompt", `smoke.screen().includes("Trust this folder?")`)
 	p.do(`smoke.paste("yes\n")`)
-	p.until("the first session at rest", `smoke.screen().includes("heard restore the sessions") && !document.querySelector(".pane .composer input").disabled`)
+	p.until("the first session at rest", `smoke.screen().includes("heard restore the sessions") && !document.querySelector(".pane .composer textarea").disabled`)
 
 	// The work has no checkpoint yet, and the session that holds it can hand it off.
 	p.until("the checkpoint card", `smoke.text(".inspect .point p").some((line) => line.startsWith("No checkpoint yet."))`)
@@ -1354,7 +1363,7 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	// The parked session says where its work went, takes no messages, and offers the way back.
 	p.do(`[...document.querySelectorAll(".session")][0].click()`)
 	p.until("the parked session", `document.querySelector(".panehead strong").textContent === "Claude Code" && smoke.text(".inspect .point p").some((line) => line.startsWith("Handed to Codex")) && smoke.button("Review return")`)
-	if held := p.read(`document.querySelector(".pane .composer input").disabled + "|" + document.querySelector(".pane .composer input").placeholder.startsWith("Parked")`); held != `"true|true"` {
+	if held := p.read(`document.querySelector(".pane .composer textarea").disabled + "|" + document.querySelector(".pane .composer textarea").placeholder.startsWith("Parked")`); held != `"true|true"` {
 		t.Errorf("a parked session's message box is %s, want it off and saying why", held)
 	}
 	p.do(`smoke.click("Review return")`)

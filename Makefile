@@ -6,7 +6,9 @@
 ifeq ($(shell uname -s),Darwin)
 export MACOSX_DEPLOYMENT_TARGET := 13.0
 export CGO_CFLAGS := -mmacosx-version-min=13.0
-export CGO_LDFLAGS := -mmacosx-version-min=13.0
+# Wails' window and its notifications are both Objective-C, so the linker is
+# given -lobjc twice. That is harmless, and the warning about it is turned off.
+export CGO_LDFLAGS := -mmacosx-version-min=13.0 -Wl,-no_warn_duplicate_libraries
 endif
 
 WAILS := $(shell go env GOPATH)/bin/wails3

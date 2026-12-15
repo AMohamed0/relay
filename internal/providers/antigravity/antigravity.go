@@ -149,19 +149,51 @@ func Install(path, reporter string) error {
 	if err != nil {
 		return err
 	}
-	// A hooks file that is a link, as a dotfiles folder makes them, stays a
-	// link: what it points to is the file that is rewritten.
-	if target, err := filepath.EvalSymlinks(path); err == nil {
-		path = target
-	}
+	path = resolveHooks(path)
 	file, err := readHooks(path)
 	if err != nil {
 		return err
 	}
-	if have, taken := file[entryName]; taken && !bytes.Contains(have, []byte(" hook "+Provider)) {
+	if have, taken := file[entryName]; taken && !isRelays(have) {
 		return fmt.Errorf("antigravity: %s already has an entry named %q that Relay did not write, and it is left as it is", path, entryName)
 	}
 	file[entryName] = want
+	return writeHooks(path, file)
+}
+
+// Remove takes Relay's entry out of the hooks file at path and leaves every
+// other entry as it was. An entry that Relay did not write is left alone, and
+// so is a file without one. A missing file has nothing to remove.
+func Remove(path string) error {
+	path = resolveHooks(path)
+	file, err := readHooks(path)
+	if err != nil {
+		return err
+	}
+	if have, ok := file[entryName]; !ok || !isRelays(have) {
+		return nil
+	}
+	delete(file, entryName)
+	return writeHooks(path, file)
+}
+
+// resolveHooks follows a hooks file that is a link, as a dotfiles folder makes
+// them, so the file behind the link is the one that is rewritten.
+func resolveHooks(path string) string {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		return target
+	}
+	return path
+}
+
+// isRelays reports whether a hooks entry is Relay's, by the reporter command
+// it runs.
+func isRelays(entry json.RawMessage) bool {
+	return bytes.Contains(entry, []byte(" hook "+Provider))
+}
+
+// writeHooks replaces the hooks file at path with file.
+func writeHooks(path string, file map[string]json.RawMessage) error {
 	out, err := json.MarshalIndent(file, "", "  ")
 	if err != nil {
 		return fmt.Errorf("antigravity: %w", err)
@@ -239,6 +271,9 @@ type Launch struct {
 
 // efforts are the reasoning efforts Relay passes to Antigravity.
 var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// Efforts returns the reasoning efforts Relay passes to Antigravity.
+func Efforts() []string { return slices.Clone(efforts) }
 
 // Argv returns the program and arguments to hand to the terminal host.
 func (l Launch) Argv() ([]string, error) {

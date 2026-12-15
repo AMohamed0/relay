@@ -21,7 +21,10 @@ type Session struct {
 	Provider  string `json:"provider"`
 	Title     string `json:"title"`
 	Model     string `json:"model"`
-	Mode      string `json:"mode"`
+	// Effort is the thinking level the provider was started at. Empty means
+	// the person's own default.
+	Effort string `json:"effort"`
+	Mode   string `json:"mode"`
 	// CreatedMs is when the session was started, in milliseconds since 1970.
 	CreatedMs int64 `json:"createdMs"`
 	// Ended means the person ended the session. A session whose program
@@ -70,7 +73,7 @@ type Session struct {
 // picture joins a stored session with its terminal, if it has one.
 func picture(n storage.Session, t *terminal.Terminal) Session {
 	s := Session{
-		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Mode: n.Mode,
+		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Effort: n.Effort, Mode: n.Mode,
 		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: n.Created.UnixMilli(),
 	}
 	if t == nil {
@@ -142,7 +145,9 @@ type StartRequest struct {
 	Provider  string `json:"provider"`
 	Title     string `json:"title"`
 	Model     string `json:"model"`
-	Mode      string `json:"mode"`
+	// Effort is the thinking level to start at. Empty means the person's own default.
+	Effort string `json:"effort"`
+	Mode   string `json:"mode"`
 	// Prompt is the first message. It is typed to the provider once it is ready.
 	Prompt string `json:"prompt"`
 }
@@ -154,7 +159,7 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 		return Session{}, errors.New("give the session a title")
 	}
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
-		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
+		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Effort: r.Effort, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
 	})
 	if err != nil {
 		return Session{}, err

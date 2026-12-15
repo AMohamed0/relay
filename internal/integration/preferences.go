@@ -99,6 +99,15 @@ func (p *Preferences) GitHub() (mode, token string) {
 	return "api", os.Getenv("GITHUB_TOKEN")
 }
 
+// HasKey reports whether a credential is saved in Keychain for the account.
+// The value is never read.
+func HasKey(account string) bool {
+	if envKeys[account] == "" && account != "github" {
+		return false
+	}
+	return hasKey(account)
+}
+
 // EditKey opens the native secure field, or removes the selected credential.
 func EditKey(account string, remove bool) (bool, error) {
 	if envKeys[account] == "" && account != "github" {

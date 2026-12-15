@@ -350,9 +350,12 @@ func TestAPreviewHoldsTheExactTextAndMovesNothing(t *testing.T) {
 	// An edit after the checkpoint is in the preview too, as Git has it now.
 	b.write(t, b.workspace.Path, "notes.md", "Guard first.\n")
 
-	preview, err := b.handoffs.Preview(ctx, Request{Session: main.ID, Provider: "codex", Mode: "workspace-write", Model: "gpt-5.2"})
+	preview, err := b.handoffs.Preview(ctx, Request{Session: main.ID, Provider: "codex", Mode: "workspace-write", Model: "gpt-5.2", Effort: "high"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if preview.Effort != "high" {
+		t.Errorf("the preview's effort = %q, want the one the person chose", preview.Effort)
 	}
 	text := `Relay is handing you work that is under way. The claude session "Session recovery" held it until now and no longer writes. The person approved this handoff, and you hold the work from here.
 
@@ -439,7 +442,7 @@ func TestApprovalStartsTheNewSessionAsTheOnlyWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	preview, err := b.handoffs.Preview(ctx, Request{Session: first.Session, Provider: "codex", Mode: "workspace-write", Title: "Port, carried on"})
+	preview, err := b.handoffs.Preview(ctx, Request{Session: first.Session, Provider: "codex", Mode: "workspace-write", Title: "Port, carried on", Effort: "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,6 +456,10 @@ func TestApprovalStartsTheNewSessionAsTheOnlyWriter(t *testing.T) {
 	preview.Approved = time.UnixMilli(clock.UnixMilli())
 	if done != preview {
 		t.Errorf("the handoff = %+v\nwant          %+v", done, preview)
+	}
+
+	if n, err := b.store.Session(ctx, done.Receiver); err != nil || n.Effort != "high" {
+		t.Errorf("the receiving session = %+v, %v; want the effort the handoff was previewed with", n, err)
 	}
 
 	// The new session runs in the task's worktree as its one writer, under the new attempt.

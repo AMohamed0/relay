@@ -171,3 +171,32 @@ func TestEverySourceFileInTheAppCanAppearInAReport(t *testing.T) {
 		}
 	}
 }
+
+func TestListNewestFirstAndRemoveByID(t *testing.T) {
+	dir := t.TempDir()
+	for _, trace := range []string{"fatal error: one", "panic: two", "fatal error: three"} {
+		if err := Capture(dir, trace); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	reports := List(dir)
+	if len(reports) != 3 || !reports[0].When.After(reports[1].When) || !reports[1].When.After(reports[2].When) {
+		t.Fatalf("reports not newest first: %d", len(reports))
+	}
+	if err := Remove(dir, reports[1].ID()); err != nil {
+		t.Fatal(err)
+	}
+	if got := List(dir); len(got) != 2 || got[0].ID() != reports[0].ID() || got[1].ID() != reports[2].ID() {
+		t.Fatal("removed the wrong report")
+	}
+	if err := Remove(dir, "../report-1-A"); err == nil {
+		t.Fatal("accepted a path as an ID")
+	}
+	if err := Remove(dir, "report-9999-NOTHERE"); err != nil {
+		t.Fatalf("removing a missing report: %v", err)
+	}
+	if _, err := os.Stat(reports[0].Path()); err != nil {
+		t.Fatal("listed path is not the saved report", err)
+	}
+}

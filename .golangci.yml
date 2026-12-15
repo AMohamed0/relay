@@ -49,3 +49,8 @@ linters:
         text: "ST1005"
         linters:
           - staticcheck
+      # The same goes for what a helper check reports: Settings shows it as it is.
+      - path: internal/integration/
+        text: "ST1005"
+        linters:
+          - staticcheck

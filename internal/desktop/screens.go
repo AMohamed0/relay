@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -21,6 +22,56 @@ type Paint struct {
 // behind is how many painted bytes the window may leave unshown before a
 // view stops reading. The core then holds the rest back for that view alone.
 const behind = 512 * 1024
+
+const (
+	// paintInterval is the longest painted bytes wait before the window gets them.
+	paintInterval = 16 * time.Millisecond
+	// paintLimit sends a batch at once when it reaches this size.
+	paintLimit = 64 << 10
+)
+
+// coalesce gathers chunks into batches. A batch goes to emit once it has
+// reached limit bytes, once every interval since its first chunk, or when
+// chunks closes. It stops when emit returns false.
+func coalesce(chunks <-chan []byte, every time.Duration, limit int, emit func([]byte) bool) {
+	var batch []byte
+	var timer *time.Timer
+	var tick <-chan time.Time
+	flush := func() bool {
+		if timer != nil {
+			timer.Stop()
+			timer, tick = nil, nil
+		}
+		if len(batch) == 0 {
+			return true
+		}
+		data := batch
+		batch = nil
+		return emit(data)
+	}
+	for {
+		select {
+		case chunk, open := <-chunks:
+			if !open {
+				flush()
+				return
+			}
+			if timer == nil {
+				timer = time.NewTimer(every)
+				tick = timer.C
+			}
+			batch = append(batch, chunk...)
+			if len(batch) >= limit && !flush() {
+				return
+			}
+		case <-tick:
+			timer, tick = nil, nil
+			if !flush() {
+				return
+			}
+		}
+	}
+}
 
 // scrollback is how many earlier lines a view paints when it opens.
 const scrollback = 5000
@@ -78,24 +129,42 @@ func (s *Screens) Open(ctx context.Context, session string, cols, rows int) (str
 }
 
 // paint carries the terminal's bytes to the window until the view ends.
+// Bytes are gathered into larger events, so a busy program costs the window
+// a few events a frame rather than one per write.
 func (s *Screens) paint(id string, one *screen) {
-	for {
-		chunk, err := one.view.Next()
-		if err != nil {
-			break
+	chunks := make(chan []byte)
+	stop := make(chan struct{})
+	go func() {
+		defer close(chunks)
+		for {
+			chunk, err := one.view.Next()
+			if err != nil {
+				return
+			}
+			select {
+			case chunks <- chunk:
+			case <-stop:
+				return
+			}
 		}
+	}()
+	coalesce(chunks, paintInterval, paintLimit, func(data []byte) bool {
+		// Only bytes already sent can hold the core back, and the window
+		// acknowledges those without waiting for this batch.
 		s.mu.Lock()
 		for one.unshown > behind && !one.closed {
 			one.caught.Wait()
 		}
 		closed := one.closed
-		one.unshown += len(chunk)
+		one.unshown += len(data)
 		s.mu.Unlock()
 		if closed {
-			break
+			return false
 		}
-		s.Backend.Emit(ScreenPainted, Paint{View: id, Data: chunk})
-	}
+		s.Backend.Emit(ScreenPainted, Paint{View: id, Data: data})
+		return true
+	})
+	close(stop)
 	one.view.Close()
 	s.mu.Lock()
 	wasOpen := !one.closed

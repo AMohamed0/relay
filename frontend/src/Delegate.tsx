@@ -13,9 +13,13 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
   const [provider, setProvider] = useState((installed.find((p) => p.id !== session.provider) ?? installed[0])?.id ?? "");
   const [task, setTask] = useState("");
   const [writes, setWrites] = useState(false);
+  // An empty model or effort means the provider's default, so it is the first choice.
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const workspace = s.workspaces.find((w) => w.id === session.workspace);
+  const worker = s.providers.find((p) => p.id === provider);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -23,7 +27,7 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
     setBusy(true);
     setProblem("");
     try {
-      await actions.delegate({ session: session.id, provider, task, writes });
+      await actions.delegate({ session: session.id, provider, task, writes, model, effort });
       close();
     } catch (error) {
       setProblem(message(error));
@@ -43,7 +47,15 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
         </label>
         <label>
           Provider
-          <select name="provider" value={provider} onChange={(event) => setProvider(event.target.value)}>
+          <select
+            name="provider"
+            value={provider}
+            onChange={(event) => {
+              setProvider(event.target.value);
+              setModel("");
+              setEffort("");
+            }}
+          >
             {s.providers.map((p) => (
               <option key={p.id} value={p.id} disabled={!p.installed}>
                 {p.installed ? p.name : p.name + " (not installed)"}
@@ -51,6 +63,32 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
             ))}
           </select>
         </label>
+        {worker && worker.models.length > 0 && (
+          <label>
+            Model
+            <select name="model" value={model} onChange={(event) => setModel(event.target.value)}>
+              <option value="">Default model</option>
+              {worker.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {worker && worker.efforts.length > 0 && (
+          <label>
+            Effort
+            <select name="effort" value={effort} onChange={(event) => setEffort(event.target.value)}>
+              <option value="">Default effort</option>
+              {worker.efforts.map((e) => (
+                <option key={e} value={e}>
+                  {e}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           Task and acceptance criteria
           <textarea name="task" maxLength={4000} required autoFocus placeholder="Describe the work and expected result." value={task} onChange={(event) => setTask(event.target.value)} />

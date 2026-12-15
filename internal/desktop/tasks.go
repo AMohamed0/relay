@@ -39,13 +39,19 @@ type DelegateRequest struct {
 	// Mode is how much the worker may do without asking, in its provider's
 	// terms. Empty means the provider's mode for reading or for editing.
 	Mode string `json:"mode"`
+	// Model is the worker provider's own name for a model. Empty means its default.
+	Model string `json:"model"`
+	// Effort is the thinking level the worker starts at. Empty means the person's own default.
+	Effort string `json:"effort"`
 }
 
 // Delegate hands a task from a session to a new worker and returns the
 // worker's session. The worker gets the task as its first message, typed
 // once when its provider is ready, and nothing else from Relay.
 func (t *Tasks) Delegate(ctx context.Context, r DelegateRequest) (Session, error) {
-	made, err := t.tasks().Delegate(ctx, task.Request{Parent: r.Session, Provider: r.Provider, Text: r.Task, Writes: r.Writes, Mode: r.Mode})
+	made, err := t.tasks().Delegate(ctx, task.Request{
+		Parent: r.Session, Provider: r.Provider, Text: r.Task, Writes: r.Writes, Mode: r.Mode, Model: r.Model, Effort: r.Effort,
+	})
 	// A task is stored before its worker starts, so a start that failed can
 	// still have left a task for the window to show.
 	TellInbox(t.Backend)

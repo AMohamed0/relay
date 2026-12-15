@@ -36,10 +36,11 @@ type Handoff struct {
 	// new session, its own for a return. It is empty for work that is not a
 	// delegated task.
 	Attempt string
-	// Provider, Model, Mode and Title are the receiver's, as a session.
+	// Provider, Model, Mode, Effort and Title are the receiver's, as a session.
 	Provider string
 	Model    string
 	Mode     string
+	Effort   string
 	Title    string
 	// Text is the receiver's first message, exactly as it will be typed.
 	Text string
@@ -55,14 +56,14 @@ type Handoff struct {
 	Approved time.Time
 }
 
-const handoffColumns = `id, work, sender, receiver, back, attempt, provider, model, mode, title, text,
+const handoffColumns = `id, work, sender, receiver, back, attempt, provider, model, mode, effort, title, text,
 	branch, revision, fingerprint, checkpoint, created_ms, approved_ms`
 
 func scanHandoff(row interface{ Scan(...any) error }) (Handoff, error) {
 	var h Handoff
 	var created int64
 	var approved sql.NullInt64
-	if err := row.Scan(&h.ID, &h.Work, &h.Sender, &h.Receiver, &h.Return, &h.Attempt, &h.Provider, &h.Model, &h.Mode, &h.Title, &h.Text,
+	if err := row.Scan(&h.ID, &h.Work, &h.Sender, &h.Receiver, &h.Return, &h.Attempt, &h.Provider, &h.Model, &h.Mode, &h.Effort, &h.Title, &h.Text,
 		&h.Branch, &h.Revision, &h.Fingerprint, &h.Checkpoint, &created, &approved); err != nil {
 		return Handoff{}, err
 	}
@@ -76,10 +77,10 @@ func scanHandoff(row interface{ Scan(...any) error }) (Handoff, error) {
 // CreateHandoff stores a preview. It moves nothing.
 func (s *Store) CreateHandoff(ctx context.Context, h Handoff) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO handoffs (id, work, sender, receiver, back, attempt, provider, model, mode, title, text,
+		`INSERT INTO handoffs (id, work, sender, receiver, back, attempt, provider, model, mode, effort, title, text,
 		                       branch, revision, fingerprint, checkpoint, created_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		h.ID, h.Work, h.Sender, h.Receiver, h.Return, h.Attempt, h.Provider, h.Model, h.Mode, h.Title, h.Text,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		h.ID, h.Work, h.Sender, h.Receiver, h.Return, h.Attempt, h.Provider, h.Model, h.Mode, h.Effort, h.Title, h.Text,
 		h.Branch, h.Revision, h.Fingerprint, h.Checkpoint, h.Created.UnixMilli())
 	if err != nil {
 		return fmt.Errorf("storage: create handoff: %w", err)
@@ -170,7 +171,7 @@ func (s *Store) Transfer(ctx context.Context, id string, at time.Time) (Handoff,
 		changes = append(changes, change{`UPDATE sessions SET prompt = ? WHERE id = ?`, []any{h.Text, h.Receiver}})
 	} else if err := insertSession(ctx, tx, Session{
 		ID: h.Receiver, Workspace: w.Workspace, Provider: h.Provider, Title: h.Title, Model: h.Model, Mode: h.Mode,
-		Prompt: h.Text, Created: at,
+		Effort: h.Effort, Prompt: h.Text, Created: at,
 	}); err != nil {
 		return Handoff{}, err
 	}

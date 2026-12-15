@@ -61,3 +61,21 @@ func TestTheVersionComesFromTheBundleRelayRunsIn(t *testing.T) {
 		}
 	}
 }
+
+func TestNewerVersionComparesNumbers(t *testing.T) {
+	for _, c := range []struct {
+		latest, current string
+		want            bool
+	}{
+		{"1.10.0", "1.9.0", true},
+		{"0.3.0", "0.2.9", true},
+		{"1.2.3", "1.2.3", false},
+		{"1.2.2", "1.2.3", false},
+		{"1.2.3", "", false},
+		{"2.0.0", "2.0.0-beta", false},
+	} {
+		if got := newerVersion(c.latest, c.current); got != c.want {
+			t.Errorf("newerVersion(%q, %q) = %v", c.latest, c.current, got)
+		}
+	}
+}

@@ -47,6 +47,22 @@ type HandoffRequest struct {
 	// Mode is how much the new session may do without asking, in the
 	// receiving provider's own terms.
 	Mode string `json:"mode"`
+	// Model is the receiving provider's own name for a model. Empty means its default.
+	Model string `json:"model"`
+	// Effort is the thinking level the new session starts at. Empty means the person's own default.
+	Effort string `json:"effort"`
+	// Title names the new session. Empty means the title of the session that hands over.
+	Title string `json:"title"`
+}
+
+// CheckpointRequest is what the window sends to save a checkpoint of the work
+// a session holds. Next is required; the others may be empty.
+type CheckpointRequest struct {
+	Session   string `json:"session"`
+	Objective string `json:"objective"`
+	Decisions string `json:"decisions"`
+	Tests     string `json:"tests"`
+	Next      string `json:"next"`
 }
 
 // HandoffPreview is what a handoff would send, for the person to read before
@@ -88,12 +104,42 @@ func (h *Handoffs) Work(ctx context.Context, session string) (Work, error) {
 	}
 	out := Work{Holds: w.Holder == session, Holder: w.Holder, Seen: w.Seen, Pending: w.Pending, Checkpoints: make([]Checkpoint, 0, len(points))}
 	for _, c := range points {
-		out.Checkpoints = append(out.Checkpoints, Checkpoint{
-			Number: c.Number, Provider: c.Provider, Assembled: c.Assembled, Objective: c.Objective, Branch: c.Branch,
-			Decisions: c.Decisions, Tests: c.Tests, Next: c.Next, Files: len(c.Files), CreatedMs: c.Created.UnixMilli(),
-		})
+		out.Checkpoints = append(out.Checkpoints, checkpointOf(c))
 	}
 	return out, nil
+}
+
+// SaveCheckpoint saves a checkpoint of the work the session holds and returns
+// it. Relay reads the branch, commit and changed files from Git itself.
+func (h *Handoffs) SaveCheckpoint(ctx context.Context, r CheckpointRequest) (Checkpoint, error) {
+	saved, err := h.handoffs().Save(ctx, r.Session, handoff.Milestone{
+		Objective: r.Objective, Decisions: r.Decisions, Tests: r.Tests, Next: r.Next,
+	})
+	if err != nil {
+		return Checkpoint{}, errors.New(say(err))
+	}
+	return checkpointOf(saved), nil
+}
+
+// Acknowledge records that a session has read the checkpoint it was handed
+// with the work. Only the first acknowledgement of a checkpoint counts.
+func (h *Handoffs) Acknowledge(ctx context.Context, session string, number int) error {
+	recorded, err := h.handoffs().Acknowledge(ctx, session, number)
+	if err != nil {
+		return errors.New(say(err))
+	}
+	if !recorded {
+		return errors.New("nothing changed: that checkpoint was already acknowledged, or it is not one handed to this session")
+	}
+	return nil
+}
+
+// checkpointOf is a stored checkpoint as the window shows it.
+func checkpointOf(c storage.Checkpoint) Checkpoint {
+	return Checkpoint{
+		Number: c.Number, Provider: c.Provider, Assembled: c.Assembled, Objective: c.Objective, Branch: c.Branch,
+		Decisions: c.Decisions, Tests: c.Tests, Next: c.Next, Files: len(c.Files), CreatedMs: c.Created.UnixMilli(),
+	}
 }
 
 // Preview prepares handing a session's work to a new session of a provider.
@@ -111,7 +157,9 @@ func (h *Handoffs) Preview(ctx context.Context, r HandoffRequest) (HandoffPrevie
 			return HandoffPreview{}, errors.New(say(err))
 		}
 	}
-	made, err := handoffs.Preview(ctx, handoff.Request{Session: r.Session, Provider: r.Provider, Mode: r.Mode})
+	made, err := handoffs.Preview(ctx, handoff.Request{
+		Session: r.Session, Provider: r.Provider, Mode: r.Mode, Model: r.Model, Effort: r.Effort, Title: r.Title,
+	})
 	if err != nil {
 		return HandoffPreview{}, errors.New(say(err))
 	}
@@ -188,9 +236,15 @@ func say(err error) string {
 	case errors.Is(err, handoff.ErrEnded):
 		return "This session was ended, so the work cannot go back to it. Hand it to a new session instead."
 	case errors.Is(err, storage.ErrNotHolder):
-		return "This session no longer holds the work, so it cannot hand it on."
+		return "This session no longer holds the work, so it cannot hand it on or save a checkpoint of it."
 	case errors.Is(err, storage.ErrApproved):
 		return "This handoff was already carried out."
+	case errors.Is(err, handoff.ErrNoNext):
+		return "Say what should happen next before saving the checkpoint."
+	case errors.Is(err, storage.ErrNotPending):
+		return "That checkpoint is not waiting for this session to acknowledge it."
+	case errors.Is(err, storage.ErrUnacknowledged):
+		return "This session was handed the work and must acknowledge the checkpoint that came with it before it saves one."
 	}
 	return err.Error()
 }

@@ -6,10 +6,13 @@
 import { useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
 import { RelayInboxChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
-import { Autopilot, Handoffs, Providers, Repositories, Sessions, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Allowance, InboxItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
 export type { Allowance, InboxItem, Proposal, Provider, Repository, Session, Task, Workspace };
+
+// Update is what Go answers when asked whether a newer Relay exists.
+export type Update = Awaited<ReturnType<typeof Settings.CheckUpdate>>;
 
 type Place = { active: string | null; split: boolean };
 
@@ -43,8 +46,13 @@ export type State = Layout & {
   inbox: InboxItem[];
   // proposals are delegations a session asked for that wait for a yes.
   proposals: Proposal[];
+  // reports counts the times Go said the inbox or a task changed. A page that reads something Go
+  // keeps beside the inbox, such as Autopilot's log, reads it again when this moves.
+  reports: number;
   // usage is each provider's allowance as Go last worded it, one entry for each model group.
   usage: Allowance[];
+  // update is the last check for a newer Relay, or why it could not be made.
+  update: { checking: boolean; result: Update | null; problem: string };
 };
 
 const key = "relay.layout.v1";
@@ -70,7 +78,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], usage: [] };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
 const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
@@ -154,12 +162,17 @@ export async function load() {
   if (!following) {
     following = true;
     Events.On(RelaySessionChanged, (event) => merge(event.data));
-    Events.On(RelayInboxChanged, () => void refreshInbox());
+    Events.On(RelayInboxChanged, () => {
+      set({ reports: state.reports + 1 });
+      void refreshInbox();
+    });
     Events.On(RelayUsageChanged, (event) => set({ usage: event.data }));
     // Files may have changed while the person was in another app.
     window.addEventListener("focus", () => {
       if (state.workspace) void refreshRepo(state.workspace);
     });
+    // The Check for Updates command comes from the menu. Its answer is kept in the store, where Settings and About both read it.
+    window.addEventListener("relay:check-updates", () => void actions.checkUpdates());
   }
   try {
     const [workspaces, sessions, providers, inbox, proposals] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Proposals()]);
@@ -229,6 +242,20 @@ export const actions = {
   async connectAntigravity() {
     set({ providers: await Providers.ConnectAntigravity() });
   },
+  // disconnectAntigravity removes Relay's entry from that hooks file and leaves the others.
+  async disconnectAntigravity() {
+    set({ providers: await Providers.DisconnectAntigravity() });
+  },
+  // checkUpdates asks Go whether a newer Relay exists. Settings and About show the answer.
+  async checkUpdates() {
+    if (state.update.checking) return;
+    set({ update: { checking: true, result: null, problem: "" } });
+    try {
+      set({ update: { checking: false, result: await Settings.CheckUpdate(), problem: "" } });
+    } catch (error) {
+      set({ update: { checking: false, result: null, problem: message(error) } });
+    }
+  },
   mode(provider: string, mode: string) {
     set({ modes: { ...state.modes, [provider]: mode } });
   },
@@ -245,10 +272,11 @@ export const actions = {
     const next = state.workspace === workspace ? (workspaces[0]?.id ?? null) : state.workspace;
     set({ workspaces, workspace: next, closed: state.closed.filter((id) => id !== workspace) });
   },
-  async start(request: { workspace: string; provider: string; mode: string; prompt: string }) {
+  // An empty model or effort means the provider's default.
+  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }) {
     const prompt = request.prompt.trim();
     const title = prompt.length > 48 ? prompt.slice(0, 47).trimEnd() + "…" : prompt;
-    const started = await Sessions.Start({ ...request, prompt, title, model: "" });
+    const started = await Sessions.Start({ ...request, prompt, title });
     merge(started);
     actions.pick(started);
   },
@@ -270,7 +298,7 @@ export const actions = {
     merge(await Sessions.Rename(id, title));
   },
   // delegate hands a task to a new session and shows that session.
-  async delegate(request: { session: string; provider: string; task: string; writes: boolean }) {
+  async delegate(request: { session: string; provider: string; task: string; writes: boolean; model: string; effort: string }) {
     const worker = await Tasks.Delegate({ ...request, mode: "" });
     merge(worker);
     actions.pick(worker);

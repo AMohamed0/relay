@@ -14,12 +14,12 @@ import (
 )
 
 const pullReply = `{"data":{"repository":{"ref":{"associatedPullRequests":{"nodes":[{
-  "number":42, "title":"Recover sessions", "isDraft":true, "reviewDecision":"CHANGES_REQUESTED",
+  "number":42, "title":"Recover sessions", "isDraft":true, "reviewDecision":"CHANGES_REQUESTED", "mergeable":"CONFLICTING",
   "repository":{"nameWithOwner":"upstream/Relay"},
   "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{
     "checkRunCountsByState":[{"state":"SUCCESS","count":101},{"state":"IN_PROGRESS","count":1},{"state":"SKIPPED","count":1},{"state":"TIMED_OUT","count":1}],
     "statusContextCountsByState":[{"state":"SUCCESS","count":1},{"state":"ERROR","count":1}],
-    "nodes":[{"name":"Build","status":"COMPLETED","conclusion":"SUCCESS"},{"name":"Test","status":"IN_PROGRESS","conclusion":null},{"context":"Deploy","state":"ERROR"}]
+    "nodes":[{"name":"Build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/upstream/Relay/actions/runs/1"},{"name":"Test","status":"IN_PROGRESS","conclusion":null},{"context":"Deploy","state":"ERROR"}]
   }}}}]}
 }]}}}}}`
 
@@ -78,16 +78,16 @@ JSON
 	}
 	prefs := integration.Load(dir, find)
 	r := &Repositories{Backend: &Backend{Store: db, Launcher: &session.Launcher{Executable: find}, Preferences: prefs}}
-	if r.PullRequest(ctx, "w", "") != nil || r.PullRequest(ctx, "w", "task") != nil || calls != 0 {
+	if r.PullRequest(ctx, "w", "").Pull != nil || r.PullRequest(ctx, "w", "task").Pull != nil || calls != 0 {
 		t.Fatal("looked up a PR outside GitHub")
 	}
 	git("remote", "set-url", "origin", "https://pat:password@"+"github.com/team/repo.git")
-	pr := r.PullRequest(ctx, "w", "task")
-	if pr == nil || pr.Title != "Recover sessions" || pr.Number != 42 || !pr.Draft || pr.Review != "CHANGES_REQUESTED" || pr.URL != "https://github.com/upstream/Relay/pull/42" {
+	pr := r.PullRequest(ctx, "w", "task").Pull
+	if pr == nil || pr.Mergeable != "CONFLICTING" || pr.Title != "Recover sessions" || pr.Number != 42 || !pr.Draft || pr.Review != "CHANGES_REQUESTED" || pr.URL != "https://github.com/upstream/Relay/pull/42" {
 		t.Fatalf("PR = %+v", pr)
 	}
 	if pr.Passing != 102 || pr.Pending != 1 || pr.Failing != 2 || pr.Total != 106 || len(pr.Checks) != 3 ||
-		pr.Checks[0].State != "SUCCESS" || pr.Checks[1].State != "IN_PROGRESS" || pr.Checks[2] != (Check{Name: "Deploy", State: "ERROR"}) {
+		pr.Checks[0].State != "SUCCESS" || pr.Checks[1].State != "IN_PROGRESS" || pr.Checks[2] != (Check{Name: "Deploy", State: "ERROR"}) || pr.Checks[0].URL != "https://github.com/upstream/Relay/actions/runs/1" || pr.Checks[2].URL != "" {
 		t.Fatalf("rollup = %+v", pr)
 	}
 	var request struct {
@@ -102,7 +102,7 @@ JSON
 	if err := prefs.Save(integration.Config{GitHubMode: "off", Provider: "claude"}); err != nil {
 		t.Fatal(err)
 	}
-	if r.PullRequest(ctx, "w", "task") != nil || calls != 1 {
+	if state := r.PullRequest(ctx, "w", "task"); state.Pull != nil || state.Problem != "GitHub lookups are off in Settings" || calls != 1 {
 		t.Fatal("looked up a PR after GitHub was turned off")
 	}
 }
@@ -115,7 +115,8 @@ func TestPullRequestSkipsUnavailableOrUnsafeResults(t *testing.T) {
 		strings.Replace(pullReply, "upstream/Relay", "upstream/../../other", 1),
 	} {
 		var reply pullResponse
-		if err := json.Unmarshal([]byte(raw), &reply); err != nil || reply.pull() != nil {
+		err := json.Unmarshal([]byte(raw), &reply)
+		if pull, _ := reply.pull(); err != nil || pull != nil {
 			t.Fatalf("expected no PR from %s: %v", raw, err)
 		}
 	}

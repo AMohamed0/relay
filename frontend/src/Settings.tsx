@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { Browser } from "@wailsio/runtime";
 import { Settings } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Modal } from "./dialogs";
-import { message } from "./state";
+import { actions, message, useRelay } from "./state";
+import type { State } from "./state";
 
 type Config = Awaited<ReturnType<typeof Settings.Get>>;
 const variables: Record<string, string> = {
@@ -13,8 +15,23 @@ const variables: Record<string, string> = {
 
 // A native secure field keeps keys out of JavaScript and debug logs.
 function Credential({ account, env, choose }: { account: string; env: boolean; choose: (enabled: boolean) => void }) {
+  const [saved, setSaved] = useState<boolean | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const noun = account === "github" ? "token" : "key";
+
+  // readKeys asks Keychain whether a value is stored, so the line below the field stays true.
+  function readKeys() {
+    Settings.KeyStatus().then(
+      (keys) => setSaved(keys[account] ?? false),
+      () => setSaved(null),
+    );
+  }
+  useEffect(() => {
+    if (!env) readKeys();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [env]);
+
   async function edit(remove: boolean) {
     setBusy(true);
     setStatus("");
@@ -23,6 +40,7 @@ function Credential({ account, env, choose }: { account: string; env: boolean; c
         setStatus(remove ? "Removed from Keychain." : "Saved in Keychain.");
         if (account === "github") window.dispatchEvent(new Event("relay:settings-changed"));
       }
+      readKeys();
     } catch (error) {
       setStatus(message(error));
     } finally {
@@ -35,14 +53,67 @@ function Credential({ account, env, choose }: { account: string; env: boolean; c
         <input type="checkbox" checked={env} onChange={(e) => choose(e.target.checked)} />
         Use {variables[account]} from Relay’s environment
       </label>
-      {!env && (
-        <div className="flex">
-          <button type="button" className="line" disabled={busy} onClick={() => void edit(false)}>Set {account === "github" ? "token" : "key"} in Keychain</button>
-          <button type="button" className="deny" disabled={busy} onClick={() => void edit(true)}>Remove</button>
-          <small role="status">{status}</small>
-        </div>
+      {env ? (
+        <small>Relay reads the variable from the environment it was opened with. Keychain is not used.</small>
+      ) : (
+        <>
+          <div className="flex">
+            <span role="status">{saved === null ? "" : saved ? "Saved in Keychain" : account === "github" ? "No token saved" : "No key saved"}</span>
+            <button type="button" className="line" disabled={busy} onClick={() => void edit(false)}>
+              Set {noun} in Keychain
+            </button>
+            <button type="button" className="deny" disabled={busy || saved === false} onClick={() => void edit(true)}>
+              Remove
+            </button>
+            <small role="status">{status}</small>
+          </div>
+          <small>macOS may ask once for permission before Relay uses the Keychain.</small>
+        </>
       )}
     </div>
+  );
+}
+
+// UpdateNote says whether a newer Relay exists, with a way to its release page.
+function UpdateNote({ update }: { update: State["update"] }) {
+  const [failed, setFailed] = useState("");
+  if (update.problem) return <p className="problem" role="alert">{update.problem}</p>;
+  if (!update.result) return null;
+  const { current, latest, newer, url } = update.result;
+  return (
+    <>
+      <p role="status" className="update" style={{ margin: "10px 0 0", fontSize: 13 }}>
+        {newer ? `Relay ${latest} is available.` : `Relay ${current} is current.`}
+        {newer && (
+          <button type="button" className="line" onClick={() => void Browser.OpenURL(url).then(() => setFailed(""), () => setFailed("Could not open the release page."))}>
+            Open release page
+          </button>
+        )}
+      </p>
+      {failed && <p className="problem" role="alert">{failed}</p>}
+    </>
+  );
+}
+
+export function AboutDialog({ close }: { close: () => void }) {
+  const { update } = useRelay();
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    void Settings.Version().then(setVersion, () => setVersion(""));
+  }, []);
+  return (
+    <Modal title="About Relay" close={close}>
+      <p>Relay {version}</p>
+      <UpdateNote update={update} />
+      <div className="buttons">
+        <button type="button" className="line" disabled={update.checking} onClick={() => void actions.checkUpdates()}>
+          {update.checking ? "Checking…" : "Check for updates"}
+        </button>
+        <button type="button" className="solid" onClick={close}>
+          Done
+        </button>
+      </div>
+    </Modal>
   );
 }
 
@@ -51,10 +122,28 @@ export function SettingsDialog({ close }: { close: () => void }) {
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState("");
+  const [helper, setHelper] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checkingHelper, setCheckingHelper] = useState(false);
+  const { update } = useRelay();
   useEffect(() => {
     void Settings.Get().then(setConfig, (error) => setProblem(message(error)));
     void Settings.Version().then(setVersion, () => setVersion(""));
   }, []);
+
+  // checkHelper runs the helper once, so a helper that cannot run says why instead of failing quietly.
+  // It checks what the dialog shows now, before anything is saved.
+  async function checkHelper() {
+    if (!config) return;
+    setCheckingHelper(true);
+    setHelper(null);
+    try {
+      const title = await Settings.CheckHelper(config);
+      setHelper({ ok: true, text: `Helper works. Sample title: “${title}”.` });
+    } catch (error) {
+      setHelper({ ok: false, text: message(error) });
+    }
+    setCheckingHelper(false);
+  }
   async function save() {
     if (!config || busy) return;
     setBusy(true);
@@ -97,6 +186,17 @@ export function SettingsDialog({ close }: { close: () => void }) {
               </select>
             </label>
             {variables[config.provider] && <Credential key={config.provider} account={config.provider} env={config.useEnv} choose={(useEnv) => setConfig({ ...config, useEnv })} />}
+            <div className="flex" style={{ marginTop: 12 }}>
+              <button type="button" className="line" disabled={checkingHelper} onClick={() => void checkHelper()}>
+                {checkingHelper ? "Checking…" : "Check helper"}
+              </button>
+              {helper?.ok && <small role="status">{helper.text}</small>}
+            </div>
+            {helper && !helper.ok && (
+              <p className="problem" role="alert">
+                {helper.text}
+              </p>
+            )}
           </section>
           <section>
             <h3>GitHub</h3>
@@ -114,8 +214,12 @@ export function SettingsDialog({ close }: { close: () => void }) {
         </div>
       )}
       {problem && <p className="problem" role="alert">{problem}</p>}
+      <UpdateNote update={update} />
       <div className="buttons">
         {version && <small className="version">Relay {version}</small>}
+        <button type="button" className="line" disabled={update.checking} onClick={() => void actions.checkUpdates()}>
+          {update.checking ? "Checking…" : "Check for updates"}
+        </button>
         <button type="button" onClick={close}>Cancel</button>
         <button type="button" className="solid" disabled={busy || !config} onClick={() => void save()}>Save settings</button>
       </div>

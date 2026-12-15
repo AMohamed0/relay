@@ -9,14 +9,14 @@ const minute = 60_000;
 const now = Date.now();
 
 type Session = {
-  id: string; workspace: string; provider: string; title: string; model: string; mode: string;
+  id: string; workspace: string; provider: string; title: string; model: string; effort: string; mode: string;
   createdMs: number; ended: boolean; terminal: string; live: boolean; status: string; kind: string; message: string; asks: string;
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; resumable: boolean; parked?: boolean;
   parent: string; task: string; worktree: string; branch: string;
 };
 
 const session = (id: string, workspace: string, provider: string, title: string, mode: string, status: string, agoMinutes: number, more: Partial<Session> = {}): Session => ({
-  id, workspace, provider, title, model: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
+  id, workspace, provider, title, model: "", effort: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
   status, kind: "", message: "", asks: "", reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, resumable: true,
   parent: "", task: "", worktree: "", branch: "", ...more,
 });
@@ -68,9 +68,12 @@ let reports: Item[] = [
 ];
 
 const providers = [
-  { id: "claude", name: "Claude Code", installed: true, modes: [{ id: "manual", label: "Ask before edits" }, { id: "acceptEdits", label: "Accept edits" }, { id: "plan", label: "Plan only" }, { id: "auto", label: "Auto" }] },
-  { id: "codex", name: "Codex", installed: true, modes: [{ id: "read-only", label: "Read only" }, { id: "workspace-write", label: "Write in workspace" }] },
-  { id: "antigravity", name: "Antigravity", installed: true, modes: [{ id: "plan", label: "Plan only" }, { id: "accept-edits", label: "Accept edits" }, { id: "auto", label: "Auto" }], reports: "missing", hooksFile: "/Users/sam/.gemini/config/hooks.json" },
+  { id: "claude", name: "Claude Code", installed: true, modes: [{ id: "manual", label: "Ask before edits" }, { id: "acceptEdits", label: "Accept edits" }, { id: "plan", label: "Plan only" }, { id: "auto", label: "Auto" }],
+    models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }], efforts: ["low", "medium", "high"], reports: "", hooksFile: "" },
+  { id: "codex", name: "Codex", installed: true, modes: [{ id: "read-only", label: "Read only" }, { id: "workspace-write", label: "Write in workspace" }],
+    models: [{ id: "astra", name: "Astra" }, { id: "luna", name: "Luna" }], efforts: ["low", "medium", "high"], reports: "", hooksFile: "" },
+  { id: "antigravity", name: "Antigravity", installed: true, modes: [{ id: "plan", label: "Plan only" }, { id: "accept-edits", label: "Accept edits" }, { id: "auto", label: "Auto" }],
+    models: [{ id: "neon", name: "Gemini 4 Neon" }], efforts: [], reports: "missing", hooksFile: "/Users/sam/.gemini/config/hooks.json" },
 ];
 
 const repos: Record<string, { repository: boolean; branch: string; files: { path: string; kind: string; added: number; removed: number }[] }> = {
@@ -181,12 +184,13 @@ export const Workspaces = {
     return later(undefined);
   },
   ChooseFolder: () => later("/Users/sam/Developer/atlas"),
+  Reveal: (_id: string, _task: string) => later(undefined),
 };
 
 export const Sessions = {
   List: () => later(sessions),
-  Start: (r: { workspace: string; provider: string; title: string; mode: string }) => {
-    const made = session("a1b2c3d4e5f6000" + (sessions.length + 1), r.workspace, r.provider, r.title, r.mode, "working", 0);
+  Start: (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string }) => {
+    const made = { ...session("a1b2c3d4e5f6000" + (sessions.length + 1), r.workspace, r.provider, r.title, r.mode, "working", 0), model: r.model, effort: r.effort };
     sessions = [...sessions, made];
     return later(made);
   },
@@ -201,6 +205,10 @@ export const Providers = {
   List: () => later(providers),
   ConnectAntigravity: () => {
     providers[2].reports = "ready";
+    return later(providers);
+  },
+  DisconnectAntigravity: () => {
+    providers[2].reports = "missing";
     return later(providers);
   },
 };
@@ -246,7 +254,7 @@ export const Tasks = {
     void Events.Emit(RelayInboxChanged);
     return later(undefined);
   },
-  Delegate: (r: { session: string; provider: string; task: string; writes: boolean }) => {
+  Delegate: (r: { session: string; provider: string; task: string; writes: boolean; model: string; effort: string }) => {
     const text = r.task.trim();
     if (!text) return Promise.reject(new Error("Describe the task first."));
     if (find(r.session).parent) return Promise.reject(new Error("A delegated session cannot delegate further."));
@@ -287,11 +295,25 @@ export const Tasks = {
 };
 
 export const Repositories = {
-  PullRequest: (workspace: string, task: string) => later(preferences.githubMode !== "off" && workspace === "w1" && !task ? {
-    number: 42, title: "Recover sessions across window restarts", draft: false, review: "APPROVED",
-    url: "https://github.com/AMohamed0/relay/pull/42", passing: 2, pending: 1, failing: 0, total: 3,
-    checks: [{ name: "Go tests", state: "SUCCESS" }, { name: "Lint", state: "SUCCESS" }, { name: "Window tests", state: "IN_PROGRESS" }],
-  } : null),
+  PullRequest: (workspace: string, task: string) => {
+    if (preferences.githubMode === "off") return later({ pull: null, problem: "GitHub access is off. Turn it on in Settings to see pull requests." });
+    if (workspace === "w2") return later({ pull: null, problem: "GitHub did not answer. Check the connection, then try again." });
+    if (workspace === "w1" && !task) {
+      return later({
+        pull: {
+          number: 42, title: "Recover sessions across window restarts", draft: false, review: "APPROVED", mergeable: "MERGEABLE",
+          url: "https://github.com/AMohamed0/relay/pull/42", passing: 2, pending: 1, failing: 0, total: 3,
+          checks: [
+            { name: "Go tests", state: "SUCCESS", url: "https://github.com/AMohamed0/relay/actions/runs/1" },
+            { name: "Lint", state: "SUCCESS", url: "https://github.com/AMohamed0/relay/actions/runs/1" },
+            { name: "Window tests", state: "IN_PROGRESS", url: "" },
+          ],
+        },
+        problem: "",
+      });
+    }
+    return later({ pull: null, problem: "" });
+  },
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
 };
@@ -477,18 +499,51 @@ export const Handoffs = {
     later({ id: "h1", return: false, sender: r.session, provider: r.provider, title: find(r.session).title, text: transfer, branch: "feat/session-recovery", checkpoint: 9 }),
   PreviewReturn: (to: string) =>
     later({ id: "h2", return: true, sender: "a1b2c3d4e5f60001", provider: find(to).provider, title: find(to).title, text: transfer, branch: "feat/session-recovery", checkpoint: 9 }),
-  Approve: (id: string) => (id === "h2" ? change("a1b2c3d4e5f60003", { parked: false, status: "working" }) : Sessions.Start({ workspace: "w1", provider: "codex", title: "Session recovery", mode: "workspace-write" })),
+  Approve: (id: string) => (id === "h2" ? change("a1b2c3d4e5f60003", { parked: false, status: "working" }) : Sessions.Start({ workspace: "w1", provider: "codex", title: "Session recovery", mode: "workspace-write", model: "", effort: "" })),
+  Acknowledge: (_session: string, _number: number) => later(undefined),
+  SaveCheckpoint: (r: { session: string; objective: string; decisions: string; tests: string; next: string }) => {
+    if (!r.next.trim()) return Promise.reject(new Error("Say what whoever continues should do first."));
+    return later(undefined);
+  },
 };
 
+// Crashes are reports Relay wrote after a crash, newest first. ?crash shows two of them.
+let crashes = new URLSearchParams(location.search).has("crash")
+  ? [
+      { id: "c1", text: "Relay 0.2.0 quit unexpectedly while a session was attaching.\n\npanic: runtime error: invalid memory address\n\ngoroutine 42 [running]:\nrelay/internal/session.(*Session).Attach(...)", issue: "https://github.com/AMohamed0/relay/issues/new?title=Crash+while+attaching", when: "2026-12-14T09:12:00Z" },
+      { id: "c2", text: "Relay 0.1.9 quit unexpectedly while a usage read was running.\n\npanic: send on closed channel\n\ngoroutine 17 [running]:\nrelay/internal/usage.(*Reader).Run(...)", issue: "https://github.com/AMohamed0/relay/issues/new?title=Crash+during+usage+read", when: "2026-12-10T18:40:00Z" },
+    ]
+  : [];
 export const Crashes = {
-  Pending: async () => null,
-  Dismiss: async () => {},
+  Pending: async () => structuredClone(crashes),
+  Dismiss: async (id: string) => {
+    crashes = crashes.filter((one) => one.id !== id);
+  },
+  DismissAll: async () => {
+    crashes = [];
+  },
+  Reveal: async (_id: string) => {},
 };
 
 let preferences = { autoTitle: false, smartSummary: false, provider: "claude", useEnv: false, githubMode: "gh", githubEnv: false };
+// keys says which credentials are saved in Keychain. The preview keeps them in memory.
+const keys: Record<string, boolean> = { anthropic: false, openai: true, gemini: false, github: true };
 export const Settings = {
   async Get() { return preferences; },
   async Save(next: typeof preferences) { preferences = next; },
-  async EditKey() { return false; },
+  async EditKey(account: string, remove: boolean) {
+    keys[account] = !remove;
+    return true;
+  },
+  async KeyStatus() { return { ...keys }; },
+  async CheckHelper(shown: typeof preferences) {
+    if (!shown.autoTitle && !shown.smartSummary) throw new Error("No helper is turned on. Turn on titles or summaries first");
+    if (shown.provider === "claude" || shown.provider === "codex") return "Fix the reconnect test";
+    if (!shown.useEnv && !keys[shown.provider]) throw new Error("No key is saved for this helper. Set one in Keychain, or use the key from the environment.");
+    return "Fix the reconnect test";
+  },
+  async CheckUpdate() {
+    return { current: "0.2.0", latest: "0.3.0", newer: true, url: "https://github.com/AMohamed0/relay/releases/latest" };
+  },
   async Version() { return "0.2.0"; },
 };

@@ -38,8 +38,18 @@
 .session .st small span:last-child{flex:none}
 
 /* The session's own screen: the provider's program, drawn as it paints. */
-.screen{flex:1;min-height:0;padding:2px var(--gutter) 10px;display:flex}
+.screen{position:relative;flex:1;min-height:0;padding:2px var(--gutter) 0;display:flex}
 .screen>div{flex:1;min-width:0;min-height:0}
+/* The line under the screen says who answers the program's own prompts. */
+.screenhint{flex:none;padding:7px var(--gutter) 0;font-size:12px;color:var(--muted)}
+/* Find in Session sits over the screen's top right corner. */
+.find{position:absolute;top:10px;right:calc(var(--gutter) + 4px);z-index:3;display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 12px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+body.light .find{box-shadow:0 6px 18px rgba(32,32,30,.12)}
+.find:focus-within{border-color:var(--focus)}
+.find input{width:200px;min-width:0;background:none;border:0;outline:0;padding:0;font:13px var(--sans);color:var(--text)}
+.find input::placeholder{color:var(--dim)}
+.find .count{min-width:84px;padding:0 6px;font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+.find .mini{width:26px;height:26px}
 .screen .xterm{height:100%}
 .screen .xterm-viewport{background:transparent!important}
 .screen .xterm-viewport::-webkit-scrollbar{width:9px}
