@@ -1,5 +1,8 @@
 // The panel beside a session: what it is working on and what it changed.
+import { useState } from "react";
+import { Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Icon } from "./icons";
+import { message } from "./state";
 import type { Session, State } from "./state";
 import { since, useNow } from "./status";
 import { providerName } from "./App";
@@ -31,6 +34,16 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
   const repo = s.repos[session.workspace];
   // A worker that writes does so in a worktree of its own, which the workspace's status does not cover.
   const files = session.worktree ? [] : (repo?.files ?? []);
+  const [problem, setProblem] = useState("");
+  async function reveal() {
+    setProblem("");
+    try {
+      // A worker that writes is shown its own worktree, the folder named above the button.
+      await Workspaces.Reveal(session.workspace, session.worktree ? session.task : "");
+    } catch (error) {
+      setProblem(message(error));
+    }
+  }
   return (
     <aside className="inspect" aria-label="Task inspector">
       <section className="card">
@@ -95,6 +108,16 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
             {session.worktree || s.workspaces.find((w) => w.id === session.workspace)?.path}
           </dd>
         </dl>
+        <div className="actions">
+          <button type="button" className="line" onClick={() => void reveal()}>
+            Reveal in Finder
+          </button>
+        </div>
+        {problem && (
+          <p role="alert" className="problem">
+            {problem}
+          </p>
+        )}
       </section>
       <CheckpointCard s={s} session={session} open={open} />
       <Delegations s={s} session={session} />

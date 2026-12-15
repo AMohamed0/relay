@@ -24,7 +24,7 @@ Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side 
 curl -fsSL https://raw.githubusercontent.com/AMohamed0/relay/main/scripts/install.sh | sh
 ```
 
-This installs the latest [release](https://github.com/AMohamed0/relay/releases/latest) to `/Applications/Relay.app` after checking its SHA-256. To pin a version or install somewhere else:
+This installs the latest [release](https://github.com/AMohamed0/relay/releases/latest) to `/Applications/Relay.app`. The installer checks the download against the SHA-256 published with that same release, so it catches a damaged download but not a tampered release. To pin a version or install somewhere else:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/AMohamed0/relay/main/scripts/install.sh | RELAY_VERSION=0.2.0 RELAY_INSTALL_DIR="$HOME/Applications" sh
@@ -47,6 +47,23 @@ Run `make` on its own to list every target.
 2. Pick a provider, type what it should work on and press Return.
 3. Answer the provider's own prompts, such as folder trust, in its screen. Relay never does.
 
+### Keyboard shortcuts
+
+| Shortcut | Action |
+|---|---|
+| ⌘N / ⇧⌘N | New session / new workspace |
+| ⌘K | Search sessions |
+| ⌘, | Settings |
+| ⌘I | Show or hide the inspector |
+| ⌘F | Find in the session |
+| ⌘[ / ⌘] | Previous / next session |
+
+In the message box, type `/` to pick a Relay command such as `/checkpoint` or `/handoff`. Other slash commands go to the provider unchanged.
+
+### Uninstall
+
+If you connected Antigravity, select it on the New session screen and click Disconnect first, since its hook points into the app. Then delete `/Applications/Relay.app`. Relay's data stays in `~/Library/Application Support/Relay`, and any saved keys stay in your Keychain under `com.amohamed0.relay`. Remove the keys in Settings before you delete the app if you want them gone.
+
 ## What Relay does
 
 | Area | Behaviour |
@@ -54,7 +71,8 @@ Run `make` on its own to list every target.
 | **Workspaces** | Open an existing folder in place or create a new one. Removing it from Relay never touches disk. |
 | **Live sessions** | Type in the provider's screen or the box below. Providers stay alive in Herdr Core after you quit; exited sessions resume the same conversation. |
 | **Git changes** | Inspector lists files changed since the last commit with diffs. Writing workers stay in their own worktree, separate from this list. |
-| **Pull requests** | Inspector shows the branch's open GitHub PR with its review decision and CI checks. |
+| **Pull requests** | Inspector shows the branch's open GitHub PR with its review decision, mergeable state and CI checks. On by default; switch it off in Settings. |
+| **Updates** | Settings and the Relay menu check GitHub for a newer release when you ask. Nothing is checked in the background. |
 | **Session helpers** | Optional and off by default: auto-title sessions and draft checkpoint summaries, using a provider you pick in Settings. |
 | **Crash reports** | After a crash, the next launch offers the local report to read, dismiss or open as a pre-filled GitHub issue. |
 | **Usage limits** | Reads each provider's subscription limits, finds the limit in charge, and shows it in the inspector and Usage page. |
@@ -107,6 +125,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 | **GitHub** | Reads the branch's PR and checks through your signed-in `gh`, or a token you set in Settings. Can be switched off | Push, or change a PR, review or check |
 | **Helper calls** | Only with a helper switched on: sends the opening message for a title, or the objective and tracked changes for a summary, to the provider you chose. Keys you enter are stored in macOS Keychain | Call a provider because a key exists, or pass your keys to sessions |
 | **Crash reports** | Keeps the time, build and Relay source locations of a crash on this Mac | Upload a report by itself, or record prompts, code, keys or paths |
+| **Updates** | Asks GitHub for the latest release's version and page, when you ask | Download or install an update by itself |
 | **Provider settings** | Leaves your settings files alone; writes to Antigravity's `~/.gemini/config/hooks.json` only when you click the button that says so | Change your provider settings without asking |
 
 ## What Relay is not

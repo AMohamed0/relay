@@ -16,6 +16,8 @@ const (
 	anthropicURL = "https://api.anthropic.com/v1/messages"
 	openAIURL    = "https://api.openai.com/v1/chat/completions"
 	geminiURL    = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+	// ReleaseURL is the latest published release of Relay on GitHub.
+	ReleaseURL = "https://api.github.com/repos/AMohamed0/relay/releases/latest"
 )
 
 // Post sends one bounded request to a fixed service. No redirects (including
@@ -30,11 +32,29 @@ func Post(ctx context.Context, endpoint string, headers map[string]string, body,
 	if err != nil {
 		return errors.New("invalid request")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	return send(ctx, http.MethodPost, endpoint, headers, payload, result)
+}
+
+// Get reads one bounded response from a fixed service, with the same limits as Post.
+func Get(ctx context.Context, endpoint string, headers map[string]string, result any) error {
+	if endpoint != ReleaseURL {
+		return errors.New("unknown service")
+	}
+	return send(ctx, http.MethodGet, endpoint, headers, nil, result)
+}
+
+func send(ctx context.Context, method, endpoint string, headers map[string]string, payload []byte, result any) error {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return errors.New("invalid request")
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
@@ -55,21 +75,33 @@ func Post(ctx context.Context, endpoint string, headers map[string]string, body,
 	return nil
 }
 
-func api(ctx context.Context, c Config, prompt string) string {
+// names are the helpers as people see them, for messages.
+var names = map[string]string{
+	"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini",
+	"claude": "Claude Code", "codex": "Codex",
+}
+
+// api asks a provider's API for one reply. Every failure says why in plain words.
+func api(ctx context.Context, c Config, prompt string) (string, error) {
 	env := envKeys[c.Provider]
 	if env == "" {
-		return ""
+		return "", errors.New("This helper is not set up")
 	}
 	var key string
 	if c.UseEnv {
 		key = os.Getenv(env)
+		if key == "" {
+			return "", errors.New("No " + names[c.Provider] + " key is set in this environment. Set " + env + " or use Keychain in Settings")
+		}
 	} else {
 		key = readKey(c.Provider)
-	}
-	if key == "" {
-		return ""
+		if key == "" {
+			return "", errors.New("No " + names[c.Provider] + " key is saved in Keychain. Save one in Settings first")
+		}
 	}
 	messages := []map[string]string{{"role": "user", "content": prompt}}
+	unusable := errors.New("The helper replied, but its reply could not be used")
+	declined := errors.New(names[c.Provider] + " declined the request or timed out. Try again")
 	switch c.Provider {
 	case "anthropic":
 		// Haiku 5.5 thinks by default, so a reply can open with thinking
@@ -79,21 +111,29 @@ func api(ctx context.Context, c Config, prompt string) string {
 			Content    []struct{ Type, Text string }
 		}
 		body := map[string]any{"model": "claude-haiku-5-5", "messages": messages, "max_tokens": 1024, "output_config": map[string]string{"effort": "low"}}
-		if Post(ctx, anthropicURL, map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01"}, body, &reply) == nil && reply.StopReason == "end_turn" {
+		if Post(ctx, anthropicURL, map[string]string{"x-api-key": key, "anthropic-version": "2023-06-01"}, body, &reply) != nil {
+			return "", declined
+		}
+		if reply.StopReason == "end_turn" {
 			for _, block := range reply.Content {
 				if block.Type == "text" {
-					return block.Text
+					return block.Text, nil
 				}
 			}
 		}
+		return "", unusable
 	case "openai":
 		var reply struct {
 			Choices []struct{ Message struct{ Content string } }
 		}
 		body := map[string]any{"model": "gpt-6-luna", "messages": messages, "max_completion_tokens": 512, "reasoning_effort": "none", "store": false}
-		if Post(ctx, openAIURL, map[string]string{"Authorization": "Bearer " + key}, body, &reply) == nil && len(reply.Choices) > 0 {
-			return reply.Choices[0].Message.Content
+		if Post(ctx, openAIURL, map[string]string{"Authorization": "Bearer " + key}, body, &reply) != nil {
+			return "", declined
 		}
+		if len(reply.Choices) > 0 {
+			return reply.Choices[0].Message.Content, nil
+		}
+		return "", unusable
 	case "gemini":
 		var reply struct {
 			Candidates []struct {
@@ -106,13 +146,17 @@ func api(ctx context.Context, c Config, prompt string) string {
 			}
 		}
 		body := map[string]any{"contents": []any{map[string]any{"parts": []any{map[string]string{"text": prompt}}}}, "generationConfig": map[string]int{"maxOutputTokens": 1024}}
-		if Post(ctx, geminiURL, map[string]string{"x-goog-api-key": key}, body, &reply) == nil && len(reply.Candidates) > 0 {
+		if Post(ctx, geminiURL, map[string]string{"x-goog-api-key": key}, body, &reply) != nil {
+			return "", declined
+		}
+		if len(reply.Candidates) > 0 {
 			for _, part := range reply.Candidates[0].Content.Parts {
 				if !part.Thought && part.Text != "" {
-					return part.Text
+					return part.Text, nil
 				}
 			}
 		}
+		return "", unusable
 	}
-	return ""
+	return "", unusable
 }

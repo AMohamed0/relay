@@ -169,6 +169,10 @@ func (c *Client) Kill(ctx context.Context, terminal string) (Terminal, error) {
 // Send types text into the terminal's program and submits it. The core
 // refuses with KindBlocked while the program waits on a prompt of its own, so
 // a send can never answer a permission dialog.
+//
+// Text with line breaks goes as it is. The core pastes it, in a bracketed
+// paste when the program asked for one, and then submits it once. Paste
+// marks added here would reach the program as part of the message.
 func (c *Client) Send(ctx context.Context, terminal, text string) error {
 	params := struct {
 		Terminal string `json:"terminal"`

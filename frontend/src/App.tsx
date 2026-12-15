@@ -1,20 +1,21 @@
 // The window: the sidebar of workspaces and sessions, the toolbar, and
 // whatever the selected workspace shows.
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { Events } from "@wailsio/runtime";
 import { Agent, Icon, RelayMark } from "./icons";
 import type { IconName } from "./icons";
 import { actions, activeSession, placeOf, sessionsIn, useRelay } from "./state";
 import type { Session, State, Workspace as Folder } from "./state";
 import { StatusMark, since, stateOf, states, useNow } from "./status";
-import { SettingsDialog } from "./Settings";
+import { AboutDialog, SettingsDialog } from "./Settings";
 import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
 import { Inspector } from "./Inspector";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
 import { pages } from "./pages";
-import { HandoffDialog, HistoryDialog } from "./Checkpoint";
+import { CheckpointDialog, HandoffDialog, HistoryDialog } from "./Checkpoint";
 import { DelegateDialog } from "./Delegate";
 import { delegatedBy, nested } from "./Delegations";
 
@@ -31,6 +32,8 @@ export type Dialog =
   | { kind: "history"; session: Session }
   | { kind: "handoff"; session: Session; back?: boolean }
   | { kind: "delegate"; session: Session }
+  | { kind: "checkpoint"; session: Session }
+  | { kind: "about" }
   | null;
 
 export function Mini({ icon, label, on = false, onClick }: { icon: IconName; label: string; on?: boolean; onClick: () => void }) {
@@ -249,10 +252,24 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   );
 }
 
+// sessionBeside is the session before or after the one on screen, in the order the sidebar lists them.
+function sessionBeside(s: State, step: number): Session | undefined {
+  if (!s.workspace) return undefined;
+  const rows = nested(sessionsIn(s, s.workspace)).map((row) => row.session);
+  if (rows.length === 0) return undefined;
+  const at = rows.findIndex((one) => one.id === activeSession(s)?.id);
+  if (at < 0) return step > 0 ? rows[0] : rows[rows.length - 1];
+  return rows[(at + step + rows.length) % rows.length];
+}
+
 export function App() {
   const s = useRelay();
   const [dialog, setDialog] = useState<Dialog>(null);
   const close = () => setDialog(null);
+  const latest = useRef(s);
+  useEffect(() => {
+    latest.current = s;
+  }, [s]);
 
   // The New session form is ready to type into whenever it is what the window
   // shows: after another workspace is picked, and once a dialog over it has gone.
@@ -268,23 +285,47 @@ export function App() {
     document.documentElement.classList.toggle("still", s.still);
   }, [s.theme, s.still]);
 
+  // The window's menu owns the shortcuts and sends each choice here as a command.
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!event.metaKey || event.shiftKey || event.altKey || event.ctrlKey) return;
-      if (event.key === ",") {
-        event.preventDefault();
-        setDialog({ kind: "settings" });
-      } else if (event.key === "n") {
-        event.preventDefault();
-        setDialog(null);
-        actions.newSession();
-      } else if (event.key === "k") {
-        event.preventDefault();
-        setDialog({ kind: "search" });
+    const off = Events.On("relay:command", (event) => {
+      const now = latest.current;
+      switch (String(event.data)) {
+        case "settings":
+          setDialog({ kind: "settings" });
+          break;
+        case "about":
+          setDialog({ kind: "about" });
+          break;
+        case "check-updates":
+          // The answer shows in Settings and About. With neither open, About opens to show it.
+          setDialog((open) => (open?.kind === "settings" ? open : { kind: "about" }));
+          window.dispatchEvent(new Event("relay:check-updates"));
+          break;
+        case "new-session":
+          setDialog(null);
+          actions.newSession();
+          break;
+        case "new-workspace":
+          setDialog({ kind: "workspace" });
+          break;
+        case "search":
+          setDialog({ kind: "search" });
+          break;
+        case "toggle-inspector":
+          actions.inspector();
+          break;
+        case "find":
+          window.dispatchEvent(new Event("relay:find"));
+          break;
+        case "previous-session":
+        case "next-session": {
+          const target = sessionBeside(now, String(event.data) === "next-session" ? 1 : -1);
+          if (target) actions.pick(target);
+          break;
+        }
       }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    });
+    return () => off();
   }, []);
 
   return (
@@ -308,6 +349,8 @@ export function App() {
       {dialog?.kind === "history" && <HistoryDialog s={s} session={dialog.session} close={close} />}
       {dialog?.kind === "handoff" && <HandoffDialog s={s} session={dialog.session} back={dialog.back ?? false} close={close} />}
       {dialog?.kind === "delegate" && <DelegateDialog s={s} session={dialog.session} close={close} />}
+      {dialog?.kind === "checkpoint" && <CheckpointDialog session={dialog.session} close={close} />}
+      {dialog?.kind === "about" && <AboutDialog close={close} />}
     </>
   );
 }

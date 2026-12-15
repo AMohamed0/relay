@@ -109,6 +109,9 @@ type Launch struct {
 // efforts are the reasoning efforts Relay passes to Codex.
 var efforts = []string{"low", "medium", "high", "xhigh"}
 
+// Efforts returns the reasoning efforts Relay passes to Codex.
+func Efforts() []string { return slices.Clone(efforts) }
+
 // Argv returns the program and arguments to hand to the terminal host. The
 // hooks travel as config overrides, so nothing is written to the person's
 // Codex files. Codex shows its own "Hooks need review" prompt until the

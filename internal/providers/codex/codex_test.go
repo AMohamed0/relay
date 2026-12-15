@@ -126,6 +126,9 @@ func TestParseReadsTheCapturedHooks(t *testing.T) {
 		kinds = append(kinds, event.Kind)
 		parsed = append(parsed, event)
 	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
 	want := []events.Kind{
 		events.SessionStarted,
 		events.PromptSubmitted, events.TurnEnded,

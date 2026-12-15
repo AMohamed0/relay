@@ -9,7 +9,6 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/AMohamed0/relay/internal/crash"
 	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
@@ -77,6 +76,6 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 		application.NewService(&Tasks{Backend: b}),
 		application.NewService(&Handoffs{Backend: b}),
 		application.NewService(&Usage{Backend: b}),
-		application.NewService(&Crashes{report: crash.Latest(b.Launcher.Support)}),
+		application.NewService(&Crashes{Backend: b}),
 	}, sessions, workspaces
 }

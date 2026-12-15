@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 )
@@ -21,8 +22,8 @@ import (
 // arguments, environment values, credentials, prompts and code all drop
 // out. Only known Relay source locations can cross this boundary.
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
-	`app/app|autopilot/(?:engine|returns|review|router|routing)|crash/(?:monitor|report)|` +
-	`desktop/(?:autopilot|crashes|desktop|handoffs|providers|pull|repositories|screens|sessions|settings|tasks|usage|workspaces)|` +
+	`app/(?:alerts|app|menu|window)|autopilot/(?:engine|returns|review|router|routing)|crash/(?:monitor|report)|` +
+	`desktop/(?:autopilot|crashes|desktop|handoffs|providers|pull|repositories|reveal|screens|sessions|settings|tasks|usage|workspaces)|` +
 	`events/events|handoff/(?:checkpoint|handoff|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
 	`notify/notify|providers/(?:antigravity/(?:antigravity|usage)|claude/(?:hooks|launch|statusline)|codex/(?:codex|usage))|` +
 	`repo/(?:repo|diff)|session/(?:deliver|environment|launcher)|storage/(?:autopilot|checkpoints|handoffs|proposals|store|tasks|usage|workspaces)|` +
@@ -78,17 +79,17 @@ func Capture(support, trace string) error {
 	return errors.Join(err, file.Close())
 }
 
-// Latest snapshots a single pending report. Neither its name nor its
+// List returns every valid pending report, newest first. Neither names nor
 // contents are supplied by the webview. Skip corrupt or incomplete files.
-func Latest(support string) *Report {
+func List(support string) []*Report {
 	root, err := os.OpenRoot(support)
 	if err != nil {
 		return nil
 	}
 	defer root.Close()
 	entries, _ := fs.ReadDir(root.FS(), "crashes")
-	for i := len(entries) - 1; i >= 0; i-- {
-		entry := entries[i]
+	var reports []*Report
+	for _, entry := range entries {
 		if !entry.Type().IsRegular() || !filename.MatchString(entry.Name()) {
 			continue
 		}
@@ -102,10 +103,47 @@ func Latest(support string) *Report {
 		_ = file.Close()
 		if err == nil && !r.When.IsZero() {
 			r.support, r.name = support, name
-			return &r
+			reports = append(reports, &r)
 		}
 	}
+	slices.SortFunc(reports, func(a, b *Report) int { return b.When.Compare(a.When) })
+	return reports
+}
+
+// Latest snapshots the newest pending report, if there is one.
+func Latest(support string) *Report {
+	if reports := List(support); len(reports) > 0 {
+		return reports[0]
+	}
 	return nil
+}
+
+// Remove deletes the pending report with that ID. Only names Relay wrote
+// are accepted, so an ID can never reach outside the crashes folder.
+func Remove(support, id string) error {
+	if !filename.MatchString(id + ".json") {
+		return errors.New("crash: unknown report")
+	}
+	root, err := os.OpenRoot(support)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	err = root.Remove(filepath.Join("crashes", id+".json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// ID names the report in the window. It is the file's name without its extension.
+func (r *Report) ID() string {
+	return strings.TrimSuffix(filepath.Base(r.name), ".json")
+}
+
+// Path is where the report is saved, for showing it in Finder.
+func (r *Report) Path() string {
+	return filepath.Join(r.support, r.name)
 }
 
 // Text rebuilds the public report from the allowlist, even if the local

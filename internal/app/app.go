@@ -163,6 +163,8 @@ func run(o Options) error {
 		log.Printf("freeing unfinished review starts: %v", err)
 	}
 	services, sessions, workspaces := backend.Services()
+	alerts := newAlerts()
+	services = append(services, application.NewService(&notificationStarter{alerts: alerts}))
 	tasks := &task.Tasks{Store: store, Launcher: backend.Launcher}
 	engine := &autopilot.Engine{
 		Store: store, Socket: o.Socket,
@@ -205,21 +207,54 @@ func run(o Options) error {
 		options.Mac = application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory}
 	}
 	app := application.New(options)
-	backend.Emit = func(event string, data any) { app.Event.Emit(event, data) }
+	app.Menu.Set(appMenu(app))
+	backend.Emit = func(event string, data any) {
+		app.Event.Emit(event, data)
+		if s, ok := data.(desktop.Session); ok && event == desktop.SessionChanged {
+			alerts.observe(s)
+		}
+	}
 	workspaces.Choose = func() (string, error) {
 		return app.Dialog.OpenFile().
 			SetTitle("Open a folder as a workspace").
 			CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true).
 			PromptForSingleSelection()
 	}
-	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "Relay", Width: 1440, Height: 900, MinWidth: 720, MinHeight: 480,
+	// The window opens where it was last left, if that place is still saved.
+	saved, restore := loadFrame(o.Support)
+	windowOptions := application.WebviewWindowOptions{
+		Title: "Relay", Width: defaultWidth, Height: defaultHeight, MinWidth: minWidth, MinHeight: minHeight,
 		Hidden: o.Hidden,
 		// The page draws its own title bar. The traffic lights sit over it.
 		Mac:              application.MacWindow{TitleBar: application.MacTitleBarHiddenInsetUnified},
 		BackgroundColour: application.NewRGB(13, 15, 25),
 		URL:              "/",
+	}
+	if restore {
+		windowOptions.Width, windowOptions.Height = saved.Width, saved.Height
+		windowOptions.InitialPosition, windowOptions.X, windowOptions.Y = application.WindowXY, saved.X, saved.Y
+	}
+	window := app.Window.NewWithOptions(windowOptions)
+	// Screens are known only once the app runs. A saved place that is no
+	// longer on any screen falls back to the default size, centred.
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		if restore && !onScreen(saved, app.Screen.GetAll()) {
+			window.SetSize(defaultWidth, defaultHeight)
+			window.Center()
+		}
 	})
+	place := &placement{support: o.Support, window: window}
+	window.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) { place.changed() })
+	window.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { place.changed() })
+	app.OnShutdown(place.flush)
+
+	// Alerts wait while the window has focus, so the person is not told
+	// about what is already on their screen.
+	alerts.focused.Store(window.IsFocused())
+	window.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) { alerts.focused.Store(true) })
+	window.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) { alerts.focused.Store(false) })
+	alerts.service.OnNotificationResponse(respond(window))
+
 	if o.Started != nil {
 		o.Started(app, window)
 	}

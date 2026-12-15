@@ -394,6 +394,31 @@ func TestSendTypesIntoAProgramAndReportsARefusal(t *testing.T) {
 	}
 }
 
+// The core pastes what it is sent, in a bracketed paste when the program asked
+// for one. Paste marks of the client's own would land inside that paste.
+func TestSendLeavesLinesForTheCoreToPaste(t *testing.T) {
+	const lines = "First line.\nSecond line."
+	f := newFakeCore(t, func(p *peer) {
+		for turn := 1; turn <= 2; turn++ {
+			req := p.read()
+			var params struct {
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(req.Params, &params); err != nil || params.Text != lines {
+				t.Errorf("params = %s, %v; want the lines as they were given", req.Params, err)
+			}
+			p.reply(req.ID, fmt.Sprintf(`{"turn":%d,"status":"idle","started":true}`, turn))
+		}
+	})
+	c := dialFake(t, f)
+	if err := c.Send(testContext(t), "t1", lines); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SendIfIdle(testContext(t), "t1", lines); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestStatusAndTurnEventsDecode(t *testing.T) {
 	blocked := Event{Type: EventStatus, Data: []byte(`{"status":{"app":"claude-code","state":"blocked","kind":"permission","msg":"approve Bash: touch proof.txt"},"reported":true}`)}
 	status, err := blocked.Status()

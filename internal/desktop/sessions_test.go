@@ -581,10 +581,47 @@ func TestAntigravityReportsOnlyOnceThePersonConnectsIt(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "hook antigravity") {
 		t.Errorf("the hooks file holds %q, %v; want Relay's entry", raw, err)
 	}
+	// Disconnecting takes Relay's entry out and leaves the hooks file in place.
+	disconnected, err := providers.DisconnectAntigravity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after := find(disconnected); after.Reports != "missing" {
+		t.Errorf("after disconnecting: %+v, want its reports missing again", after)
+	}
+	if raw, err := os.ReadFile(file); err != nil || strings.Contains(string(raw), "hook antigravity") {
+		t.Errorf("the hooks file holds %q, %v; want Relay's entry gone", raw, err)
+	}
 	for _, p := range providers.List() {
 		if p.ID != "antigravity" && (p.Reports != "" || p.HooksFile != "") {
 			t.Errorf("%s is told at launch and needs no hooks file, but lists %+v", p.Name, p)
 		}
+	}
+}
+
+func TestProvidersListTheModelsAndEffortsTheyTake(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	for _, p := range (&Providers{Backend: b.backend}).List() {
+		if len(p.Models) == 0 || len(p.Efforts) == 0 {
+			t.Errorf("%s lists %d models and %d efforts, want both", p.Name, len(p.Models), len(p.Efforts))
+		}
+		for _, m := range p.Models {
+			if m.ID == "" || m.Name == "" {
+				t.Errorf("%s lists a model without an ID or a name: %+v", p.Name, m)
+			}
+		}
+	}
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Think harder", Model: "opus", Effort: "high", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if started.Model != "opus" || started.Effort != "high" {
+		t.Errorf("started with model %q and effort %q, want opus and high", started.Model, started.Effort)
+	}
+	if _, err := b.sessions.End(ctx, started.ID); err != nil {
+		t.Error(err)
 	}
 }
 

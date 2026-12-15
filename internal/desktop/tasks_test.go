@@ -192,6 +192,17 @@ func TestAWritingWorkerIsShownInItsOwnWorktree(t *testing.T) {
 	if writer.Branch != "relay/"+writer.Task || !strings.HasSuffix(writer.Worktree, "/"+writer.Task) || writer.Mode != "acceptEdits" {
 		t.Errorf("the writing worker = %+v, want it on a branch and in a folder named after its task", writer)
 	}
+	// Finder is shown the folder the inspector names: the worker's worktree, not the workspace.
+	workspaces := &Workspaces{Backend: b.backend}
+	if folder, err := workspaces.folder(ctx, b.workspace.ID, writer.Task); err != nil || folder != writer.Worktree {
+		t.Errorf("the writing worker's folder = %q, %v; want its worktree %q", folder, err, writer.Worktree)
+	}
+	if folder, err := workspaces.folder(ctx, b.workspace.ID, ""); err != nil || folder != b.workspace.Path {
+		t.Errorf("the workspace's folder = %q, %v; want %q", folder, err, b.workspace.Path)
+	}
+	if _, err := workspaces.folder(ctx, "another", writer.Task); err == nil {
+		t.Error("a task was shown from a workspace it does not belong to")
+	}
 	delegated, err := tasks.Delegated(ctx, parent.ID)
 	if err != nil || len(delegated) != 2 || delegated[0].Writes || !delegated[1].Writes {
 		t.Errorf("the parent's tasks = %+v, %v; want a reading one and a writing one", delegated, err)

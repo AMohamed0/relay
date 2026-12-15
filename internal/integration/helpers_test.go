@@ -70,7 +70,7 @@ case "$*" in
 esac
 case "$*" in *private*) exit 1 ;; esac
 case "$(cat)" in
-  *private-opening*) echo "Improve Session Recovery" ;;
+  *private-opening*|*"Check the helper"*) echo "Improve Session Recovery" ;;
   *private-change*private-objective*) echo '{"decisions":"Keep sessions.","next":"Test restart."}' ;;
   *malformed*) echo "no" ;;
   *timeout*) exec sleep 60 ;;
@@ -94,6 +94,9 @@ esac`
 		if title := p.Title(t.Context(), "private-opening"); title != "Improve Session Recovery" {
 			t.Fatalf("%s title %q", provider, title)
 		}
+		if title, err := p.CheckTitle(t.Context(), c); err != nil || title != "Improve Session Recovery" {
+			t.Fatalf("check %s: %q, %v", provider, title, err)
+		}
 		p.Summary(t.Context(), "objective", func() (string, error) { t.Fatal("title enabled summaries"); return "", nil })
 		c.AutoTitle, c.SmartSummary = false, true
 		if err := p.Save(c); err != nil {
@@ -106,11 +109,11 @@ esac`
 		if d, n := p.Summary(t.Context(), "malformed", func() (string, error) { return "edit", nil }); d != "" || n != "" {
 			t.Fatal("invalid summary accepted")
 		}
-		if p.cli(t.Context(), provider, "huge") != "" {
+		if _, err := p.cli(t.Context(), provider, "huge"); err == nil {
 			t.Fatal("unbounded output")
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		if p.cli(ctx, provider, "timeout") != "" || ctx.Err() == nil {
+		if out, err := p.cli(ctx, provider, "timeout"); err == nil || out != "" || ctx.Err() == nil {
 			t.Error("missed timeout")
 		}
 		cancel()
@@ -167,5 +170,35 @@ func TestDirectRequests(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal("unexpected destination")
+	}
+}
+
+func TestCheckTitleSaysWhenNoHelperIsOn(t *testing.T) {
+	p := Load(t.TempDir(), func(string) (string, error) { t.Fatal("unexpected helper"); return "", nil })
+	off := Config{Provider: "claude", GitHubMode: "gh"}
+	if _, err := p.CheckTitle(t.Context(), off); err == nil || strings.Contains(err.Error(), "private") {
+		t.Fatalf("no helper on: %v", err)
+	}
+	if _, err := p.CheckTitle(t.Context(), Config{AutoTitle: true, Provider: "unknown", GitHubMode: "gh"}); err == nil {
+		t.Fatal("checked a helper Relay does not know")
+	}
+}
+
+func TestGetOnlyReadsTheReleaseFeed(t *testing.T) {
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	calls := 0
+	http.DefaultTransport = roundTrip(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"tag_name":"v1.2.3"}`))}, nil
+	})
+	var release struct {
+		TagName string `json:"tag_name"`
+	}
+	if err := Get(t.Context(), "https://example.invalid/", nil, &release); err == nil || calls != 0 {
+		t.Fatal("reached an unlisted endpoint")
+	}
+	if err := Get(t.Context(), ReleaseURL, map[string]string{"Accept": "application/json"}, &release); err != nil || release.TagName != "v1.2.3" || calls != 1 {
+		t.Fatalf("release feed: %+v, %v", release, err)
 	}
 }

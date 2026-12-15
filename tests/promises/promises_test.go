@@ -291,6 +291,7 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 	const client = "internal/integration/http.go"
 	const report = "internal/crash/report.go"
 	const pull = "internal/desktop/pull.go"
+	const settings = "internal/desktop/settings.go"
 	// Match exact string literals, including the two links opened by a click
 	// and the read-only matcher for GitHub origin URLs (not a destination).
 	urls := map[string][]string{
@@ -299,9 +300,13 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			"https://api.anthropic.com/v1/messages",
 			"https://api.openai.com/v1/chat/completions",
 			"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+			// The one GET: the latest release's version, for the update check.
+			"https://api.github.com/repos/AMohamed0/relay/releases/latest",
 		},
 		report: {"https://github.com/AMohamed0/relay/issues/new?"},
-		pull:   {"https://github.com/%s/pull/%d", `(?i)^(?:https://(?:[^/@\s]+@)?github\.com(?::443)?/|git@github\.com:|ssh://git@github\.com(?::22)?/)([a-z0-9-]+)/([a-z0-9_.-]+)/?$`},
+		// Links opened by a click, and the scheme check that only lets GitHub pages open.
+		settings: {"https://github.com/AMohamed0/relay/releases/latest", "https://github.com/AMohamed0/relay/releases/"},
+		pull:     {"https://github.com/%s/pull/%d", "https://", `(?i)^(?:https://(?:[^/@\s]+@)?github\.com(?::443)?/|git@github\.com:|ssh://git@github\.com(?::22)?/)([a-z0-9-]+)/([a-z0-9_.-]+)/?$`},
 	}
 	requests, sends := 0, 0
 	sockets := []string{

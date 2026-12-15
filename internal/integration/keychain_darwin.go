@@ -27,6 +27,13 @@ static char *relayReadKey(const char *name) {
     }
 }
 
+// Asks only whether the item exists. Without kSecReturnData the secret is never read.
+static int relayHasKey(const char *name) {
+    @autoreleasepool {
+        return SecItemCopyMatching((CFDictionaryRef)query(name), NULL) == errSecSuccess;
+    }
+}
+
 // Run on the main thread. The secret stays out of WebKit, process arguments
 // and the Wails debug log. Only success, cancellation or failure returns.
 static int relayEditKey(const char *name, int removeKey) {
@@ -77,6 +84,12 @@ func readKey(account string) string {
 	}
 	defer C.free(unsafe.Pointer(value))
 	return C.GoString(value)
+}
+
+func hasKey(account string) bool {
+	name := C.CString(account)
+	defer C.free(unsafe.Pointer(name))
+	return C.relayHasKey(name) != 0
 }
 
 func editKey(account string, remove bool) (bool, error) {

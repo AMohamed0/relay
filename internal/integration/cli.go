@@ -13,7 +13,7 @@ import (
 
 // cli uses subscription sign-in only. Run outside the repo with a clean
 // environment and send content on stdin, away from process listings.
-func (p *Preferences) cli(ctx context.Context, provider, prompt string) string {
+func (p *Preferences) cli(ctx context.Context, provider, prompt string) (string, error) {
 	var args []string
 	switch provider {
 	case "claude":
@@ -23,15 +23,15 @@ func (p *Preferences) cli(ctx context.Context, provider, prompt string) string {
 			"--disable", "shell_tool", "--disable", "hooks", "--disable", "apps", "--disable", "plugins", "--disable", "multi_agent", "--disable", "image_generation",
 			"-c", `web_search="disabled"`, "-c", `model_reasoning_effort="low"`, "-"}
 	default:
-		return ""
+		return "", errors.New("This helper is not set up")
 	}
 	program, err := p.executable(provider)
 	if err != nil {
-		return ""
+		return "", errors.New(names[provider] + " is not installed. Install it, or choose another helper in Settings")
 	}
 	dir, err := os.MkdirTemp("", "relay-helper-*")
 	if err != nil {
-		return ""
+		return "", errors.New("Relay could not start the helper. Try again")
 	}
 	defer os.RemoveAll(dir)
 	cmd := exec.CommandContext(ctx, program, args...)
@@ -41,9 +41,9 @@ func (p *Preferences) cli(ctx context.Context, provider, prompt string) string {
 	cmd.WaitDelay = time.Second
 	data, err := Output(cmd, 16384)
 	if err != nil {
-		return ""
+		return "", errors.New(names[provider] + " declined the request, timed out or replied with too much text. Try again")
 	}
-	return string(data)
+	return string(data), nil
 }
 
 // Output caps the bytes retained from a one-shot service command.

@@ -252,7 +252,7 @@ func (t *Tasks) RetryWith(ctx context.Context, id, note string) (storage.Task, e
 		return storage.Task{}, err
 	}
 	worker, err := t.Launcher.Prepare(ctx, session.Request{
-		Workspace: task.Workspace, Provider: task.Provider, Title: earlier.Title, Model: earlier.Model, Mode: earlier.Mode,
+		Workspace: task.Workspace, Provider: task.Provider, Title: earlier.Title, Model: earlier.Model, Mode: earlier.Mode, Effort: earlier.Effort,
 		Prompt: Brief(t.Launcher.Reporter, task.Text+note, task.Worktree != ""),
 	})
 	if err != nil {

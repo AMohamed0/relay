@@ -71,6 +71,9 @@ type Request struct {
 	Mode string
 	// Model is the provider's own name for a model. Empty means its default.
 	Model string
+	// Effort is the thinking level the new session starts at. Empty means
+	// the person's own default.
+	Effort string
 	// Title names the new session. Empty means the title of the session
 	// that hands over.
 	Title string
@@ -95,14 +98,14 @@ func (h *Handoffs) Preview(ctx context.Context, r Request) (storage.Handoff, err
 	// A provider or mode Relay cannot start is refused here, before the
 	// person is shown anything to approve.
 	receiver, err := h.Launcher.Prepare(ctx, session.Request{
-		Workspace: sender.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Mode: r.Mode,
+		Workspace: sender.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Mode: r.Mode, Effort: r.Effort,
 	})
 	if err != nil {
 		return storage.Handoff{}, err
 	}
 	preview := storage.Handoff{
 		Sender: sender.ID, Receiver: receiver.ID,
-		Provider: receiver.Provider, Model: receiver.Model, Mode: receiver.Mode, Title: receiver.Title,
+		Provider: receiver.Provider, Model: receiver.Model, Mode: receiver.Mode, Effort: receiver.Effort, Title: receiver.Title,
 	}
 	if w.Task != "" {
 		if preview.Attempt, err = newID(); err != nil {
@@ -133,7 +136,7 @@ func (h *Handoffs) Return(ctx context.Context, to string) (storage.Handoff, erro
 	}
 	preview := storage.Handoff{
 		Sender: w.Holder, Receiver: receiver.ID, Return: true,
-		Provider: receiver.Provider, Model: receiver.Model, Mode: receiver.Mode, Title: receiver.Title,
+		Provider: receiver.Provider, Model: receiver.Model, Mode: receiver.Mode, Effort: receiver.Effort, Title: receiver.Title,
 	}
 	if w.Task != "" {
 		attempt, err := h.Store.WorkerAttempt(ctx, receiver.ID)

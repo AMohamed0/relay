@@ -155,6 +155,9 @@ func standIn(t *testing.T, answer string) (io.Writer, io.Reader, func() []string
 				return
 			}
 		}
+		if err := lines.Err(); err != nil {
+			t.Errorf("read the requests: %v", err)
+		}
 	}()
 	// Closing both ends lets the stand-in finish even when a test stopped
 	// reading early, so a failure shows as a failure and not as a hang.

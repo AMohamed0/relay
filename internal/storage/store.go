@@ -209,6 +209,8 @@ var migrations = []string{
 		reset_ms INTEGER NOT NULL,
 		status TEXT NOT NULL
 	) WITHOUT ROWID;`,
+	// Handoffs made before the thinking level could be chosen start at the default.
+	`ALTER TABLE handoffs ADD COLUMN effort TEXT NOT NULL DEFAULT '';`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

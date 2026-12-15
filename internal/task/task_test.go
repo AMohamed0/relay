@@ -197,12 +197,12 @@ func TestDelegatingStoresTheTaskAndStartsItsWorker(t *testing.T) {
 		t.Errorf("the worker was not told %q; it printed:\n%s", want, shown)
 	}
 	// What the request says about the session is kept.
-	named, err := b.tasks.Delegate(ctx, Request{Parent: "parent", Provider: "claude", Text: "Check the docs", Title: "Docs", Model: "haiku", Mode: "manual"})
+	named, err := b.tasks.Delegate(ctx, Request{Parent: "parent", Provider: "claude", Text: "Check the docs", Title: "Docs", Model: "haiku", Mode: "manual", Effort: "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	second, _ := b.worker(t, ctx, named)
-	if n, err := b.store.Session(ctx, second.Session); err != nil || n.Title != "Docs" || n.Model != "haiku" || n.Mode != "manual" {
+	if n, err := b.store.Session(ctx, second.Session); err != nil || n.Title != "Docs" || n.Model != "haiku" || n.Mode != "manual" || n.Effort != "high" {
 		t.Errorf("the second worker = %+v, %v", n, err)
 	}
 }

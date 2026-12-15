@@ -3,6 +3,7 @@ package desktop
 import (
 	"path/filepath"
 
+	"github.com/AMohamed0/relay/internal/autopilot"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/providers/codex"
@@ -17,6 +18,11 @@ type Provider struct {
 	// Modes are how much it may do without asking, in its own terms, mildest
 	// first. Relay never lists a mode that removes the provider's own checks.
 	Modes []Mode `json:"modes"`
+	// Models are the models Relay names for the provider. The window adds a
+	// "Default" entry of its own: an empty model is the provider's default.
+	Models []ModelOption `json:"models"`
+	// Efforts are the thinking levels the provider can start at, mildest first.
+	Efforts []string `json:"efforts"`
 	// Reports says whether the provider's hooks tell Relay what it does:
 	// "ready", or "missing" when a hooks file of the person's needs Relay's
 	// entry first. It is empty for providers that are told at launch.
@@ -29,6 +35,12 @@ type Provider struct {
 type Mode struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// ModelOption is one model of a provider, by the provider's own ID for it.
+type ModelOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // Providers lists the tools Relay knows how to start.
@@ -44,13 +56,30 @@ var catalogue = []struct {
 }{
 	{Provider{ID: claude.Provider, Name: "Claude Code", Modes: []Mode{
 		{"manual", "Ask before edits"}, {"acceptEdits", "Accept edits"}, {"plan", "Plan only"}, {"auto", "Auto"},
-	}}, "claude"},
+	}, Models: modelsOf(claude.Provider), Efforts: claude.Efforts()}, "claude"},
 	{Provider{ID: codex.Provider, Name: "Codex", Modes: []Mode{
 		{"read-only", "Read only"}, {"workspace-write", "Write in workspace"},
-	}}, "codex"},
+	}, Models: modelsOf(codex.Provider), Efforts: codex.Efforts()}, "codex"},
 	{Provider{ID: antigravity.Provider, Name: "Antigravity", Modes: []Mode{
 		{"plan", "Plan only"}, {"accept-edits", "Accept edits"}, {"auto", "Auto"},
-	}}, "agy"},
+	}, Models: modelsOf(antigravity.Provider), Efforts: antigravity.Efforts()}, "agy"},
+}
+
+// modelsOf lists the models the routing names for a provider, in the order
+// the roles of work first name them. Every model in the catalogue is routed
+// for some kind of work.
+func modelsOf(provider string) []ModelOption {
+	var out []ModelOption
+	seen := map[string]bool{}
+	for _, role := range []autopilot.Role{autopilot.Plan, autopilot.Hard, autopilot.Feature, autopilot.Quick, autopilot.Review} {
+		for _, m := range autopilot.Route(role) {
+			if m.Provider == provider && !seen[m.ID] {
+				seen[m.ID] = true
+				out = append(out, ModelOption{ID: m.ID, Name: m.Name})
+			}
+		}
+	}
+	return out
 }
 
 // List returns every provider and whether it is installed.
@@ -82,6 +111,16 @@ func (p *Providers) antigravityHooks() string {
 // only when the person asks. Their other hooks are left as they are.
 func (p *Providers) ConnectAntigravity() ([]Provider, error) {
 	if err := antigravity.Install(p.antigravityHooks(), p.Backend.Launcher.Reporter); err != nil {
+		return nil, err
+	}
+	return p.List(), nil
+}
+
+// DisconnectAntigravity removes Relay's entry from the person's Antigravity
+// hooks file and leaves their other hooks as they are. Antigravity sessions
+// then stop reporting to Relay.
+func (p *Providers) DisconnectAntigravity() ([]Provider, error) {
+	if err := antigravity.Remove(p.antigravityHooks()); err != nil {
 		return nil, err
 	}
 	return p.List(), nil

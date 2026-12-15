@@ -13,6 +13,23 @@ import (
 	"github.com/AMohamed0/relay/internal/terminal"
 )
 
+func TestCheckpointsNeedANextStepAndAcknowledgementsSayWhy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	handoffs := &Handoffs{Backend: b.backend}
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Checkpoints", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := handoffs.SaveCheckpoint(ctx, CheckpointRequest{Session: started.ID, Objective: "Tidy", Decisions: "None"}); err == nil || !strings.Contains(err.Error(), "next") {
+		t.Errorf("a checkpoint without a next step: %v, want it to say what is missing", err)
+	}
+	if err := handoffs.Acknowledge(ctx, started.ID, 1); err == nil || !strings.Contains(err.Error(), "not waiting") {
+		t.Errorf("acknowledging a checkpoint nobody handed over: %v, want it said in plain words", err)
+	}
+}
+
 func TestWorkGoesToAnotherProviderAndBackOnlyOnApproval(t *testing.T) {
 	git, err := exec.LookPath("git")
 	if err != nil {

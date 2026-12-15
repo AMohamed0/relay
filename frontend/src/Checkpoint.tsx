@@ -2,6 +2,7 @@
 // history, and the dialog where the person reads exactly what a handoff or a
 // return would send before anything moves.
 import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
 import { Handoffs } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { HandoffPreview, Work } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
@@ -11,10 +12,20 @@ import { Mini, providerName } from "./App";
 import type { Dialog } from "./App";
 import { Modal } from "./dialogs";
 
+// workChanged asks every card and history on screen to read the work again.
+const workChanged = () => window.dispatchEvent(new Event("relay:work-changed"));
+
 // useWork reads where a session stands with its work, again whenever the
-// session changes: a handoff, a new checkpoint's turn ending, a restart.
+// session changes: a handoff, a new checkpoint's turn ending, a restart, or a
+// checkpoint saved or acknowledged from this window.
 function useWork(session: Session): Work | null {
   const [work, setWork] = useState<Work | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    const again = () => setRound((n) => n + 1);
+    window.addEventListener("relay:work-changed", again);
+    return () => window.removeEventListener("relay:work-changed", again);
+  }, []);
   useEffect(() => {
     let current = true;
     Handoffs.Work(session.id).then(
@@ -24,13 +35,27 @@ function useWork(session: Session): Work | null {
     return () => {
       current = false;
     };
-  }, [session.id, session.changedMs, session.parked, session.status, session.live]);
+  }, [session.id, session.changedMs, session.parked, session.status, session.live, round]);
   return work;
 }
 
 export function CheckpointCard({ s, session, open }: { s: State; session: Session; open: (dialog: Dialog) => void }) {
   const work = useWork(session);
+  const [acknowledging, setAcknowledging] = useState(false);
+  const [problem, setProblem] = useState("");
   if (!work) return null;
+
+  async function acknowledge(number: number) {
+    setAcknowledging(true);
+    setProblem("");
+    try {
+      await Handoffs.Acknowledge(session.id, number);
+      workChanged();
+    } catch (error) {
+      setProblem(message(error));
+    }
+    setAcknowledging(false);
+  }
   const points = work.checkpoints;
   const latest = points.at(-1);
   // The trail names each provider the work passed through, in order.
@@ -56,11 +81,22 @@ export function CheckpointCard({ s, session, open }: { s: State; session: Sessio
       {work.holds && work.pending > 0 && <p>This session was handed checkpoint {work.pending} and has yet to acknowledge it.</p>}
       {!work.holds && <p>Handed to {holder ? `${providerName(s, holder.provider)} in “${holder.title}”` : "another session"}. This session is parked.</p>}
       <div className="actions">
-        {work.holds ? (
-          <button type="button" className="line" onClick={() => open({ kind: "handoff", session })}>
-            <Icon name="handoff" />
-            Hand off
+        {work.holds && work.pending > 0 && (
+          <button type="button" className="solid" disabled={acknowledging} onClick={() => void acknowledge(work.pending)}>
+            Acknowledge checkpoint {work.pending}
           </button>
+        )}
+        {work.holds ? (
+          <>
+            <button type="button" className="line" onClick={() => open({ kind: "checkpoint", session })}>
+              <Icon name="check" />
+              Save checkpoint
+            </button>
+            <button type="button" className="line" onClick={() => open({ kind: "handoff", session })}>
+              <Icon name="handoff" />
+              Hand off
+            </button>
+          </>
         ) : (
           !session.ended && (
             <button type="button" className="solid" onClick={() => open({ kind: "handoff", session, back: true })}>
@@ -70,7 +106,74 @@ export function CheckpointCard({ s, session, open }: { s: State; session: Sessio
           )
         )}
       </div>
+      {problem && (
+        <p role="alert" className="problem">
+          {problem}
+        </p>
+      )}
     </section>
+  );
+}
+
+// CheckpointDialog saves what this session has done so far, so whoever continues the work starts from it.
+export function CheckpointDialog({ session, close }: { session: Session; close: () => void }) {
+  const [next, setNext] = useState("");
+  const [objective, setObjective] = useState("");
+  const [decisions, setDecisions] = useState("");
+  const [tests, setTests] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !next.trim()) return;
+    setBusy(true);
+    setProblem("");
+    try {
+      await Handoffs.SaveCheckpoint({ session: session.id, objective: objective.trim(), decisions: decisions.trim(), tests: tests.trim(), next: next.trim() });
+      workChanged();
+      close();
+    } catch (error) {
+      setProblem(message(error));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal title="Save checkpoint" close={close}>
+      <form id="checkpoint" onSubmit={submit}>
+        <p>{session.title}</p>
+        <label>
+          Next
+          <textarea name="next" required autoFocus placeholder="What whoever continues should do first, and how to tell it is done." value={next} onChange={(event) => setNext(event.target.value)} />
+        </label>
+        <label>
+          Objective (optional)
+          <input name="objective" autoComplete="off" value={objective} onChange={(event) => setObjective(event.target.value)} />
+        </label>
+        <label>
+          Decisions (optional)
+          <textarea name="decisions" placeholder="Choices made so far and why." value={decisions} onChange={(event) => setDecisions(event.target.value)} />
+        </label>
+        <label>
+          Tests (optional)
+          <input name="tests" autoComplete="off" placeholder="What was run and what it showed" value={tests} onChange={(event) => setTests(event.target.value)} />
+        </label>
+        {problem && (
+          <p className="problem" role="alert">
+            {problem}
+          </p>
+        )}
+        <div className="buttons">
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="solid" disabled={busy || !next.trim()}>
+            Save checkpoint
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -107,6 +210,10 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
   const [provider, setProvider] = useState((choices.find((p) => p.id !== session.provider) ?? choices[0])?.id ?? "");
   const chosen = choices.find((p) => p.id === provider);
   const [mode, setMode] = useState("");
+  // An empty model or effort means the receiving provider's default.
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const [title, setTitle] = useState("");
   const [preview, setPreview] = useState<HandoffPreview | null>(null);
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -118,7 +225,7 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
     setProblem("");
     setAgreed(false);
     try {
-      setPreview(back ? await Handoffs.PreviewReturn(session.id) : await Handoffs.Preview({ session: session.id, provider, mode: pickedMode?.id ?? "" }));
+      setPreview(back ? await Handoffs.PreviewReturn(session.id) : await Handoffs.Preview({ session: session.id, provider, mode: pickedMode?.id ?? "", model, effort, title: title.trim() }));
     } catch (error) {
       setPreview(null);
       setProblem(message(error));
@@ -160,7 +267,17 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
         <>
           <div className="seg" role="group" aria-label="Hand off to">
             {choices.map((p) => (
-              <button type="button" key={p.id} aria-pressed={p.id === provider} onClick={() => { setProvider(p.id); setMode(""); }}>
+              <button
+                type="button"
+                key={p.id}
+                aria-pressed={p.id === provider}
+                onClick={() => {
+                  setProvider(p.id);
+                  setMode("");
+                  setModel("");
+                  setEffort("");
+                }}
+              >
                 <Agent provider={p.id} />
                 {p.name}
               </button>
@@ -178,6 +295,36 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
               </select>
             </label>
           )}
+          {chosen && chosen.models.length > 0 && (
+            <label>
+              Model
+              <select value={model} onChange={(event) => setModel(event.target.value)}>
+                <option value="">Default model</option>
+                {chosen.models.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {chosen && chosen.efforts.length > 0 && (
+            <label>
+              Effort
+              <select value={effort} onChange={(event) => setEffort(event.target.value)}>
+                <option value="">Default effort</option>
+                {chosen.efforts.map((e) => (
+                  <option key={e} value={e}>
+                    {e}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label>
+            Title (optional)
+            <input value={title} autoComplete="off" placeholder={session.title} onChange={(event) => setTitle(event.target.value)} />
+          </label>
         </>
       )}
       {preview && (

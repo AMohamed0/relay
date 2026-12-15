@@ -50,6 +50,9 @@ func TestParseReadsTheCapturedHooks(t *testing.T) {
 		}
 		kinds = append(kinds, event.Kind)
 	}
+	if err := lines.Err(); err != nil {
+		t.Fatal(err)
+	}
 	// Two turns in the first conversation, then a second conversation that was declined.
 	want := []events.Kind{
 		events.SessionStarted, events.PromptSubmitted, events.TurnEnded,
@@ -290,5 +293,58 @@ func TestLaunchCanSetTheReasoningEffort(t *testing.T) {
 	}
 	if _, err := (Launch{Executable: "/opt/homebrew/bin/agy", Mode: "plan", Effort: "none"}).Argv(); err == nil {
 		t.Error("an effort Relay does not support was accepted")
+	}
+}
+
+func TestRemoveTakesOnlyRelaysEntry(t *testing.T) {
+	const reporter = "/Applications/Relay.app/Contents/Helpers/relay"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hooks.json")
+
+	// Nothing to remove from a missing file, and none is created.
+	if err := Remove(path); err != nil {
+		t.Fatalf("with no file: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("a missing file was created: %v", err)
+	}
+
+	// Relay's entry goes; the person's own entry stays exactly as it was.
+	const theirs = `{"my-linter": {"enabled": false, "PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": "./lint.sh"}]}]}}`
+	if err := os.WriteFile(path, []byte(theirs), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(path, reporter); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if installed, err := Installed(path, reporter); err != nil || installed {
+		t.Fatalf("after removing: %v, %v; want not installed", installed, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after map[string]any
+	json.Unmarshal([]byte(theirs), &before)
+	if err := json.Unmarshal(raw, &after); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, after) {
+		t.Errorf("the file after removing = %s, want only the person's entry", raw)
+	}
+
+	// An entry named relay that is not Relay's is left alone.
+	const taken = `{"relay": {"Stop": [{"type": "command", "command": "./relay-race.sh"}]}}`
+	if err := os.WriteFile(path, []byte(taken), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != taken {
+		t.Errorf("an entry Relay did not write was changed: %s, %v", got, err)
 	}
 }

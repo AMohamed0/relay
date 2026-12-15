@@ -1,21 +1,24 @@
 // One session on screen: who runs it, the provider's own screen, and a box
 // to send it a message.
 import { useEffect, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Terminal } from "@xterm/xterm";
 import type { ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import type { ISearchOptions } from "@xterm/addon-search";
 import { Events } from "@wailsio/runtime";
 import { RelayScreenEnded, RelayScreenPainted } from "../bindings/events";
-import { Screens, Sessions } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Screens } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Paint } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
-import { stateOf, states } from "./status";
+import { states, stateOf } from "./status";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
 import { delegatedBy } from "./Delegations";
+import { Composer } from "./Composer";
 
 // The sixteen terminal colours for each theme, chosen to sit with the design's palette.
 // Bright black is the quiet one: programs paint bars with it, such as the one Claude Code
@@ -29,10 +32,13 @@ const paper = {
   brightBlack: "#e7e5e1", brightRed: "#c74124", brightGreen: "#2a8a5f", brightYellow: "#b8621c", brightBlue: "#3a72b8", brightMagenta: "#8565b8", brightCyan: "#2a8794", brightWhite: "#42413f",
 };
 
+// pick reads one of the design's colour variables from the page.
+function pick(name: string): string {
+  return getComputedStyle(document.body).getPropertyValue(name).trim();
+}
+
 // look reads the theme the page is in, so the screen matches the window around it.
 function look(theme: State["theme"]): ITheme {
-  const style = getComputedStyle(document.body);
-  const pick = (name: string) => style.getPropertyValue(name).trim();
   return {
     ...(theme === "paper" ? paper : midnight),
     background: pick("--base"),
@@ -43,6 +49,21 @@ function look(theme: State["theme"]): ITheme {
   };
 }
 
+// findStyle colours the search highlights from the same variables, in the #RRGGBB form the search addon needs.
+function findStyle(): ISearchOptions {
+  return {
+    decorations: {
+      matchBackground: pick("--bar"),
+      matchOverviewRuler: pick("--dim"),
+      activeMatchBackground: pick("--line2"),
+      activeMatchColorOverviewRuler: pick("--focus"),
+    },
+  };
+}
+
+// The window's menu owns these shortcuts, so the terminal must not type them.
+const menuKeys = new Set([",", "n", "k", "i", "f", "[", "]"]);
+
 const bytesOf = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
 // A long paste is encoded in pieces: one call cannot take that many arguments.
 function base64Of(bytes: Uint8Array): string {
@@ -50,13 +71,29 @@ function base64Of(bytes: Uint8Array): string {
   for (let at = 0; at < bytes.length; at += 8192) binary += String.fromCharCode(...bytes.subarray(at, at + 8192));
   return btoa(binary);
 }
+function joined(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
 const encoder = new TextEncoder();
+
+type Finding = { nonce: number; query: string };
+type Matches = { index: number; count: number };
 
 // Screen shows a session's terminal and types into it. Leaving it closes the
 // view only: the program keeps running in the core.
-function Screen({ session, theme, focused, parked, onEnded }: { session: string; theme: State["theme"]; focused: boolean; parked: boolean; onEnded: () => void }) {
+function Screen({ session, theme, focused, parked, answering, onEnded }: { session: string; theme: State["theme"]; focused: boolean; parked: boolean; answering: boolean; onEnded: () => void }) {
   const host = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
+  const search = useRef<SearchAddon | null>(null);
+  // finding is the find bar when it is open. Matches come from the search addon.
+  const [finding, setFinding] = useState<Finding | null>(null);
+  const [matches, setMatches] = useState<Matches>({ index: -1, count: 0 });
 
   useEffect(() => {
     const term = new Terminal({
@@ -74,21 +111,34 @@ function Screen({ session, theme, focused, parked, onEnded }: { session: string;
     terminal.current = term;
     const fit = new FitAddon();
     term.loadAddon(fit);
+    const finder = new SearchAddon();
+    term.loadAddon(finder);
+    search.current = finder;
+    const offMatches = finder.onDidChangeResults(({ resultIndex, resultCount }) => setMatches({ index: resultIndex, count: resultCount }));
     term.open(host.current!);
     fit.fit();
-    // The window's own shortcuts pass through the terminal untouched.
-    term.attachCustomKeyEventHandler((event) => !(event.metaKey && (event.key === "n" || event.key === "k")));
+    term.attachCustomKeyEventHandler((event) => !(event.metaKey && menuKeys.has(event.key.toLowerCase())));
 
     let view = "";
     let closed = false;
     let retry = 0;
     // Paints can arrive before Open returns the view's ID. They wait here.
     let early: Paint[] = [];
-    const show = (paint: Paint) => {
-      const bytes = bytesOf(paint.data);
+    // Paints that arrive within one frame are written together and acknowledged together.
+    let queued: Uint8Array[] = [];
+    let paintFrame = 0;
+    const flush = () => {
+      paintFrame = 0;
+      if (closed || queued.length === 0) return;
+      const bytes = joined(queued);
+      queued = [];
       // Telling Go what has been drawn is what lets a fast program keep going
       // without flooding the window.
-      term.write(bytes, () => void Screens.Shown(paint.view, bytes.length));
+      term.write(bytes, () => void Screens.Shown(view, bytes.length));
+    };
+    const show = (paint: Paint) => {
+      queued.push(bytesOf(paint.data));
+      if (!paintFrame) paintFrame = requestAnimationFrame(flush);
     };
     const offPaint = Events.On(RelayScreenPainted, (event) => {
       if (!view) early.push(event.data);
@@ -103,7 +153,8 @@ function Screen({ session, theme, focused, parked, onEnded }: { session: string;
         view = id;
         for (const paint of early) if (paint.view === id) show(paint);
         early = [];
-        if (focused) term.focus();
+        // A session that waits on a prompt of its own is answered here, and the message box is off until then.
+        if (focused && answering) term.focus();
       },
       // The core refused, most likely because the program just ended. Look
       // again in a moment instead of asking in a tight loop.
@@ -120,26 +171,29 @@ function Screen({ session, theme, focused, parked, onEnded }: { session: string;
     term.textarea?.addEventListener("focus", onFocus);
     term.textarea?.addEventListener("blur", onBlur);
     // Refit on the next frame, so a drag of the window edge costs one fit per frame.
-    let frame = 0;
+    let resizeFrame = 0;
     const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => fit.fit());
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => fit.fit());
     });
     observer.observe(host.current!);
 
     return () => {
       closed = true;
       clearTimeout(retry);
-      cancelAnimationFrame(frame);
+      cancelAnimationFrame(paintFrame);
+      cancelAnimationFrame(resizeFrame);
       observer.disconnect();
       offPaint();
       offEnd();
+      offMatches.dispose();
       typed.dispose();
       typedBytes.dispose();
       resized.dispose();
       if (view) void Screens.Close(view);
       term.dispose();
       terminal.current = null;
+      search.current = null;
     };
     // The theme is applied below without reopening the view.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -154,10 +208,92 @@ function Screen({ session, theme, focused, parked, onEnded }: { session: string;
     if (terminal.current) terminal.current.options.disableStdin = parked;
   }, [parked]);
 
+  // When the session starts to wait on a prompt of its own, the message box goes off and the screen takes over the typing.
+  // It takes the focus only from that box or from nowhere, never from a dialog or another control.
+  useEffect(() => {
+    if (!focused || !answering) return;
+    const from = document.activeElement;
+    const box = host.current?.closest(".pane")?.querySelector(".composer");
+    if (!from || from === document.body || box?.contains(from)) terminal.current?.focus();
+  }, [focused, answering]);
+
+  // Find in Session opens in the pane that has the focus. Asking again while it is open brings it back to the field.
+  useEffect(() => {
+    if (!focused) return;
+    const onFind = () => setFinding((now) => ({ nonce: (now?.nonce ?? 0) + 1, query: now?.query ?? "" }));
+    window.addEventListener("relay:find", onFind);
+    return () => window.removeEventListener("relay:find", onFind);
+  }, [focused]);
+
+  const closeFind = () => {
+    setFinding(null);
+    setMatches({ index: -1, count: 0 });
+    search.current?.clearDecorations();
+    terminal.current?.focus();
+  };
+
   return (
     <div className="screen">
       <div ref={host} role="group" aria-label="Session screen" />
+      {finding && focused && (
+        <Finder
+          nonce={finding.nonce}
+          query={finding.query}
+          matches={matches}
+          onQuery={(query) => {
+            setFinding({ nonce: finding.nonce, query });
+            if (query) search.current?.findNext(query, { ...findStyle(), incremental: true });
+            else search.current?.clearDecorations();
+          }}
+          onStep={(forward) => {
+            if (!finding.query) return;
+            if (forward) search.current?.findNext(finding.query, findStyle());
+            else search.current?.findPrevious(finding.query, findStyle());
+          }}
+          onClose={closeFind}
+        />
+      )}
     </div>
+  );
+}
+
+// Finder is the find bar over a session's screen. Enter and the down arrow go to the next match,
+// Shift+Enter and the up arrow to the previous one, and Escape closes it.
+function Finder({ nonce, query, matches, onQuery, onStep, onClose }: { nonce: number; query: string; matches: Matches; onQuery: (query: string) => void; onStep: (forward: boolean) => void; onClose: () => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, [nonce]);
+  const tally = !query ? "" : matches.count === 0 ? "No matches" : matches.index < 0 ? "Many matches" : `${matches.index + 1} of ${matches.count}`;
+  function onKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      onStep(!event.shiftKey);
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      onStep(event.key === "ArrowDown");
+    }
+  }
+  return (
+    <form className="find" role="search" aria-label="Find in session" onSubmit={(event) => event.preventDefault()}>
+      <input type="text" name="find" aria-label="Find in session" placeholder="Find in session" autoComplete="off" spellCheck={false} value={query} onChange={(event) => onQuery(event.target.value)} onKeyDown={onKeyDown} />
+      <span className="count" aria-live="polite">
+        {tally}
+      </span>
+      <button type="button" className="mini" aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => onStep(false)}>
+        <Icon name="up" />
+      </button>
+      <button type="button" className="mini" aria-label="Next match" title="Next match (Enter)" onClick={() => onStep(true)}>
+        <Icon name="down" />
+      </button>
+      <button type="button" className="mini" aria-label="Close find" title="Close (Escape)" onClick={onClose}>
+        <Icon name="x" />
+      </button>
+    </form>
   );
 }
 
@@ -217,66 +353,6 @@ function Gone({ s, session }: { s: State; session: Session }) {
   );
 }
 
-// hold says why a message cannot be sent right now, or nothing when it can.
-function hold(session: Session): string {
-  if (!session.live) return "Not running";
-  if (session.parked) return "Parked: its work was handed to another session";
-  if (session.status === "blocked") return session.kind === "permission" ? "Answer the approval in the session first" : "Answer in the session first";
-  return "";
-}
-
-function Composer({ s, session }: { s: State; session: Session }) {
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState("");
-  const name = providerName(s, session.provider);
-  const held = hold(session);
-  const workspace = s.workspaces.find((w) => w.id === session.workspace);
-  const branch = session.branch || s.repos[session.workspace]?.branch;
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!text.trim() || busy || held) return;
-    setBusy(true);
-    setProblem("");
-    try {
-      await Sessions.Send(session.id, text);
-      setText("");
-    } catch (error) {
-      setProblem(message(error));
-    }
-    setBusy(false);
-  }
-
-  return (
-    <form className="composer" onSubmit={submit}>
-      <div className="prompt">
-        <b>❯</b>
-        <input name="message" maxLength={4000} autoComplete="off" aria-label={`Message ${name} in ${session.title}`} placeholder={held || "Message " + name} disabled={!!held || busy} value={text} onChange={(event) => setText(event.target.value)} />
-      </div>
-      <div className="between">
-        <span title={session.worktree || workspace?.path}>
-          <Icon name={branch ? "branch" : "folder"} />
-          {branch || workspace?.path}
-        </span>
-        <span>
-          <Agent provider={session.provider} />
-          {name}
-        </span>
-        <span className="gap" />
-        <button type="submit" className="solid send" aria-label="Send" disabled={!!held || busy || !text.trim()}>
-          <Icon name="up" width={2.2} />
-        </button>
-      </div>
-      {problem && (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
-      )}
-    </form>
-  );
-}
-
 // LimitNotice says when a session's provider is at the end of its allowance,
 // and offers the handoff. Nothing moves until the person has read and
 // approved it, unless they switched Autopilot on for the workspace.
@@ -325,12 +401,15 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
         )}
       </div>
       {session.live ? (
-        <Screen key={session.terminal + ":" + ended} session={session.id} theme={s.theme} focused={focused} parked={session.parked} onEnded={() => setEnded((n) => n + 1)} />
+        <>
+          <Screen key={session.terminal + ":" + ended} session={session.id} theme={s.theme} focused={focused} parked={session.parked} answering={session.status === "blocked"} onEnded={() => setEnded((n) => n + 1)} />
+          <p className="screenhint">Answers to {providerName(s, session.provider)}&rsquo;s own prompts are typed into the session screen.</p>
+        </>
       ) : (
         <Gone s={s} session={session} />
       )}
       <LimitNotice s={s} session={session} open={open} />
-      <Composer s={s} session={session} />
+      <Composer s={s} session={session} focused={focused} open={open} />
     </section>
   );
 }
