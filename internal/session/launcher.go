@@ -52,6 +52,11 @@ type Launcher struct {
 	// Executable finds a program by name: a provider's, which is claude,
 	// codex or agy, or git.
 	Executable func(name string) (string, error)
+	// ChatsDir is the folder where each session's host listens for the
+	// window. Empty means a folder in Support. A session started from inside
+	// another one, as a worker is, uses the folder that session was given, so
+	// that the app finds its conversation where it finds the others.
+	ChatsDir string
 	// App is the path of the app's own program. A session's host lets only
 	// that program follow its conversation and answer what the provider asks.
 	App string
@@ -279,6 +284,9 @@ func (l *Launcher) Installed(provider string) bool {
 
 // Chats is the folder where each session's host listens for the window.
 func (l *Launcher) Chats() string {
+	if l.ChatsDir != "" {
+		return l.ChatsDir
+	}
 	return filepath.Join(l.Support, "chats")
 }
 

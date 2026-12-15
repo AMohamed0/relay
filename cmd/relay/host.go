@@ -13,6 +13,7 @@ import (
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
+	"github.com/AMohamed0/relay/internal/providers/codex"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -53,6 +54,10 @@ func host(ctx context.Context, args []string) error {
 	case claude.Provider:
 		driver = &claude.Chat{Dir: dir, Home: home, Launch: claude.Launch{
 			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume,
+		}}
+	case codex.Provider:
+		driver = &codex.Chat{Dir: dir, Launch: codex.Launch{
+			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume,
 		}}
 	case antigravity.Provider:
 		driver = &antigravity.Chat{Dir: dir, Launch: antigravity.Launch{

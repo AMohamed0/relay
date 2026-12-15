@@ -13,6 +13,9 @@ import (
 	"golang.org/x/term"
 )
 
+// socketLimit is the longest path macOS takes for a Unix socket.
+const socketLimit = 103
+
 // Run is a host's whole life as the program Relay's core starts for a
 // session: it listens for the window on the session's socket in dir, passes
 // on what the core types as messages, runs the Driver and returns when the
@@ -35,6 +38,9 @@ func (h *Host) Run(ctx context.Context, dir, session, app string) error {
 		h.Terminal = os.Stdout
 	}
 	path := Socket(dir, session)
+	if len(path) > socketLimit {
+		return fmt.Errorf("chat: the path of this session's socket is longer than macOS allows (%d characters): %s", socketLimit, path)
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

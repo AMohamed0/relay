@@ -83,6 +83,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/integration/cli.go":             1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"internal/providers/claude/chat.go":       1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/antigravity/chat.go":  1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/codex/chat.go":        1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
 		"cmd/relay/main.go":                       1, // the person's own status line command
 		"internal/providers/antigravity/usage.go": 1, // agy usage --json
 		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits
@@ -380,7 +381,7 @@ func TestOnlyAClickInTheWindowAnswersWhatAProviderAsks(t *testing.T) {
 		}
 	}
 
-	// In the window, an answer is sent from the conversation's own view alone.
+	// In the window, an answer is sent from the card that shows the ask, and nowhere else.
 	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
 	if err != nil || len(window) < 10 {
 		t.Fatalf("the window's source: %d files, %v", len(window), err)
@@ -390,8 +391,8 @@ func TestOnlyAClickInTheWindowAnswersWhatAProviderAsks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(data), "Chats.Answer(") && filepath.Base(path) != "Chat.tsx" {
-			t.Errorf("%s sends an answer to a provider. Only the conversation's view may, when the person clicks", filepath.Base(path))
+		if strings.Contains(string(data), "Chats.Answer(") && filepath.Base(path) != "ChatAsk.tsx" {
+			t.Errorf("%s sends an answer to a provider. Only the ask's own card may, when the person clicks", filepath.Base(path))
 		}
 	}
 }

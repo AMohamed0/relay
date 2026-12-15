@@ -216,10 +216,13 @@ func (h *Host) Serve(ctx context.Context, on net.Listener) error {
 	for {
 		conn, err := on.Accept()
 		if err != nil {
-			if ctx.Err() != nil {
+			select {
+			case <-ctx.Done():
+				// Closed because the host is done, which is no failure.
 				return nil
+			default:
+				return err
 			}
-			return err
 		}
 		if h.Allow == nil || !h.Allow(conn) {
 			conn.Close()
