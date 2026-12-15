@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -269,7 +270,7 @@ func TestASlowListenerIsToldTheWholeConversationInPlaceOfWhatItMissed(t *testing
 	}
 }
 
-func TestOnlyTheAppItselfIsRecognisedAtTheOtherEnd(t *testing.T) {
+func TestPeerProgramOnLocalSocket(t *testing.T) {
 	dir, err := os.MkdirTemp("/tmp", "relay-peer-")
 	if err != nil {
 		t.Fatal(err)
@@ -280,24 +281,40 @@ func TestOnlyTheAppItselfIsRecognisedAtTheOtherEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer on.Close()
-	go func() {
-		if conn, err := net.Dial("unix", on.Addr().String()); err == nil {
-			defer conn.Close()
-			time.Sleep(time.Second)
-		}
-	}()
+	client, err := net.Dial("unix", on.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
 	conn, err := on.Accept()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer conn.Close()
 	from, err := PeerProgram(conn)
-	if err != nil {
-		t.Skipf("this system does not say who is at the other end: %v", err)
+	if runtime.GOOS != "darwin" {
+		// Without macOS peer credentials the host must reject the connection.
+		if err == nil || from != "" {
+			t.Fatalf("unsupported system returned peer %q with error %v", from, err)
+		}
+		return
 	}
-	self, _ := os.Executable()
-	want, _ := filepath.EvalSymlinks(self)
-	if got, _ := filepath.EvalSymlinks(from); got != want {
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(self)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := filepath.EvalSymlinks(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
 		t.Errorf("the other end is %q, want this test's own program %q", got, want)
 	}
 }
