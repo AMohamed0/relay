@@ -17,7 +17,6 @@ import (
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/providers/claude"
-	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 

@@ -144,6 +144,9 @@ func (h *Host) State(s State) {
 			s.SinceMs = h.now().UnixMilli()
 		}
 	}
+	if s == h.state {
+		return
+	}
 	h.state = s
 	h.tell(Update{State: &s})
 	word := s.Status
