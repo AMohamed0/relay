@@ -77,8 +77,10 @@ export function Autopilot({ s }: { s: State }) {
       window.removeEventListener("focus", read);
     };
     // A new session or report is also when the log has a new line, and so is
-    // work that moved between sessions that were there already.
-  }, [workspace?.id, on, s.sessions.length, s.inbox.length, parked]);
+    // work that moved between sessions that were there already. Go says when a
+    // task changed only after the step is in the log, so that is read for too:
+    // a worker's session can reach the window before its step is written.
+  }, [workspace?.id, on, s.sessions.length, s.inbox.length, s.reports, parked]);
 
   async function set(next: boolean) {
     if (!workspace || next === on) return;

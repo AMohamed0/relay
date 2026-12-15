@@ -46,6 +46,9 @@ export type State = Layout & {
   inbox: InboxItem[];
   // proposals are delegations a session asked for that wait for a yes.
   proposals: Proposal[];
+  // reports counts the times Go said the inbox or a task changed. A page that reads something Go
+  // keeps beside the inbox, such as Autopilot's log, reads it again when this moves.
+  reports: number;
   // usage is each provider's allowance as Go last worded it, one entry for each model group.
   usage: Allowance[];
   // update is the last check for a newer Relay, or why it could not be made.
@@ -75,7 +78,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], usage: [], update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
 const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
@@ -159,7 +162,10 @@ export async function load() {
   if (!following) {
     following = true;
     Events.On(RelaySessionChanged, (event) => merge(event.data));
-    Events.On(RelayInboxChanged, () => void refreshInbox());
+    Events.On(RelayInboxChanged, () => {
+      set({ reports: state.reports + 1 });
+      void refreshInbox();
+    });
     Events.On(RelayUsageChanged, (event) => set({ usage: event.data }));
     // Files may have changed while the person was in another app.
     window.addEventListener("focus", () => {
