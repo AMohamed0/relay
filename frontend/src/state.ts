@@ -238,11 +238,7 @@ export const actions = {
     const changed = await Autopilot.Set(workspace, on);
     set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
   },
-  // connectAntigravity adds Relay's entry to the person's Antigravity hooks file.
-  async connectAntigravity() {
-    set({ providers: await Providers.ConnectAntigravity() });
-  },
-  // disconnectAntigravity removes Relay's entry from that hooks file and leaves the others.
+  // disconnectAntigravity removes the entry an earlier Relay left in the person's Antigravity hooks file and leaves the others.
   async disconnectAntigravity() {
     set({ providers: await Providers.DisconnectAntigravity() });
   },
@@ -264,6 +260,11 @@ export const actions = {
     set({ workspaces: [...state.workspaces, made] });
     actions.openWorkspace(made.id);
     void refreshRepo(made.id);
+  },
+  // trustWorkspace records that the person trusts a workspace's folder, which sessions there need.
+  async trustWorkspace(workspace: string) {
+    const changed = await Workspaces.Trust(workspace);
+    set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
   },
   // removeWorkspace takes a workspace out of Relay. Its folder stays.
   async removeWorkspace(workspace: string) {

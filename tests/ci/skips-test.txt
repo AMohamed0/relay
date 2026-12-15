@@ -2,8 +2,6 @@
 # a space, the test. Everything else must run.
 
 # These send a prompt to a real provider on the person's subscription.
-cmd/relay TestClaudeCodeReportsThroughRelay
-cmd/relay TestAntigravityReportsThroughRelay
 tests/delegation TestARealWorkerReportsWithoutThePerson/claude_reads
 tests/delegation TestARealWorkerReportsWithoutThePerson/claude_writes
 tests/delegation TestARealWorkerReportsWithoutThePerson/codex_reads
@@ -13,11 +11,17 @@ tests/delegation TestARealWorkerReportsWithoutThePerson/antigravity_reads
 internal/providers/antigravity TestUsageReadsTheInstalledAntigravity
 internal/providers/codex TestUsageReadsTheInstalledCodex
 
+# This carries on a conversation the installed Codex already has, when one is
+# named. It sends no prompt.
+internal/providers/codex TestChatCarriesOnWithTheInstalledCodex
+
 # These drive the real window. "make window-ci" runs them.
 tests/appsmoke TestTheWindowFromFirstLaunchToAFinishedSession
 tests/appsmoke TestADelegationFromTheWindowToItsReportInTheInbox
 tests/appsmoke TestTheWindowShowsWhatIsLeftOfEachProvider
 tests/appsmoke TestWorkIsHandedToAnotherProviderAndBackFromTheWindow
 tests/appsmoke TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes
-tests/appsmoke TestARealSessionFromABareEnvironment
+tests/appsmoke TestARealSessionFromABareEnvironment/claude
+tests/appsmoke TestARealSessionFromABareEnvironment/codex
+tests/appsmoke TestARealSessionFromABareEnvironment/antigravity
 tests/wailsproof TestSessionChangeReachesTypeScriptTyped

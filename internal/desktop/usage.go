@@ -131,7 +131,8 @@ type Point struct {
 type Reader func(ctx context.Context, executable string) ([]usage.Reading, error)
 
 // Readers are the providers Relay asks itself, by provider ID. Claude Code is
-// not among them: it reports its limits through its status line.
+// not among them: it tells of its limits while a session of its own is at
+// work, and that session's host stores them.
 var Readers = map[string]Reader{codex.Provider: codex.Usage, antigravity.Provider: antigravity.Usage}
 
 const (
@@ -142,7 +143,7 @@ const (
 )
 
 // sources says how each provider's readings reach Relay.
-var sources = map[string]string{claude.Provider: "Status line", codex.Provider: "App server", antigravity.Provider: "CLI"}
+var sources = map[string]string{claude.Provider: "Session", codex.Provider: "App server", antigravity.Provider: "CLI"}
 
 // Usage is what the window may ask about subscription limits.
 type Usage struct {
@@ -182,7 +183,7 @@ func (u *Usage) History(ctx context.Context, key string) (History, error) {
 }
 
 // TellUsage sends the window every provider's allowance as it stands now. The
-// app calls it when the reporter says Claude Code's status line stored limits.
+// app calls it when a session's host says it stored limits.
 func TellUsage(ctx context.Context, b *Backend) error {
 	all, err := b.allowances(ctx, time.Now())
 	if err != nil {

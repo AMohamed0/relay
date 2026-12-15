@@ -18,7 +18,7 @@
 .surface:first-child .toolbar{height:52px;padding-left:18px}
 
 /* In a split, a session's heading is one line of one height, with or without
-   its Focus button, so the two screens start level. */
+   its Focus button, so the two conversations start level. */
 .panehead strong{white-space:nowrap;flex:none}
 .panehead .line{flex:none;margin-block:-7px}
 
@@ -37,35 +37,8 @@
 .session .st small .branch{overflow:hidden;text-overflow:ellipsis;min-width:0}
 .session .st small span:last-child{flex:none}
 
-/* The session's own screen: the provider's program, drawn as it paints. */
-.screen{position:relative;flex:1;min-height:0;padding:2px var(--gutter) 0;display:flex}
-.screen>div{flex:1;min-width:0;min-height:0}
-/* The line under the screen says who answers the program's own prompts. */
-.screenhint{flex:none;padding:7px var(--gutter) 0;font-size:12px;color:var(--muted)}
-/* Find in Session sits over the screen's top right corner. */
-.find{position:absolute;top:10px;right:calc(var(--gutter) + 4px);z-index:3;display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 12px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 8px 24px rgba(0,0,0,.28)}
-body.light .find{box-shadow:0 6px 18px rgba(32,32,30,.12)}
-.find:focus-within{border-color:var(--focus)}
-.find input{width:200px;min-width:0;background:none;border:0;outline:0;padding:0;font:13px var(--sans);color:var(--text)}
-.find input::placeholder{color:var(--dim)}
-.find .count{min-width:84px;padding:0 6px;font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
-.find .mini{width:26px;height:26px}
-.screen .xterm{height:100%}
-.screen .xterm-viewport{background:transparent!important}
-.screen .xterm-viewport::-webkit-scrollbar{width:9px}
-.screen .xterm-viewport::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px;border:2px solid var(--base)}
-.screen:focus-within{outline:none}
-/* A program's dimmed plain text is drawn in the design's quiet colour. Half-transparent
-   text, the terminal's own way, is too faint to read on Paper. The terminal sets
-   some of these colours on the element itself, hence the override. */
-.screen .xterm-rows span.xterm-dim:not([class*="xterm-fg-"]),.screen .xterm-rows span.xterm-fg-7.xterm-dim{color:var(--dim)!important}
-
 /* In a narrow pane a long line in the message field ends in dots, not in half a letter. */
 .prompt input{text-overflow:ellipsis}
-
-/* A session whose program has gone. */
-.gone{flex:1;min-height:0;overflow:auto;padding:2px var(--gutter) 10px}
-.gone .callout{max-width:760px}
 
 /* A line under a form field that says what went wrong. */
 p.problem{color:var(--red);font-size:12.5px;margin:7px 0 0}
@@ -95,10 +68,13 @@ body.light{--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .modepick{background-color:transparent;background-position:right 2px center;border:0;color:var(--muted);font-size:12px;padding:2px 17px 2px 0;border-radius:6px;max-width:100%;field-sizing:content}
 .modepick:hover{color:var(--text)}
 
-/* An offer to connect a provider's reports, under the New session form. */
+/* The question of trust sits between the provider and the first message of a new session. */
+.start .callout{margin:18px 0 0}
+.start .callout+.composer{margin-top:12px}
+
+/* An offer to take out the hook an earlier Relay left, under the New session form. */
 .connect{max-width:52ch;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .connect p{color:var(--muted);font-size:13.5px;margin-bottom:10px}
-.connect code{font:12.5px var(--code);color:var(--fg)}
 .connect button{height:32px}
 
 /* A model stays with the arrow that leads to it when a route wraps. */

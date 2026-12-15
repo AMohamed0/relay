@@ -57,7 +57,7 @@ func TestAUsedUpLimitBlocksAndHoldsTheOthers(t *testing.T) {
 	if len(got.Limits) != 2 || row(got.Limits[0]) != "5-hour|62%|on hold|On hold|hold" || row(got.Limits[1]) != "Week|0%|2d 4h|Blocking|hit" {
 		t.Errorf("limits = %+v, want the 5-hour window on hold and the week blocking", got.Limits)
 	}
-	if hold := got.Limits[0]; hold.Reset != "1h 34m" || hold.Fill != 62 || !hold.Meter || hold.Title != "5-hour window" || hold.Source != "Status line" {
+	if hold := got.Limits[0]; hold.Reset != "1h 34m" || hold.Fill != 62 || !hold.Meter || hold.Title != "5-hour window" || hold.Source != "Session" {
 		t.Errorf("the limit on hold = %+v, want its own reset time and amount kept", hold)
 	}
 

@@ -1,0 +1,1210 @@
+package antigravity
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
+)
+
+// Chat runs Antigravity without its screen and reports the conversation as
+// chat items. agy is started as an Agent Client Protocol server, where each
+// line either way is one JSON-RPC message: Relay asks for a session and sends
+// the person's messages as prompts, and agy tells what happens in
+// notifications and asks for approvals in requests of its own.
+//
+// The protocol is described at agentclientprotocol.com. What agy makes of it
+// was recorded from Antigravity CLI 1.5.30, and the recordings in testdata
+// are what this code is held to.
+type Chat struct {
+	Launch Launch
+	// Dir is the folder agy runs in.
+	Dir string
+	// Env is the environment it runs with. Nil means Relay's own.
+	Env []string
+	// Now is the clock. Nil means time.Now.
+	Now func() time.Time
+
+	to chat.Sink
+
+	// mu guards everything below. It is held while one line from agy is
+	// taken in and while one thing the person did is carried out, so each
+	// sees the conversation whole.
+	mu    sync.Mutex
+	stdin io.Writer
+	// calls are the requests Relay made that agy has not answered, by their
+	// ID, each with what to do with the answer.
+	calls map[int]func(result json.RawMessage, failed *problem, line []byte)
+	last  int
+	// session is agy's ID for the conversation, once there is one.
+	session string
+	// greeted means agy answered the first request. opening means a session
+	// was asked for and not given yet, recalling that what agy tells is the
+	// earlier part of a conversation being carried on, and ready that the
+	// session has the model, thinking level and mode it was launched with.
+	greeted, opening, recalling, ready bool
+	// queue holds the messages agy has not been given yet. It takes one
+	// prompt at a time, and a second one would end the turn it is in.
+	queue []string
+	// turn is the prompt agy is working on. Nil means it is at rest.
+	turn *turn
+	// turns and items count what was shown, to name each item.
+	turns, items int
+	// writing is the message or the thinking that is still arriving.
+	writing stream
+	// steps are the tool calls that have not finished, and asks the
+	// approvals agy waits on, by the ask item's ID.
+	steps map[string]*call
+	asks  map[string]approval
+	// denied are the tool calls the person said no to.
+	denied map[string]bool
+	// broken is why the session cannot go on.
+	broken error
+}
+
+// turn is one prompt and what agy makes of it.
+type turn struct {
+	id string
+	// said is the last message agy wrote in the turn.
+	said string
+	// stopping means the person asked for the turn to stop.
+	stopping bool
+}
+
+// stream is an item whose text arrives piece by piece.
+type stream struct {
+	id, kind, message, text string
+}
+
+// approval is one request for permission, kept until it is answered.
+type approval struct {
+	id   json.RawMessage
+	tool string
+	item chat.Item
+}
+
+func (c *Chat) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// signedOut is what the person is told when agy has no account to work with.
+var signedOut = chat.State{Status: chat.StatusError, Kind: "auth", Message: "Antigravity is signed out. Run agy in Terminal, sign in, then send your message again."}
+
+// What the person is told when something they did cannot be carried out.
+// The window shows each as it is, so each is written as a sentence.
+var (
+	errGone     = errors.New("Antigravity is not running")
+	errAnswered = errors.New("Antigravity is no longer waiting for that answer")
+)
+
+// Errors of the protocol that Relay sends or acts on.
+const (
+	authRequired   = -32000
+	methodNotFound = -32601
+	invalidParams  = -32602
+)
+
+// message is one line agy writes: a request, a notification or an answer.
+type message struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *problem        `json:"error"`
+}
+
+// frame is one line Relay writes.
+type frame struct {
+	Version string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method,omitempty"`
+	Params  any             `json:"params,omitempty"`
+	Result  any             `json:"result,omitempty"`
+	Error   *problem        `json:"error,omitempty"`
+}
+
+// problem is why a request failed.
+type problem struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+// Run starts agy and returns when it has gone.
+func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
+	// An absolute program, a mode Relay supports, a conversation ID that is
+	// only a name.
+	if err := c.Launch.Check(); err != nil {
+		return err
+	}
+	// The mode is set once the session is open. agy has no way to name it
+	// here, and the flags it does have are none Relay wants.
+	cmd := exec.CommandContext(ctx, c.Launch.Executable, "acp")
+	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("antigravity: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("antigravity: %w", err)
+	}
+	// Asked to stop, agy is told to end its turn first and then that
+	// nothing more is coming, which is how it is told to leave. It is done
+	// to one side so that a stuck agy cannot hold up the wait that ends it.
+	cmd.Cancel = func() error {
+		go func() {
+			c.mu.Lock()
+			_ = c.stop()
+			c.mu.Unlock()
+			_ = stdin.Close()
+		}()
+		return nil
+	}
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("antigravity: %w", err)
+	}
+	c.mu.Lock()
+	c.broken = c.start(to, stdin)
+	c.mu.Unlock()
+
+	lines := bufio.NewReader(stdout)
+	for {
+		c.mu.Lock()
+		broken := c.broken
+		c.mu.Unlock()
+		if broken != nil {
+			break
+		}
+		line, err := lines.ReadBytes('\n')
+		if len(line) > 1 {
+			c.mu.Lock()
+			c.read(line)
+			c.mu.Unlock()
+		}
+		if err != nil {
+			break
+		}
+	}
+	c.mu.Lock()
+	c.stdin = nil
+	broken, session := c.broken, c.session
+	c.mu.Unlock()
+	if broken != nil {
+		// Nothing was asked of it yet, so there is no turn to end first.
+		_ = cmd.Process.Kill()
+	}
+	err = cmd.Wait()
+	if session != "" {
+		to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: session, Detail: "exit", Digest: digest([]byte("end " + session + c.now().String()))})
+	}
+	select {
+	case <-ctx.Done():
+		// Relay ended the session, so how agy left is not a failure.
+		return nil
+	default:
+	}
+	if broken != nil {
+		return broken
+	}
+	return err
+}
+
+// start takes agy's input and greets it. The session is asked for once it
+// has answered.
+func (c *Chat) start(to chat.Sink, stdin io.Writer) error {
+	c.to, c.stdin = to, stdin
+	c.calls = map[int]func(json.RawMessage, *problem, []byte){}
+	c.steps, c.asks, c.denied = map[string]*call{}, map[string]approval{}, map[string]bool{}
+	type files struct {
+		Read  bool `json:"readTextFile"`
+		Write bool `json:"writeTextFile"`
+	}
+	type capabilities struct {
+		Files    files `json:"fs"`
+		Terminal bool  `json:"terminal"`
+	}
+	type client struct {
+		Name    string `json:"name"`
+		Title   string `json:"title"`
+		Version string `json:"version"`
+	}
+	// Relay lends agy no files and no terminals: it uses its own, under its
+	// own permission checks.
+	return c.call("initialize", struct {
+		Version      int          `json:"protocolVersion"`
+		Capabilities capabilities `json:"clientCapabilities"`
+		Client       client       `json:"clientInfo"`
+	}{Version: 1, Client: client{Name: "relay", Title: "Relay", Version: "1"}}, c.met)
+}
+
+// write sends agy one line.
+func (c *Chat) write(f frame) error {
+	f.Version = "2.0"
+	line, err := json.Marshal(f)
+	if err != nil {
+		return err
+	}
+	if c.stdin == nil {
+		return errGone
+	}
+	_, err = c.stdin.Write(append(line, '\n'))
+	return err
+}
+
+// call asks agy for something, and keeps what to do with its answer.
+func (c *Chat) call(method string, params any, then func(json.RawMessage, *problem, []byte)) error {
+	id := c.last + 1
+	if err := c.write(frame{ID: json.RawMessage(strconv.Itoa(id)), Method: method, Params: params}); err != nil {
+		return err
+	}
+	c.last, c.calls[id] = id, then
+	return nil
+}
+
+// fail ends the session over a request agy would not carry out.
+func (c *Chat) fail(method string, failed *problem) {
+	c.broken = fmt.Errorf("antigravity: %s: %s", method, failed.Message)
+}
+
+// met takes in agy's answer to the greeting.
+func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
+	if failed != nil {
+		c.fail("initialize", failed)
+		return
+	}
+	var r struct {
+		Version int `json:"protocolVersion"`
+		Agent   struct {
+			Load bool `json:"loadSession"`
+		} `json:"agentCapabilities"`
+	}
+	if json.Unmarshal(result, &r) != nil || r.Version != 1 {
+		c.broken = errors.New("antigravity: agy speaks a version of the protocol that Relay does not")
+		return
+	}
+	if c.Launch.Conversation != "" && !r.Agent.Load {
+		c.broken = errors.New("antigravity: this agy cannot carry on an earlier conversation")
+		return
+	}
+	c.greeted = true
+	c.open()
+}
+
+// open asks for the session: a new one, or the earlier conversation that is
+// being carried on. Loading one makes agy tell all of it again, which is the
+// only place its text is kept, and calls no model.
+func (c *Chat) open() {
+	method, params := "session/new", struct {
+		Session string     `json:"sessionId,omitempty"`
+		Dir     string     `json:"cwd"`
+		Servers []struct{} `json:"mcpServers"`
+	}{Dir: c.Dir, Servers: []struct{}{}}
+	if c.Launch.Conversation != "" {
+		method, params.Session = "session/load", c.Launch.Conversation
+	}
+	if err := c.call(method, params, func(result json.RawMessage, failed *problem, line []byte) {
+		c.opened(method, result, failed)
+	}); err != nil {
+		c.broken = err
+		return
+	}
+	c.opening, c.recalling = true, c.Launch.Conversation != ""
+}
+
+// opened takes in the session agy gave, or why it gave none.
+func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
+	c.opening = false
+	if failed != nil {
+		c.recalling = false
+		if !unsigned(failed) {
+			c.fail(method, failed)
+			return
+		}
+		// agy stays, and is asked again when the person sends a message.
+		c.unsent()
+		return
+	}
+	var r struct {
+		Session string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(result, &r)
+	source := "startup"
+	if c.recalling {
+		r.Session, source = c.Launch.Conversation, "resume"
+		c.recalled()
+	}
+	// Stored, the ID is given back to agy when the session is resumed.
+	if !events.SafeID(r.Session) {
+		c.broken = fmt.Errorf("antigravity: %s: %w", method, events.ErrUnsafeID)
+		return
+	}
+	c.session = r.Session
+	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
+	c.configure(0)
+}
+
+// recalled ends the telling of an earlier conversation.
+func (c *Chat) recalled() {
+	c.close()
+	c.recalling = false
+	// A step with no result was cut short. How it ended is not known.
+	for _, id := range slices.Sorted(maps.Keys(c.steps)) {
+		tool := c.shown(*c.steps[id])
+		tool.Status = ""
+		c.to.Put(chat.Item{ID: id, Kind: chat.KindTool, Tool: &tool, Done: true})
+	}
+	c.steps = map[string]*call{}
+}
+
+// configure gives the session what it was launched with, one setting after
+// the other, and then says it is ready. A session starts with the person's
+// own model and with agy's default mode, a loaded one too, so the mode is
+// always set.
+func (c *Chat) configure(step int) {
+	type option struct {
+		Session string `json:"sessionId"`
+		Config  string `json:"configId"`
+		Value   string `json:"value"`
+	}
+	var err error
+	switch {
+	case step == 0 && c.Launch.Model != "":
+		// A model ID names the model and its thinking level in one, as
+		// "agy models" lists them.
+		err = c.call("session/set_model", struct {
+			Session string `json:"sessionId"`
+			Model   string `json:"modelId"`
+		}{c.session, c.Launch.Model}, func(_ json.RawMessage, failed *problem, _ []byte) {
+			if failed != nil {
+				c.fail("session/set_model", failed)
+				return
+			}
+			c.configure(1)
+		})
+	case step == 1 && c.Launch.Effort != "":
+		err = c.call("session/set_config_option", option{c.session, "thought_level", c.Launch.Effort}, func(_ json.RawMessage, failed *problem, _ []byte) {
+			if failed != nil {
+				// Each model offers its own levels. One it does not offer
+				// leaves the model at its own, and the person is told.
+				text := "Antigravity could not set the thinking level."
+				if failed.Message != "" {
+					text = failed.Message + ". Antigravity uses the model's own level."
+				}
+				c.to.Put(chat.Item{ID: "notice:effort", Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
+			}
+			c.configure(2)
+		})
+	case step == 2:
+		err = c.call("session/set_config_option", option{c.session, "mode", c.Launch.Mode}, func(result json.RawMessage, failed *problem, _ []byte) {
+			if failed != nil {
+				c.fail("session/set_config_option", failed)
+				return
+			}
+			// The mode decides what agy asks before doing, so nothing is
+			// sent until agy says it is in the one that was asked for.
+			var r struct {
+				Options []struct {
+					ID    string `json:"id"`
+					Value any    `json:"currentValue"`
+				} `json:"configOptions"`
+			}
+			_ = json.Unmarshal(result, &r)
+			for _, o := range r.Options {
+				if o.ID == "mode" && o.Value == c.Launch.Mode {
+					c.configure(3)
+					return
+				}
+			}
+			c.broken = errors.New("antigravity: agy did not take the mode it was asked for")
+		})
+	case step < 3:
+		c.configure(step + 1)
+	default:
+		c.ready = true
+		c.to.State(chat.State{Status: chat.StatusIdle})
+		// A message sent while the session was opening is sent now.
+		err = c.advance()
+	}
+	if err != nil {
+		c.broken = err
+	}
+}
+
+// unsent says that nobody is signed in. A message that waited is not kept
+// for later: the person is told it was not sent, and to send it again.
+func (c *Chat) unsent() {
+	if len(c.queue) > 0 {
+		c.items++
+		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Warn: true, Done: true})
+	}
+	c.queue = nil
+	c.to.State(signedOut)
+}
+
+// unsigned reports whether a request failed because nobody is signed in.
+func unsigned(failed *problem) bool {
+	return failed.Code == authRequired || strings.Contains(strings.ToLower(failed.Message), "authentication required")
+}
+
+// Send gives agy a message from the person. A message sent during a turn
+// waits in Relay until that turn has ended.
+func (c *Chat) Send(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("write a message first")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stdin == nil {
+		return errGone
+	}
+	c.queue = append(c.queue, text)
+	if c.session == "" && c.greeted && !c.opening {
+		// agy was signed out when the session was asked for. The person
+		// may have signed in since.
+		c.open()
+		return nil
+	}
+	return c.advance()
+}
+
+// advance sends the next message that waits, if agy is free to take it.
+func (c *Chat) advance() error {
+	if !c.ready || c.turn != nil || len(c.queue) == 0 {
+		return nil
+	}
+	type block struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	text, id := c.queue[0], rand.Text()
+	c.queue = c.queue[1:]
+	err := c.call("session/prompt", struct {
+		Session string  `json:"sessionId"`
+		Prompt  []block `json:"prompt"`
+	}{c.session, []block{{"text", text}}}, c.ended)
+	if err != nil {
+		// agy has gone. The person is told the message was not sent.
+		return err
+	}
+	c.turn = &turn{id: id}
+	c.turns++
+	// agy does not tell the message back, so it is shown from here.
+	c.to.Put(chat.Item{ID: "user:" + id, Kind: chat.KindUser, Text: text, Done: true})
+	c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: c.session, Turn: id, Digest: digest([]byte("prompt " + id))})
+	c.to.State(chat.State{Status: chat.StatusWorking})
+	return nil
+}
+
+// Interrupt stops the turn agy is in.
+func (c *Chat) Interrupt() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stop()
+}
+
+// stop asks agy to end its turn. At rest there is nothing to stop.
+func (c *Chat) stop() error {
+	if c.turn == nil || c.stdin == nil {
+		return nil
+	}
+	c.turn.stopping = true
+	err := c.write(frame{Method: "session/cancel", Params: struct {
+		Session string `json:"sessionId"`
+	}{c.session}})
+	if len(c.asks) > 0 {
+		c.dismiss()
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
+	return err
+}
+
+// decision is the answer to a request for permission.
+type decision struct {
+	Outcome struct {
+		Outcome string `json:"outcome"`
+		Option  string `json:"optionId,omitempty"`
+	} `json:"outcome"`
+}
+
+// dismiss answers every approval that still waits as cancelled, which the
+// protocol asks for when a turn is stopped, so agy is never left waiting.
+func (c *Chat) dismiss() {
+	var nobody decision
+	nobody.Outcome.Outcome = "cancelled"
+	for _, id := range slices.Sorted(maps.Keys(c.asks)) {
+		_ = c.write(frame{ID: c.asks[id].id, Result: nobody})
+		c.settle(id, "No longer needed")
+	}
+}
+
+// Answer gives agy the person's answer to an approval.
+func (c *Chat) Answer(a chat.Command) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	asked, waiting := c.asks[a.Ask]
+	if !waiting {
+		return errAnswered
+	}
+	at := slices.IndexFunc(asked.item.Ask.Options, func(o chat.Option) bool { return o.ID == a.Option })
+	if at < 0 {
+		return errors.New("that is not one of the answers")
+	}
+	var chosen decision
+	chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", a.Option
+	if err := c.write(frame{ID: asked.id, Result: chosen}); err != nil {
+		return err
+	}
+	option := asked.item.Ask.Options[at]
+	said := option.Label
+	switch option.Style {
+	case chat.StyleAllow:
+		said = "Allowed"
+	case chat.StyleAlways:
+		said = "Always allowed"
+	case chat.StyleDeny:
+		said = "Denied"
+		c.denied[asked.tool] = true
+	}
+	c.settle(a.Ask, said)
+	if len(c.asks) == 0 {
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
+	return nil
+}
+
+// settle marks an ask as answered. An ask agy no longer waits on stays in
+// the conversation, saying what became of it.
+func (c *Chat) settle(ask, said string) {
+	asked, waiting := c.asks[ask]
+	delete(c.asks, ask)
+	if !waiting {
+		return
+	}
+	answered := *asked.item.Ask
+	answered.Answer = said
+	asked.item.Ask, asked.item.Done = &answered, true
+	c.to.Put(asked.item)
+}
+
+// read takes in one line from agy.
+func (c *Chat) read(line []byte) {
+	var m message
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	asks := len(m.ID) > 0 && string(m.ID) != "null"
+	switch {
+	case m.Method == "session/request_permission" && asks:
+		c.asked(m, line)
+	case m.Method != "" && asks:
+		// Files and terminals of Relay's, and whatever else agy may ask
+		// for, are not on offer. It is told so, never left waiting.
+		_ = c.write(frame{ID: m.ID, Error: &problem{Code: methodNotFound, Message: "Method not found"}})
+	case m.Method == "session/update":
+		c.update(m.Params, line)
+	case m.Method == "" && asks:
+		id, err := strconv.Atoi(string(m.ID))
+		then, waiting := c.calls[id]
+		if err != nil || !waiting {
+			return
+		}
+		delete(c.calls, id)
+		then(m.Result, m.Error, line)
+	}
+}
+
+// update takes in one thing agy tells about the session. Its commands, its
+// title, how full its memory is and what it is set to are not part of the
+// conversation, and a kind of update Relay does not know is left alone.
+func (c *Chat) update(params json.RawMessage, line []byte) {
+	var p struct {
+		Update json.RawMessage `json:"update"`
+	}
+	var kind struct {
+		Is string `json:"sessionUpdate"`
+	}
+	if json.Unmarshal(params, &p) != nil || json.Unmarshal(p.Update, &kind) != nil {
+		return
+	}
+	switch kind.Is {
+	case "agent_message_chunk":
+		c.piece(chat.KindText, p.Update)
+	case "agent_thought_chunk":
+		c.piece(chat.KindThinking, p.Update)
+	case "user_message_chunk":
+		// Only an earlier conversation's messages are told. One the
+		// person sends now is shown as it is sent.
+		if c.recalling {
+			c.piece(chat.KindUser, p.Update)
+		}
+	case "tool_call", "tool_call_update":
+		c.step(p.Update, line)
+	case "plan":
+		c.plan(p.Update)
+	}
+}
+
+// piece takes in one piece of a message or of thinking. Pieces of one
+// message follow each other and carry its ID.
+func (c *Chat) piece(kind string, raw json.RawMessage) {
+	var u struct {
+		Message string `json:"messageId"`
+		Content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(raw, &u) != nil || u.Content.Type != "text" || u.Content.Text == "" {
+		return
+	}
+	// agy 1.5.30 gives the person's messages no ID and tells each in one
+	// piece, so two in a row are two messages.
+	whole := kind == chat.KindUser && u.Message == ""
+	w := &c.writing
+	if w.id != "" && w.kind == kind && w.message == u.Message && !whole {
+		w.text += u.Content.Text
+		c.to.Append(w.id, u.Content.Text)
+		return
+	}
+	c.close()
+	c.items++
+	if kind == chat.KindUser {
+		c.turns++
+	}
+	if whole {
+		c.to.Put(chat.Item{ID: kind + ":" + strconv.Itoa(c.items), Kind: kind, Text: u.Content.Text, Done: true})
+		return
+	}
+	*w = stream{id: kind + ":" + strconv.Itoa(c.items), kind: kind, message: u.Message, text: u.Content.Text}
+	c.to.Put(chat.Item{ID: w.id, Kind: kind, Text: w.text})
+}
+
+// close ends the message or the thinking that was arriving.
+func (c *Chat) close() {
+	w := c.writing
+	if w.id == "" {
+		return
+	}
+	c.writing = stream{}
+	if w.kind == chat.KindText && c.turn != nil {
+		c.turn.said = w.text
+	}
+	if c.recalling {
+		// What is told again was written long ago, so it is not timed.
+		c.to.Put(chat.Item{ID: w.id, Kind: w.kind, Text: w.text, Done: true})
+		return
+	}
+	c.to.Finish(w.id)
+}
+
+// call is a tool call as agy tells it. The protocol has an update carry
+// only what changed. agy 1.5.30 tells all of it every time.
+type call struct {
+	ID string `json:"toolCallId"`
+	// Name is agy's own name for the tool, which the protocol does not have.
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Title     string `json:"title"`
+	Status    string `json:"status"`
+	Locations []struct {
+		Path string `json:"path"`
+	} `json:"locations"`
+	Input   json.RawMessage `json:"rawInput"`
+	Output  json.RawMessage `json:"rawOutput"`
+	Content []part          `json:"content"`
+	// told is the step as it was last shown.
+	told chat.Tool
+}
+
+// part is one piece of what a tool call produced: text, or a change to a file.
+type part struct {
+	Type    string `json:"type"`
+	Content struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	// Old is nil for a file that was not there before.
+	Old *string `json:"oldText"`
+	New string  `json:"newText"`
+}
+
+// merge adds what an update tells to what is known of a tool call.
+func (s *call) merge(u call) {
+	if u.Name != "" {
+		s.Name = u.Name
+	}
+	if u.Kind != "" {
+		s.Kind = u.Kind
+	}
+	if u.Title != "" {
+		s.Title = u.Title
+	}
+	if u.Status != "" {
+		s.Status = u.Status
+	}
+	if u.Locations != nil {
+		s.Locations = u.Locations
+	}
+	if len(u.Input) > 0 {
+		s.Input = u.Input
+	}
+	if len(u.Output) > 0 {
+		s.Output = u.Output
+	}
+	if u.Content != nil {
+		s.Content = u.Content
+	}
+}
+
+// step takes in a tool call, or what became of one. A call of an earlier
+// conversation is shown and reports nothing.
+func (c *Chat) step(raw json.RawMessage, line []byte) {
+	var u call
+	if json.Unmarshal(raw, &u) != nil || u.ID == "" {
+		return
+	}
+	live := !c.recalling
+	known, running := c.steps[u.ID]
+	if !running {
+		c.close()
+		known = &call{ID: u.ID}
+		c.steps[u.ID] = known
+	}
+	known.merge(u)
+	tool := c.shown(*known)
+	if !running && live {
+		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Digest: digest(line)})
+	}
+	if running && tool == known.told {
+		return
+	}
+	known.told = tool
+	item := chat.Item{ID: u.ID, Kind: chat.KindTool, Tool: &tool, Done: tool.Status != chat.ToolRunning}
+	c.to.Put(item)
+	if !item.Done {
+		return
+	}
+	delete(c.steps, u.ID)
+	delete(c.denied, u.ID)
+	if live {
+		kind := events.ToolFinished
+		if tool.Status != chat.ToolOK {
+			kind = events.ToolFailed
+		}
+		c.to.Report(events.Event{Kind: kind, Provider: Provider, Session: c.session, ToolUse: u.ID, Digest: digest(line)})
+	}
+}
+
+// verbs says what kind of step each of the protocol's kinds of tool is.
+var verbs = map[string]string{
+	"execute": "Ran", "edit": "Edited", "delete": "Edited", "move": "Edited",
+	"read": "Read", "search": "Searched", "fetch": "Fetched",
+}
+
+// refusal is in what agy 1.5.30 tells the model about a step the person
+// said no to. A refusal in an earlier conversation is known by it.
+const refusal = "user denied permission"
+
+// shown says how a tool call is shown.
+func (c *Chat) shown(s call) chat.Tool {
+	tool := chat.Tool{Verb: verbs[s.Kind], Title: s.Title, Status: chat.ToolRunning}
+	if tool.Verb == "" {
+		tool.Verb = "Used"
+	}
+	var input struct {
+		Command string `json:"CommandLine"`
+	}
+	_ = json.Unmarshal(s.Input, &input)
+	switch {
+	case tool.Verb == "Ran" && input.Command != "":
+		tool.Title = input.Command
+	case (tool.Verb == "Edited" || tool.Verb == "Read") && len(s.Locations) > 0 && s.Locations[0].Path != "":
+		file := s.Locations[0].Path
+		if inside, err := filepath.Rel(c.Dir, file); err == nil && c.Dir != "" && !strings.HasPrefix(inside, "..") {
+			file = inside
+		}
+		tool.Title = file
+	case tool.Title == "":
+		tool.Title = s.Name
+	}
+
+	var said, lines []string
+	for i, p := range s.Content {
+		switch p.Type {
+		case "content":
+			if p.Content.Type == "text" {
+				said = append(said, p.Content.Text)
+			}
+		case "diff":
+			if len(lines) > 0 {
+				lines = append(lines, " ⋯")
+			}
+			if p.Old == nil && i == 0 && tool.Verb == "Edited" {
+				tool.Verb = "Wrote"
+			}
+			changed, added, removed := change(p.Old, p.New)
+			lines = append(lines, changed...)
+			tool.Added, tool.Removed = tool.Added+added, tool.Removed+removed
+		}
+	}
+	tool.Diff = strings.Join(lines, "\n")
+	text := strings.Join(said, "\n")
+	if text == "" {
+		// Without text of its own, a result is a sentence or has one.
+		var whole struct {
+			Output string `json:"output"`
+		}
+		if json.Unmarshal(s.Output, &text) != nil && json.Unmarshal(s.Output, &whole) == nil {
+			text = whole.Output
+		}
+	}
+	switch s.Status {
+	case "completed":
+		tool.Status = chat.ToolOK
+	case "failed":
+		tool.Status = chat.ToolFailed
+		if c.denied[s.ID] || strings.Contains(text, refusal) {
+			// What agy tells the model about a refusal is not for the person.
+			tool.Status = chat.ToolDenied
+			return tool
+		}
+	}
+	switch {
+	case tool.Verb == "Ran":
+		tool.Output = printed(text)
+	case tool.Status == chat.ToolFailed:
+		tool.Output = text
+	case tool.Verb == "Read" || tool.Verb == "Edited" || tool.Verb == "Wrote":
+		// The file itself is not a result worth showing.
+	default:
+		tool.Output = text
+	}
+	return tool
+}
+
+// printed is what a command printed, without the sentences agy 1.5.30 puts
+// around it for the model. A command that failed keeps how it ended.
+func printed(text string) string {
+	text = strings.TrimRight(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	text = strings.TrimPrefix(text, "Command exited with code 0.\n\n")
+	text = strings.TrimPrefix(text, "Command output:\n")
+	if text == "No output from the command." {
+		return ""
+	}
+	return text
+}
+
+// Limits of what is shown of a change.
+const (
+	// writeShown is how many lines of a new file are shown.
+	writeShown = 200
+	// beside is how many unchanged lines are shown on each side of a change.
+	beside = 3
+	// compared is the most lines, one side times the other, that are
+	// matched up one by one. A bigger change is shown as all of the old
+	// lines and then all of the new.
+	compared = 1 << 20
+)
+
+// change says how a file's text changed, a line each: "-" before a line that
+// went, "+" before one that came and a space before one that stayed. agy
+// tells the whole file before and after, so the lines that stayed are found
+// here and only the ones beside a change are kept.
+func change(old *string, text string) (lines []string, added, removed int) {
+	after := split(text)
+	if old == nil {
+		added = len(after)
+		if len(after) > writeShown {
+			after = append(after[:writeShown:writeShown], fmt.Sprintf("⋯ %d more lines", len(after)-writeShown))
+		}
+		for _, l := range after {
+			lines = append(lines, "+"+l)
+		}
+		return lines, added, 0
+	}
+	before := split(*old)
+	// The lines that are the same at both ends are not part of the change.
+	head := 0
+	for head < len(before) && head < len(after) && before[head] == after[head] {
+		head++
+	}
+	tail := 0
+	for tail < len(before)-head && tail < len(after)-head && before[len(before)-1-tail] == after[len(after)-1-tail] {
+		tail++
+	}
+	went, came := before[head:len(before)-tail], after[head:len(after)-tail]
+	if len(went) == 0 && len(came) == 0 {
+		return nil, 0, 0
+	}
+	for _, l := range before[max(0, head-beside):head] {
+		lines = append(lines, " "+l)
+	}
+	kept := 0
+	for _, l := range match(went, came) {
+		if l[0] != ' ' {
+			kept = 0
+		} else if kept++; kept > 2*beside {
+			continue
+		}
+		lines = append(lines, l)
+		switch l[0] {
+		case '+':
+			added++
+		case '-':
+			removed++
+		}
+	}
+	for _, l := range before[len(before)-tail : min(len(before), len(before)-tail+beside)] {
+		lines = append(lines, " "+l)
+	}
+	return lines, added, removed
+}
+
+// match lines up two runs of lines that begin and end with a difference,
+// by the longest run of lines they share.
+func match(went, came []string) []string {
+	var lines []string
+	if len(went)*len(came) > compared {
+		for _, l := range went {
+			lines = append(lines, "-"+l)
+		}
+		for _, l := range came {
+			lines = append(lines, "+"+l)
+		}
+		return lines
+	}
+	// shared[i][j] is how many lines went[i:] and came[j:] share, in order.
+	width := len(came) + 1
+	shared := make([]int32, (len(went)+1)*width)
+	for i := len(went) - 1; i >= 0; i-- {
+		for j := len(came) - 1; j >= 0; j-- {
+			if went[i] == came[j] {
+				shared[i*width+j] = shared[(i+1)*width+j+1] + 1
+			} else {
+				shared[i*width+j] = max(shared[(i+1)*width+j], shared[i*width+j+1])
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < len(went) && j < len(came) {
+		switch {
+		case went[i] == came[j]:
+			lines = append(lines, " "+went[i])
+			i, j = i+1, j+1
+		case shared[(i+1)*width+j] >= shared[i*width+j+1]:
+			lines = append(lines, "-"+went[i])
+			i++
+		default:
+			lines = append(lines, "+"+came[j])
+			j++
+		}
+	}
+	for ; i < len(went); i++ {
+		lines = append(lines, "-"+went[i])
+	}
+	for ; j < len(came); j++ {
+		lines = append(lines, "+"+came[j])
+	}
+	return lines
+}
+
+// split cuts text into lines, without a last empty one.
+func split(text string) []string {
+	if text == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(text, "\n"), "\n")
+}
+
+// asked takes in a step agy wants the person to allow.
+func (c *Chat) asked(m message, line []byte) {
+	var r struct {
+		Tool    call `json:"toolCall"`
+		Options []struct {
+			ID   string `json:"optionId"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	if json.Unmarshal(m.Params, &r) != nil {
+		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Invalid params"}})
+		return
+	}
+	c.close()
+	// The step is usually known already, and the request tells it again.
+	step := r.Tool
+	if known := c.steps[r.Tool.ID]; known != nil {
+		step = *known
+		step.merge(r.Tool)
+	}
+	tool := c.shown(step)
+	ask := chat.Ask{Kind: chat.AskPermission, Detail: tool.Title}
+	switch tool.Verb {
+	case "Ran":
+		ask.Title = "Asks before running"
+	case "Edited", "Wrote":
+		ask.Title = "Asks before changing"
+	case "Read":
+		ask.Title = "Asks before reading"
+	default:
+		name := step.Name
+		if name == "" {
+			name = step.Title
+		}
+		ask.Title = "Asks before using " + name
+	}
+	// The answers are agy's own, in its order, and Relay adds none. A plain
+	// label stands for a kind of answer that is offered once. Where agy
+	// offers two of a kind, or one that lasts, its own words say which.
+	offered := map[string]int{}
+	for _, o := range r.Options {
+		offered[o.Kind]++
+	}
+	for _, o := range r.Options {
+		option := chat.Option{ID: o.ID, Label: o.Name}
+		switch o.Kind {
+		case "allow_once":
+			option.Style = chat.StyleAllow
+			if offered[o.Kind] == 1 || o.Name == "" {
+				option.Label = "Allow once"
+			}
+		case "allow_always":
+			option.Style = chat.StyleAlways
+			if o.Name == "" {
+				option.Label = "Always allow"
+			}
+		case "reject_once":
+			option.Style = chat.StyleDeny
+			if offered[o.Kind] == 1 || o.Name == "" {
+				option.Label = "Deny"
+			}
+		case "reject_always":
+			option.Style = chat.StyleDeny
+			if o.Name == "" {
+				option.Label = "Always deny"
+			}
+		}
+		ask.Options = append(ask.Options, option)
+	}
+	item := chat.Item{ID: "ask:" + strings.Trim(string(m.ID), `"`), Kind: chat.KindAsk, Ask: &ask}
+	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, item: item}
+	c.to.Put(item)
+	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: c.session, Tool: step.Name, ToolUse: r.Tool.ID, Detail: ask.Detail, Digest: digest(line)})
+	c.to.State(chat.State{Status: chat.StatusBlocked, Kind: "permission"})
+}
+
+// plan takes in agy's list of what it means to do. Each time it is told
+// whole, so one item a turn holds it, and is replaced as the plan changes.
+func (c *Chat) plan(raw json.RawMessage) {
+	var u struct {
+		Entries []struct {
+			Content string `json:"content"`
+			Status  string `json:"status"`
+		} `json:"entries"`
+	}
+	if json.Unmarshal(raw, &u) != nil || len(u.Entries) == 0 {
+		return
+	}
+	lines := []string{"**Plan**", ""}
+	for _, e := range u.Entries {
+		switch e.Status {
+		case "completed":
+			lines = append(lines, "- [x] "+e.Content)
+		case "in_progress":
+			lines = append(lines, "- [ ] **"+e.Content+"**")
+		default:
+			lines = append(lines, "- [ ] "+e.Content)
+		}
+	}
+	c.to.Put(chat.Item{ID: "plan:" + strconv.Itoa(c.turns), Kind: chat.KindText, Text: strings.Join(lines, "\n"), Done: true})
+}
+
+// short says why agy ended a turn early for a reason of its own. A turn
+// that ended as it should, or that the person stopped, has nothing to say.
+func short(reason string) string {
+	switch reason {
+	case "refusal":
+		return "Antigravity refused to go on with this turn."
+	case "max_tokens":
+		return "Antigravity reached the most it can write in one turn."
+	case "max_turn_requests":
+		return "Antigravity reached the most steps it takes in one turn."
+	}
+	return ""
+}
+
+// ended takes in the end of a turn: agy's answer to the prompt.
+func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
+	turn := c.turn
+	if turn == nil {
+		return
+	}
+	c.close()
+	c.turn = nil
+	// Whatever was still waiting or running when the turn ended is over.
+	c.dismiss()
+	for _, id := range slices.Sorted(maps.Keys(c.steps)) {
+		tool := c.shown(*c.steps[id])
+		tool.Status = chat.ToolFailed
+		c.to.Put(chat.Item{ID: id, Kind: chat.KindTool, Tool: &tool, Done: true})
+	}
+	c.steps, c.denied = map[string]*call{}, map[string]bool{}
+	var r struct {
+		Stop string `json:"stopReason"`
+	}
+	_ = json.Unmarshal(result, &r)
+	event := events.Event{Provider: Provider, Session: c.session, Turn: turn.id, Digest: digest(line)}
+	text := short(r.Stop)
+	switch {
+	case r.Stop == "cancelled" || (turn.stopping && failed != nil):
+		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: "Stopped.", Done: true})
+		event.Kind, event.Turn, event.Detail = events.Interrupted, "", "stopped by the person"
+		c.to.Report(event)
+	case failed != nil || text != "":
+		if failed != nil {
+			text = strings.TrimSpace(failed.Message)
+		}
+		if text == "" {
+			text = "Antigravity could not finish this turn."
+		}
+		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
+		event.Kind, event.Detail = events.TurnFailed, text
+		c.to.Report(event)
+		if failed != nil && unsigned(failed) {
+			c.unsent()
+			return
+		}
+	default:
+		event.Kind, event.Result = events.TurnEnded, strings.TrimSpace(turn.said)
+		c.to.Report(event)
+	}
+	c.to.State(chat.State{Status: chat.StatusDone})
+	// A message that waited for this turn is sent now.
+	_ = c.advance()
+}
+
+func digest(line []byte) string {
+	sum := sha256.Sum256(line)
+	return hex.EncodeToString(sum[:])
+}

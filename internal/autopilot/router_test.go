@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -84,6 +85,7 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 	b := &bench{store: store, client: core.Dial(ctx, t), git: git}
 	t.Cleanup(func() { b.client.Close() })
 	b.router = &Router{Store: store, Now: func() time.Time { return now }, Tasks: &task.Tasks{Store: store, Launcher: &session.Launcher{
+		Host:  sessiontest.Direct,
 		Store: store, Socket: core.Socket, Reporter: filepath.Join(bin, "relay"), Database: filepath.Join(dir, "relay.db"), Support: filepath.Join(dir, "support"),
 		Executable: func(name string) (string, error) {
 			if name == "git" {

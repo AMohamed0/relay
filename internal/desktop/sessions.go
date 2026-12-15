@@ -158,6 +158,14 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	if title == "" {
 		return Session{}, errors.New("give the session a title")
 	}
+	// Nothing is started in a folder the person has not said they trust. A
+	// session's worker starts in its session's workspace, which is trusted
+	// by then.
+	if in, err := s.Backend.Store.Workspace(ctx, r.Workspace); err != nil {
+		return Session{}, err
+	} else if !in.Trusted {
+		return Session{}, errors.New("Say that you trust this folder before a session starts in it.")
+	}
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
 		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Effort: r.Effort, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
 	})
@@ -219,9 +227,10 @@ func (s *Sessions) Rename(ctx context.Context, id, title string) (Session, error
 	return s.tell(ctx, id)
 }
 
-// Send types a message into the session's provider and submits it. The core
-// refuses while the provider waits on a prompt of its own, so a message can
-// never answer a permission dialog: that is done in the session's own screen.
+// Send types a message into the session's terminal, where its host passes
+// it on to the provider. The core refuses while the provider waits for an
+// answer of its own, so a message can never answer what a provider asks:
+// that is done in the session's conversation.
 func (s *Sessions) Send(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")

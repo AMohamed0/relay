@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 	"github.com/AMohamed0/relay/internal/terminal/coretest"
@@ -73,6 +74,7 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 		t.Fatal(err)
 	}
 	b.tasks = &Tasks{Store: store, Launcher: &session.Launcher{
+		Host:  sessiontest.Direct,
 		Store: store, Socket: core.Socket,
 		Reporter: "/Applications/Relay.app/Contents/Helpers/relay", Database: filepath.Join(dir, "relay.db"),
 		Support: filepath.Join(dir, "support"),

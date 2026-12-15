@@ -99,15 +99,19 @@ func TestAWorkerReportsThroughTheCommandWithNoWindowOpen(t *testing.T) {
 	}
 	// The stand-in for Codex does its task at once and reports the result
 	// twice, as a worker unsure of its first report would. The stand-in for
-	// Claude Code only waits. Neither uses a subscription.
+	// Claude Code only waits. Neither uses a subscription. Each runs under
+	// Relay's own host, as a real provider does. The host reads what its
+	// provider prints as the provider's side of a conversation, so the
+	// stand-in says what it has to say on standard error, which the host
+	// leaves on the session's terminal.
 	bin := filepath.Join(dir, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	reports := "#!/bin/sh\n" +
-		"'" + reporter + "' task complete 'The parser misses empty input.'\n" +
-		"'" + reporter + "' task complete 'The parser misses empty input.'\n" +
-		"echo reported\nsleep 600\n"
+		"'" + reporter + "' task complete 'The parser misses empty input.' >&2\n" +
+		"'" + reporter + "' task complete 'The parser misses empty input.' >&2\n" +
+		"echo reported >&2\nsleep 600\n"
 	for name, script := range map[string]string{"codex": reports, "claude": "#!/bin/sh\necho waiting\nsleep 600\n"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
@@ -117,7 +121,7 @@ func TestAWorkerReportsThroughTheCommandWithNoWindowOpen(t *testing.T) {
 	command := func(args ...string) string {
 		t.Helper()
 		cmd := exec.CommandContext(ctx, reporter, args...)
-		cmd.Env = append(os.Environ(), "RELAY_SESSION=parent", "RELAY_SOCKET="+core.Socket, "PATH="+bin+":/usr/bin:/bin")
+		cmd.Env = append(os.Environ(), "RELAY_SESSION=parent", "RELAY_SOCKET="+core.Socket, "RELAY_CHATS="+chats(t), "PATH="+bin+":/usr/bin:/bin")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("relay %s: %v\n%s", strings.Join(args, " "), err, out)
@@ -248,7 +252,7 @@ func TestAWorkerReportsThroughTheCommandWithNoWindowOpen(t *testing.T) {
 		t.Skip("git is not installed")
 	}
 	cmd := exec.CommandContext(ctx, reporter, "task", "delegate", "--provider", "claude", "--write", "Port the tests")
-	cmd.Env = append(os.Environ(), "RELAY_SESSION=parent", "RELAY_SOCKET="+core.Socket, "PATH="+bin+":/usr/bin:/bin")
+	cmd.Env = append(os.Environ(), "RELAY_SESSION=parent", "RELAY_SOCKET="+core.Socket, "RELAY_CHATS="+chats(t), "PATH="+bin+":/usr/bin:/bin")
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "not a Git repository") {
 		t.Fatalf("a writing task in a plain folder: %v, %q; want a refusal that says why", err, out)
 	}
@@ -448,7 +452,7 @@ func TestTaskCommandsStayOutOfSessionsRelayDidNotStart(t *testing.T) {
 		{}, {"task"}, {"task", "finish", "Done."}, {"task", "delegate", "Review"}, {"task", "delegate", "--bypass", "--provider", "codex", "Review"},
 		{"inbox", "--yaml"}, {"inbox", "read", "first"}, {"hook"},
 	} {
-		if code, stdout, stderr := relay(t, nil, "", args...); code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: relay hook <provider>") {
+		if code, stdout, stderr := relay(t, nil, "", args...); code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: relay host <provider>") {
 			t.Errorf("relay %v: exit %d, %q, %q; want the usage", args, code, stdout, stderr)
 		}
 	}
@@ -473,7 +477,7 @@ func TestDelegatingByKindOfWorkNeedsAutopilot(t *testing.T) {
 		{"task", "delegate", "--role", "feature", "--provider", "claude", "Do it"},
 		{"task", "delegate", "Do it"},
 	} {
-		if code, _, stderr := relay(t, parent, "", args...); code != 2 || !strings.HasPrefix(stderr, "usage: relay hook <provider>") {
+		if code, _, stderr := relay(t, parent, "", args...); code != 2 || !strings.HasPrefix(stderr, "usage: relay host <provider>") {
 			t.Errorf("%v: exit %d, %q; want the usage", args, code, stderr)
 		}
 	}
@@ -510,4 +514,17 @@ func TestAReviewReportsFindingsWithACommandOfItsOwn(t *testing.T) {
 	if code, _, stderr := relay(t, worker, "", "task", "complete", "Nothing to fix after all."); code != 1 || !strings.Contains(stderr, "already has its outcome") {
 		t.Errorf("a result after the findings: exit %d, %q", code, stderr)
 	}
+}
+
+// chats is a folder for the sockets of the sessions a test starts, as the app
+// gives every session one. Its path is short: macOS takes a socket's path
+// only up to about a hundred characters, and a test's own folder is longer.
+func chats(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "relay-chats-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
 }

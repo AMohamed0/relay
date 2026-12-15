@@ -1,0 +1,170 @@
+/* A session's conversation: what the person wrote, what the provider said and
+   did, and what it asks. The colours and the cards come from design.css. */
+
+/* One scroll area holds the whole conversation. Nothing inside it scrolls up
+   and down on its own, so the wheel always moves the conversation. The window
+   keeps the person's place itself (see ChatScroll.ts), so the web view's own
+   anchoring is off and every web view behaves the same.
+
+   Every item is laid out, however long the conversation. Leaving the far ones
+   out (content-visibility) was measured in the app's web view with 3,000
+   items: each scrolled frame then held the window for 70 to 140 ms, against
+   under 15 ms with everything laid out. */
+.chatbox{position:relative;flex:1;min-height:0;display:flex}
+.chat{position:relative;flex:1;min-width:0;overflow:hidden auto;overflow-anchor:none;overscroll-behavior:contain;padding:2px var(--gutter) 10px;font-size:14px;line-height:1.55;color:var(--fg)}
+.chat::-webkit-scrollbar{width:11px}
+.chat::-webkit-scrollbar-thumb{background:var(--line2);border-radius:11px;border:3px solid var(--base)}
+.chat .col{max-width:760px}
+.chatbox .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+
+.chat .item{margin-top:14px;min-width:0}
+.chat .col>:first-child{margin-top:0}
+.chat .item.tool+.item.tool{margin-top:6px}
+.chat .item.thinking,.chat .item.thinking+.item{margin-top:8px}
+
+/* The person's message. */
+.chat .item.user{display:flex;justify-content:flex-end}
+/* A screen reader says whose words these are. The words on the page stay the person's own. */
+.chat .bubble:before{content:"You said: ";position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
+.chat .bubble{position:relative;max-width:82%;padding:8px 13px;border-radius:13px 13px 4px 13px;background:var(--soft);border:1px solid var(--card-line);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* The provider's text, from its Markdown. */
+.chat .md{overflow-wrap:break-word}
+.chat .md>*{margin:0}
+.chat .md>*+*{margin-top:10px}
+.chat .md :is(h1,h2,h3,h4,h5,h6){font:650 15px/1.35 var(--sans);letter-spacing:-.01em;color:var(--text)}
+.chat .md h1{font-size:17px}.chat .md h2{font-size:16px}
+.chat .md>*+:is(h1,h2,h3,h4,h5,h6){margin-top:18px}
+.chat .md :is(ul,ol){padding-left:22px}
+.chat .md li+li,.chat .md li>:is(ul,ol){margin-top:3px}
+.chat .md li>p{margin:0}.chat .md li>p+p{margin-top:6px}
+.chat .md li::marker{color:var(--dim)}
+.chat .md .contains-task-list{list-style:none;padding-left:2px}
+.chat .md .task-list-item input{margin:0 8px 0 0;vertical-align:-1px;accent-color:var(--focus)}
+.chat .md strong{font-weight:600;color:var(--text)}
+.chat .md a{color:var(--blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--blue) 45%,transparent);text-underline-offset:3px;border-radius:3px;cursor:pointer}
+.chat .md a:hover{text-decoration-color:currentColor}
+.chat .md .unopened{color:var(--red);font-size:12.5px}
+.chat .md code{display:inline;margin:0;padding:1px 5px;border:0;border-radius:5px;background:var(--soft);font:12.5px var(--code);color:var(--text)}
+.chat .md pre{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--side);overflow-x:auto;font:12.5px/1.6 var(--code);color:var(--text);tab-size:4}
+.chat .md pre code{padding:0;border-radius:0;background:none;font:inherit}
+.chat .md blockquote{padding-left:12px;border-left:2px solid var(--line2);color:var(--muted)}
+.chat .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+.chat .md .wide{overflow-x:auto}
+.chat .md table{border-collapse:collapse;font-size:13px}
+.chat .md :is(th,td){padding:6px 14px 6px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.chat .md th{font-weight:600;color:var(--text);white-space:nowrap}
+.chat .md :is(pre,.wide)::-webkit-scrollbar{height:9px}
+.chat .md :is(pre,.wide)::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
+
+/* A line that opens: the provider's thinking, and an ask that was answered. */
+.chat .fold{display:inline-flex;align-items:center;justify-content:flex-start;gap:6px;max-width:100%;min-height:26px;margin-left:-7px;padding:2px 7px;border-radius:7px;font-size:13px;font-weight:400;color:var(--dim);white-space:nowrap}
+.chat .chev{width:12px;height:12px;flex:none;color:var(--dim)}
+.chat [aria-expanded=true]>.chev{transform:rotate(90deg)}
+.chat .aside{margin:4px 0 2px;padding:1px 0 1px 12px;border-left:2px solid var(--line2);font-size:13px;color:var(--muted)}
+.chat .aside .md strong{color:var(--fg)}
+.chat .aside>.code{border:0;padding:0;background:none}
+
+/* A step the provider took: one row, with its change or its output under it. */
+.chat .item.tool{border:1px solid var(--line);border-radius:10px;background:var(--tab);overflow:hidden;font-size:13px}
+.chat .tool>.head{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;min-height:32px;padding:0 10px;border-radius:0;font-size:13px;font-weight:400;text-align:left;color:var(--fg)}
+.chat .tool .verb{flex:none;color:var(--muted)}
+.chat .tool .title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12.5px var(--code);color:var(--text)}
+.chat .tool .stat{flex:none;margin-left:auto;font:11.5px var(--code)}
+.chat .tool .title+.chev{margin-left:auto}
+.chat .code{display:block;margin:0;padding:8px 10px;border-top:1px solid var(--line);background:var(--side);font:12px/1.6 var(--code);color:var(--fg);white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
+.chat .code.command{color:var(--text)}
+.chat .change{padding:6px 0}
+/* A line that wraps carries on under its own text, clear of the column of signs. */
+.chat .change>div{padding:0 10px 0 calc(10px + 2ch);text-indent:-2ch}
+.chat .change i{display:inline-block;width:2ch;text-indent:0;font-style:normal;color:var(--dim);user-select:none}
+.chat .change .plus{background:var(--add)}.chat .change .minus{background:var(--del)}
+.chat .change .plus i{color:var(--green)}.chat .change .minus i{color:var(--red)}
+.chat .change :is(.plus,.minus) span{color:var(--text)}
+.chat .change>.skip{margin:3px 0;padding-left:10px;text-indent:0;color:var(--dim);letter-spacing:.2em;user-select:none}
+.chat .more{display:flex;justify-content:flex-start;width:100%;height:28px;padding:0 10px;border-top:1px solid var(--line);border-radius:0;font-size:12px;color:var(--muted)}
+/* What a helper did sits inside the step that started it, set in from the edge. */
+.chat .under{border-top:0;border-left:1px dashed var(--line2);padding:2px 0 2px 12px;margin:8px 10px 10px 14px}
+.chat .under>.item:first-child{margin-top:0}
+.chat .under .item{margin-top:8px}
+.chat .under .md{font-size:13px}
+.chat .under .item.tool{background:var(--base)}
+
+/* What the provider asks, where it asked. The card is the design's callout. */
+.chat .item.ask .callout{margin:0}
+.chat .callout>code{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}
+.chat .callout>.md{margin:9px 0 12px;font-size:13.5px}
+.chat .callout .problem{margin-top:10px}
+.chat .ask fieldset{min-width:0;margin:12px 0 0;padding:0;border:0}
+.chat .ask legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:0;margin-bottom:2px;font-weight:550;color:var(--text)}
+.chat .pick{display:flex;align-items:flex-start;gap:10px;margin:4px -9px 0;padding:6px 9px;border-radius:8px;font-size:13.5px;color:var(--fg)}
+.chat .pick:hover,.chat .pick:has(:checked){background:var(--soft)}
+.chat .pick:has(:checked){color:var(--text)}
+.chat .pick input{appearance:none;-webkit-appearance:none;flex:none;width:15px;height:15px;margin:3px 0 0;border:1px solid var(--line2);border-radius:4px;background:var(--tab) center/11px 11px no-repeat;cursor:pointer}
+.chat .pick input[type=radio]{border-radius:50%}
+.chat .pick input:checked{background-color:var(--focus);border-color:var(--focus);background-image:var(--tick)}
+.chat .pick input[type=radio]:checked{background-image:none;box-shadow:inset 0 0 0 3px var(--tab)}
+.chat .pick input:focus-visible{outline-offset:2px}
+.chat .pick small{display:block;margin:0;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.chat .ask fieldset:disabled .pick{opacity:.55;cursor:not-allowed}
+.chat .ask fieldset:disabled .pick input{cursor:not-allowed}
+.chat .other{display:block;margin-top:12px;font-size:12.5px;color:var(--muted);cursor:default}
+.chat .other input{display:block;width:100%;margin-top:5px;padding:7px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--tab);font-size:13.5px;color:var(--text)}
+.chat .other input:disabled{opacity:.55;cursor:not-allowed}
+.chat .ask.answered .fold b{flex:none;font-weight:550;color:var(--muted)}
+.chat .ask.answered .about{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.chat .ask.answered code.about{font:12px var(--code)}
+
+/* Something the person should know that nobody said. */
+.chat .item.notice{font-size:13px;color:var(--dim);white-space:pre-wrap;overflow-wrap:anywhere}
+.chat .item.notice.warn{color:var(--red)}
+
+/* Under the last item: what the provider is doing right now. */
+.chat .status{display:flex;align-items:center;gap:8px;min-height:26px;margin-top:14px;font-size:13px;color:var(--muted)}
+.chat .status time{color:var(--dim)}
+.chat .status .stop{height:24px;margin-left:4px;padding:0 10px;border-radius:7px;font-size:12px}
+.chat .status .callout{flex:1;min-width:0;margin:0}
+.chat .status .problem,.chat .col>.problem{margin:0}
+.chat .col>.problem{margin-top:8px}
+.chat .opening{margin-top:6px;font-size:13px;color:var(--dim)}
+.chat .empty{max-width:46ch;padding-top:6px}
+.chat .empty h3{font:650 16px var(--display);letter-spacing:-.02em;color:var(--text)}
+.chat .empty p{margin-top:6px;font-size:13.5px;color:var(--muted)}
+.chat .empty+.status{display:none}
+/* A session whose program has gone says so after what it last said. */
+.chat .gone{margin-top:16px}
+.chat .gone .callout{margin:0}
+
+/* The way back to the end floats over the conversation, hence its shadow. */
+.latest{position:absolute;left:var(--gutter);bottom:12px;z-index:2;display:flex;justify-content:center;width:min(760px,calc(100% - 2*var(--gutter)));pointer-events:none}
+.latest button,.latest button:enabled:hover{height:30px;padding:0 13px 0 9px;gap:6px;border-radius:999px;background:var(--tab);font-size:12.5px;color:var(--text);pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.28)}
+.latest button:enabled:hover{border-color:var(--dim)}
+body.light .latest button{box-shadow:0 6px 18px rgba(32,32,30,.12)}
+.latest .icon{width:14px;height:14px}
+
+/* Find in Session sits over the conversation's top right corner. */
+.find{position:absolute;top:10px;right:calc(var(--gutter) + 8px);z-index:3;display:flex;align-items:center;gap:2px;height:36px;padding:0 4px 0 12px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 8px 24px rgba(0,0,0,.28)}
+body.light .find{box-shadow:0 6px 18px rgba(32,32,30,.12)}
+.find:focus-within{border-color:var(--focus)}
+.find input{width:200px;min-width:0;background:none;border:0;outline:0;padding:0;font:13px var(--sans);color:var(--text)}
+.find input::placeholder{color:var(--dim)}
+.find .count{min-width:84px;padding:0 6px;font-size:12px;color:var(--muted);text-align:right;white-space:nowrap}
+.find .mini{width:26px;height:26px}
+/* Every match is tinted, and the one the person is on is solid. The colours are written out:
+   not every web view reads the page's variables inside these rules. */
+::highlight(relay-find){background-color:rgba(230,184,137,.3)}
+::highlight(relay-find-current){background-color:#e6b889;color:#0d0f19}
+body.light ::highlight(relay-find){background-color:rgba(165,81,18,.2)}
+body.light ::highlight(relay-find-current){background-color:#a55112;color:#fff}
+/* A web view that cannot tint text outlines the item that holds the match. */
+.chat .item.found{outline:2px solid var(--orange);outline-offset:-1px;border-radius:8px}
+
+@media(prefers-reduced-motion:no-preference){
+ .chat .chev{transition:transform 140ms var(--ease)}
+ /* A row as wide as the conversation does not shrink when pressed. */
+ .chat :is(.head,.more,.fold):enabled:active{transform:none}
+ /* The line that says the conversation is opening shows only if opening takes a while. */
+ .chat .opening:not(.problem){animation:appear 200ms 500ms both}
+}
+@media(max-width:1150px){.chat{font-size:13.5px}}
+@media(max-width:800px){.find input{width:130px}.find .count{min-width:66px}}

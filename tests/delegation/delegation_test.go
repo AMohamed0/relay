@@ -15,6 +15,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/desktop"
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -76,6 +77,7 @@ func TestOneDelegationBringsBackOneResult(t *testing.T) {
 	}
 	gate := filepath.Join(dir, "window-closed")
 	launcher := &session.Launcher{
+		Host:  sessiontest.Direct,
 		Store: store, Socket: core.Socket, Reporter: reporter, Database: database, Support: dir,
 		Env:        map[string]string{"GATE": gate},
 		Executable: func(name string) (string, error) { return filepath.Join(bin, name), nil },

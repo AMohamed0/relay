@@ -42,6 +42,14 @@ type Options struct {
 	Executable func(name string) (string, error)
 	// Home is the person's home folder. Empty means the real one.
 	Home string
+	// Host builds the command line that runs a provider without its screen.
+	// Nil means the relay command inside the app.
+	Host func(provider string, flags []string) []string
+	// Chats is the folder where each session's host listens for the window.
+	// Empty means a folder in Support. A Unix socket's path is limited to
+	// about a hundred characters, so a run whose Support is deep in a
+	// temporary folder names a shorter one.
+	Chats string
 	// Hidden keeps the window and the Dock icon off the screen.
 	Hidden bool
 	// Middleware sees requests to the page's own server before the pages do.
@@ -137,6 +145,12 @@ func run(o Options) error {
 		}
 		o.Socket = runtime.Socket()
 	}
+	// The app's own program is the only one a session's host lets follow its
+	// conversation.
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	reporter, err := findReporter()
 	if err != nil {
 		return &startError{err: err, say: "This copy of Relay is incomplete: its reporter is missing from inside the app. Install Relay again."}
@@ -147,6 +161,9 @@ func run(o Options) error {
 		Store:       store, Socket: o.Socket, Home: o.Home,
 		Launcher: &session.Launcher{
 			Store: store, Socket: o.Socket, Reporter: reporter, Database: database, Support: o.Support,
+			App:        self,
+			Host:       o.Host,
+			ChatsDir:   o.Chats,
 			Notify:     filepath.Join(o.Support, "n.sock"),
 			Env:        map[string]string{"PATH": path},
 			Executable: o.Executable,
@@ -259,13 +276,13 @@ func run(o Options) error {
 		o.Started(app, window)
 	}
 
-	// The reporter says when it has written a provider's report. The window
-	// is then told about that session, with what the report added. The one
-	// note that is not a session says Claude Code's limits were stored.
+	// The relay command says when it has written something: a session's
+	// host a report from its provider, a worker its report on a task. The
+	// window is then told about that session, with what the report added.
 	go func() {
 		err := notify.Listen(app.Context(), backend.Launcher.Notify, func(id string) {
 			// Two notes are not sessions: a worker's report or a new task, and
-			// limits the status line stored.
+			// limits a session's host stored.
 			if id == notify.Inbox {
 				desktop.TellInbox(backend)
 				// A failed task may be one Autopilot moves to another list.
@@ -331,8 +348,9 @@ func coreEnvironment(path string) []string {
 	return append(env, "LANG="+language)
 }
 
-// findReporter returns the relay command that providers' hooks run. It is
-// shipped inside the app, beside the app's own program.
+// findReporter returns the relay command, which hosts each session's
+// provider and which sessions run to delegate and to report. It is shipped
+// inside the app, beside the app's own program.
 func findReporter() (string, error) {
 	if path := os.Getenv("RELAY_REPORTER"); path != "" {
 		return path, nil

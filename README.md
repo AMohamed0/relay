@@ -2,11 +2,11 @@
 
 **One workspace. Multiple agents.**
 
-Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side by side in your folders. Sessions keep running when you close the window, using the tools you already have installed and signed in to. Relay never answers their permission prompts for you.
+Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side by side in your folders. It draws each conversation itself, in one chat, and sessions keep running when you close the window, using the tools you already have installed and signed in to. Relay never answers their permission prompts for you.
 
 > Relay is in development.
 
-![The Relay workspace: sessions in the sidebar, a provider's own screen in the middle, and the inspector with changes, checkpoint, delegations and allowance on the right](docs/images/workspace.png)
+![Relay’s chat shows a code edit, test output and an inline approval request, with sessions on the left and pull request checks on the right](docs/images/workspace.png)
 
 ## Requirements
 
@@ -44,8 +44,8 @@ Run `make` on its own to list every target.
 ### First run
 
 1. Click **New workspace** and open an existing folder, or create one.
-2. Pick a provider, type what it should work on and press Return.
-3. Answer the provider's own prompts, such as folder trust, in its screen. Relay never does.
+2. Say that you trust the folder, pick a provider, type what it should work on and press Return.
+3. When the provider asks before it runs something, answer with the buttons in the conversation. Relay passes on what you click and never answers for you.
 
 ### Keyboard shortcuts
 
@@ -62,14 +62,14 @@ In the message box, type `/` to pick a Relay command such as `/checkpoint` or `/
 
 ### Uninstall
 
-If you connected Antigravity, select it on the New session screen and click Disconnect first, since its hook points into the app. Then delete `/Applications/Relay.app`. Relay's data stays in `~/Library/Application Support/Relay`, and any saved keys stay in your Keychain under `com.amohamed0.relay`. Remove the keys in Settings before you delete the app if you want them gone.
+If an earlier version of Relay connected Antigravity, select it on the New session screen and click Disconnect first, since its hook points into the app. Then delete `/Applications/Relay.app`. Relay's data stays in `~/Library/Application Support/Relay`, and any saved keys stay in your Keychain under `com.amohamed0.relay`. Remove the keys in Settings before you delete the app if you want them gone.
 
 ## What Relay does
 
 | Area | Behaviour |
 |---|---|
 | **Workspaces** | Open an existing folder in place or create a new one. Removing it from Relay never touches disk. |
-| **Live sessions** | Type in the provider's screen or the box below. Providers stay alive in Herdr Core after you quit; exited sessions resume the same conversation. |
+| **Live sessions** | Relay draws each conversation itself: messages, tool steps with their output, the provider's thinking, approvals and questions. The provider's own screen is never shown. Providers stay alive in Herdr Core after you quit; exited sessions resume the same conversation. |
 | **Git changes** | Inspector lists files changed since the last commit with diffs. Writing workers stay in their own worktree, separate from this list. |
 | **Pull requests** | Inspector shows the branch's open GitHub PR with its review decision, mergeable state and CI checks. On by default; switch it off in Settings. |
 | **Updates** | Settings and the Relay menu check GitHub for a newer release when you ask. Nothing is checked in the background. |
@@ -80,12 +80,12 @@ If you connected Antigravity, select it on the New session screen and click Disc
 
 ### Session states
 
-Every session shows one state. It comes from the provider's own reports, never from reading its screen.
+Every session shows one state. It comes from the provider's own reports, never from guessing at what it printed.
 
 | When | States | Meaning |
 |---|---|---|
 | **Running** | Starting, Ready, Working, Complete | The provider is starting up, waiting for a message, in a turn, or has finished one. A worker shows **Delegated** while it works. |
-| **Waiting on you** | Needs approval, Needs input | The provider asked before running something, or asked you a question. Answer in its screen. |
+| **Waiting on you** | Needs approval, Needs input | The provider asked before running something, or asked you a question. Answer in the conversation. |
 | **Set aside** | Parked | Its work was handed to another session. It comes back with a return. |
 | **Ended** | Exited, Stopped, Error | The program quit, ended unexpectedly, or reported an error. Resume or restart it. |
 
@@ -118,15 +118,17 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 
 | Area | Relay does | Relay never does |
 |---|---|---|
-| **Permission prompts** | Allows one command ahead of time, and only in Claude Code sessions it starts: Relay's own `relay task` (which also covers `relay task delegate`), so a worker can report | Answer, bypass or auto-approve a provider's permission prompt |
-| **Provider modes** | Launches with a bounded mode (`manual`, `acceptEdits`, `plan`, `auto` for Claude Code; `read-only` or `workspace-write` + `--ask-for-approval on-request` for Codex; `plan`, `accept-edits`, `auto` for Antigravity) | Start a provider in a mode that removes its own checks, or start a read-only delegation in an editing mode |
-| **Typing to sessions** | Types only a session's first message, a handoff or return, and a review's findings, and only while the provider reports itself at rest | Type an answer into a provider's prompt (prompts a provider does not report, like Codex's folder trust, are ones Relay cannot see) |
+| **Permission prompts** | Shows what the provider asks and passes on the answer you click, to the provider that asked. Allows one command ahead of time, and only in Claude Code sessions it starts: Relay's own `relay task` (which also covers `relay task delegate`), so a worker can report | Answer for you, bypass or auto-approve a provider's permission prompt, or let anything but its own window answer one |
+| **Provider modes** | Launches with a bounded mode (`manual`, `acceptEdits`, `plan`, `auto` for Claude Code; `read-only` or `workspace-write` with approval on request for Codex; `plan`, `accept-edits`, `auto` for Antigravity) | Start a provider in a mode that removes its own checks, or start a read-only delegation in an editing mode |
+| **Messages to sessions** | Sends by itself only a session's first message, a handoff or return, and a review's findings, and only while the provider reports itself at rest | Send a message as the answer to something a provider asked |
+| **Folder trust** | Asks once for each workspace whether you trust its folder, before the first session there. A provider run without its screen never asks, and runs the folder's own hooks and tools | Start a session in a folder you have not said you trust |
+| **Conversations** | Keeps a conversation in memory while its provider runs, and reads an earlier one back from the provider's own history. Stores only each turn's closing message, with the provider's report of the turn | Keep a transcript of its own |
 | **Git** | Runs Git read-only to inspect changes, and `git worktree add` to make a worktree and branch for a writing worker | Merge, push or delete |
 | **GitHub** | Reads the branch's PR and checks through your signed-in `gh`, or a token you set in Settings. Can be switched off | Push, or change a PR, review or check |
 | **Helper calls** | Only with a helper switched on: sends the opening message for a title, or the objective and tracked changes for a summary, to the provider you chose. Keys you enter are stored in macOS Keychain | Call a provider because a key exists, or pass your keys to sessions |
 | **Crash reports** | Keeps the time, build and Relay source locations of a crash on this Mac | Upload a report by itself, or record prompts, code, keys or paths |
 | **Updates** | Asks GitHub for the latest release's version and page, when you ask | Download or install an update by itself |
-| **Provider settings** | Leaves your settings files alone; writes to Antigravity's `~/.gemini/config/hooks.json` only when you click the button that says so | Change your provider settings without asking |
+| **Provider settings** | Leaves your settings files alone. Removes its own entry from Antigravity's `~/.gemini/config/hooks.json`, if an earlier version put one there, when you click Disconnect | Change your provider settings |
 
 ## What Relay is not
 
@@ -136,7 +138,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 | Boundary | Reality |
 |---|---|
 | **Sessions run as you** | Every program Relay starts runs under your macOS account with whatever its provider's mode allows. A worker in an editing mode can delete files in its worktree and run Git if its provider lets it. Relay's rules govern Relay, not the provider. |
-| **Sessions can reach Relay** | Sessions receive Relay's database and socket paths so they can report. Relay checks that a report comes from the worker it is about, but nothing stops a process running as you from going around that. Do not treat sessions as isolated from each other. |
+| **Sessions can reach Relay** | Sessions receive Relay's database and socket paths so they can report. Relay checks that a report comes from the worker it is about, and a session's conversation lets in only Relay's own window, but nothing stops a process running as you from going around either. Do not treat sessions as isolated from each other. |
 | **Opening a folder runs Git** | Read-only checks switch off `core.fsmonitor`, hooks (`core.hooksPath=/dev/null`), external diff tools and text converters. A repository's clean filter can still run, and making a worktree for a writing worker runs the folder's checkout hook. Open only folders you trust. |
 | **Cross-session text** | Review findings are typed into the implementing session, and handoffs carry checkpoint text. Treat cross-session text like any other text a model reads. |
 
@@ -160,11 +162,12 @@ config:
 flowchart LR
     Window["React window"] <-->|"typed events and calls"| App["Go app"]
     App <--> Core["Relay's own Herdr Core"]
-    Core <--> Tools["Claude Code, Codex, Antigravity"]
-    Tools -->|hooks| Reporter["relay command"]
-    Reporter --> DB[(SQLite)]
+    Core <-->|"starts, status"| Host["relay host, one for each session"]
+    Host <-->|"each tool's own protocol"| Tools["Claude Code, Codex, Antigravity"]
+    App <-->|"the conversation"| Host
+    Host --> DB[(SQLite)]
     App <--> DB
-    Reporter -.->|notifies app| App
+    Host -.->|notifies app| App
 ```
 
 Data, settings, worker worktrees and Relay's isolated Herdr Core live under `~/Library/Application Support/Relay`.

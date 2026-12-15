@@ -12,6 +12,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/repo"
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -90,6 +91,7 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 		t.Fatal(err)
 	}
 	launcher := &session.Launcher{
+		Host:  sessiontest.Direct,
 		Store: store, Socket: core.Socket, Reporter: reporter, Database: filepath.Join(dir, "relay.db"),
 		Support: filepath.Join(dir, "support"),
 		Executable: func(name string) (string, error) {

@@ -4,7 +4,7 @@ The detail behind the [README](../README.md): how a session moves between states
 
 ## Session states
 
-How a session moves from one state to the next. The state comes from the provider's own reports, never from reading its screen. A worker shows **Delegated** where another session shows **Working**.
+How a session moves from one state to the next. The state comes from the provider's own reports, never from guessing at what it printed. A worker shows **Delegated** where another session shows **Working**.
 
 ```mermaid
 ---
@@ -90,12 +90,13 @@ Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard` or `rev
 
 | Path | Role |
 |---|---|
-| `cmd/relay-desktop`, `cmd/relay` | Desktop app entry point and hook/statusline/task/inbox/checkpoint CLI |
+| `cmd/relay-desktop`, `cmd/relay` | Desktop app entry point, and the command that hosts a session's provider and gives sessions `task`, `inbox` and `checkpoint` |
 | `internal/app`, `internal/desktop` | Wiring, Wails services and typed window events |
 | `internal/session`, `internal/terminal` | Session lifecycle, message delivery and Herdr Core JSON-RPC client |
-| `internal/providers` | Claude Code, Codex and Antigravity launch, hooks and usage adapters |
+| `internal/chat` | The conversation as the window draws it, and the host that runs a provider without its screen |
+| `internal/providers` | Claude Code, Codex and Antigravity: how each is run without its screen, and its usage adapter |
 | `internal/storage` | Local SQLite store and migrations |
 | `internal/workspace`, `internal/repo` | Workspace folders and read-only Git status/diff reader |
 | `internal/task`, `internal/handoff` | Delegation, worktrees, checkpoints and handoffs |
 | `internal/usage`, `internal/autopilot` | Allowance rules, fixed routing lists and Autopilot engine |
-| `frontend`, `tests` | React + TypeScript UI, xterm.js panes, browser preview and end-to-end tests |
+| `frontend`, `tests` | React + TypeScript UI, the chat view, browser preview and end-to-end tests |

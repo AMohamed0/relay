@@ -10,24 +10,13 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
+  const [trusting, setTrusting] = useState(false);
   // An empty model or effort means the provider's default, so it is the first choice.
   const [model, setModel] = useState("");
   const [effort, setEffort] = useState("");
   const provider = s.providers.find((p) => p.id === s.provider && p.installed) ?? s.providers.find((p) => p.installed);
   const missing = s.providers.filter((p) => !p.installed);
-
-  async function connect() {
-    setConnecting(true);
-    setProblem("");
-    try {
-      await actions.connectAntigravity();
-    } catch (error) {
-      setProblem(message(error));
-    }
-    setConnecting(false);
-  }
 
   async function disconnect() {
     setDisconnecting(true);
@@ -39,12 +28,22 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
     }
     setDisconnecting(false);
   }
+
+  async function trust() {
+    setTrusting(true);
+    setProblem("");
+    try {
+      await actions.trustWorkspace(workspace.id);
+    } catch (error) {
+      setProblem(message(error));
+    }
+    setTrusting(false);
+  }
   const mode = provider?.modes.find((m) => m.id === s.modes[provider.id]) ?? provider?.modes[0];
-  const hooks = provider?.hooksFile.replace(/^\/Users\/[^/]+/, "~");
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!provider || !mode || !prompt.trim() || busy) return;
+    if (!provider || !mode || !prompt.trim() || busy || !workspace.trusted) return;
     setBusy(true);
     setProblem("");
     try {
@@ -89,6 +88,17 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
             {p.name} is not installed on this Mac. Install {p.name}, then reopen Relay.
           </p>
         ))}
+        {!workspace.trusted && (
+          <div className="callout approval" role="group" aria-label="Trust this folder">
+            <h4>Not trusted yet</h4>
+            <p>Sessions here can run this folder's own hooks and tools without asking again. Start one only in a folder you trust.</p>
+            <div className="buttons">
+              <button type="button" className="solid" disabled={trusting} onClick={() => void trust()}>
+                Trust this folder
+              </button>
+            </div>
+          </div>
+        )}
         <div className="composer">
           <div className="prompt">
             <b>❯</b>
@@ -131,7 +141,7 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
               </>
             )}
             <span className="gap" />
-            <button type="submit" className="solid send" aria-label="Start session" disabled={!provider || busy || !prompt.trim()}>
+            <button type="submit" className="solid send" aria-label="Start session" disabled={!provider || busy || !workspace.trusted || !prompt.trim()}>
               <Icon name="up" width={2.2} />
             </button>
           </div>
@@ -142,23 +152,11 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
           )}
         </div>
         <p>Opening a folder never attaches to an agent that is already running. This starts a new session you can leave and come back to.</p>
-        {provider?.reports === "missing" && (
+        {provider?.hooked && (
           <div className="connect">
-            <p>
-              {provider.name} can tell Relay when a turn starts and ends through its hooks file. Relay adds one entry to <code>{hooks}</code> and leaves your other hooks as they are. Sessions work without it.
-            </p>
-            <button type="button" className="line" disabled={connecting || disconnecting} onClick={() => void connect()}>
-              Add Relay's entry
-            </button>
-          </div>
-        )}
-        {provider?.id === "antigravity" && provider.reports === "ready" && (
-          <div className="connect">
-            <p>
-              Relay's entry is in <code>{hooks}</code>. Removing it leaves your other hooks as they are. Sessions still work, but Relay stops seeing when their turns start and end.
-            </p>
-            <button type="button" className="line" disabled={connecting || disconnecting} onClick={() => void disconnect()}>
-              Remove Relay's entry
+            <p>An earlier version of Relay added a hook to Antigravity's settings. It is no longer needed.</p>
+            <button type="button" className="line" disabled={disconnecting} onClick={() => void disconnect()}>
+              Disconnect
             </button>
           </div>
         )}

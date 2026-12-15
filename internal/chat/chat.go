@@ -1,0 +1,248 @@
+// Package chat is a provider's conversation as Relay's window draws it.
+//
+// Each provider has a way to run without its own screen and say what happens
+// as structured messages. A Driver turns one provider's messages into the
+// items here, and a Host keeps the conversation for as long as the provider
+// runs and shows it to whoever asks. The rest of Relay never depends on one
+// provider's wording.
+package chat
+
+import (
+	"context"
+	"path/filepath"
+
+	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/usage"
+)
+
+// Kinds of item.
+const (
+	// KindUser is a message from the person, or one Relay sent for them.
+	KindUser = "user"
+	// KindText is what the provider says.
+	KindText = "text"
+	// KindThinking is the provider's summary of its reasoning.
+	KindThinking = "thinking"
+	// KindTool is one step the provider takes: a command, an edit, a search.
+	KindTool = "tool"
+	// KindAsk is the provider waiting for the person: an approval or a question.
+	KindAsk = "ask"
+	// KindNotice is something the person should know that nobody said: an
+	// error, a turn that was stopped.
+	KindNotice = "notice"
+)
+
+// Item is one entry of a conversation. Items keep the order they first
+// appeared in, and a later Item with the same ID takes the earlier one's place.
+type Item struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	// Text is the message, the thinking or the notice.
+	Text string `json:"text"`
+	// Done is false while the provider is still writing or running the item.
+	Done bool `json:"done"`
+	// Parent is the tool item of the helper this item belongs to, when the
+	// provider started a helper of its own for part of the work.
+	Parent string `json:"parent,omitempty"`
+	// Warn marks a notice of something that went wrong. A notice without it
+	// is news, such as a turn the person stopped.
+	Warn bool  `json:"warn,omitempty"`
+	Tool *Tool `json:"tool,omitempty"`
+	Ask  *Ask  `json:"ask,omitempty"`
+	// AtMs is when the item began, in milliseconds since 1970. TookMs is
+	// how long thinking took, once it is done.
+	AtMs   int64 `json:"atMs"`
+	TookMs int64 `json:"tookMs,omitempty"`
+}
+
+// Tool statuses.
+const (
+	ToolRunning = "running"
+	ToolOK      = "ok"
+	ToolFailed  = "failed"
+	ToolDenied  = "denied"
+)
+
+// Tool is one step the provider takes.
+type Tool struct {
+	// Verb says what kind of step it is, in the past tense: Ran, Edited,
+	// Wrote, Read, Searched, Fetched, Delegated or Used.
+	Verb string `json:"verb"`
+	// Title is the command, the file or the tool's name.
+	Title string `json:"title"`
+	// Output is what the step printed or returned, cut to a size the window
+	// can show.
+	Output string `json:"output"`
+	// Diff is the change an edit makes, one line each, starting with "+",
+	// "-" or a space.
+	Diff    string `json:"diff"`
+	Added   int    `json:"added"`
+	Removed int    `json:"removed"`
+	Status  string `json:"status"`
+}
+
+// Kinds of ask.
+const (
+	AskPermission = "permission"
+	AskQuestion   = "question"
+)
+
+// Ask is the provider waiting for the person.
+type Ask struct {
+	Kind string `json:"kind"`
+	// Title says what is asked, and Detail what it is about: the command, the
+	// file, the plan.
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	// Options are the answers to an approval, in the provider's own order.
+	Options []Option `json:"options"`
+	// Questions are what a question asks. An approval has none.
+	Questions []Question `json:"questions"`
+	// Answer is what the person chose, once they have. Empty means the
+	// provider is still waiting.
+	Answer string `json:"answer"`
+}
+
+// Styles of option. They say how the window draws a choice, never what it does.
+const (
+	StyleAllow  = "allow"
+	StyleAlways = "always"
+	StyleDeny   = "deny"
+)
+
+// Option is one answer the person can give.
+type Option struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Hint  string `json:"hint,omitempty"`
+	Style string `json:"style,omitempty"`
+}
+
+// Question is one thing a provider asks the person to choose or say.
+type Question struct {
+	ID      string   `json:"id"`
+	Header  string   `json:"header"`
+	Text    string   `json:"text"`
+	Options []Option `json:"options"`
+	// Many means more than one option may be picked.
+	Many bool `json:"many"`
+}
+
+// Statuses are the words Relay's core knows a program by.
+const (
+	StatusIdle    = "idle"
+	StatusWorking = "working"
+	StatusDone    = "done"
+	StatusBlocked = "blocked"
+	StatusError   = "error"
+)
+
+// State is what the provider is doing right now.
+type State struct {
+	// Status is idle, working, done, blocked or error. Empty means the
+	// provider is still starting.
+	Status string `json:"status"`
+	// Kind says what a blocked provider waits for: permission, question or auth.
+	Kind    string `json:"kind"`
+	Message string `json:"message"`
+	// SinceMs is when the provider last began working.
+	SinceMs int64 `json:"sinceMs"`
+}
+
+// Update is one change to a conversation, as a Host tells it. Exactly one
+// field is set.
+type Update struct {
+	// Snapshot is the whole conversation. It is the first thing a listener
+	// is told, and it is told again in place of changes the listener was too
+	// slow to take.
+	Snapshot *Snapshot `json:"snapshot,omitempty"`
+	// Item is a new item, or an item's new form.
+	Item *Item `json:"item,omitempty"`
+	// Append adds to an item that is still being written.
+	Append *Append `json:"append,omitempty"`
+	State  *State  `json:"state,omitempty"`
+}
+
+// Snapshot is a whole conversation.
+type Snapshot struct {
+	Items []Item `json:"items"`
+	State State  `json:"state"`
+}
+
+// Append adds text to an item's Text, or to its tool's Output.
+type Append struct {
+	ID     string `json:"id"`
+	Text   string `json:"text,omitempty"`
+	Output string `json:"output,omitempty"`
+}
+
+// Operations a listener may ask for.
+const (
+	OpSend      = "send"
+	OpAnswer    = "answer"
+	OpInterrupt = "interrupt"
+)
+
+// Command is what the person does in the window. Relay passes it on as it
+// is: it never makes one up.
+type Command struct {
+	Op string `json:"op"`
+	// Text is the message to send, or what the person wrote as an answer.
+	Text string `json:"text,omitempty"`
+	// Ask is the item being answered, and Option the answer chosen.
+	Ask    string `json:"ask,omitempty"`
+	Option string `json:"option,omitempty"`
+	// Answers are the options picked for each question, by question ID.
+	Answers map[string][]string `json:"answers,omitempty"`
+}
+
+// Driver runs one provider without its screen.
+type Driver interface {
+	// Run starts the provider and returns when it has gone. Everything it
+	// says goes to the sink.
+	Run(ctx context.Context, to Sink) error
+	// Send gives the provider a message from the person.
+	Send(text string) error
+	// Answer gives the provider the person's answer to an ask.
+	Answer(c Command) error
+	// Interrupt stops the turn the provider is in. The provider stays.
+	Interrupt() error
+}
+
+// Sink is where a Driver says what happens.
+type Sink interface {
+	// Put adds an item, or replaces the one with the same ID.
+	Put(Item)
+	// Append adds text to an item, and Output to its tool's output.
+	Append(id, text string)
+	Output(id, text string)
+	// Finish marks an item as complete.
+	Finish(id string)
+	State(State)
+	// Report tells Relay's own record of the session what the provider did.
+	Report(events.Event)
+	// Usage tells of the subscription limits the provider reported.
+	Usage([]usage.Reading)
+}
+
+// Socket is where a session's host listens, in the folder Relay keeps for them.
+func Socket(dir, session string) string {
+	return filepath.Join(dir, session+".sock")
+}
+
+// outputLimit is the most of a tool's output that is kept. A build log can
+// run to megabytes, and the window shows the end of it.
+const outputLimit = 64 << 10
+
+// Clip cuts a tool's output to what is kept, keeping the end.
+func Clip(output string) string {
+	if len(output) <= outputLimit {
+		return output
+	}
+	cut := len(output) - outputLimit
+	// Not in the middle of a character.
+	for cut < len(output) && output[cut]&0xC0 == 0x80 {
+		cut++
+	}
+	return "…" + output[cut:]
+}

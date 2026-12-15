@@ -1,0 +1,183 @@
+//go:build appsmoke
+
+// Command standin is a session's host for the window tests. Where Relay's
+// own host runs a real provider without its screen, this one runs a test's
+// stand-in: a small shell script that reports its status to the core's way
+// (OSC 7501), prints lines and reads lines. What the script prints becomes
+// the conversation, a message becomes a line it reads, and a prompt of its
+// own becomes an ask that only a click in the window answers. No
+// subscription is used.
+//
+// It is started as: standin <provider> --executable <script> [other flags].
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+func main() {
+	script := ""
+	for i, arg := range os.Args {
+		if arg == "--executable" && i+1 < len(os.Args) {
+			script = os.Args[i+1]
+		}
+	}
+	if script == "" {
+		fmt.Fprintln(os.Stderr, "standin: no --executable")
+		os.Exit(2)
+	}
+	host := &chat.Host{Driver: &bridge{script: script}}
+	if err := host.Run(context.Background(), os.Getenv("RELAY_CHATS"), os.Getenv("RELAY_SESSION"), os.Getenv("RELAY_APP")); err != nil {
+		fmt.Fprintln(os.Stderr, "standin:", err)
+		os.Exit(1)
+	}
+}
+
+// bridge is a Driver over a stand-in script.
+type bridge struct {
+	script string
+	to     chat.Sink
+
+	mu    sync.Mutex
+	stdin io.Writer
+	count int
+	// said is the script's last line, which is what a prompt of its own asks.
+	said string
+	ask  *chat.Item
+}
+
+func (b *bridge) id(kind string) string {
+	b.count++
+	return kind + ":" + strconv.Itoa(b.count)
+}
+
+func (b *bridge) Run(ctx context.Context, to chat.Sink) error {
+	b.to = to
+	cmd := exec.CommandContext(ctx, b.script, os.Args[2:]...)
+	cmd.Stderr = os.Stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	b.stdin = stdin
+	b.mu.Unlock()
+	out := bufio.NewReader(stdout)
+	var line []byte
+	flush := func() {
+		if text := strings.TrimRight(string(line), "\r"); text != "" {
+			b.mu.Lock()
+			b.said = text
+			id := b.id("text")
+			b.mu.Unlock()
+			to.Put(chat.Item{ID: id, Kind: chat.KindText, Text: text, Done: true})
+		}
+		line = line[:0]
+	}
+	for {
+		c, err := out.ReadByte()
+		if err != nil {
+			break
+		}
+		switch c {
+		case '\n':
+			flush()
+		case 0x1b:
+			// A status report: ESC ] 7501 ; state=... ESC \
+			report, _ := out.ReadString('\\')
+			flush()
+			b.status(strings.TrimSuffix(strings.TrimPrefix(report, "]7501;state="), "\x1b\\"))
+		default:
+			line = append(line, c)
+		}
+	}
+	flush()
+	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+// status takes in what the script says of itself. A prompt of its own is
+// shown as an ask, and stays one until the window answers it.
+func (b *bridge) status(word string) {
+	state, kind, _ := strings.Cut(word, ":kind=")
+	b.mu.Lock()
+	open := b.ask
+	if state == chat.StatusBlocked && open == nil {
+		item := chat.Item{ID: b.id("ask"), Kind: chat.KindAsk, Ask: &chat.Ask{
+			Kind: chat.AskPermission, Title: "Asks before running", Detail: b.said,
+			Options: []chat.Option{{ID: "allow", Label: "Allow once", Style: chat.StyleAllow}, {ID: "deny", Label: "Deny", Style: chat.StyleDeny}},
+		}}
+		b.ask, open = &item, &item
+		b.mu.Unlock()
+		b.to.Put(item)
+	} else {
+		b.mu.Unlock()
+	}
+	b.to.State(chat.State{Status: state, Kind: kind})
+}
+
+func (b *bridge) write(line string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stdin == nil {
+		return errors.New("the stand-in is not running")
+	}
+	_, err := io.WriteString(b.stdin, line+"\n")
+	return err
+}
+
+func (b *bridge) Send(text string) error {
+	b.mu.Lock()
+	if b.ask != nil {
+		// The script reads its next line as the answer. A message must
+		// never be that line.
+		b.mu.Unlock()
+		return errors.New("the stand-in is waiting for an answer, and a message is not one")
+	}
+	id := b.id("user")
+	b.mu.Unlock()
+	b.to.Put(chat.Item{ID: id, Kind: chat.KindUser, Text: text, Done: true})
+	return b.write(strings.ReplaceAll(text, "\n", " "))
+}
+
+func (b *bridge) Answer(c chat.Command) error {
+	b.mu.Lock()
+	open := b.ask
+	if open == nil || open.ID != c.Ask {
+		b.mu.Unlock()
+		return errors.New("the stand-in is no longer waiting for that answer")
+	}
+	b.ask = nil
+	b.mu.Unlock()
+	answered := *open.Ask
+	answered.Answer = map[string]string{"allow": "Allowed", "deny": "Denied"}[c.Option]
+	if answered.Answer == "" {
+		return errors.New("that is not one of the answers")
+	}
+	item := *open
+	item.Ask, item.Done = &answered, true
+	b.to.Put(item)
+	return b.write(c.Option)
+}
+
+func (b *bridge) Interrupt() error { return nil }

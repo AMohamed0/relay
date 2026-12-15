@@ -1,0 +1,237 @@
+package desktop
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/storage"
+)
+
+// ChatEvent carries the next changes to a conversation a view is following.
+type ChatEvent struct {
+	View    string        `json:"view"`
+	Updates []chat.Update `json:"updates"`
+	// Problem says why something the person did in this view failed.
+	Problem string `json:"problem"`
+}
+
+// Chats shows sessions' conversations in the window and carries what the
+// person does in them back to the provider. It passes on exactly what the
+// person did: a message they wrote, the answer they clicked, a stop. It never
+// answers for them. Closing a view never stops a provider.
+type Chats struct {
+	Backend *Backend
+
+	mu    sync.Mutex
+	views map[string]*conversation
+}
+
+// conversation is one view's connection to a session's host.
+type conversation struct {
+	// session is the Relay session the view shows.
+	session string
+	conn    net.Conn
+	writing sync.Mutex
+}
+
+// ErrParked means the session handed its work to another, which is now the
+// only one that writes in the folder.
+var ErrParked = errors.New("This session is parked: its work was handed to another session. Bring the work back before sending it a message.")
+
+// How often the window is told while a provider writes. A reply arrives a few
+// characters at a time, and one event for each would be more than a frame's worth.
+const (
+	chatInterval = 30 * time.Millisecond
+	chatBatch    = 256
+	// hostWait is how long a session's host is given to start listening.
+	hostWait = 10 * time.Second
+)
+
+// Open starts a view of a session's conversation and returns the view's ID.
+// The first event for that ID carries the whole conversation as it is.
+func (c *Chats) Open(ctx context.Context, session string) (string, error) {
+	now, err := (&Sessions{Backend: c.Backend}).current(ctx, session)
+	if err != nil {
+		return "", err
+	}
+	if !now.Live {
+		return "", errors.New("this session's program is not running")
+	}
+	path := chat.Socket(c.Backend.Launcher.Chats(), session)
+	var conn net.Conn
+	// A session that has only just started may not be listening yet.
+	for deadline := time.Now().Add(hostWait); ; {
+		conn, err = (&net.Dialer{}).DialContext(ctx, "unix", path)
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return "", errors.New("this session's conversation could not be reached")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	var random [8]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		conn.Close()
+		return "", err
+	}
+	id := hex.EncodeToString(random[:])
+	one := &conversation{session: session, conn: conn}
+	c.mu.Lock()
+	if c.views == nil {
+		c.views = map[string]*conversation{}
+	}
+	c.views[id] = one
+	c.mu.Unlock()
+	go c.follow(id, one)
+	return id, nil
+}
+
+// follow carries the host's updates to the window until the view ends.
+func (c *Chats) follow(id string, one *conversation) {
+	type told struct {
+		chat.Update
+		Reply *chat.Reply `json:"reply"`
+	}
+	lines := make(chan told)
+	go func() {
+		defer close(lines)
+		in := bufio.NewScanner(one.conn)
+		in.Buffer(make([]byte, 64<<10), 64<<20)
+		for in.Scan() {
+			var line told
+			if json.Unmarshal(in.Bytes(), &line) == nil {
+				lines <- line
+			}
+		}
+	}()
+	var batch []chat.Update
+	var timer *time.Timer
+	var tick <-chan time.Time
+	flush := func() {
+		if len(batch) > 0 {
+			c.Backend.Emit(ChatUpdated, ChatEvent{View: id, Updates: batch})
+			batch = nil
+		}
+		if timer != nil {
+			timer.Stop()
+		}
+		timer, tick = nil, nil
+	}
+	for {
+		select {
+		case line, open := <-lines:
+			if !open {
+				flush()
+				c.Close(id)
+				c.Backend.Emit(ChatEnded, id)
+				return
+			}
+			if line.Reply != nil {
+				flush()
+				c.Backend.Emit(ChatUpdated, ChatEvent{View: id, Problem: line.Reply.Problem})
+				continue
+			}
+			batch = append(batch, line.Update)
+			if len(batch) >= chatBatch {
+				flush()
+			} else if timer == nil {
+				timer = time.NewTimer(chatInterval)
+				tick = timer.C
+			}
+		case <-tick:
+			flush()
+		}
+	}
+}
+
+// do sends one command from the person to the session's host.
+func (c *Chats) do(view string, command chat.Command) error {
+	c.mu.Lock()
+	one := c.views[view]
+	c.mu.Unlock()
+	if one == nil {
+		return errors.New("this conversation is no longer open: open the session again")
+	}
+	return one.send(command)
+}
+
+// send writes one command to the host.
+func (one *conversation) send(command chat.Command) error {
+	line, err := json.Marshal(command)
+	if err != nil {
+		return err
+	}
+	one.writing.Lock()
+	defer one.writing.Unlock()
+	_, err = one.conn.Write(append(line, '\n'))
+	return err
+}
+
+// Send gives the provider a message the person wrote. A parked session
+// takes none: its conversation can be read, and its provider is not told to
+// carry on beside the session that holds the work now.
+func (c *Chats) Send(ctx context.Context, view, text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("write a message first")
+	}
+	c.mu.Lock()
+	one := c.views[view]
+	c.mu.Unlock()
+	if one == nil {
+		return errors.New("this conversation is no longer open: open the session again")
+	}
+	if w, err := c.Backend.Store.Work(ctx, one.session); err == nil && w.Holder != "" && w.Holder != one.session {
+		return ErrParked
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	return one.send(chat.Command{Op: chat.OpSend, Text: text})
+}
+
+// Answer gives the provider the answer the person chose for something it
+// asked: the option they clicked, what they picked for each question, and
+// anything they wrote.
+func (c *Chats) Answer(view, ask, option string, answers map[string][]string, text string) error {
+	if ask == "" {
+		return errors.New("that is not something the provider asked")
+	}
+	return c.do(view, chat.Command{Op: chat.OpAnswer, Ask: ask, Option: option, Answers: answers, Text: text})
+}
+
+// Stop ends the turn the provider is in. The provider stays.
+func (c *Chats) Stop(view string) error {
+	return c.do(view, chat.Command{Op: chat.OpInterrupt})
+}
+
+// Close ends a view. The session and its provider carry on.
+func (c *Chats) Close(view string) {
+	c.mu.Lock()
+	one := c.views[view]
+	delete(c.views, view)
+	c.mu.Unlock()
+	if one != nil {
+		one.conn.Close()
+	}
+}
+
+// ServiceShutdown closes every view when the app quits.
+func (c *Chats) ServiceShutdown() error {
+	c.mu.Lock()
+	views := c.views
+	c.views = nil
+	c.mu.Unlock()
+	for _, one := range views {
+		one.conn.Close()
+	}
+	return nil
+}

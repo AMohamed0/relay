@@ -37,6 +37,7 @@ func main() {
 		Support: os.Getenv("RELAY_SMOKE_SUPPORT"),
 		Socket:  os.Getenv("RELAY_SMOKE_SOCKET"),
 		Home:    os.Getenv("RELAY_SMOKE_HOME"),
+		Chats:   os.Getenv("RELAY_SMOKE_CHATS"),
 	}
 	if options.Support == "" {
 		log.Fatal("RELAY_SMOKE_SUPPORT must name a folder for this run's data")
@@ -48,6 +49,13 @@ func main() {
 				return exec.LookPath("git")
 			}
 			return session.Find(providers, name)
+		}
+	}
+	if host := os.Getenv("RELAY_SMOKE_HOST"); host != "" {
+		// A stand-in provider is run by the test's own host, which shows
+		// what it prints as a conversation.
+		options.Host = func(provider string, flags []string) []string {
+			return append([]string{host, provider}, flags...)
 		}
 	}
 	var printing sync.Mutex

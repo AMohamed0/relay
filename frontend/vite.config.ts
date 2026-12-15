@@ -9,6 +9,6 @@ export default defineConfig({
     strictPort: true,
   },
   plugins: [react(), wails("./bindings")],
-  // The terminal makes one large script, which is fine for pages read from disk.
+  // The window is one large script, which is fine for pages read from disk.
   build: { chunkSizeWarningLimit: 1500 },
 });

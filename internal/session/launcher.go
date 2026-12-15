@@ -36,8 +36,9 @@ type Launcher struct {
 	Store *storage.Store
 	// Socket is the core's socket.
 	Socket string
-	// Reporter is the absolute path of the relay command that providers'
-	// hooks run, and Database is the file it reports into.
+	// Reporter is the absolute path of the relay command, which hosts each
+	// session's provider and which sessions run to delegate and to report.
+	// Database is the file it writes into.
 	Reporter string
 	Database string
 	// Notify is the socket the reporter tells the app on after it has
@@ -52,6 +53,18 @@ type Launcher struct {
 	// Executable finds a program by name: a provider's, which is claude,
 	// codex or agy, or git.
 	Executable func(name string) (string, error)
+	// ChatsDir is the folder where each session's host listens for the
+	// window. Empty means a folder in Support. A session started from inside
+	// another one, as a worker is, uses the folder that session was given, so
+	// that the app finds its conversation where it finds the others.
+	ChatsDir string
+	// App is the path of the app's own program. A session's host lets only
+	// that program follow its conversation and answer what the provider asks.
+	App string
+	// Host builds the command line that runs a provider without its screen,
+	// from the provider's name and what it is started with. Nil means the
+	// relay command's own host, which is what the app uses.
+	Host func(provider string, flags []string) []string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 }
@@ -226,7 +239,7 @@ func (l *Launcher) run(ctx context.Context, n storage.Session, workspace storage
 // writer: after its task moved on, carrying it on there would put two
 // writers in one folder.
 func (l *Launcher) place(ctx context.Context, n storage.Session, workspace storage.Workspace) (string, map[string]string, error) {
-	env := map[string]string{"RELAY_SESSION": n.ID, "RELAY_DB": l.Database, "RELAY_SOCKET": l.Socket, "RELAY_NOTIFY": l.Notify}
+	env := map[string]string{"RELAY_SESSION": n.ID, "RELAY_DB": l.Database, "RELAY_SOCKET": l.Socket, "RELAY_NOTIFY": l.Notify, "RELAY_CHATS": l.Chats(), "RELAY_APP": l.App}
 	for name, value := range l.Env {
 		env[name] = value
 	}
@@ -255,8 +268,6 @@ func (l *Launcher) place(ctx context.Context, n storage.Session, workspace stora
 	return tree.Path, env, nil
 }
 
-// argv builds the provider's command line. A conversation to resume is the
-// provider's own ID for it. Without one, a new conversation starts.
 // programs names each provider's command.
 var programs = map[string]string{claude.Provider: "claude", codex.Provider: "codex", antigravity.Provider: "agy"}
 
@@ -270,14 +281,33 @@ func (l *Launcher) Installed(provider string) bool {
 	return err == nil
 }
 
+// Chats is the folder where each session's host listens for the window.
+func (l *Launcher) Chats() string {
+	if l.ChatsDir != "" {
+		return l.ChatsDir
+	}
+	return filepath.Join(l.Support, "chats")
+}
+
+// argv builds the command line of a session's program: the host that runs
+// the provider without its screen. A conversation to resume is the
+// provider's own ID for it. Without one, a new conversation starts.
+//
+// What the session asks for is checked here against what its provider
+// accepts, so a session Relay cannot run is refused before it is stored.
 func (l *Launcher) argv(n storage.Session, resume string) ([]string, error) {
+	program, known := programs[n.Provider]
+	if !known {
+		return nil, fmt.Errorf("session: no provider named %q", n.Provider)
+	}
+	executable, err := l.Executable(program)
+	if err != nil {
+		return nil, err
+	}
+	flags := []string{"--executable", executable, "--mode", n.Mode}
 	switch n.Provider {
 	case claude.Provider:
-		executable, err := l.Executable("claude")
-		if err != nil {
-			return nil, err
-		}
-		settings, err := claude.Settings(l.Reporter)
+		settings, err := claude.ChatSettings(l.Reporter)
 		if err != nil {
 			return nil, err
 		}
@@ -285,22 +315,29 @@ func (l *Launcher) argv(n storage.Session, resume string) ([]string, error) {
 		if err := writePrivate(path, settings); err != nil {
 			return nil, err
 		}
-		return claude.Launch{Executable: executable, Settings: path, Mode: n.Mode, Model: n.Model, Effort: n.Effort, Resume: resume}.Argv()
+		flags = append(flags, "--settings", path)
+		_, err = claude.Launch{Executable: executable, Settings: path, Mode: n.Mode, Model: n.Model, Effort: n.Effort, Resume: resume}.ChatArgv()
+		if err != nil {
+			return nil, err
+		}
 	case codex.Provider:
-		executable, err := l.Executable("codex")
-		if err != nil {
+		if err := (codex.Launch{Executable: executable, Sandbox: n.Mode, Model: n.Model, Effort: n.Effort, Resume: resume}).Check(); err != nil {
 			return nil, err
 		}
-		return codex.Launch{Executable: executable, Reporter: l.Reporter, Sandbox: n.Mode, Model: n.Model, Effort: n.Effort, Resume: resume}.Argv()
 	case antigravity.Provider:
-		executable, err := l.Executable("agy")
-		if err != nil {
+		if err := (antigravity.Launch{Executable: executable, Mode: n.Mode, Model: n.Model, Effort: n.Effort, Conversation: resume}).Check(); err != nil {
 			return nil, err
 		}
-		return antigravity.Launch{Executable: executable, Mode: n.Mode, Model: n.Model, Effort: n.Effort, Conversation: resume}.Argv()
-	default:
-		return nil, fmt.Errorf("session: no provider named %q", n.Provider)
 	}
+	for _, flag := range [][2]string{{"--model", n.Model}, {"--effort", n.Effort}, {"--resume", resume}} {
+		if flag[1] != "" {
+			flags = append(flags, flag[0], flag[1])
+		}
+	}
+	if l.Host != nil {
+		return l.Host(n.Provider, flags), nil
+	}
+	return append([]string{l.Reporter, "host", n.Provider}, flags...), nil
 }
 
 func (l *Launcher) now() time.Time {

@@ -28,6 +28,9 @@ type Workspace struct {
 	// Autopilot means Relay follows the routing in this workspace without
 	// asking. New workspaces start with it off.
 	Autopilot bool
+	// Trusted means the person said they trust the folder, so sessions may
+	// be started in it. A provider run without its screen never asks.
+	Trusted bool
 }
 
 // Session is one conversation with a provider in a workspace. Its ID is
@@ -117,7 +120,7 @@ func (s *Store) RemoveWorkspace(ctx context.Context, id string, now time.Time) e
 
 // Workspaces returns every workspace that has not been removed, oldest first.
 func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot, trusted_ms IS NOT NULL FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
 	if err != nil {
 		return nil, fmt.Errorf("storage: workspaces: %w", err)
 	}
@@ -126,7 +129,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
 	for rows.Next() {
 		var w Workspace
 		var created int64
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted); err != nil {
 			return nil, fmt.Errorf("storage: workspaces: %w", err)
 		}
 		w.Created = time.UnixMilli(created)
@@ -142,7 +145,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
 func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
 	w := Workspace{ID: id}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot)
+	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot, trusted_ms IS NOT NULL FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Workspace{}, fmt.Errorf("storage: workspace %s: %w", id, ErrNotFound)
 	}
@@ -151,6 +154,18 @@ func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
 	}
 	w.Created = time.UnixMilli(created)
 	return w, nil
+}
+
+// TrustWorkspace records that the person said they trust a workspace's folder.
+func (s *Store) TrustWorkspace(ctx context.Context, id string, at time.Time) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE workspaces SET trusted_ms = COALESCE(trusted_ms, ?) WHERE id = ? AND removed_ms IS NULL`, at.UnixMilli(), id)
+	if err != nil {
+		return fmt.Errorf("storage: trust workspace: %w", err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return fmt.Errorf("storage: trust workspace %s: %w", id, errors.Join(ErrNotFound, err))
+	}
+	return nil
 }
 
 // CreateSession stores a new session in its workspace.

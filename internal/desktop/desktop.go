@@ -21,10 +21,10 @@ const (
 	// anything about it changes. A window that missed one change loses
 	// nothing by taking the next.
 	SessionChanged = "relay:session-changed"
-	// ScreenPainted carries the next bytes for a view of a session's terminal.
-	ScreenPainted = "relay:screen-painted"
-	// ScreenEnded says a view is over: its program ended or the core lost it.
-	ScreenEnded = "relay:screen-ended"
+	// ChatUpdated carries the next changes to a conversation a view follows.
+	ChatUpdated = "relay:chat-updated"
+	// ChatEnded says a view of a conversation is over: its provider has gone.
+	ChatEnded = "relay:chat-ended"
 	// InboxChanged says the inbox or a delegated task changed. It carries
 	// nothing: the window reads both again, so a missed one loses nothing.
 	InboxChanged = "relay:inbox-changed"
@@ -35,8 +35,8 @@ const (
 
 func init() {
 	application.RegisterEvent[Session](SessionChanged)
-	application.RegisterEvent[Paint](ScreenPainted)
-	application.RegisterEvent[string](ScreenEnded)
+	application.RegisterEvent[ChatEvent](ChatUpdated)
+	application.RegisterEvent[string](ChatEnded)
 	application.RegisterEvent[application.Void](InboxChanged)
 	application.RegisterEvent[[]Allowance](UsageChanged)
 }
@@ -69,7 +69,7 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 		application.NewService(sessions),
 		application.NewService(&Settings{Backend: b}),
 		application.NewService(workspaces),
-		application.NewService(&Screens{Backend: b}),
+		application.NewService(&Chats{Backend: b}),
 		application.NewService(&Providers{Backend: b}),
 		application.NewService(&Repositories{Backend: b}),
 		application.NewService(&Autopilot{Backend: b}),

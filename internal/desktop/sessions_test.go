@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/session"
+	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 	"github.com/AMohamed0/relay/internal/terminal/coretest"
@@ -37,22 +37,20 @@ type bench struct {
 const standIn = `#!/bin/sh
 echo "ready in $(pwd)"
 while read line; do
-  case "$line" in
-    flood) i=0; while [ $i -lt 40000 ]; do echo "flood line $i padded so that the stream is heavy enough"; i=$((i+1)); done; echo flood-over;;
-    bye) exit 0;;
-    *) echo "heard $line";;
-  esac
+  echo "heard $line"
 done
 `
 
-// reporting is a stand-in that reports its status to the core as the real
-// providers do. It opens on a prompt of its own, which any line answers. A
-// turn ends idle, or done when the line asks for that.
+// reporting is a stand-in that reports its status to the core as a session's
+// host does. It opens on a question of its own. Nothing typed answers it: a
+// real provider is answered through its host, and this one when the test
+// leaves a file where the session's host would listen. A turn ends idle, or
+// done when the line asks for that.
 const reporting = `#!/bin/sh
 say() { printf '\033]7501;state=%s\033\\' "$1"; }
 echo "Trust this folder?"
 say blocked:kind=permission
-read answer
+while [ ! -e "$RELAY_CHATS/$RELAY_SESSION.answered" ]; do sleep 0.05; done
 say idle
 while read line; do
   say working
@@ -91,6 +89,7 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 	b.backend = &Backend{
 		Store: store, Socket: core.Socket, Home: home,
 		Launcher: &session.Launcher{
+			Host:  sessiontest.Direct,
 			Store: store, Socket: core.Socket, Reporter: filepath.Join(bin, "relay"), Database: database,
 			Support:    filepath.Join(dir, "support"),
 			Executable: func(name string) (string, error) { return filepath.Join(bin, name), nil },
@@ -101,6 +100,10 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 	made, err := (&Workspaces{Backend: b.backend}).Add(ctx, WorkspaceRequest{Folder: "~", Create: true, Name: "Atlas"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The person says they trust the folder, as the New session screen asks them to.
+	if made, err = (&Workspaces{Backend: b.backend}).Trust(ctx, made.ID); err != nil || !made.Trusted {
+		t.Fatalf("trusting the workspace: %+v, %v", made, err)
 	}
 	b.workspace = made
 	return b
@@ -119,6 +122,18 @@ func (b *bench) change(t *testing.T, what string, settles func(Session) bool) Se
 		case <-timeout:
 			t.Fatalf("the window was never told %s", what)
 		}
+	}
+}
+
+// answer gives the reporting stand-in the person's answer to its question.
+func (b *bench) answer(t *testing.T, session string) {
+	t.Helper()
+	dir := b.backend.Launcher.Chats()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, session+".answered"), nil, 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -209,113 +224,6 @@ func TestTheWindowFollowsASessionFromStartToEnd(t *testing.T) {
 	}
 }
 
-func TestAScreenShowsTypesAndNeverStopsTheProgram(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	b := newBench(t, ctx)
-	screens := &Screens{Backend: b.backend}
-	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "codex", Title: "Port the tests", Mode: "workspace-write"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	view, err := screens.Open(ctx, started.ID, 100, 30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// painted collects what the view shows until it has shown want. With ack,
-	// it tells the service what it has shown, as the window does. A long line
-	// such as a macOS temp path wraps across rows with \r\n at the view width.
-	var shown bytes.Buffer
-	painted := func(want string, ack bool) {
-		t.Helper()
-		timeout := time.After(20 * time.Second)
-		for !strings.Contains(strings.ReplaceAll(shown.String(), "\r\n", ""), want) {
-			select {
-			case e := <-b.window:
-				switch data := e.data.(type) {
-				case Paint:
-					if data.View != view {
-						t.Fatalf("paint for view %s, want %s", data.View, view)
-					}
-					shown.Write(data.Data)
-					if ack {
-						screens.Shown(view, len(data.Data))
-					}
-				case string:
-					if e.event == ScreenEnded {
-						t.Fatalf("the view ended before showing %q", want)
-					}
-				}
-			case <-timeout:
-				t.Fatalf("the view never showed %q; it showed %d bytes ending %q", want, shown.Len(), tail(shown.String()))
-			}
-		}
-	}
-	painted("ready in "+b.workspace.Path, true)
-	if err := screens.Type(ctx, view, []byte("typed in the window\r")); err != nil {
-		t.Fatal(err)
-	}
-	painted("heard typed in the window", true)
-
-	// A window that stops showing what it is sent holds up only its own view:
-	// the paints stop coming, and start again once it catches up.
-	if err := screens.Type(ctx, view, []byte("flood\r")); err != nil {
-		t.Fatal(err)
-	}
-	quiet := time.NewTimer(1500 * time.Millisecond)
-	unshown := 0
-waiting:
-	for {
-		select {
-		case e := <-b.window:
-			if data, ok := e.data.(Paint); ok {
-				shown.Write(data.Data)
-				unshown += len(data.Data)
-				quiet.Reset(1500 * time.Millisecond)
-			}
-		case <-quiet.C:
-			break waiting
-		}
-	}
-	if strings.Contains(shown.String(), "flood-over") || unshown > behind+2<<20 {
-		t.Fatalf("the view sent %d unshown bytes: it never waited for the window", unshown)
-	}
-	screens.Shown(view, unshown)
-	painted("flood-over", true)
-
-	// Closing the view leaves the program running, ready for the next view.
-	screens.Close(view)
-	if err := screens.Type(ctx, view, []byte("x")); err == nil {
-		t.Error("a closed view accepted typing")
-	}
-	if now, err := b.sessions.current(ctx, started.ID); err != nil || !now.Live {
-		t.Fatalf("after closing the view: %+v, %v; want the program still running", now, err)
-	}
-	view, err = screens.Open(ctx, started.ID, 100, 30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	shown.Reset()
-	painted("flood-over", true)
-
-	// When the program ends, the window is told the view is over.
-	if err := screens.Type(ctx, view, []byte("bye\r")); err != nil {
-		t.Fatal(err)
-	}
-	timeout := time.After(15 * time.Second)
-	for over := false; !over; {
-		select {
-		case e := <-b.window:
-			over = e.event == ScreenEnded && e.data == view
-		case <-timeout:
-			t.Fatal("the window was never told the view ended")
-		}
-	}
-	if _, err := screens.Open(ctx, started.ID, 100, 30); err == nil {
-		t.Error("a view was opened on a program that is not running")
-	}
-}
-
 func TestWorkspacePreviewSpeaksPlainly(t *testing.T) {
 	ctx := context.Background()
 	b := newBench(t, ctx)
@@ -333,13 +241,6 @@ func TestWorkspacePreviewSpeaksPlainly(t *testing.T) {
 	if err != nil || len(all) != 1 || all[0] != b.workspace {
 		t.Errorf("List = %+v, %v; want only %+v", all, err, b.workspace)
 	}
-}
-
-func tail(text string) string {
-	if len(text) > 200 {
-		return text[len(text)-200:]
-	}
-	return text
 }
 
 func TestTheFirstMessageWaitsUntilTheProviderIsReady(t *testing.T) {
@@ -374,16 +275,8 @@ func TestTheFirstMessageWaitsUntilTheProviderIsReady(t *testing.T) {
 		t.Fatalf("while the provider asks, the first message is %q, %v; want it kept", waiting.Prompt, err)
 	}
 
-	// The person answers in the session's own screen. Only then is the message typed.
-	screens := &Screens{Backend: b.backend}
-	view, err := screens.Open(ctx, started.ID, 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer screens.Close(view)
-	if err := screens.Type(ctx, view, []byte("yes\r")); err != nil {
-		t.Fatal(err)
-	}
+	// The person answers. Only then is the message typed.
+	b.answer(t, started.ID)
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		read, err := client.Read(ctx, started.Terminal)
@@ -434,15 +327,7 @@ func TestAMessageThatWaitsIsTypedWhenATurnEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.change(t, "that the provider is asking", func(s Session) bool { return s.ID == started.ID && s.Status == "blocked" })
-	screens := &Screens{Backend: b.backend}
-	view, err := screens.Open(ctx, started.ID, 80, 24)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer screens.Close(view)
-	if err := screens.Type(ctx, view, []byte("yes\r")); err != nil {
-		t.Fatal(err)
-	}
+	b.answer(t, started.ID)
 	b.change(t, "that the provider is ready", func(s Session) bool { return s.ID == started.ID && s.Status == "idle" })
 
 	// Something is left for the session while it is in a turn, as a review's
@@ -548,7 +433,9 @@ func TestTheWindowIsToldWhatAProviderAsksToDo(t *testing.T) {
 	}
 }
 
-func TestAntigravityReportsOnlyOnceThePersonConnectsIt(t *testing.T) {
+// An earlier Relay put an entry in the person's Antigravity hooks file.
+// Antigravity is ready without it, and the entry is only ever taken out.
+func TestAnEarlierHookIsOnlyEverTakenOut(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -563,38 +450,46 @@ func TestAntigravityReportsOnlyOnceThePersonConnectsIt(t *testing.T) {
 		return Provider{}
 	}
 	file := filepath.Join(b.home, ".gemini", "config", "hooks.json")
-	if before := find(providers.List()); before.Reports != "missing" || before.HooksFile != file {
-		t.Fatalf("before connecting: %+v, want its reports missing and the person's own hooks file named", before)
+	if before := find(providers.List()); !before.Installed || before.Hooked {
+		t.Fatalf("with no hooks file: %+v, want Antigravity ready and nothing to take out", before)
 	}
-	// Listing never writes: the file appears only when the person asks.
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Fatalf("the hooks file exists before anyone asked for it: %v", err)
-	}
-	connected, err := providers.ConnectAntigravity()
-	if err != nil {
+	// Listing never writes, and neither does disconnecting with nothing there.
+	if _, err := providers.DisconnectAntigravity(); err != nil {
 		t.Fatal(err)
 	}
-	if after := find(connected); after.Reports != "ready" {
-		t.Errorf("after connecting: %+v, want its reports ready", after)
+	if _, err := os.Stat(file); !os.IsNotExist(err) {
+		t.Fatalf("a hooks file was made that nobody asked for: %v", err)
 	}
-	raw, err := os.ReadFile(file)
-	if err != nil || !strings.Contains(string(raw), "hook antigravity") {
-		t.Errorf("the hooks file holds %q, %v; want Relay's entry", raw, err)
+	if started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "No hook", Mode: "plan"}); err != nil || !started.Live {
+		t.Errorf("a session without the hook: %+v, %v; want it started", started, err)
 	}
-	// Disconnecting takes Relay's entry out and leaves the hooks file in place.
+
+	// The entry as an earlier Relay wrote it, beside one of the person's own.
+	const earlier = `{"my-linter": {"Stop": [{"type": "command", "command": "./lint.sh"}]},
+		"relay": {"Stop": [{"type": "command", "command": "'/Applications/Relay.app/Contents/Helpers/relay' hook antigravity", "timeout": 10}]}}`
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(earlier), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if with := find(providers.List()); !with.Installed || !with.Hooked {
+		t.Fatalf("with the earlier entry: %+v, want it found in the person's own hooks file", with)
+	}
+	// Disconnecting takes Relay's entry out and leaves the rest of the file.
 	disconnected, err := providers.DisconnectAntigravity()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after := find(disconnected); after.Reports != "missing" {
-		t.Errorf("after disconnecting: %+v, want its reports missing again", after)
+	if after := find(disconnected); !after.Installed || after.Hooked {
+		t.Errorf("after disconnecting: %+v, want nothing left to take out", after)
 	}
-	if raw, err := os.ReadFile(file); err != nil || strings.Contains(string(raw), "hook antigravity") {
-		t.Errorf("the hooks file holds %q, %v; want Relay's entry gone", raw, err)
+	if raw, err := os.ReadFile(file); err != nil || strings.Contains(string(raw), "hook antigravity") || !strings.Contains(string(raw), "./lint.sh") {
+		t.Errorf("the hooks file holds %q, %v; want Relay's entry gone and the person's own kept", raw, err)
 	}
 	for _, p := range providers.List() {
-		if p.ID != "antigravity" && (p.Reports != "" || p.HooksFile != "") {
-			t.Errorf("%s is told at launch and needs no hooks file, but lists %+v", p.Name, p)
+		if p.ID != "antigravity" && p.Hooked {
+			t.Errorf("%s never had a hook of Relay's, but lists %+v", p.Name, p)
 		}
 	}
 }
@@ -681,5 +576,29 @@ func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
 	}
 	if _, err := pilot.Set(ctx, "no-such-workspace", true); err == nil {
 		t.Error("Autopilot was turned on for a workspace that does not exist")
+	}
+}
+
+func TestNothingStartsInAFolderThePersonHasNotTrusted(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	workspaces := &Workspaces{Backend: b.backend}
+	fresh, err := workspaces.Add(ctx, WorkspaceRequest{Folder: "~", Create: true, Name: "Unknown"})
+	if err != nil || fresh.Trusted {
+		t.Fatalf("a new workspace = %+v, %v; want it not yet trusted", fresh, err)
+	}
+	request := StartRequest{Workspace: fresh.ID, Provider: "claude", Title: "Look around", Mode: "manual"}
+	if _, err := b.sessions.Start(ctx, request); err == nil || !strings.Contains(err.Error(), "trust") {
+		t.Fatalf("starting in a folder nobody trusted: %v, want a refusal that says why", err)
+	}
+	if all, err := b.sessions.List(ctx); err != nil || len(all) != 0 {
+		t.Errorf("the refused start left %d sessions, %v", len(all), err)
+	}
+	if _, err := workspaces.Trust(ctx, fresh.ID); err != nil {
+		t.Fatal(err)
+	}
+	if started, err := b.sessions.Start(ctx, request); err != nil || !started.Live {
+		t.Errorf("starting once the folder is trusted: %+v, %v", started, err)
 	}
 }
