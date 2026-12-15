@@ -1,9 +1,10 @@
 // A demo backend for looking at the window in a browser: a few workspaces and
-// sessions in different states, delegations with what they reported, usage
-// limits, and a screen that paints a short transcript.
+// sessions in different states, each with its conversation, delegations with
+// what they reported, and usage limits.
 // It answers the same calls as the Go services and keeps everything in memory.
 import { Events } from "./runtime";
-import { RelayInboxChanged, RelayScreenPainted, RelaySessionChanged } from "./events";
+import { RelayInboxChanged, RelaySessionChanged } from "./events";
+import { conversations } from "./chats";
 
 const minute = 60_000;
 const now = Date.now();
@@ -21,15 +22,16 @@ const session = (id: string, workspace: string, provider: string, title: string,
   parent: "", task: "", worktree: "", branch: "", ...more,
 });
 
+// "Field notes" was added and never trusted, so its New session form asks first.
 const workspaces = [
-  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000 },
-  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000 },
-  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000 },
+  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, trusted: true },
+  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, trusted: true },
+  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, trusted: false },
 ];
 
 let sessions: Session[] = [
-  session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", "working", 2),
-  session("a1b2c3d4e5f60002", "w1", "codex", "Reset timestamps", "workspace-write", "blocked", 1, { kind: "permission", asks: "git push origin feat/usage" }),
+  session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", "blocked", 2, { kind: "permission", asks: "git stash drop" }),
+  session("a1b2c3d4e5f60002", "w1", "codex", "Reset timestamps", "workspace-write", "blocked", 1, { kind: "question", asks: "Which time zone should reset times be shown in?" }),
   session("a1b2c3d4e5f60003", "w1", "antigravity", "Usage adapters", "accept-edits", "done", 14, { parked: true }),
   session("a1b2c3d4e5f60004", "w2", "claude", "Import pipeline", "manual", "idle", 52),
   session("a1b2c3d4e5f60005", "w2", "codex", "Flaky upload test", "read-only", "", 96, { live: false, reason: "exited", exitCode: 0 }),
@@ -100,59 +102,6 @@ const diff = [
   { kind: "context", old: 43, new: 49, text: "}" },
 ];
 
-// What a provider's own screen might show, with the colours a terminal would use.
-const transcripts: Record<string, string> = {
-  claude: [
-    "\x1b[2m╭──────────────────────────────────────────────╮\x1b[0m",
-    "\x1b[2m│\x1b[0m \x1b[38;5;209m✻\x1b[0m Claude Code                                \x1b[2m│\x1b[0m",
-    "\x1b[2m│\x1b[0m   \x1b[2m~/Developer/relay · feat/session-recovery\x1b[0m  \x1b[2m│\x1b[0m",
-    "\x1b[2m╰──────────────────────────────────────────────╯\x1b[0m",
-    "",
-    "\x1b[2m>\x1b[0m Make reattach safe when two windows open the same session.",
-    "",
-    "\x1b[32m●\x1b[0m I'll guard Attach with the session mutex, then cover it with a test.",
-    "",
-    "\x1b[32m●\x1b[0m \x1b[1mUpdate\x1b[0m(internal/session/session.go)",
-    "  \x1b[2m⎿\x1b[0m  Updated with \x1b[32m9 additions\x1b[0m and \x1b[31m1 removal\x1b[0m",
-    "",
-    "\x1b[32m●\x1b[0m \x1b[1mBash\x1b[0m(go test -race ./internal/session/)",
-    "  \x1b[2m⎿\x1b[0m  ok   relay/internal/session  1.284s",
-    "",
-    "\x1b[38;5;209m✳\x1b[0m Checking simultaneous connections… \x1b[2m(38s · esc to interrupt)\x1b[0m",
-    "",
-  ].join("\r\n"),
-  codex: [
-    "\x1b[1m>_ OpenAI Codex\x1b[0m \x1b[2m(v0.177.4)\x1b[0m",
-    "\x1b[2m   ~/Developer/relay\x1b[0m",
-    "",
-    "\x1b[2m›\x1b[0m Push the timestamp fix so CI can run it.",
-    "",
-    "\x1b[2m•\x1b[0m I'll push the branch now.",
-    "",
-    "  \x1b[1mWould you like to run the following command?\x1b[0m",
-    "  \x1b[2mReason:\x1b[0m push the fix to the remote branch",
-    "",
-    "  \x1b[36m$ git push origin feat/usage\x1b[0m",
-    "",
-    "\x1b[36m› 1. Yes, proceed (y)\x1b[0m",
-    "  2. Yes, and don't ask again for this command (p)",
-    "  3. No, and tell Codex what to do differently (esc)",
-    "",
-  ].join("\r\n"),
-  antigravity: [
-    "\x1b[1mAntigravity CLI\x1b[0m \x1b[2m1.5.30 · Gemini 4 Neon (High)\x1b[0m",
-    "\x1b[2m~/Developer/relay\x1b[0m",
-    "",
-    "\x1b[2m>\x1b[0m Add a reader for the weekly limit.",
-    "",
-    "\x1b[32m●\x1b[0m Ran (go test ./internal/usage/)",
-    "  ok   relay/internal/usage  0.412s",
-    "",
-    "  The weekly limit is read and stored. All tests pass.",
-    "",
-  ].join("\r\n"),
-};
-
 const later = <T,>(value: T): Promise<T> => new Promise((resolve) => setTimeout(() => resolve(structuredClone(value)), 20));
 const find = (id: string) => sessions.find((one) => one.id === id)!;
 const change = (id: string, patch: Partial<Session>) => {
@@ -173,7 +122,7 @@ export const Workspaces = {
   Add: async (r: { folder: string; create: boolean; name: string }) => {
     const preview = await Workspaces.Preview(r);
     if (preview.problem) throw new Error(preview.problem);
-    const made = { id: "w" + (workspaces.length + 1), name: preview.name, path: preview.path, createdMs: Date.now() };
+    const made = { id: "w" + (workspaces.length + 1), name: preview.name, path: preview.path, createdMs: Date.now(), trusted: false };
     workspaces.push(made);
     repos[made.id] = { repository: false, branch: "", files: [] };
     return later(made);
@@ -183,23 +132,39 @@ export const Workspaces = {
     workspaces.splice(workspaces.findIndex((one) => one.id === id), 1);
     return later(undefined);
   },
+  Trust: (id: string) => {
+    const one = workspaces.find((w) => w.id === id)!;
+    one.trusted = true;
+    return later(one);
+  },
   ChooseFolder: () => later("/Users/sam/Developer/atlas"),
   Reveal: (_id: string, _task: string) => later(undefined),
 };
 
 export const Sessions = {
   List: () => later(sessions),
-  Start: (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string }) => {
-    const made = { ...session("a1b2c3d4e5f6000" + (sessions.length + 1), r.workspace, r.provider, r.title, r.mode, "working", 0), model: r.model, effort: r.effort };
+  Start: (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt?: string }) => {
+    if (!workspaces.find((w) => w.id === r.workspace)?.trusted) return Promise.reject(new Error("Trust this folder before starting a session in it."));
+    const made = { ...session("a1b2c3d4e5f600" + String(sessions.length + 1).padStart(2, "0"), r.workspace, r.provider, r.title, r.mode, "working", 0), model: r.model, effort: r.effort };
     sessions = [...sessions, made];
+    chats.begin(made.id, r.prompt || r.title);
     return later(made);
   },
   Resume: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
   Restart: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
-  End: (id: string) => change(id, { ended: true, live: false }),
+  End: (id: string) => {
+    chats.end(id);
+    return change(id, { ended: true, live: false });
+  },
   Rename: (id: string, title: string) => change(id, { title }),
-  Send: (id: string, _text: string) => change(id, { status: "working" }).then(() => undefined),
 };
+
+// The conversations live in chats.ts. They change a session's state through here, as a provider's reports do in the app.
+const chats = conversations({
+  live: (id) => find(id)?.live ?? false,
+  state: (id, status, kind = "", asks = "") => void change(id, { status, kind, asks }),
+});
+export const Chats = chats.service;
 
 export const Providers = {
   List: () => later(providers),
@@ -316,21 +281,6 @@ export const Repositories = {
   },
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
-};
-
-let views = 0;
-export const Screens = {
-  Open: (id: string, _cols: number, _rows: number) => {
-    const view = "v" + ++views;
-    const text = transcripts[find(id).provider] ?? "";
-    setTimeout(() => void Events.Emit(RelayScreenPainted, { view, data: btoa(unescape(encodeURIComponent(text))) }), 40);
-    return later(view);
-  },
-  Type: (_view: string, _keys: string) => later(undefined),
-  Resize: (_view: string, _cols: number, _rows: number) => later(undefined),
-  Focus: (_view: string, _focused: boolean) => later(undefined),
-  Shown: (_view: string, _bytes: number) => later(undefined),
-  Close: (_view: string) => later(undefined),
 };
 
 const chip = (name: string, provider: string, left: number, next = false) => ({ name, provider, next, known: true, left, low: left <= 10 && left > 0, blocked: left <= 0 });

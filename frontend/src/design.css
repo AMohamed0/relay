@@ -1,5 +1,5 @@
-/* The approved workspace design. Rules for the parts only the app has, such as
-   the live terminal, are in app.css. */
+/* The approved workspace design. Rules for the parts only the app has are in
+   app.css, and a session's conversation is in chat.css. */
 /* Schibsted Grotesk is embedded under the SIL Open Font License 1.1. See frontend/assets/fonts/OFL.txt. */
 @font-face{font-family:"Schibsted Grotesk";src:url("../assets/fonts/SchibstedGrotesk.ttf") format("truetype");font-weight:400 900;font-display:swap}
 
@@ -26,7 +26,7 @@ body.light{
 button,input,select,textarea{font:inherit;color:inherit}
 button{border:0;background:transparent;display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:8px;cursor:pointer;white-space:nowrap;padding:7px 12px;font-size:13px;font-weight:500;color:var(--fg)}
 button:enabled:hover{color:var(--text);background:var(--soft)}
-/* Only interaction and view chrome animate. The terminal paints at its own pace. */
+/* Only interaction and view chrome animate. */
 :root{--ease:cubic-bezier(.2,.75,.25,1)}
 @media(prefers-reduced-motion:no-preference){
  button,summary,select,input,textarea,.modal fieldset label,.composer,.mark,.chip,.badge{
@@ -145,26 +145,12 @@ main{min-width:0;flex:1;overflow:auto}
 .panehead .muted{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .panehead .muted:before{content:"·";margin-right:7px}
 
-/* Transcript */
-.term{min-height:0;flex:1;overflow:auto;font:13px/1.62 var(--code);color:var(--text);padding:2px var(--gutter) 10px;overflow-wrap:anywhere}
-.term>*{max-width:760px}
-.term p{margin:0 0 14px}
-.term .question{background:var(--card);border:1px solid var(--card-line);box-shadow:var(--card-glow);padding:11px 15px;display:flex;gap:12px;margin-bottom:16px;border-radius:13px}
-.term .question b{color:var(--muted);font-weight:400}
-.term .op{display:flex;align-items:baseline;gap:9px;margin:12px 0 2px}
-.op strong{font-weight:650;min-width:0}
-.op .blue{font-weight:400}
-.op:before{content:"";width:6px;height:6px;flex:none;background:var(--green);border-radius:50%;align-self:flex-start;margin-top:.62em}
-.sub{color:var(--muted);margin:2px 0 12px 15px;font-size:12.5px}
+/* Diffs and callouts */
 .diff{font-size:12.5px;line-height:1.9;margin:8px 0 16px;border:1px solid var(--line);border-radius:10px;overflow:auto;background:var(--side)}
 .diff div{white-space:pre;min-width:max-content;padding-right:12px}
 .diff em{font-style:normal;display:inline-block;width:46px;text-align:right;padding-right:14px;color:var(--dim);user-select:none}
 .diff .plus{background:var(--add)}.diff .minus{background:var(--del)}
 .diff .plus i,.diff .minus i{font-style:normal}.diff .plus i{color:var(--green)}.diff .minus i{color:var(--red)}
-.busy{display:flex;align-items:center;gap:9px;color:var(--muted);font-size:12.5px;margin:10px 0 14px}
-.turn{display:flex;align-items:center;gap:10px;margin:4px 0 12px;padding-top:11px;border-top:1px solid var(--line);color:var(--muted);font:12.5px var(--sans)}
-.turn .icon{width:14px;height:14px}
-.turn .files{margin-left:auto;display:inline-flex;gap:8px;font-family:var(--code)}
 .callout{border-radius:13px;background:var(--card);border:1px solid var(--card-line);box-shadow:var(--card-glow);padding:14px 16px;margin:0 0 14px;font:14px/1.5 var(--sans)}
 .callout h4{font-size:11px;letter-spacing:.07em;text-transform:uppercase;font-weight:650}
 .callout p{margin:6px 0 0}
@@ -359,9 +345,8 @@ dialog::backdrop{background:#07080ea6}
 #announce{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 
 @media(max-height:850px){
- .panehead{padding-block:15px 10px}.term{line-height:1.54}
- .term .question{margin-bottom:12px;padding:9px 13px}.term .op{margin-top:10px}
- .diff{line-height:1.6;margin:6px 0 12px}.sub{margin-bottom:9px}
+ .panehead{padding-block:15px 10px}
+ .diff{line-height:1.6;margin:6px 0 12px}
  .composer{margin-block:8px 12px}.inspect{gap:8px;padding-top:10px}.inspect .card{padding:9px 12px}
  .wordmark{height:54px}.rail nav button,.group button.folder,.create{height:31px}.group .session{padding-block:5px}
  .sectionTitle{margin-top:14px}.railfoot{margin-top:10px;min-height:46px}
@@ -369,7 +354,7 @@ dialog::backdrop{background:#07080ea6}
 }
 @media(max-width:1150px){
  .rail{width:214px;padding-inline:8px}.group .session.child{width:calc(100% - 10px);margin-left:10px}
- .inspect{width:240px;padding-inline:12px}.pane{--gutter:17px}.term,.diff{font-size:12px}
+ .inspect{width:240px;padding-inline:12px}.pane{--gutter:17px}.diff{font-size:12px}
  .legend{gap:12px}.legend small{margin-left:0}.toolbar{padding-inline:12px}
  .railfoot .appearance{padding-inline:6px;gap:5px}.railfoot .appearance svg:last-child{display:none}
  .stats{grid-template-columns:1fr}.autogrid{grid-template-columns:1fr}
@@ -391,7 +376,7 @@ dialog::backdrop{background:#07080ea6}
  .page{padding-inline:13px}.chart{padding-inline:10px}.legend{gap:8px}
  .buttons{flex-wrap:wrap}.reminder img,.transfer .agent{display:none}
  .modal{padding:16px}.transfer{gap:5px;padding:10px}.pill:not(.live){font-size:0;gap:0;padding:0 9px}
- .crumb b{max-width:31vw}.term .question{padding:9px}.panehead .muted{white-space:normal}
+ .crumb b{max-width:31vw}.panehead .muted{white-space:normal}
  .modal .transfer .flex{min-width:0}.toolbar .mini{width:26px}
  table.rows th:nth-child(4),table.rows td:nth-child(4){display:none}
  h1{font-size:27px}

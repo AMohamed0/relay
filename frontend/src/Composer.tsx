@@ -2,7 +2,7 @@
 // and a line that starts with "/" can open a Relay command instead.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
-import { Sessions } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
@@ -47,15 +47,17 @@ function commandQuery(text: string): string | null {
   return text.slice(1).toLowerCase();
 }
 
-// hold says why a message cannot be sent right now, or nothing when it can.
+// hold says why a message cannot be sent right now, or nothing when it can. A provider that is
+// working takes a message and keeps it for its next turn, and one that waits for an answer takes
+// a message too: a message is never an answer.
 function hold(session: Session): string {
   if (!session.live) return "Not running";
   if (session.parked) return "Parked: its work was handed to another session";
-  if (session.status === "blocked") return session.kind === "permission" ? "Answer the approval in the session first" : "Answer in the session first";
   return "";
 }
 
-export function Composer({ s, session, focused, open }: { s: State; session: Session; focused: boolean; open: (dialog: Dialog) => void }) {
+// view is the open conversation the message goes through. It is empty for the moment it takes to open.
+export function Composer({ s, session, view, focused, open, onSent }: { s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -75,10 +77,14 @@ export function Composer({ s, session, focused, open }: { s: State; session: Ses
   const listId = `slash-${session.id}`;
   const optionId = (i: number) => `${listId}-${i}`;
 
-  // The message box is the place to type whenever this session is the one on screen.
+  // The message box is the place to type whenever this session is the one on screen. When a session
+  // that was held can take messages again, the box takes the focus only if nothing else has it.
+  const wasHeld = useRef(held);
   useEffect(() => {
-    if (focused) field.current?.focus();
-  }, [focused]);
+    const freed = wasHeld.current !== "" && held === "";
+    wasHeld.current = held;
+    if (focused && (!freed || !document.activeElement || document.activeElement === document.body)) field.current?.focus();
+  }, [focused, held]);
 
   // The box grows with its text up to the CSS max-height, then scrolls. It is measured again when the pane's width changes,
   // since that changes where lines wrap.
@@ -110,14 +116,15 @@ export function Composer({ s, session, focused, open }: { s: State; session: Ses
   }, [current, menuOpen]);
 
   async function send() {
-    if (!text.trim() || busy || held) return;
+    if (!text.trim() || busy || held || !view) return;
     const sent = text;
     setBusy(true);
     setProblem("");
     try {
-      await Sessions.Send(session.id, sent);
-      // The core can take a few seconds to type a message. What the person wrote meanwhile stays in the box.
+      await Chats.Send(view, sent);
+      // What the person wrote while the message was on its way stays in the box.
       setText((now) => (now === sent ? "" : now));
+      onSent();
     } catch (error) {
       setProblem(message(error));
     }
@@ -225,7 +232,7 @@ export function Composer({ s, session, focused, open }: { s: State; session: Ses
           {name}
         </span>
         <span className="gap" />
-        <button type="submit" className="solid send" aria-label="Send" disabled={!!held || busy || !text.trim()}>
+        <button type="submit" className="solid send" aria-label="Send" disabled={!!held || busy || !view || !text.trim()}>
           <Icon name="up" width={2.2} />
         </button>
       </div>

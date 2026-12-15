@@ -265,6 +265,11 @@ export const actions = {
     actions.openWorkspace(made.id);
     void refreshRepo(made.id);
   },
+  // trustWorkspace records that the person trusts a workspace's folder, which sessions there need.
+  async trustWorkspace(workspace: string) {
+    const changed = await Workspaces.Trust(workspace);
+    set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
+  },
   // removeWorkspace takes a workspace out of Relay. Its folder stays.
   async removeWorkspace(workspace: string) {
     await Workspaces.Remove(workspace);
