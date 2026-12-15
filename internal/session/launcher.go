@@ -36,8 +36,9 @@ type Launcher struct {
 	Store *storage.Store
 	// Socket is the core's socket.
 	Socket string
-	// Reporter is the absolute path of the relay command that providers'
-	// hooks run, and Database is the file it reports into.
+	// Reporter is the absolute path of the relay command, which hosts each
+	// session's provider and which sessions run to delegate and to report.
+	// Database is the file it writes into.
 	Reporter string
 	Database string
 	// Notify is the socket the reporter tells the app on after it has
@@ -267,8 +268,6 @@ func (l *Launcher) place(ctx context.Context, n storage.Session, workspace stora
 	return tree.Path, env, nil
 }
 
-// argv builds the provider's command line. A conversation to resume is the
-// provider's own ID for it. Without one, a new conversation starts.
 // programs names each provider's command.
 var programs = map[string]string{claude.Provider: "claude", codex.Provider: "codex", antigravity.Provider: "agy"}
 

@@ -120,11 +120,13 @@ export function Composer({ s, session, view, focused, open, onSent }: { s: State
     const sent = text;
     setBusy(true);
     setProblem("");
+    // Said before the message goes, not after: what the provider's side makes of this
+    // message, a refusal included, can come back before the call itself returns.
+    onSent();
     try {
       await Chats.Send(view, sent);
       // What the person wrote while the message was on its way stays in the box.
       setText((now) => (now === sent ? "" : now));
-      onSent();
     } catch (error) {
       setProblem(message(error));
     }

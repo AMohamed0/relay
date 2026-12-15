@@ -207,7 +207,7 @@ func TestCheckpointCommandsStayOutOfSessionsRelayDidNotStart(t *testing.T) {
 		{"checkpoint", "save", "--decisions", "-", "--next", "-"}, {"checkpoint", "list", "--json"},
 		{"checkpoint", "show", "first"}, {"checkpoint", "show", "0"}, {"checkpoint", "show", "1", "2"}, {"checkpoint", "ack"}, {"checkpoint", "ack", "nine"},
 	} {
-		if code, stdout, stderr := relay(t, map[string]string{"RELAY_SESSION": "relay-7"}, "", args...); code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: relay hook <provider>") {
+		if code, stdout, stderr := relay(t, map[string]string{"RELAY_SESSION": "relay-7"}, "", args...); code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: relay host <provider>") {
 			t.Errorf("relay %v: exit %d, %q, %q; want the usage", args, code, stdout, stderr)
 		}
 	}

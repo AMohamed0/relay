@@ -1,3 +1,5 @@
+// Package claude adapts Claude Code to Relay: how to start it without its
+// screen, and how to read the conversation it reports.
 package claude
 
 import (
@@ -11,6 +13,9 @@ import (
 	"github.com/AMohamed0/relay/internal/events"
 )
 
+// Provider is the name Relay stores for Claude Code.
+const Provider = "claude"
+
 // Permission modes Relay may start Claude Code in. Bypassing permissions is
 // deliberately absent: Relay never removes a provider's own checks.
 var modes = []string{"manual", "acceptEdits", "plan", "auto"}
@@ -19,13 +24,13 @@ var modes = []string{"manual", "acceptEdits", "plan", "auto"}
 type Launch struct {
 	// Executable is the absolute path to claude.
 	Executable string
-	// Settings is the absolute path to a settings file made by Settings.
+	// Settings is the absolute path to a settings file made by ChatSettings.
 	Settings string
 	// Mode is the permission mode. It is always passed, because the person's
 	// own default may be a mode that asks for nothing.
 	Mode string
 	// SessionID is the conversation ID Claude Code should use, a UUID. Empty
-	// lets Claude Code choose one, which Relay then learns from the first hook.
+	// lets Claude Code choose one.
 	SessionID string
 	// Model is a model name or alias such as fable, opus or haiku. Empty
 	// leaves the person's own default in place.
@@ -44,15 +49,21 @@ var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 // Efforts returns the thinking levels Relay passes to Claude Code.
 func Efforts() []string { return slices.Clone(efforts) }
 
-// Argv returns the program and arguments to hand to the terminal host.
-func (l Launch) Argv() ([]string, error) {
+// ChatArgv is the command line that starts Claude Code without its screen.
+// Permission requests come to Relay over standard input and output, and the
+// permission mode still decides what needs one.
+func (l Launch) ChatArgv() ([]string, error) {
 	if !filepath.IsAbs(l.Executable) || !filepath.IsAbs(l.Settings) {
 		return nil, errors.New("claude: launch needs absolute executable and settings paths")
 	}
 	if !slices.Contains(modes, l.Mode) {
 		return nil, errors.New("claude: launch needs a permission mode Relay supports")
 	}
-	argv := []string{l.Executable, "--settings", l.Settings, "--permission-mode", l.Mode}
+	argv := []string{l.Executable, "--print", "--verbose",
+		"--input-format", "stream-json", "--output-format", "stream-json",
+		"--include-partial-messages", "--replay-user-messages",
+		"--permission-prompt-tool", "stdio",
+		"--settings", l.Settings, "--permission-mode", l.Mode}
 	if l.Model != "" {
 		argv = append(argv, "--model", l.Model)
 	}
@@ -75,14 +86,9 @@ func (l Launch) Argv() ([]string, error) {
 	return argv, nil
 }
 
-// Settings returns the settings file that makes Claude Code report to Relay.
-// reporter is the absolute path to the relay executable. The hooks print
-// nothing, so they can never answer a permission prompt or block a turn.
-//
-// The status line is how Claude Code tells of its subscription limits: it
-// hands them to whichever command draws the line. Settings given with
-// --settings rank above the person's own, so in a session Relay starts this
-// line takes the place of theirs. Their settings file is never touched.
+// ChatSettings returns the settings file for Claude Code run without its
+// screen. reporter is the absolute path to the relay executable. The host
+// tells Relay what happens, so the file holds nothing that runs.
 //
 // One allow rule lets a session run Relay's own task command without Claude
 // Code asking first, which is how a worker reports by itself. The person
@@ -92,39 +98,10 @@ func (l Launch) Argv() ([]string, error) {
 // It covers that one command alone. Claude Code checks each part of a chained
 // command by itself and refuses a command substitution inside it, so nothing
 // else runs under the rule.
-func Settings(reporter string) ([]byte, error) {
-	if !filepath.IsAbs(reporter) {
-		return nil, errors.New("claude: settings need an absolute reporter path")
-	}
-	type hook struct {
-		Type    string `json:"type"`
-		Command string `json:"command"`
-		Timeout int    `json:"timeout"`
-	}
-	type group struct {
-		Hooks []hook `json:"hooks"`
-	}
-	command := shellQuote(reporter) + " hook " + Provider
-	hooks := map[string][]group{}
-	for name := range kinds {
-		hooks[name] = []group{{Hooks: []hook{{Type: "command", Command: command, Timeout: 10}}}}
-	}
-	return json.MarshalIndent(map[string]any{
-		"hooks":       hooks,
-		"statusLine":  map[string]string{"type": "command", "command": shellQuote(reporter) + " statusline " + Provider},
-		"permissions": map[string][]string{"allow": {"Bash(" + shellQuote(reporter) + " task *)"}},
-	}, "", "  ")
-}
-
-// ChatSettings returns the settings file for Claude Code run without its
-// screen. There the host tells Relay what happens, so no hooks are needed,
-// and Claude Code draws no status line. What is left is the one allow rule
-// described at Settings: a session may run Relay's own task command without
-// being asked, which is how a worker reports by itself.
 //
-// It also asks for summaries of Claude Code's thinking, which the window
-// shows folded. Without the setting the thinking arrives empty. Claude Code
-// 2.1.347 honours it in print mode, though its documentation names only
+// The file also asks for summaries of Claude Code's thinking, which the
+// window shows folded. Without the setting the thinking arrives empty. Claude
+// Code 2.1.347 honours it in print mode, though its documentation names only
 // interactive sessions.
 func ChatSettings(reporter string) ([]byte, error) {
 	if !filepath.IsAbs(reporter) {

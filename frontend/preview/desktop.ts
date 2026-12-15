@@ -69,13 +69,14 @@ let reports: Item[] = [
     text: "Should rows with an empty customer ID be skipped or reported? The sample file has 14 of them." },
 ];
 
+// ?hooked shows Antigravity with the hook an earlier Relay left in its settings.
 const providers = [
   { id: "claude", name: "Claude Code", installed: true, modes: [{ id: "manual", label: "Ask before edits" }, { id: "acceptEdits", label: "Accept edits" }, { id: "plan", label: "Plan only" }, { id: "auto", label: "Auto" }],
-    models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }], efforts: ["low", "medium", "high"], reports: "", hooksFile: "" },
+    models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }], efforts: ["low", "medium", "high"], hooked: false },
   { id: "codex", name: "Codex", installed: true, modes: [{ id: "read-only", label: "Read only" }, { id: "workspace-write", label: "Write in workspace" }],
-    models: [{ id: "astra", name: "Astra" }, { id: "luna", name: "Luna" }], efforts: ["low", "medium", "high"], reports: "", hooksFile: "" },
+    models: [{ id: "astra", name: "Astra" }, { id: "luna", name: "Luna" }], efforts: ["low", "medium", "high"], hooked: false },
   { id: "antigravity", name: "Antigravity", installed: true, modes: [{ id: "plan", label: "Plan only" }, { id: "accept-edits", label: "Accept edits" }, { id: "auto", label: "Auto" }],
-    models: [{ id: "neon", name: "Gemini 4 Neon" }], efforts: [], reports: "missing", hooksFile: "/Users/sam/.gemini/config/hooks.json" },
+    models: [{ id: "neon", name: "Gemini 4 Neon" }], efforts: [], hooked: new URLSearchParams(location.search).has("hooked") },
 ];
 
 const repos: Record<string, { repository: boolean; branch: string; files: { path: string; kind: string; added: number; removed: number }[] }> = {
@@ -168,12 +169,8 @@ export const Chats = chats.service;
 
 export const Providers = {
   List: () => later(providers),
-  ConnectAntigravity: () => {
-    providers[2].reports = "ready";
-    return later(providers);
-  },
   DisconnectAntigravity: () => {
-    providers[2].reports = "missing";
+    providers[2].hooked = false;
     return later(providers);
   },
 };
@@ -318,7 +315,7 @@ type Allowance = {
   blocked: boolean; tone: string; why: string; read: string; limits: Limit[];
 };
 
-const sources: Record<string, string> = { claude: "Status line", codex: "App server", antigravity: "CLI" };
+const sources: Record<string, string> = { claude: "Session", codex: "App server", antigravity: "CLI" };
 const names: Record<string, string> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 
 // row is one limit that can be acted on: a verified percentage read just now.

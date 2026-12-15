@@ -19,6 +19,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/crash"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 	"github.com/AMohamed0/relay/internal/terminal/coretest"
@@ -396,6 +397,19 @@ func (p *page) trust() {
 	p.until("the folder trusted", `!smoke.button("Trust this folder")`)
 }
 
+// chats is a folder for the sockets of the sessions a test starts. Its path
+// is short: macOS takes a socket's path only up to about a hundred
+// characters, and a test's own folder is longer than that.
+func chats(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "relay-chats-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
 // standIn is the host that runs a stand-in provider for a session, in place
 // of Relay's own, which runs a real one.
 func standIn(t *testing.T, ctx context.Context) string {
@@ -434,7 +448,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+filepath.Join(dir, "support"), "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 
 	// First launch: nothing exists yet, and the window says what to do.
@@ -673,6 +687,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 	p.do(`smoke.click("Claude Code")`)
 	p.until("Claude Code chosen", `document.querySelector('[aria-label="What should Claude Code work on?"]')`)
+	// Each workspace is trusted by itself: trusting Atlas said nothing about this folder.
+	p.trust()
 	p.do(`smoke.fill("What should Claude Code work on?", "tidy the plan"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the session with its branch", `smoke.text(".session.on small").some((line) => line.startsWith("feat/import ·"))`)
 	p.until("the changed file in the inspector", `smoke.text(".inspect button.file").some((line) => line.includes("plan.md") && line.includes("+1") && line.includes("−1"))`)
@@ -816,7 +832,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 
@@ -1159,7 +1175,7 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	}
 
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 	p.do(limitsHelpers)
@@ -1196,8 +1212,8 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 		"Antigravity||||Gemini Models|Relay could not read Antigravity's limits. It asks again every 5 minutes.|Week/3%/stale/hold off",
 	})
 	same("the table", shown(`limits.table()`), []string{
-		"Claude Code|5-hour window|62%|~|Status line · ~|On hold #mono #role hold",
-		"|Weekly limit|0%|2d 2h|Status line · ~|Blocking #mono red #role block",
+		"Claude Code|5-hour window|62%|~|Session · ~|On hold #mono #role hold",
+		"|Weekly limit|0%|2d 2h|Session · ~|Blocking #mono red #role block",
 		"Codex|5-hour window|8%|~|App server · ~|In charge #mono amber #role",
 		"|Weekly limit|40%|4d 4h|App server · ~| #mono #",
 		"|Requests limit|250|Unknown|App server · ~|Count only #mono #role hold",
@@ -1242,28 +1258,23 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 		"card stat quota blocked",
 	})
 
-	// Claude Code draws its status line again. The reporter stores the limits
-	// that came with the request and tells the app, and the card follows
-	// without being asked. The home folder is a scratch one, so the person's
-	// own status line is never run with these numbers.
-	payload := fmt.Sprintf(`{"session_id":"c-1","model":{"display_name":"Opus"},"rate_limits":{"five_hour":{"used_percentage":97,"resets_at":%d},"seven_day":{"used_percentage":40,"resets_at":%d}}}`,
-		time.Now().Add(2*time.Hour).Unix(), time.Now().Add(50*time.Hour+30*time.Minute).Unix())
-	// Limits are taken only from a Claude Code session Relay started: the one on screen.
-	asking, err := storage.Open(ctx, database)
+	// Claude Code answers again, and tells of its limits as it does. The
+	// session's host stores them and tells the app, and the card follows
+	// without being asked. This is what the host does with what it is told.
+	told, err := storage.Open(ctx, database)
 	if err != nil {
 		t.Fatal(err)
 	}
-	running, err := asking.Sessions(ctx)
-	asking.Close()
-	if err != nil || len(running) != 1 || running[0].Provider != "claude" {
-		t.Fatalf("sessions = %+v, %v; want the one Claude Code session", running, err)
+	fresh := time.Now()
+	err = told.RecordUsage(ctx, []usage.Reading{
+		{Provider: "claude", Account: usage.LocalAccount, Key: usage.FiveHour, Label: "5 hours", Left: 3, Verified: true, Reset: fresh.Add(2 * time.Hour), Read: fresh},
+		{Provider: "claude", Account: usage.LocalAccount, Key: usage.Week, Label: "Week", Left: 60, Verified: true, Reset: fresh.Add(50*time.Hour + 30*time.Minute), Read: fresh},
+	}, fresh)
+	told.Close()
+	if err != nil {
+		t.Fatal(err)
 	}
-	status := exec.CommandContext(ctx, reporter, "statusline", "claude")
-	status.Env = []string{"HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "RELAY_DB=" + database, "RELAY_SESSION=" + running[0].ID, "RELAY_NOTIFY=" + filepath.Join(support, "n.sock")}
-	status.Stdin = strings.NewReader(payload)
-	if line, err := status.CombinedOutput(); err != nil || strings.TrimSpace(string(line)) != "Opus" {
-		t.Fatalf("the status line printed %q, %v", line, err)
-	}
+	notify.Send(filepath.Join(support, "n.sock"), notify.Usage)
 	p.until("the new reading on the card", `limits.card(document.querySelector(".inspect .quota")).startsWith("Allowance|5-hour window|3%left|low|")`)
 	same("the Allowance card after the week reset", shown(card), []string{
 		"Allowance|5-hour window|3%left|low||The 5-hour window is in charge and almost used up.|5-hour/3%/~/low;Week/60%/2d 2h/",
@@ -1344,7 +1355,7 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 
@@ -1472,7 +1483,7 @@ func TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
-		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
+		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
 	defer quit()
 
@@ -1533,17 +1544,37 @@ func TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes(t *testing.T) {
 }
 
 // TestARealSessionFromABareEnvironment runs the app as Finder would start it:
-// with almost nothing in its environment, its own core, and the real Claude
-// Code found through the login shell. One prompt must reach Claude Code and
-// its result must come back through the reporter into the database, once.
+// with almost nothing in its environment, its own core, and a real provider
+// found through the login shell, run without its screen by Relay's own host.
+// One prompt must reach the provider, its reply must be drawn in the
+// conversation, and its result must reach the database, once.
 //
-// It sends one small prompt on the person's subscription, so it runs only
-// when RELAY_PROOF_DIR names a folder Claude Code already trusts.
+// Each case sends one small prompt on the person's subscription, so a
+// provider's case runs only when its variable names a folder to run it in:
+// RELAY_PROOF_DIR for Claude Code, RELAY_PROOF_CODEX_DIR for Codex and
+// RELAY_PROOF_AGY_DIR for Antigravity.
 func TestARealSessionFromABareEnvironment(t *testing.T) {
-	work := os.Getenv("RELAY_PROOF_DIR")
-	if os.Getenv("RELAY_PROOF_WAILS") == "" || work == "" {
-		t.Skip("set RELAY_PROOF_WAILS=1 and RELAY_PROOF_DIR to a folder Claude Code trusts to run this proof")
+	for _, c := range []struct {
+		provider, name, model, folder string
+		// limits says the provider tells of its subscription limits as it answers.
+		limits bool
+	}{
+		{"claude", "Claude Code", "haiku", "RELAY_PROOF_DIR", true},
+		{"codex", "Codex", "gpt-6-luna", "RELAY_PROOF_CODEX_DIR", true},
+		{"antigravity", "Antigravity", "gemini-4-hydrogen-medium", "RELAY_PROOF_AGY_DIR", false},
+	} {
+		t.Run(c.provider, func(t *testing.T) {
+			work := os.Getenv(c.folder)
+			if os.Getenv("RELAY_PROOF_WAILS") == "" || work == "" {
+				t.Skipf("set RELAY_PROOF_WAILS=1 and %s to a folder to run this proof in", c.folder)
+			}
+			realSession(t, work, c.provider, c.name, c.model, c.limits)
+		})
 	}
+}
+
+// realSession is one provider's proof.
+func realSession(t *testing.T, work, provider, name, model string, limited bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	program, reporter := build(t, ctx)
@@ -1586,15 +1617,18 @@ func TestARealSessionFromABareEnvironment(t *testing.T) {
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent.startsWith("New session in ")`)
 	p.trust()
-	// Claude Code is not on the bare PATH. Finding it proves the login shell was asked.
-	if disabled := p.read(`smoke.button("Claude Code").disabled`); disabled != "false" {
-		t.Fatal("Claude Code was not found from a bare environment")
+	// The provider is not on the bare PATH. Finding it proves the login shell was asked.
+	if disabled := p.read(fmt.Sprintf(`smoke.button(%q).disabled`, name)); disabled != "false" {
+		t.Fatalf("%s was not found from a bare environment", name)
 	}
-	p.do(`smoke.click("Claude Code")`)
-	p.until("Claude Code chosen", `document.querySelector('[aria-label="What should Claude Code work on?"]')`)
-	p.do(`smoke.fill("What should Claude Code work on?", "Reply with the single word ok and nothing else."); smoke.submit(smoke.field("What should Claude Code work on?"))`)
+	p.do(fmt.Sprintf(`smoke.click(%q)`, name))
+	asks := "What should " + name + " work on?"
+	p.until("the provider chosen", fmt.Sprintf(`document.querySelector('[aria-label=%q]')`, asks))
+	// Its smallest model: the proof needs one word back.
+	p.do(fmt.Sprintf(`smoke.fill(%q, %q)`, "Model for "+name, model))
+	p.do(fmt.Sprintf(`smoke.fill(%q, "Reply with the single word ok and nothing else."); smoke.submit(smoke.field(%q))`, asks, asks))
 	p.until("the session in the sidebar", `smoke.text(".session b").length === 1`)
-	// Signed in and past any prompt of its own, Claude Code takes the first message and finishes the turn.
+	// Signed in, the provider takes the first message and finishes the turn.
 	deadline := time.Now().Add(2 * time.Minute)
 	for {
 		mark := p.read(`smoke.text(".session .mark em").join()`)
@@ -1606,6 +1640,9 @@ func TestARealSessionFromABareEnvironment(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+
+	// The conversation is Relay's own drawing of it: the message that was sent and the provider's reply.
+	p.until("the message and the reply in the conversation", `document.querySelector(".pane .chat .item.user")?.innerText.includes("single word ok") && [...document.querySelectorAll(".pane .chat .item.text")].some((reply) => reply.innerText.toLowerCase().includes("ok"))`)
 
 	store, err := storage.Open(ctx, filepath.Join(support, "relay.db"))
 	if err != nil {
@@ -1633,28 +1670,28 @@ func TestARealSessionFromABareEnvironment(t *testing.T) {
 	if len(results) != 1 || !strings.Contains(strings.ToLower(results[0]), "ok") {
 		t.Errorf("results in the database = %q, want one saying ok", results)
 	}
-	// Claude Code also draws its status line through Relay, which is how its
-	// subscription limits arrive. They come with the first answer.
+	// Claude Code and Codex tell of their subscription limits as they answer,
+	// and the session's host stores them.
 	var limits []string
-	for wait := time.Now().Add(15 * time.Second); len(limits) == 0 && time.Now().Before(wait); time.Sleep(200 * time.Millisecond) {
+	for wait := time.Now().Add(15 * time.Second); limited && len(limits) == 0 && time.Now().Before(wait); time.Sleep(200 * time.Millisecond) {
 		readings, err := store.Usage(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, r := range readings {
-			if r.Provider == "claude" && r.Verified {
+			if r.Provider == provider && r.Verified {
 				limits = append(limits, fmt.Sprintf("%s %.0f%% left", r.Key, r.Left))
 			}
 		}
 	}
-	if len(limits) == 0 {
-		t.Error("Claude Code's limits never arrived through its status line")
+	if limited && len(limits) == 0 {
+		t.Errorf("%s's limits never arrived from its session's host", name)
 	}
-	t.Logf("Claude Code's limits: %s", strings.Join(limits, ", "))
+	t.Logf("%s's limits: %s", name, strings.Join(limits, ", "))
 	p.do(`smoke.click("End session")`)
 	p.until("the question", `document.querySelector("dialog[open] h2")?.textContent === "End this session?"`)
 	p.do(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "End session").click()`)
 	p.until("no sessions left", `smoke.text(".session b").length === 0`)
 	quit()
-	t.Logf("from a bare environment, Claude Code answered %q through Relay", results[0])
+	t.Logf("from a bare environment, %s answered %q through Relay", name, results[0])
 }

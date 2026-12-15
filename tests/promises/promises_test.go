@@ -72,10 +72,10 @@ func selector(call *ast.CallExpr, pkg string, names ...string) bool {
 	return ok && from.Name == pkg && slices.Contains(names, sel.Sel.Name)
 }
 
-// Relay starts other programs in a handful of places: Git, Herdr Core, a
-// provider's own usage command, the login shell for its PATH and the
-// person's own status line. A new place has to be added here, which is the
-// moment to ask what it runs and on whose word.
+// Relay starts other programs in a handful of places: Git, Herdr Core, each
+// provider without its screen, a provider's own usage command and the login
+// shell for its PATH among them. A new place has to be added here, which is
+// the moment to ask what it runs and on whose word.
 func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	allowed := map[string]int{
 		"internal/crash/monitor.go":               1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
@@ -84,7 +84,6 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/providers/claude/chat.go":       1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/antigravity/chat.go":  1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/codex/chat.go":        1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
-		"cmd/relay/main.go":                       1, // the person's own status line command
 		"internal/providers/antigravity/usage.go": 1, // agy usage --json
 		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits
 		"internal/repo/repo.go":                   1, // git, to look
@@ -423,7 +422,7 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 	}
 	requests, sends := 0, 0
 	sockets := []string{
-		"internal/notify/notify.go", "internal/terminal/client.go", "internal/terminal/events.go", "internal/terminal/view.go",
+		"internal/notify/notify.go", "internal/terminal/client.go", "internal/terminal/events.go",
 		// A session's host and the window talk over the session's own socket.
 		"internal/chat/host.go", "internal/chat/run.go", "internal/chat/peer_darwin.go", "internal/chat/peer_other.go", "internal/desktop/chats.go",
 	}

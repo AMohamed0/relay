@@ -1,0 +1,176 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+// provider stands in for a session's host and the provider behind it: it
+// keeps what the person did, and says what a test tells it to.
+type provider struct {
+	host *chat.Host
+	mu   sync.Mutex
+	did  []chat.Command
+}
+
+func (p *provider) Run(context.Context, chat.Sink) error { return nil }
+func (p *provider) note(c chat.Command) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.did = append(p.did, c)
+	if c.Op == chat.OpAnswer && c.Ask == "gone" {
+		return errors.New("The provider is no longer waiting for that answer")
+	}
+	return nil
+}
+func (p *provider) Send(text string) error      { return p.note(chat.Command{Op: chat.OpSend, Text: text}) }
+func (p *provider) Answer(c chat.Command) error { return p.note(c) }
+func (p *provider) Interrupt() error            { return p.note(chat.Command{Op: chat.OpInterrupt}) }
+func (p *provider) seen() []chat.Command {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]chat.Command{}, p.did...)
+}
+
+// hosted gives a running session a host of the test's own, listening where
+// the app looks for that session's conversation.
+func (b *bench) hosted(t *testing.T, ctx context.Context, session string) *provider {
+	t.Helper()
+	// A socket's path is limited to about a hundred characters.
+	dir, err := os.MkdirTemp("/tmp", "relay-chats-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	b.backend.Launcher.ChatsDir = dir
+	on, err := net.Listen("unix", chat.Socket(dir, session))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &provider{}
+	p.host = &chat.Host{Driver: p, Allow: func(net.Conn) bool { return true }}
+	serving, stop := context.WithCancel(ctx)
+	t.Cleanup(stop)
+	go func() { _ = p.host.Serve(serving, on) }()
+	return p
+}
+
+// chatted waits for the next thing the window is told about a view.
+func (b *bench) chatted(t *testing.T, what string, settles func(ChatEvent) bool) ChatEvent {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case e := <-b.window:
+			if told, ok := e.data.(ChatEvent); ok && e.event == ChatUpdated && settles(told) {
+				return told
+			}
+		case <-timeout:
+			t.Fatalf("the window was never told %s", what)
+		}
+	}
+}
+
+func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Fix the parser", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := b.hosted(t, ctx, started.ID)
+	p.host.Put(chat.Item{ID: "u1", Kind: chat.KindUser, Text: "Fix the parser", Done: true})
+	chats := &Chats{Backend: b.backend}
+	defer chats.ServiceShutdown()
+
+	// A session that is not running has no conversation to follow.
+	if _, err := chats.Open(ctx, "no-such-session"); err == nil {
+		t.Error("a view opened on a session that does not exist")
+	}
+	view, err := chats.Open(ctx, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first thing told is the whole conversation so far.
+	first := b.chatted(t, "the conversation so far", func(e ChatEvent) bool { return e.View == view })
+	if len(first.Updates) == 0 || first.Updates[0].Snapshot == nil || len(first.Updates[0].Snapshot.Items) != 1 || first.Updates[0].Snapshot.Items[0].Text != "Fix the parser" {
+		t.Fatalf("the window was first told %+v", first)
+	}
+
+	// A reply written a piece at a time reaches the window whole and in order,
+	// in fewer events than pieces.
+	p.host.Put(chat.Item{ID: "r1", Kind: chat.KindText})
+	for i := 0; i < 200; i++ {
+		p.host.Append("r1", "word ")
+	}
+	p.host.Finish("r1")
+	text, events := "", 0
+	b.chatted(t, "the finished reply", func(e ChatEvent) bool {
+		if e.View != view {
+			return false
+		}
+		events++
+		for _, u := range e.Updates {
+			switch {
+			case u.Append != nil && u.Append.ID == "r1":
+				text += u.Append.Text
+			case u.Item != nil && u.Item.ID == "r1" && u.Item.Done:
+				text = u.Item.Text
+				return true
+			}
+		}
+		return false
+	})
+	if text != strings.Repeat("word ", 200) || events > 50 {
+		t.Errorf("the reply reached the window as %d characters in %d events, want all %d in a few", len(text), events, 200*len("word "))
+	}
+
+	// What the person does is passed on as they did it, and nothing else is.
+	if err := chats.Send(ctx, view, "   "); err == nil {
+		t.Error("an empty message was sent")
+	}
+	if err := chats.Answer(view, "", "allow", nil, ""); err == nil {
+		t.Error("an answer to nothing was sent")
+	}
+	if err := chats.Send(ctx, view, "and add a test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.Answer(view, "ask:1", "allow", map[string][]string{"0": {"Yes"}}, "go on"); err != nil {
+		t.Fatal(err)
+	}
+	if err := chats.Stop(view); err != nil {
+		t.Fatal(err)
+	}
+	// An answer the provider turns down is told to the window, as its reason.
+	if err := chats.Answer(view, "gone", "allow", nil, ""); err != nil {
+		t.Fatal(err)
+	}
+	refused := b.chatted(t, "why the answer was turned down", func(e ChatEvent) bool { return e.View == view && e.Problem != "" })
+	if !strings.Contains(refused.Problem, "no longer waiting") {
+		t.Errorf("the window was told %q", refused.Problem)
+	}
+	did := p.seen()
+	if len(did) != 4 || did[0].Op != chat.OpSend || did[0].Text != "and add a test" ||
+		did[1].Op != chat.OpAnswer || did[1].Ask != "ask:1" || did[1].Option != "allow" || did[1].Answers["0"][0] != "Yes" || did[1].Text != "go on" ||
+		did[2].Op != chat.OpInterrupt || did[3].Ask != "gone" {
+		t.Errorf("the provider was given %+v", did)
+	}
+
+	// Closing a view stops nothing, and a closed view carries nothing.
+	chats.Close(view)
+	if err := chats.Send(ctx, view, "after closing"); err == nil {
+		t.Error("a closed view carried a message")
+	}
+	if now, err := b.sessions.current(ctx, started.ID); err != nil || !now.Live {
+		t.Errorf("closing the view left the session %+v, %v; want it still running", now, err)
+	}
+}

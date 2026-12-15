@@ -37,6 +37,7 @@ func main() {
 		Support: os.Getenv("RELAY_SMOKE_SUPPORT"),
 		Socket:  os.Getenv("RELAY_SMOKE_SOCKET"),
 		Home:    os.Getenv("RELAY_SMOKE_HOME"),
+		Chats:   os.Getenv("RELAY_SMOKE_CHATS"),
 	}
 	if options.Support == "" {
 		log.Fatal("RELAY_SMOKE_SUPPORT must name a folder for this run's data")

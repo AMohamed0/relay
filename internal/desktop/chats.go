@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/storage"
 )
 
 // ChatEvent carries the next changes to a conversation a view is following.
@@ -36,9 +37,15 @@ type Chats struct {
 
 // conversation is one view's connection to a session's host.
 type conversation struct {
+	// session is the Relay session the view shows.
+	session string
 	conn    net.Conn
 	writing sync.Mutex
 }
+
+// ErrParked means the session handed its work to another, which is now the
+// only one that writes in the folder.
+var ErrParked = errors.New("This session is parked: its work was handed to another session. Bring the work back before sending it a message.")
 
 // How often the window is told while a provider writes. A reply arrives a few
 // characters at a time, and one event for each would be more than a frame's worth.
@@ -78,7 +85,7 @@ func (c *Chats) Open(ctx context.Context, session string) (string, error) {
 		return "", err
 	}
 	id := hex.EncodeToString(random[:])
-	one := &conversation{conn: conn}
+	one := &conversation{session: session, conn: conn}
 	c.mu.Lock()
 	if c.views == nil {
 		c.views = map[string]*conversation{}
@@ -155,6 +162,11 @@ func (c *Chats) do(view string, command chat.Command) error {
 	if one == nil {
 		return errors.New("this conversation is no longer open: open the session again")
 	}
+	return one.send(command)
+}
+
+// send writes one command to the host.
+func (one *conversation) send(command chat.Command) error {
 	line, err := json.Marshal(command)
 	if err != nil {
 		return err
@@ -165,12 +177,25 @@ func (c *Chats) do(view string, command chat.Command) error {
 	return err
 }
 
-// Send gives the provider a message the person wrote.
-func (c *Chats) Send(view, text string) error {
+// Send gives the provider a message the person wrote. A parked session
+// takes none: its conversation can be read, and its provider is not told to
+// carry on beside the session that holds the work now.
+func (c *Chats) Send(ctx context.Context, view, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	return c.do(view, chat.Command{Op: chat.OpSend, Text: text})
+	c.mu.Lock()
+	one := c.views[view]
+	c.mu.Unlock()
+	if one == nil {
+		return errors.New("this conversation is no longer open: open the session again")
+	}
+	if w, err := c.Backend.Store.Work(ctx, one.session); err == nil && w.Holder != "" && w.Holder != one.session {
+		return ErrParked
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	return one.send(chat.Command{Op: chat.OpSend, Text: text})
 }
 
 // Answer gives the provider the answer the person chose for something it

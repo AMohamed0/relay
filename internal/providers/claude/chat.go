@@ -79,20 +79,6 @@ func (c *Chat) now() time.Time {
 	return time.Now()
 }
 
-// ChatArgv is the command line that starts Claude Code without its screen.
-// Permission requests come to Relay over standard input and output, and the
-// permission mode still decides what needs one.
-func (l Launch) ChatArgv() ([]string, error) {
-	argv, err := l.Argv()
-	if err != nil {
-		return nil, err
-	}
-	return append([]string{argv[0], "--print", "--verbose",
-		"--input-format", "stream-json", "--output-format", "stream-json",
-		"--include-partial-messages", "--replay-user-messages",
-		"--permission-prompt-tool", "stdio"}, argv[1:]...), nil
-}
-
 // Run starts Claude Code and returns when it has gone.
 func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.to = to
@@ -707,7 +693,7 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 		if text == "" {
 			text = "Claude Code could not finish this turn."
 		}
-		c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: text, Done: true})
+		c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 		c.to.Report(events.Event{Kind: events.TurnFailed, Provider: Provider, Session: conversation, Turn: m.UUID, Detail: text, Digest: digest(line)})
 		if strings.Contains(text, "/login") {
 			c.to.State(chat.State{Status: chat.StatusError, Kind: "auth", Message: "Claude Code is signed out. Run claude in Terminal, sign in, then send your message again."})

@@ -108,27 +108,27 @@ const Diff = memo(function Diff({ text }: { text: string }) {
 // The colour codes a command prints for a terminal mean nothing here.
 const colourCodes = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 
-// start is where the first lines of a text end, and how many lines the text has.
-function start(text: string, lines: number): { end: number; total: number } {
-  let total = 1;
-  let end = text.length;
-  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) {
-    if (total === lines) end = at;
-    total++;
-  }
-  return { end, total };
+// cut says where the first lines of a text end, where its last lines begin, and how many lines it has.
+function cut(text: string, lines: number): { head: number; tail: number; total: number } {
+  const breaks: number[] = [];
+  for (let at = text.indexOf("\n"); at >= 0; at = text.indexOf("\n", at + 1)) breaks.push(at);
+  const total = breaks.length + 1;
+  if (total <= lines) return { head: text.length, tail: 0, total };
+  return { head: breaks[lines - 1], tail: breaks[total - lines - 1] + 1, total };
 }
 
-// Body is a step's diff or output. A long one is cut to its first lines, and a button shows the rest,
-// so the conversation never has a second scroll bar inside it.
+// Body is a step's diff or output. A long one is cut, and a button shows the rest, so the conversation
+// never has a second scroll bar inside it. A diff is cut to its first lines. Output is cut to its last:
+// what a command printed at the end, its verdict or its error, is what the person looks for.
 function Body({ tool, query }: { tool: Tool; query: string }) {
   const [all, setAll] = useState(false);
   const output = tool.diff ? "" : tool.output.replace(colourCodes, "");
   const text = tool.diff || output;
-  const { end, total } = start(text, SHORT);
+  const { head, tail, total } = cut(text, SHORT);
   const long = total > SHORT + 2;
-  const whole = all || !long || holds(query, text.slice(end));
-  const shown = whole ? text : text.slice(0, end);
+  const hidden = tool.diff ? text.slice(head) : text.slice(0, tail);
+  const whole = all || !long || holds(query, hidden);
+  const shown = whole ? text : tool.diff ? text.slice(0, head) : "\u22ef\n" + text.slice(tail);
   return (
     <>
       {tool.diff ? <Diff text={shown} /> : <pre className="code out">{shown}</pre>}
@@ -183,8 +183,6 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
   );
 }
 
-// A notice that a turn was stopped is news, and any other is something that went wrong.
-const calm = /^Stopped\b/;
 
 // Entry draws one item and listens for changes to it alone.
 export const Entry = memo(function Entry({ conversation, id }: { conversation: Conversation; id: string }) {
@@ -216,7 +214,7 @@ export const Entry = memo(function Entry({ conversation, id }: { conversation: C
     );
   }
   return (
-    <Row item={item} look={"notice" + (calm.test(item.text) ? "" : " warn")}>
+    <Row item={item} look={"notice" + (item.warn ? " warn" : "")}>
       {item.text}
     </Row>
   );

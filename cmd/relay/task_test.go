@@ -452,7 +452,7 @@ func TestTaskCommandsStayOutOfSessionsRelayDidNotStart(t *testing.T) {
 		{}, {"task"}, {"task", "finish", "Done."}, {"task", "delegate", "Review"}, {"task", "delegate", "--bypass", "--provider", "codex", "Review"},
 		{"inbox", "--yaml"}, {"inbox", "read", "first"}, {"hook"},
 	} {
-		if code, stdout, stderr := relay(t, nil, "", args...); code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: relay hook <provider>") {
+		if code, stdout, stderr := relay(t, nil, "", args...); code != 2 || stdout != "" || !strings.HasPrefix(stderr, "usage: relay host <provider>") {
 			t.Errorf("relay %v: exit %d, %q, %q; want the usage", args, code, stdout, stderr)
 		}
 	}
@@ -477,7 +477,7 @@ func TestDelegatingByKindOfWorkNeedsAutopilot(t *testing.T) {
 		{"task", "delegate", "--role", "feature", "--provider", "claude", "Do it"},
 		{"task", "delegate", "Do it"},
 	} {
-		if code, _, stderr := relay(t, parent, "", args...); code != 2 || !strings.HasPrefix(stderr, "usage: relay hook <provider>") {
+		if code, _, stderr := relay(t, parent, "", args...); code != 2 || !strings.HasPrefix(stderr, "usage: relay host <provider>") {
 			t.Errorf("%v: exit %d, %q; want the usage", args, code, stderr)
 		}
 	}

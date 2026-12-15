@@ -872,7 +872,7 @@ func TestAChangeToFilesIsShownAsLinesInAndOut(t *testing.T) {
 
 func TestTheChatRefusesALaunchRelayDoesNotOffer(t *testing.T) {
 	good := Launch{Executable: "/opt/homebrew/bin/codex", Sandbox: "read-only", Effort: "high", Resume: threadEdit}
-	if err := good.check(); err != nil {
+	if err := good.Check(); err != nil {
 		t.Fatal(err)
 	}
 	for name, change := range map[string]func(*Launch){

@@ -27,7 +27,7 @@ const doing = (status: string, kind = "", sinceMs = 0): Doing => ({ status, kind
 const said = (text: string, ago = 0): Item => ({ id: fresh("user"), kind: "user", text, done: true, atMs: now - ago * minute });
 const reply = (text: string, more: Partial<Item> = {}): Item => ({ id: fresh("text"), kind: "text", text, done: true, atMs: now, ...more });
 const thought = (text: string, tookMs: number, more: Partial<Item> = {}): Item => ({ id: fresh("thinking"), kind: "thinking", text, done: true, atMs: now, tookMs, ...more });
-const note = (text: string): Item => ({ id: fresh("notice"), kind: "notice", text, done: true, atMs: now });
+const note = (text: string): Item => ({ id: fresh("notice"), kind: "notice", text, warn: !text.startsWith("Stopped"), done: true, atMs: now });
 const step = (verb: string, title: string, tool: Partial<Tool> = {}, more: Partial<Item> = {}): Item => {
   const diff = tool.diff ?? "";
   const lines = diff ? diff.split("\n") : [];

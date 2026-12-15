@@ -1,22 +1,23 @@
-// Package antigravity adapts the Antigravity CLI to Relay: how to launch it
-// and how to read what its hooks report.
+// Package antigravity adapts the Antigravity CLI to Relay: how to start it
+// without its screen, how to read the conversation it reports, and how to
+// ask it what is left of the account's quota.
 //
-// The hook names and payload fields were verified against Antigravity CLI
-// 1.5.30. The payloads captured from that version are in tests/fixtures.
+// An earlier Relay learned what an Antigravity session did from a hook: it
+// put an entry of its own in the person's hooks file, which runs "relay hook
+// antigravity" for every Antigravity session. Relay no longer needs the hook
+// and no longer writes the entry. Reply, Installed and Remove are what is
+// left of it: they answer an entry that is still in place, say whether one
+// is, and take it out when the person asks.
 package antigravity
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"slices"
-	"strings"
 
 	"github.com/AMohamed0/relay/internal/events"
 )
@@ -24,141 +25,23 @@ import (
 // Provider is the name Relay stores for Antigravity.
 const Provider = "antigravity"
 
-// Reply is what a Relay hook prints for Antigravity: an empty answer, which
+// Reply is what "relay hook antigravity" prints: an empty answer, which
 // leaves tool results, steps and the stop decision exactly as they were.
 const Reply = "{}\n"
-
-// Parse reads one hook payload. It keeps what Relay acts on and drops the
-// rest: the prompt, tool arguments and transcript paths stay with Antigravity.
-//
-// A turn's final message is not in the payload. Antigravity gives it to the
-// terminal host as its status message when the turn is done.
-func Parse(payload []byte) (events.Event, error) {
-	var hook struct {
-		Name         string `json:"hookEventName"`
-		Conversation string `json:"conversationId"`
-		Invocation   *int   `json:"invocationNum"`
-		Reason       string `json:"terminationReason"`
-		Error        string `json:"error"`
-		Tool         struct {
-			ID   string `json:"id"`
-			Name string `json:"name"`
-		} `json:"toolCall"`
-	}
-	if err := json.Unmarshal(payload, &hook); err != nil {
-		return events.Event{}, fmt.Errorf("antigravity: malformed hook payload: %w", err)
-	}
-	sum := sha256.Sum256(payload)
-	event := events.Event{Provider: Provider, Session: hook.Conversation, Digest: hex.EncodeToString(sum[:])}
-	switch hook.Name {
-	case "SessionStart":
-		event.Kind = events.SessionStarted
-	case "PreInvocation":
-		// The first model call of a turn is the only sign that a prompt went in.
-		if hook.Invocation == nil || *hook.Invocation != 0 {
-			return events.Event{}, fmt.Errorf("antigravity: later model call: %w", events.ErrIgnored)
-		}
-		event.Kind = events.PromptSubmitted
-	case "PostToolUse":
-		event.Kind, event.Tool, event.ToolUse = events.ToolFinished, hook.Tool.Name, hook.Tool.ID
-		if hook.Error != "" {
-			event.Kind = events.ToolFailed
-		}
-	case "Stop":
-		event.Kind, event.Detail = events.TurnEnded, hook.Reason
-		switch hook.Reason {
-		case "ERROR":
-			event.Kind = events.TurnFailed
-		case "USER_CANCELED":
-			event.Kind = events.Interrupted
-		}
-	default:
-		return events.Event{}, fmt.Errorf("antigravity: hook %q: %w", hook.Name, events.ErrIgnored)
-	}
-	if event.Session == "" {
-		return events.Event{}, errors.New("antigravity: hook payload has no conversation")
-	}
-	return event, nil
-}
 
 // entryName is the key of Relay's entry in an Antigravity hooks file.
 const entryName = "relay"
 
-// Hooks returns a hooks file that makes Antigravity report to Relay, holding
-// Relay's entry and nothing else. reporter is the absolute path to the relay
-// executable. Antigravity reads hooks from <workspace>/.agents/hooks.json or
-// ~/.gemini/config/hooks.json, never from its settings.
-func Hooks(reporter string) ([]byte, error) {
-	entry, err := entry(reporter)
-	if err != nil {
-		return nil, err
-	}
-	return json.MarshalIndent(map[string]json.RawMessage{entryName: entry}, "", "  ")
-}
-
-// entry is Relay's own entry in a hooks file.
-//
-// PreToolUse is left out on purpose: a hook there must answer with a
-// permission decision, and Relay never decides a provider's permissions.
-func entry(reporter string) (json.RawMessage, error) {
-	if !filepath.IsAbs(reporter) {
-		return nil, errors.New("antigravity: hooks need an absolute reporter path")
-	}
-	type handler struct {
-		Type    string `json:"type"`
-		Command string `json:"command"`
-		Timeout int    `json:"timeout"`
-	}
-	type matched struct {
-		Matcher string    `json:"matcher"`
-		Hooks   []handler `json:"hooks"`
-	}
-	report := []handler{{Type: "command", Command: shellQuote(reporter) + " hook " + Provider, Timeout: 10}}
-	return json.Marshal(map[string]any{
-		"SessionStart":  report,
-		"PreInvocation": report,
-		"PostToolUse":   []matched{{Matcher: "*", Hooks: report}},
-		"Stop":          report,
-	})
-}
-
-// Installed reports whether the hooks file at path holds Relay's entry as it
-// is now. A missing file, or an entry for an older reporter, is not installed.
-func Installed(path, reporter string) (bool, error) {
-	want, err := entry(reporter)
-	if err != nil {
-		return false, err
-	}
+// Installed reports whether the hooks file at path still holds the entry an
+// earlier Relay wrote. A missing file holds none, and neither does a file
+// whose entry of that name is somebody else's.
+func Installed(path string) (bool, error) {
 	file, err := readHooks(path)
 	if err != nil {
 		return false, err
 	}
-	var have, wanted any
-	if json.Unmarshal(file[entryName], &have) != nil || json.Unmarshal(want, &wanted) != nil {
-		// An entry that cannot be read is not Relay's as it is now. That is an answer, not a failure.
-		return false, nil //nolint:nilerr
-	}
-	return reflect.DeepEqual(have, wanted), nil
-}
-
-// Install puts Relay's entry in the hooks file at path, creating the file if
-// need be. Every other entry in the file is left exactly as it was. A file
-// that is not a hooks file is refused and not touched.
-func Install(path, reporter string) error {
-	want, err := entry(reporter)
-	if err != nil {
-		return err
-	}
-	path = resolveHooks(path)
-	file, err := readHooks(path)
-	if err != nil {
-		return err
-	}
-	if have, taken := file[entryName]; taken && !isRelays(have) {
-		return fmt.Errorf("antigravity: %s already has an entry named %q that Relay did not write, and it is left as it is", path, entryName)
-	}
-	file[entryName] = want
-	return writeHooks(path, file)
+	have, ok := file[entryName]
+	return ok && isRelays(have), nil
 }
 
 // Remove takes Relay's entry out of the hooks file at path and leaves every
@@ -198,11 +81,8 @@ func writeHooks(path string, file map[string]json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("antigravity: %w", err)
 	}
-	// A settings folder Relay has to make is the person's alone.
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("antigravity: %w", err)
-	}
-	// A file that is there keeps who may read it. A new one is the person's alone.
+	// The file keeps who may read it. Should it have gone meanwhile, the new
+	// one is the person's alone.
 	mode := os.FileMode(0o600)
 	if info, err := os.Stat(path); err == nil {
 		mode = info.Mode().Perm()
@@ -239,7 +119,7 @@ func readHooks(path string) (map[string]json.RawMessage, error) {
 		return file, nil
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
-		return nil, fmt.Errorf("antigravity: %s is not a hooks file Relay can add to: %w", path, err)
+		return nil, fmt.Errorf("antigravity: %s is not a hooks file Relay can read: %w", path, err)
 	}
 	if file == nil {
 		// The file holds the word null: no entries, like an empty one.
@@ -255,14 +135,14 @@ var modes = []string{"accept-edits", "auto", "plan"}
 type Launch struct {
 	// Executable is the absolute path to agy.
 	Executable string
-	// Mode is the agent mode. It is always passed, because the default mode
+	// Mode is the agent mode. It is always set, because the default mode
 	// approves edits and safe commands without asking.
 	Mode string
 	// Model is a model ID from "agy models", such as gemini-4-neon-high.
 	// Empty leaves the person's own default in place.
 	Model string
 	// Conversation resumes an earlier conversation by its ID. Antigravity
-	// allocates the ID of a new one itself, and Relay learns it from the first hook.
+	// allocates the ID of a new one itself.
 	Conversation string
 	// Effort is the reasoning effort: low, medium, high or xhigh. Empty
 	// leaves the model's own level in place.
@@ -277,38 +157,17 @@ func Efforts() []string { return slices.Clone(efforts) }
 
 // Check reports what Relay will not start Antigravity with, or nil.
 func (l Launch) Check() error {
-	_, err := l.Argv()
-	return err
-}
-
-// Argv returns the program and arguments to hand to the terminal host.
-func (l Launch) Argv() ([]string, error) {
 	if !filepath.IsAbs(l.Executable) {
-		return nil, errors.New("antigravity: launch needs an absolute executable path")
+		return errors.New("antigravity: launch needs an absolute executable path")
 	}
 	if !slices.Contains(modes, l.Mode) {
-		return nil, errors.New("antigravity: launch needs an agent mode Relay supports")
+		return errors.New("antigravity: launch needs an agent mode Relay supports")
 	}
-	argv := []string{l.Executable, "--mode", l.Mode}
-	if l.Model != "" {
-		argv = append(argv, "--model", l.Model)
+	if l.Effort != "" && !slices.Contains(efforts, l.Effort) {
+		return errors.New("antigravity: launch needs a reasoning effort Relay supports")
 	}
-	if l.Effort != "" {
-		if !slices.Contains(efforts, l.Effort) {
-			return nil, errors.New("antigravity: launch needs a reasoning effort Relay supports")
-		}
-		argv = append(argv, "--effort", l.Effort)
+	if l.Conversation != "" && !events.SafeID(l.Conversation) {
+		return fmt.Errorf("antigravity: launch: %w", events.ErrUnsafeID)
 	}
-	if l.Conversation != "" {
-		if !events.SafeID(l.Conversation) {
-			return nil, fmt.Errorf("antigravity: launch: %w", events.ErrUnsafeID)
-		}
-		argv = append(argv, "--conversation", l.Conversation)
-	}
-	return argv, nil
-}
-
-// shellQuote makes a path safe as one word of a POSIX shell command.
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return nil
 }

@@ -1,15 +1,17 @@
-// Command relay is Relay's small command line entry point. Providers call
-// "relay hook" to report what a session is doing, and Claude Code calls
-// "relay statusline" to draw its status line, which is also how it tells of
-// its subscription limits. Sessions call "relay task" to delegate work and to
-// report on work they were given, "relay inbox" to read what came back, and
-// "relay checkpoint" to save milestones of their work and to acknowledge the
-// one that came with work they were handed. None of it needs the window to
-// be open.
+// Command relay is Relay's small command line entry point. The app starts
+// "relay host" for each session: it runs the session's provider without its
+// screen and tells Relay what happens. Sessions call "relay task" to delegate
+// work and to report on work they were given, "relay inbox" to read what came
+// back, and "relay checkpoint" to save milestones of their work and to
+// acknowledge the one that came with work they were handed. None of it needs
+// the window to be open.
+//
+// "relay hook" does nothing. An earlier Relay learned what a session did from
+// its provider's hooks, and an entry it left in a person's hooks file still
+// runs this command.
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,49 +19,26 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/AMohamed0/relay/internal/autopilot"
-	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
-	"github.com/AMohamed0/relay/internal/providers/claude"
-	"github.com/AMohamed0/relay/internal/providers/codex"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 )
 
-// maxPayload bounds one hook payload. Tool output can be large, but not unbounded.
+// maxPayload bounds what one command reads from standard input: a task, a
+// report, or what a provider hands a hook.
 const maxPayload = 8 << 20
 
 func main() {
 	if len(os.Args) == 3 && os.Args[1] == "hook" {
-		// A hook must never get in the provider's way. Whatever goes wrong, it
-		// prints nothing on stdout and exits 0: stdout can be read as a
-		// decision, and a failing exit code can block the agent's turn.
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if err := hook(ctx, os.Args[2], os.Stdin); err != nil {
-			fmt.Fprintln(os.Stderr, "relay hook:", err)
-		}
-		fmt.Print(adapters[os.Args[2]].reply)
-		return
-	}
-	if len(os.Args) == 3 && os.Args[1] == "statusline" && os.Args[2] == claude.Provider {
-		// Claude Code shows what this prints, and only when it exits 0. So
-		// whatever goes wrong, it prints the line it can and exits 0.
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		line, err := statusline(ctx, os.Stdin, time.Now())
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "relay statusline:", err)
-		}
-		fmt.Println(line)
+		hook(os.Args[2], os.Stdin, os.Stdout)
 		return
 	}
 	if len(os.Args) >= 3 && os.Args[1] == "host" {
@@ -78,9 +57,20 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
-const usageText = `usage: relay hook <provider>
-       relay host <provider> --executable <path> --mode <mode> [--settings <file>] [--model <name>] [--effort <level>] [--resume <conversation>]
-       relay statusline claude
+// hook answers a provider that still runs the hook an earlier Relay gave it.
+// It records nothing and never fails, so it can never get in the provider's
+// way: what the provider hands it is read and dropped, and the provider is
+// given the answer that changes nothing. Antigravity expects JSON and gets
+// an empty object. Claude Code and Codex read anything printed as a
+// decision, so they get nothing, and so does a provider Relay does not know.
+func hook(provider string, payload io.Reader, reply io.Writer) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(payload, maxPayload))
+	if provider == antigravity.Provider {
+		fmt.Fprint(reply, antigravity.Reply)
+	}
+}
+
+const usageText = `usage: relay host <provider> --executable <path> --mode <mode> [--settings <file>] [--model <name>] [--effort <level>] [--resume <conversation>]
        relay task delegate --provider <name> [--write] [--model <name>] [--mode <mode>] [--title <title>] [<task>]
        relay task delegate --role <feature|quick|hard|review> [--author <model>] [--title <title>] [<task>]
        relay task complete [<result>]
@@ -93,7 +83,9 @@ const usageText = `usage: relay hook <provider>
        relay checkpoint list
        relay checkpoint show [<number>]
        relay checkpoint ack <number>
-Text that is left out is read from standard input, and so is one checkpoint field given as "-".`
+       relay hook <provider>
+Text that is left out is read from standard input, and so is one checkpoint field given as "-".
+"relay hook" does nothing: it is kept for a hook an earlier Relay left in a provider's settings.`
 
 // errUsage means the command line was not one relay knows.
 var errUsage = errors.New("usage")
@@ -390,157 +382,4 @@ func open(ctx context.Context) (*storage.Store, error) {
 		return nil, err
 	}
 	return storage.Open(ctx, path)
-}
-
-// adapter is how one provider's hooks are read and answered.
-type adapter struct {
-	parse func([]byte) (events.Event, error)
-	// reply is printed on stdout after every hook. Claude Code and Codex read
-	// stdout as a decision, so they get nothing. Antigravity expects JSON,
-	// and gets an empty object, which changes nothing.
-	reply string
-}
-
-var adapters = map[string]adapter{
-	claude.Provider:      {parse: claude.Parse},
-	codex.Provider:       {parse: codex.Parse},
-	antigravity.Provider: {parse: antigravity.Parse, reply: antigravity.Reply},
-}
-
-// hook stores one report from a provider. RELAY_SESSION, set when Relay
-// starts the session, ties the provider's conversation to Relay's session.
-// Without it the session is not Relay's, and the hook does nothing: a hook
-// installed for every session of a provider must stay out of the others.
-func hook(ctx context.Context, provider string, input io.Reader) error {
-	known, ok := adapters[provider]
-	if !ok {
-		return fmt.Errorf("unknown provider %q", provider)
-	}
-	session := os.Getenv("RELAY_SESSION")
-	if session == "" {
-		return nil
-	}
-	parse := known.parse
-	payload, err := io.ReadAll(io.LimitReader(input, maxPayload+1))
-	if err != nil {
-		return err
-	}
-	if len(payload) > maxPayload {
-		return errors.New("payload too large")
-	}
-	event, err := parse(payload)
-	if errors.Is(err, events.ErrIgnored) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !events.SafeID(event.Session) {
-		// Stored, it would be given to the provider's program when the session is resumed.
-		return events.ErrUnsafeID
-	}
-	store, err := open(ctx)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	stored, err := store.Record(ctx, session, event, time.Now())
-	if err == nil && stored {
-		// Tell the app, if it is open, so the window shows this at once.
-		notify.Send(os.Getenv("RELAY_NOTIFY"), session)
-	}
-	return err
-}
-
-// statusline answers Claude Code's request for a status line, and stores the
-// subscription limits that came with the request. Claude Code asks again
-// after every message, so the limits stay current while the session is in use.
-//
-// Relay's settings take the place of the person's own status line in the
-// sessions it starts. So that nothing of theirs is lost, their own status
-// line command is run with the same request and its line is the one shown.
-// Without one, the line is the name of the model.
-//
-// Like a hook, it stores nothing without RELAY_SESSION: the session is then
-// not one Relay started.
-func statusline(ctx context.Context, input io.Reader, now time.Time) (string, error) {
-	payload, err := io.ReadAll(io.LimitReader(input, maxPayload+1))
-	if err != nil {
-		return "", err
-	}
-	if len(payload) > maxPayload {
-		return "", errors.New("payload too large")
-	}
-	model, err := record(ctx, payload, now)
-	if own, ok := ownStatusLine(ctx, payload); ok {
-		return own, err
-	}
-	return model, err
-}
-
-// ownStatusLine runs the status line command from the person's own Claude
-// Code settings and returns what it printed. It reports false when they have
-// none, or when theirs failed or printed nothing.
-func ownStatusLine(ctx context.Context, payload []byte) (string, bool) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", false
-	}
-	raw, err := os.ReadFile(filepath.Join(home, ".claude", "settings.json"))
-	if err != nil {
-		return "", false
-	}
-	var settings struct {
-		StatusLine struct {
-			Type    string `json:"type"`
-			Command string `json:"command"`
-		} `json:"statusLine"`
-	}
-	// A status line that is itself Relay's would call this command for ever.
-	if json.Unmarshal(raw, &settings) != nil || settings.StatusLine.Type != "command" ||
-		settings.StatusLine.Command == "" || strings.Contains(settings.StatusLine.Command, " statusline "+claude.Provider) {
-		return "", false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", settings.StatusLine.Command)
-	cmd.Stdin = bytes.NewReader(payload)
-	out, err := cmd.Output()
-	line := strings.TrimRight(string(out), "\n")
-	if err != nil || strings.TrimSpace(line) == "" {
-		return "", false
-	}
-	return line, true
-}
-
-// record stores the limits in a status line request and returns the name of
-// the model it was for.
-func record(ctx context.Context, payload []byte, now time.Time) (string, error) {
-	status, err := claude.ParseStatusLine(payload, now)
-	if err != nil || len(status.Readings) == 0 || os.Getenv("RELAY_SESSION") == "" {
-		return status.Model, err
-	}
-	path, err := storage.DefaultPath()
-	if err != nil {
-		return status.Model, err
-	}
-	store, err := storage.Open(ctx, path)
-	if err != nil {
-		return status.Model, err
-	}
-	defer store.Close()
-	// Limits are acted on, so they are taken only from a Claude Code session
-	// Relay started that is still open. Another provider's session, or a
-	// name that is no session at all, has no say in Claude Code's limits.
-	if from, err := store.Session(ctx, os.Getenv("RELAY_SESSION")); errors.Is(err, storage.ErrNotFound) || (err == nil && (from.Provider != claude.Provider || !from.Ended.IsZero())) {
-		return status.Model, nil
-	} else if err != nil {
-		return status.Model, err
-	}
-	if err := store.RecordUsage(ctx, status.Readings, now); err != nil {
-		return status.Model, err
-	}
-	// Tell the app, if it is open, so the window shows the limits at once.
-	notify.Send(os.Getenv("RELAY_NOTIFY"), notify.Usage)
-	return status.Model, nil
 }

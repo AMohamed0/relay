@@ -72,10 +72,9 @@ body.light{--tick:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/s
 .start .callout{margin:18px 0 0}
 .start .callout+.composer{margin-top:12px}
 
-/* An offer to connect a provider's reports, under the New session form. */
+/* An offer to take out the hook an earlier Relay left, under the New session form. */
 .connect{max-width:52ch;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
 .connect p{color:var(--muted);font-size:13.5px;margin-bottom:10px}
-.connect code{font:12.5px var(--code);color:var(--fg)}
 .connect button{height:32px}
 
 /* A model stays with the arrow that leads to it when a route wraps. */

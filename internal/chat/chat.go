@@ -44,8 +44,11 @@ type Item struct {
 	// Parent is the tool item of the helper this item belongs to, when the
 	// provider started a helper of its own for part of the work.
 	Parent string `json:"parent,omitempty"`
-	Tool   *Tool  `json:"tool,omitempty"`
-	Ask    *Ask   `json:"ask,omitempty"`
+	// Warn marks a notice of something that went wrong. A notice without it
+	// is news, such as a turn the person stopped.
+	Warn bool  `json:"warn,omitempty"`
+	Tool *Tool `json:"tool,omitempty"`
+	Ask  *Ask  `json:"ask,omitempty"`
 	// AtMs is when the item began, in milliseconds since 1970. TookMs is
 	// how long thinking took, once it is done.
 	AtMs   int64 `json:"atMs"`

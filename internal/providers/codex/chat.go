@@ -125,28 +125,10 @@ func (c *Chat) now() time.Time {
 	return time.Now()
 }
 
-// check refuses a launch the chat must not start. The sandbox, the effort
-// and the conversation to carry on are held to what a launch in the terminal
-// is held to. Full access is not among the sandboxes.
-func (l Launch) check() error {
-	if !filepath.IsAbs(l.Executable) {
-		return errors.New("codex: chat needs an absolute executable path")
-	}
-	if !slices.Contains(sandboxes, l.Sandbox) {
-		return errors.New("codex: chat needs a sandbox Relay supports")
-	}
-	if l.Effort != "" && !slices.Contains(efforts, l.Effort) {
-		return errors.New("codex: chat needs a reasoning effort Relay supports")
-	}
-	if l.Resume != "" && !events.SafeID(l.Resume) {
-		return fmt.Errorf("codex: chat: %w", events.ErrUnsafeID)
-	}
-	return nil
-}
-
 // Run starts Codex and returns when it has gone.
 func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
-	if err := c.Launch.check(); err != nil {
+	// Full access is not among the sandboxes a launch may name.
+	if err := c.Launch.Check(); err != nil {
 		return err
 	}
 	c.attach(to)
@@ -383,7 +365,7 @@ func (c *Chat) history(thread, cursor string) {
 			}
 			switch t.Status {
 			case "interrupted":
-				c.notice("notice:"+t.ID, "Stopped.")
+				c.notice("notice:"+t.ID, stoppedNote)
 			case "failed":
 				c.notice("notice:"+t.ID, t.Error.text())
 			}
@@ -620,6 +602,9 @@ func (c *Chat) resume() {
 	c.to.State(state)
 }
 
+// stoppedNote is what a turn the person stopped says of itself.
+const stoppedNote = "Stopped."
+
 // notice tells the person something nobody said. Without an ID it gets one
 // of its own.
 func (c *Chat) notice(id, text string) {
@@ -629,7 +614,8 @@ func (c *Chat) notice(id, text string) {
 		id = "notice:" + strconv.Itoa(c.notes)
 		c.mu.Unlock()
 	}
-	c.to.Put(chat.Item{ID: id, Kind: chat.KindNotice, Text: text, Done: true})
+	// A turn the person stopped is news. Anything else here went wrong.
+	c.to.Put(chat.Item{ID: id, Kind: chat.KindNotice, Text: text, Warn: text != stoppedNote, Done: true})
 }
 
 // message is one line Codex writes: an answer to a request of Relay's, a
@@ -1152,7 +1138,7 @@ func (c *Chat) ended(t turn, line []byte) {
 		if stopped {
 			why = "stopped by the person"
 		}
-		c.notice("notice:"+t.ID, "Stopped.")
+		c.notice("notice:"+t.ID, stoppedNote)
 		c.to.Report(events.Event{Kind: events.Interrupted, Provider: Provider, Session: session, Turn: t.ID, Detail: why, Digest: digest(line)})
 	case "failed":
 		text := t.Error.text()

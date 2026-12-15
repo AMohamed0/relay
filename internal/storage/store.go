@@ -219,7 +219,7 @@ var migrations = []string{
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
-// app and each provider's hook reporter open the same file.
+// app and the relay command of each session open the same file.
 type Store struct {
 	db *sql.DB
 }

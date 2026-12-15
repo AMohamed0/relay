@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,7 +74,7 @@ func TestWorkGoesToAnotherProviderAndBackOnlyOnApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
-	screens, handoffs := &Screens{Backend: b.backend}, &Handoffs{Backend: b.backend}
+	handoffs := &Handoffs{Backend: b.backend}
 
 	// The first session reports its status as the real tools do, and is at rest.
 	first, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "Session recovery", Mode: "accept-edits"})
@@ -81,14 +82,7 @@ func TestWorkGoesToAnotherProviderAndBackOnlyOnApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	b.change(t, "the provider's own prompt", func(s Session) bool { return s.ID == first.ID && s.Status == "blocked" })
-	view, err := screens.Open(ctx, first.ID, 100, 30)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer screens.Close(view)
-	if err := screens.Type(ctx, view, []byte("yes\r")); err != nil {
-		t.Fatal(err)
-	}
+	b.answer(t, first.ID)
 	b.change(t, "the first session at rest", func(s Session) bool { return s.ID == first.ID && s.Status == "idle" })
 	if w, err := handoffs.Work(ctx, first.ID); err != nil || !w.Holds || len(w.Checkpoints) != 0 {
 		t.Fatalf("before any handoff: %+v, %v; want the session holding its work with no checkpoint yet", w, err)
@@ -125,10 +119,14 @@ func TestWorkGoesToAnotherProviderAndBackOnlyOnApproval(t *testing.T) {
 	if err != nil || !parked.Parked || !parked.Live {
 		t.Fatalf("the first session after handing off: %+v, %v; want it parked with its program still there", parked, err)
 	}
-	// The parked session's screen is still shown, and takes no typing: the
-	// receiver is the only one that writes in the folder now.
-	if err := screens.Type(ctx, view, []byte("carry on\r")); !errors.Is(err, ErrParked) {
-		t.Errorf("typing into the parked session gave %v, want it refused", err)
+	// The parked session's conversation is still shown, and takes no message:
+	// the receiver is the only one that writes in the folder now.
+	here, there := net.Pipe()
+	defer here.Close()
+	defer there.Close()
+	chats := &Chats{Backend: b.backend, views: map[string]*conversation{"v": {session: first.ID, conn: here}}}
+	if err := chats.Send(ctx, "v", "carry on"); !errors.Is(err, ErrParked) {
+		t.Errorf("a message to the parked session gave %v, want it refused", err)
 	}
 	if stored, err := b.backend.Store.Session(ctx, second.ID); err != nil || stored.Prompt != preview.Text {
 		t.Errorf("the receiver's first message is %q, %v; want exactly the text that was approved", stored.Prompt, err)

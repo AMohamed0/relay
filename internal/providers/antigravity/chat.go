@@ -151,9 +151,9 @@ type problem struct {
 
 // Run starts agy and returns when it has gone.
 func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
-	// The launch is held to what the terminal launch is: an absolute
-	// program, a mode Relay supports, a conversation ID that is only a name.
-	if _, err := c.Launch.Argv(); err != nil {
+	// An absolute program, a mode Relay supports, a conversation ID that is
+	// only a name.
+	if err := c.Launch.Check(); err != nil {
 		return err
 	}
 	// The mode is set once the session is open. agy has no way to name it
@@ -411,7 +411,7 @@ func (c *Chat) configure(step int) {
 				if failed.Message != "" {
 					text = failed.Message + ". Antigravity uses the model's own level."
 				}
-				c.to.Put(chat.Item{ID: "notice:effort", Kind: chat.KindNotice, Text: text, Done: true})
+				c.to.Put(chat.Item{ID: "notice:effort", Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 			}
 			c.configure(2)
 		})
@@ -456,7 +456,7 @@ func (c *Chat) configure(step int) {
 func (c *Chat) unsent() {
 	if len(c.queue) > 0 {
 		c.items++
-		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Done: true})
+		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Warn: true, Done: true})
 	}
 	c.queue = nil
 	c.to.State(signedOut)
@@ -1188,7 +1188,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		if text == "" {
 			text = "Antigravity could not finish this turn."
 		}
-		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: text, Done: true})
+		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 		event.Kind, event.Detail = events.TurnFailed, text
 		c.to.Report(event)
 		if failed != nil && unsigned(failed) {

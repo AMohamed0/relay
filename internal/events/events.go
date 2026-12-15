@@ -1,12 +1,9 @@
 // Package events defines what a provider can tell Relay about a session.
-// Each provider adapter turns its own hook payloads into these events, so the
-// rest of Relay never depends on one provider's wording.
+// Each provider adapter turns what its provider says into these events, so
+// the rest of Relay never depends on one provider's wording.
 package events
 
 import "errors"
-
-// ErrIgnored means a report is one Relay does not listen to. It is not a failure.
-var ErrIgnored = errors.New("events: report ignored")
 
 // ErrUnsafeID means a report named its conversation with an ID Relay will not
 // keep, because it could be read as something else on a command line.
@@ -42,7 +39,6 @@ const (
 	ToolFinished      Kind = "tool_finished"
 	ToolFailed        Kind = "tool_failed"
 	ApprovalRequested Kind = "approval_requested"
-	ApprovalDenied    Kind = "approval_denied"
 	// Attention is the provider saying it is waiting on the person.
 	Attention   Kind = "attention"
 	Interrupted Kind = "interrupted"

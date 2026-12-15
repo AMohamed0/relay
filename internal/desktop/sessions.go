@@ -227,9 +227,10 @@ func (s *Sessions) Rename(ctx context.Context, id, title string) (Session, error
 	return s.tell(ctx, id)
 }
 
-// Send types a message into the session's provider and submits it. The core
-// refuses while the provider waits on a prompt of its own, so a message can
-// never answer a permission dialog: that is done in the session's own screen.
+// Send types a message into the session's terminal, where its host passes
+// it on to the provider. The core refuses while the provider waits for an
+// answer of its own, so a message can never answer what a provider asks:
+// that is done in the session's conversation.
 func (s *Sessions) Send(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")

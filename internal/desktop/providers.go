@@ -23,12 +23,10 @@ type Provider struct {
 	Models []ModelOption `json:"models"`
 	// Efforts are the thinking levels the provider can start at, mildest first.
 	Efforts []string `json:"efforts"`
-	// Reports says whether the provider's hooks tell Relay what it does:
-	// "ready", or "missing" when a hooks file of the person's needs Relay's
-	// entry first. It is empty for providers that are told at launch.
-	Reports string `json:"reports"`
-	// HooksFile is the file Relay's entry goes in when Reports is "missing".
-	HooksFile string `json:"hooksFile"`
+	// Hooked means an entry an earlier Relay wrote is still in the person's
+	// own hooks file for the provider. Relay no longer needs it, and the
+	// window offers to take it out. Only Antigravity ever had one.
+	Hooked bool `json:"hooked"`
 }
 
 // Mode is one of a provider's own permission settings.
@@ -90,35 +88,24 @@ func (p *Providers) List() []Provider {
 		_, err := p.Backend.Launcher.Executable(entry.program)
 		one.Installed = err == nil
 		if one.ID == antigravity.Provider {
-			one.Reports, one.HooksFile = "missing", p.antigravityHooks()
-			if ready, err := antigravity.Installed(one.HooksFile, p.Backend.Launcher.Reporter); err == nil && ready {
-				one.Reports = "ready"
-			}
+			// A hooks file that cannot be read is left alone, with nothing offered.
+			hooked, err := antigravity.Installed(p.antigravityHooks())
+			one.Hooked = err == nil && hooked
 		}
 		out = append(out, one)
 	}
 	return out
 }
 
-// antigravityHooks is the person's own Antigravity hooks file. Antigravity
-// reads hooks from there and from each workspace, never from its settings.
+// antigravityHooks is the person's own Antigravity hooks file. An earlier
+// Relay put an entry there that told it what Antigravity sessions did.
 func (p *Providers) antigravityHooks() string {
 	return filepath.Join(p.Backend.Home, ".gemini", "config", "hooks.json")
 }
 
-// ConnectAntigravity adds Relay's entry to the person's Antigravity hooks
-// file, so Antigravity sessions report what they do. The window calls it
-// only when the person asks. Their other hooks are left as they are.
-func (p *Providers) ConnectAntigravity() ([]Provider, error) {
-	if err := antigravity.Install(p.antigravityHooks(), p.Backend.Launcher.Reporter); err != nil {
-		return nil, err
-	}
-	return p.List(), nil
-}
-
-// DisconnectAntigravity removes Relay's entry from the person's Antigravity
-// hooks file and leaves their other hooks as they are. Antigravity sessions
-// then stop reporting to Relay.
+// DisconnectAntigravity removes the entry an earlier Relay left in the
+// person's Antigravity hooks file and leaves their other hooks as they are.
+// The window calls it only when the person asks.
 func (p *Providers) DisconnectAntigravity() ([]Provider, error) {
 	if err := antigravity.Remove(p.antigravityHooks()); err != nil {
 		return nil, err

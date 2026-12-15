@@ -45,11 +45,9 @@ Relay never answers a provider's own prompt, never starts a provider in a mode t
 
 ## Proofs with the real providers
 
-`make window` uses stand-in providers and costs nothing. These send one small prompt each to a real provider, and skip unless you name a folder that tool already trusts:
+`make window` uses stand-in providers and costs nothing. These send one small prompt each to a real provider, and skip unless you name a folder to run that provider in. `RELAY_PROOF_DIR` is for Claude Code, `RELAY_PROOF_CODEX_DIR` for Codex and `RELAY_PROOF_AGY_DIR` for Antigravity:
 
 ```sh
-RELAY_PROOF_DIR=/path/claude/trusts go test ./cmd/relay/ -run ClaudeCode
-RELAY_PROOF_AGY_DIR=/path/antigravity/trusts go test ./cmd/relay/ -run Antigravity
-RELAY_PROOF_WAILS=1 RELAY_PROOF_DIR=/path/claude/trusts go test ./tests/appsmoke/ -run RealSession
-go test ./tests/delegation/ -run RealWorker   # uses RELAY_PROOF_DIR, RELAY_PROOF_CODEX_DIR, RELAY_PROOF_AGY_DIR
+RELAY_PROOF_WAILS=1 RELAY_PROOF_DIR=/a/folder go test ./tests/appsmoke/ -run RealSession   # the real window, one case for each variable set
+RELAY_PROOF_DIR=/a/git/folder go test ./tests/delegation/ -run RealWorker                  # a worker that reports by itself
 ```
