@@ -62,10 +62,24 @@ func main() {
 		fmt.Println(line)
 		return
 	}
+	if len(os.Args) >= 3 && os.Args[1] == "host" {
+		// A session's provider runs for as long as the session does.
+		err := host(context.Background(), os.Args[2:])
+		if errors.Is(err, errUsage) {
+			fmt.Fprintln(os.Stderr, usageText)
+			os.Exit(2)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "relay host:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 const usageText = `usage: relay hook <provider>
+       relay host <provider> --executable <path> --mode <mode> [--settings <file>] [--model <name>] [--effort <level>] [--resume <conversation>]
        relay statusline claude
        relay task delegate --provider <name> [--write] [--model <name>] [--mode <mode>] [--title <title>] [<task>]
        relay task delegate --role <feature|quick|hard|review> [--author <model>] [--title <title>] [<task>]

@@ -1,0 +1,310 @@
+package chat
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/usage"
+)
+
+// Host keeps one provider's conversation while the provider runs. It is the
+// Sink its Driver reports to, and it tells every listener what changes.
+//
+// The conversation is held in memory and nowhere else: it goes when the
+// provider does, and the provider's own history is what is read after that.
+type Host struct {
+	Driver Driver
+	// Terminal is where the core reads the provider's status: the standard
+	// output of the program the core started. Nil means nobody is told.
+	Terminal io.Writer
+	// Record stores a report for Relay's own account of the session, and
+	// Limits stores subscription limits. Either may be nil.
+	Record func(events.Event)
+	Limits func([]usage.Reading)
+	// Now is the clock. Nil means time.Now.
+	Now func() time.Time
+
+	mu        sync.Mutex
+	items     []Item
+	index     map[string]int
+	state     State
+	said      string
+	listeners map[*listener]struct{}
+}
+
+// listener is one connection that follows the conversation.
+type listener struct {
+	updates chan Update
+	// behind means updates were dropped because the listener was slow. It is
+	// told the whole conversation again in their place.
+	behind bool
+}
+
+// backlog is how many updates wait for a listener before it counts as behind.
+const backlog = 1024
+
+func (h *Host) now() time.Time {
+	if h.Now != nil {
+		return h.Now()
+	}
+	return time.Now()
+}
+
+// Put adds an item, or replaces the one with the same ID.
+func (h *Host) Put(item Item) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.index == nil {
+		h.index = map[string]int{}
+	}
+	if item.Tool != nil {
+		item.Tool.Output = Clip(item.Tool.Output)
+	}
+	if at, known := h.index[item.ID]; known {
+		if item.AtMs == 0 {
+			item.AtMs = h.items[at].AtMs
+		}
+		h.items[at] = item
+	} else {
+		if item.AtMs == 0 {
+			item.AtMs = h.now().UnixMilli()
+		}
+		h.index[item.ID] = len(h.items)
+		h.items = append(h.items, item)
+	}
+	h.tell(Update{Item: &item})
+}
+
+// Append adds text to an item that is being written. Text for an item
+// nobody put is dropped.
+func (h *Host) Append(id, text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at, known := h.index[id]
+	if !known || text == "" {
+		return
+	}
+	h.items[at].Text += text
+	h.tell(Update{Append: &Append{ID: id, Text: text}})
+}
+
+// Finish marks an item as complete. Thinking is given how long it took.
+func (h *Host) Finish(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at, known := h.index[id]
+	if !known || h.items[at].Done {
+		return
+	}
+	h.items[at].Done = true
+	if h.items[at].Kind == KindThinking {
+		h.items[at].TookMs = max(h.now().UnixMilli()-h.items[at].AtMs, 1)
+	}
+	item := h.items[at]
+	h.tell(Update{Item: &item})
+}
+
+// Output adds to what a tool item printed.
+func (h *Host) Output(id, text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at, known := h.index[id]
+	if !known || text == "" || h.items[at].Tool == nil {
+		return
+	}
+	tool := *h.items[at].Tool
+	whole := tool.Output + text
+	tool.Output = Clip(whole)
+	h.items[at].Tool = &tool
+	if tool.Output != whole {
+		// The start was cut, so the listener's copy is replaced, not added to.
+		item := h.items[at]
+		h.tell(Update{Item: &item})
+		return
+	}
+	h.tell(Update{Append: &Append{ID: id, Output: text}})
+}
+
+// State says what the provider is doing, to the listeners and to the core.
+func (h *Host) State(s State) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s.Status == StatusWorking && s.SinceMs == 0 {
+		if h.state.Status == StatusWorking {
+			s.SinceMs = h.state.SinceMs
+		} else {
+			s.SinceMs = h.now().UnixMilli()
+		}
+	}
+	h.state = s
+	h.tell(Update{State: &s})
+	word := s.Status
+	if s.Status == StatusBlocked && s.Kind != "" {
+		word += ":kind=" + s.Kind
+	}
+	if h.Terminal != nil && word != "" && word != h.said {
+		h.said = word
+		// OSC 7501 is how a program tells Relay's core its own status.
+		fmt.Fprintf(h.Terminal, "\x1b]7501;state=%s\x1b\\", word)
+	}
+}
+
+// Report passes a provider's report on to Relay's own record.
+func (h *Host) Report(e events.Event) {
+	if h.Record != nil {
+		h.Record(e)
+	}
+}
+
+// Usage passes subscription limits on to be stored.
+func (h *Host) Usage(readings []usage.Reading) {
+	if h.Limits != nil && len(readings) > 0 {
+		h.Limits(readings)
+	}
+}
+
+// tell queues an update for every listener. The lock is held.
+func (h *Host) tell(u Update) {
+	for l := range h.listeners {
+		if l.behind {
+			continue
+		}
+		select {
+		case l.updates <- u:
+		default:
+			l.behind = true
+		}
+	}
+}
+
+// snapshot is the whole conversation as it is now. The lock is held.
+func (h *Host) snapshot() *Snapshot {
+	return &Snapshot{Items: append([]Item{}, h.items...), State: h.state}
+}
+
+// Snapshot returns the whole conversation as it is now.
+func (h *Host) Snapshot() Snapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return *h.snapshot()
+}
+
+// Serve lets listeners follow the conversation and act in it, one connection
+// each, until the context ends. Every line either way is one JSON value: an
+// Update to the listener, a Command from it.
+func (h *Host) Serve(ctx context.Context, on net.Listener) error {
+	go func() {
+		<-ctx.Done()
+		on.Close()
+	}()
+	for {
+		conn, err := on.Accept()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		go h.follow(ctx, conn)
+	}
+}
+
+// Reply is what a listener is told about a command of its own that failed.
+type Reply struct {
+	Op      string `json:"op"`
+	Problem string `json:"problem"`
+}
+
+// follow serves one listener until it leaves.
+func (h *Host) follow(ctx context.Context, conn net.Conn) {
+	defer conn.Close()
+	one := &listener{updates: make(chan Update, backlog)}
+	h.mu.Lock()
+	if h.listeners == nil {
+		h.listeners = map[*listener]struct{}{}
+	}
+	first := Update{Snapshot: h.snapshot()}
+	h.listeners[one] = struct{}{}
+	h.mu.Unlock()
+	defer func() {
+		h.mu.Lock()
+		delete(h.listeners, one)
+		h.mu.Unlock()
+	}()
+
+	var writing sync.Mutex
+	write := func(v any) error {
+		line, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		writing.Lock()
+		defer writing.Unlock()
+		_, err = conn.Write(append(line, '\n'))
+		return err
+	}
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		lines := bufio.NewScanner(conn)
+		lines.Buffer(make([]byte, 64<<10), 4<<20)
+		for lines.Scan() {
+			var c Command
+			if json.Unmarshal(lines.Bytes(), &c) != nil {
+				continue
+			}
+			if err := h.Do(c); err != nil {
+				_ = write(struct {
+					Reply Reply `json:"reply"`
+				}{Reply{Op: c.Op, Problem: err.Error()}})
+			}
+		}
+	}()
+	if write(first) != nil {
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-gone:
+			return
+		case u := <-one.updates:
+			h.mu.Lock()
+			if one.behind {
+				// What was dropped cannot be told in order any more. The
+				// whole conversation, as it is now, takes its place.
+				for len(one.updates) > 0 {
+					<-one.updates
+				}
+				one.behind = false
+				u = Update{Snapshot: h.snapshot()}
+			}
+			h.mu.Unlock()
+			if write(u) != nil {
+				return
+			}
+		}
+	}
+}
+
+// Do carries out one command from the person.
+func (h *Host) Do(c Command) error {
+	switch c.Op {
+	case OpSend:
+		return h.Driver.Send(c.Text)
+	case OpAnswer:
+		return h.Driver.Answer(c)
+	case OpInterrupt:
+		return h.Driver.Interrupt()
+	}
+	return errors.New("chat: unknown command")
+}

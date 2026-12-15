@@ -1,0 +1,906 @@
+package claude
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/usage"
+)
+
+// Chat runs Claude Code without its screen and reports the conversation as
+// chat items. Claude Code is started in its print mode with JSON on both
+// sides: each line it writes is one message, and each line it reads is a
+// message from the person or an answer to something it asked.
+//
+// The messages were recorded from Claude Code 2.1.346 and 2.1.347. Anthropic
+// documents them through its SDKs, so the recordings in testdata are what
+// this code is held to.
+type Chat struct {
+	Launch Launch
+	// Dir is the folder Claude Code runs in.
+	Dir string
+	// Env is the environment it runs with. Nil means Relay's own.
+	Env []string
+	// Home is the person's home folder, where Claude Code keeps its history.
+	Home string
+	// Now is the clock. Nil means time.Now.
+	Now func() time.Time
+
+	to chat.Sink
+
+	mu    sync.Mutex
+	stdin io.Writer
+	// asks are the requests Claude Code waits on, by the ask item's ID.
+	asks map[string]request
+	// streamed marks the replies whose text arrived piece by piece, so the
+	// whole reply that follows is not shown a second time.
+	streamed map[string]bool
+	// block is the item each piece of the reply being written belongs to.
+	block map[int]string
+	reply string
+	// shown are the ask items still waiting, and steps the tool items, each
+	// kept so that its outcome can be added to it.
+	shown map[string]chat.Item
+	steps map[string]chat.Item
+	// stopping means the person asked for the turn to stop.
+	stopping bool
+}
+
+// request is one thing Claude Code asked the person, kept until it is answered.
+type request struct {
+	id    string
+	tool  string
+	input json.RawMessage
+	// rules are what Claude Code offered to remember, already limited to
+	// this session.
+	rules []json.RawMessage
+}
+
+func (c *Chat) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Now()
+}
+
+// ChatArgv is the command line that starts Claude Code without its screen.
+// Permission requests come to Relay over standard input and output, and the
+// permission mode still decides what needs one.
+func (l Launch) ChatArgv() ([]string, error) {
+	argv, err := l.Argv()
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{argv[0], "--print", "--verbose",
+		"--input-format", "stream-json", "--output-format", "stream-json",
+		"--include-partial-messages", "--replay-user-messages",
+		"--permission-prompt-tool", "stdio"}, argv[1:]...), nil
+}
+
+// Run starts Claude Code and returns when it has gone.
+func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
+	c.to = to
+	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
+	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
+	launch := c.Launch
+	conversation := launch.Resume
+	if conversation == "" {
+		id, err := newConversation()
+		if err != nil {
+			return err
+		}
+		launch.SessionID, conversation = id, id
+	} else {
+		c.history(conversation)
+	}
+	argv, err := launch.ChatArgv()
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
+	// Asked to stop, Claude Code is interrupted first so that it ends its turn.
+	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+	cmd.WaitDelay = 5 * time.Second
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("claude: %w", err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("claude: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("claude: %w", err)
+	}
+	c.mu.Lock()
+	c.stdin = stdin
+	c.mu.Unlock()
+	source := "startup"
+	if launch.Resume != "" {
+		source = "resume"
+	}
+	to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: conversation, Detail: source, Digest: digest([]byte("start " + conversation + c.now().String()))})
+	// It reads its first message as soon as it runs, so it is at rest now.
+	to.State(chat.State{Status: chat.StatusIdle})
+
+	lines := bufio.NewReader(stdout)
+	for {
+		line, err := lines.ReadBytes('\n')
+		if len(line) > 1 {
+			c.read(conversation, line)
+		}
+		if err != nil {
+			break
+		}
+	}
+	err = cmd.Wait()
+	to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
+	if ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
+// write sends Claude Code one line.
+func (c *Chat) write(v any) error {
+	line, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stdin == nil {
+		return errors.New("Claude Code is not running")
+	}
+	_, err = c.stdin.Write(append(line, '\n'))
+	return err
+}
+
+// Send gives Claude Code a message from the person. A message sent during a
+// turn waits its turn inside Claude Code.
+func (c *Chat) Send(text string) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("write a message first")
+	}
+	err := c.write(map[string]any{
+		"type": "user", "parent_tool_use_id": nil,
+		"message": map[string]any{"role": "user", "content": text},
+	})
+	if err == nil {
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
+	return err
+}
+
+// Interrupt stops the turn Claude Code is in.
+func (c *Chat) Interrupt() error {
+	id, err := newConversation()
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.stopping = true
+	c.mu.Unlock()
+	return c.write(map[string]any{"type": "control_request", "request_id": id, "request": map[string]string{"subtype": "interrupt"}})
+}
+
+// Option IDs of an approval.
+const (
+	optionAllow  = "allow"
+	optionAlways = "always"
+	optionDeny   = "deny"
+)
+
+// Answer gives Claude Code the person's answer to something it asked.
+func (c *Chat) Answer(a chat.Command) error {
+	c.mu.Lock()
+	asked, waiting := c.asks[a.Ask]
+	delete(c.asks, a.Ask)
+	c.mu.Unlock()
+	if !waiting {
+		return errors.New("Claude Code is no longer waiting for that answer")
+	}
+	var response map[string]any
+	said := ""
+	switch {
+	case asked.tool == "AskUserQuestion" && a.Option != optionDeny:
+		var input struct {
+			Questions []struct {
+				Question string `json:"question"`
+			} `json:"questions"`
+		}
+		_ = json.Unmarshal(asked.input, &input)
+		answers, told := map[string]string{}, []string{}
+		for i, q := range input.Questions {
+			picked := strings.Join(a.Answers[strconv.Itoa(i)], ", ")
+			if picked == "" {
+				picked = strings.TrimSpace(a.Text)
+			}
+			answers[q.Question] = picked
+			told = append(told, picked)
+		}
+		var updated map[string]any
+		_ = json.Unmarshal(asked.input, &updated)
+		if updated == nil {
+			updated = map[string]any{}
+		}
+		updated["answers"] = answers
+		response, said = map[string]any{"behavior": "allow", "updatedInput": updated}, strings.Join(told, " · ")
+	case a.Option == optionAllow || a.Option == optionAlways:
+		response = map[string]any{"behavior": "allow", "updatedInput": asked.input}
+		said = "Allowed"
+		if a.Option == optionAlways && len(asked.rules) > 0 {
+			response["updatedPermissions"] = asked.rules
+			said = "Allowed for this session"
+		}
+	case a.Option == optionDeny:
+		message := "The person said no to this."
+		if text := strings.TrimSpace(a.Text); text != "" {
+			message = text
+		}
+		response, said = map[string]any{"behavior": "deny", "message": message}, "Denied"
+	default:
+		c.mu.Lock()
+		c.asks[a.Ask] = asked
+		c.mu.Unlock()
+		return errors.New("that is not one of the answers")
+	}
+	err := c.write(map[string]any{"type": "control_response", "response": map[string]any{
+		"subtype": "success", "request_id": asked.id, "response": response,
+	}})
+	if err != nil {
+		c.mu.Lock()
+		c.asks[a.Ask] = asked
+		c.mu.Unlock()
+		return err
+	}
+	c.settle(a.Ask, said)
+	c.to.State(chat.State{Status: chat.StatusWorking})
+	return nil
+}
+
+// settle marks an ask as answered. An ask Claude Code no longer waits on
+// stays in the conversation, saying what became of it.
+func (c *Chat) settle(ask, said string) {
+	c.mu.Lock()
+	item, kept := c.shown[ask]
+	delete(c.shown, ask)
+	c.mu.Unlock()
+	if !kept || item.Ask == nil {
+		return
+	}
+	answered := *item.Ask
+	answered.Answer = said
+	item.Ask, item.Done = &answered, true
+	c.to.Put(item)
+}
+
+// message is one line Claude Code writes.
+type message struct {
+	Type      string          `json:"type"`
+	Subtype   string          `json:"subtype"`
+	UUID      string          `json:"uuid"`
+	Parent    string          `json:"parent_tool_use_id"`
+	IsReplay  bool            `json:"isReplay"`
+	Synthetic bool            `json:"isSynthetic"`
+	Meta      bool            `json:"isMeta"`
+	Sidechain bool            `json:"isSidechain"`
+	Message   json.RawMessage `json:"message"`
+	Event     json.RawMessage `json:"event"`
+	// APIMessage names the reply a streamed piece belongs to.
+	APIMessage string          `json:"api_message_id"`
+	RequestID  string          `json:"request_id"`
+	Request    json.RawMessage `json:"request"`
+	// ToolResult is what a tool returned, in the tool's own shape. The
+	// history file spells it toolUseResult.
+	ToolResult  json.RawMessage `json:"tool_use_result"`
+	ToolResult2 json.RawMessage `json:"toolUseResult"`
+	IsError     bool            `json:"is_error"`
+	Result      string          `json:"result"`
+	Limits      json.RawMessage `json:"rate_limit_info"`
+	ToolUseID   string          `json:"tool_use_id"`
+}
+
+// content is one block of a message.
+type content struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Input     json.RawMessage `json:"input"`
+	ToolUseID string          `json:"tool_use_id"`
+	Content   json.RawMessage `json:"content"`
+	IsError   bool            `json:"is_error"`
+}
+
+// read takes in one line from Claude Code.
+func (c *Chat) read(conversation string, line []byte) {
+	var m message
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	switch m.Type {
+	case "user":
+		c.user(conversation, m, line, true)
+	case "assistant":
+		c.assistant(conversation, m, line, true)
+	case "stream_event":
+		if m.Parent == "" {
+			c.piece(m)
+		}
+	case "control_request":
+		c.asked(conversation, m, line)
+	case "control_cancel_request":
+		c.mu.Lock()
+		ask := ""
+		for id, waiting := range c.asks {
+			if waiting.id == m.RequestID {
+				ask = id
+			}
+		}
+		delete(c.asks, ask)
+		c.mu.Unlock()
+		if ask != "" {
+			c.settle(ask, "No longer needed")
+			c.to.State(chat.State{Status: chat.StatusWorking})
+		}
+	case "rate_limit_event":
+		c.to.Usage(limits(m.Limits, c.now()))
+	case "result":
+		c.ended(conversation, m, line)
+	}
+}
+
+// user takes in a message from the person, or what a tool returned. live is
+// false for a line of history, which reports nothing.
+func (c *Chat) user(conversation string, m message, line []byte, live bool) {
+	var body struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if m.Meta || m.Synthetic || json.Unmarshal(m.Message, &body) != nil {
+		return
+	}
+	var text string
+	if json.Unmarshal(body.Content, &text) == nil {
+		if m.Sidechain || !said(text) {
+			return
+		}
+		c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: text, Done: true, Parent: m.Parent})
+		if live {
+			c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: conversation, Turn: m.UUID, Digest: digest(line)})
+			c.to.State(chat.State{Status: chat.StatusWorking})
+		}
+		return
+	}
+	var blocks []content
+	if json.Unmarshal(body.Content, &blocks) != nil {
+		return
+	}
+	for _, b := range blocks {
+		switch b.Type {
+		case "tool_result":
+			result := m.ToolResult
+			if len(result) == 0 {
+				result = m.ToolResult2
+			}
+			c.returned(conversation, b, result, line, live)
+		case "text":
+			if !m.Sidechain && m.Parent == "" && said(b.Text) {
+				c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: b.Text, Done: true})
+			}
+		}
+	}
+}
+
+// said reports whether a user message is something the person wrote. Claude
+// Code files its own notes as user messages too, marked up with these tags.
+func said(text string) bool {
+	text = strings.TrimSpace(text)
+	for _, own := range []string{"<command-", "<local-command-", "<system-reminder>", "<task-notification>", "<bash-"} {
+		if strings.HasPrefix(text, own) {
+			return false
+		}
+	}
+	return text != ""
+}
+
+// assistant takes in a whole reply, or one whole block of it.
+func (c *Chat) assistant(conversation string, m message, line []byte, live bool) {
+	var body struct {
+		ID      string    `json:"id"`
+		Content []content `json:"content"`
+	}
+	if json.Unmarshal(m.Message, &body) != nil {
+		return
+	}
+	c.mu.Lock()
+	streamed := c.streamed[body.ID]
+	c.mu.Unlock()
+	for i, b := range body.Content {
+		id := m.UUID + ":" + strconv.Itoa(i)
+		switch b.Type {
+		case "text":
+			if !streamed && strings.TrimSpace(b.Text) != "" {
+				c.to.Put(chat.Item{ID: id, Kind: chat.KindText, Text: b.Text, Done: true, Parent: m.Parent})
+			}
+		case "thinking":
+			if !streamed && strings.TrimSpace(b.Thinking) != "" {
+				c.to.Put(chat.Item{ID: id, Kind: chat.KindThinking, Text: b.Thinking, Done: true, Parent: m.Parent})
+			}
+		case "tool_use":
+			tool := step(b.Name, b.Input, c.Dir)
+			c.mu.Lock()
+			c.steps[b.ID] = chat.Item{ID: b.ID, Kind: chat.KindTool, Tool: &tool, Parent: m.Parent}
+			item := c.steps[b.ID]
+			c.mu.Unlock()
+			c.to.Put(item)
+			if live {
+				c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: conversation, Tool: b.Name, ToolUse: b.ID, Digest: digest(line)})
+			}
+		}
+	}
+}
+
+// piece takes in one piece of a reply as it is written.
+func (c *Chat) piece(m message) {
+	var e struct {
+		Type    string `json:"type"`
+		Index   int    `json:"index"`
+		Message struct {
+			ID string `json:"id"`
+		} `json:"message"`
+		Block content `json:"content_block"`
+		Delta struct {
+			Type     string `json:"type"`
+			Text     string `json:"text"`
+			Thinking string `json:"thinking"`
+		} `json:"delta"`
+	}
+	if json.Unmarshal(m.Event, &e) != nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch e.Type {
+	case "message_start":
+		c.reply, c.block = e.Message.ID, map[int]string{}
+	case "content_block_start":
+		kind := map[string]string{"text": chat.KindText, "thinking": chat.KindThinking}[e.Block.Type]
+		if kind == "" || c.reply == "" {
+			return
+		}
+		id := c.reply + ":" + strconv.Itoa(e.Index)
+		c.block[e.Index], c.streamed[c.reply] = id, true
+		c.to.Put(chat.Item{ID: id, Kind: kind, Text: e.Block.Text + e.Block.Thinking})
+	case "content_block_delta":
+		if id := c.block[e.Index]; id != "" {
+			c.to.Append(id, e.Delta.Text+e.Delta.Thinking)
+		}
+	case "content_block_stop":
+		id := c.block[e.Index]
+		if id == "" {
+			return
+		}
+		delete(c.block, e.Index)
+		c.to.Finish(id)
+	}
+}
+
+// returned takes in what a tool gave back.
+func (c *Chat) returned(conversation string, b content, result json.RawMessage, line []byte, live bool) {
+	c.mu.Lock()
+	item, known := c.steps[b.ToolUseID]
+	delete(c.steps, b.ToolUseID)
+	c.mu.Unlock()
+	if !known || item.Tool == nil {
+		return
+	}
+	tool := *item.Tool
+	tool.Status = chat.ToolOK
+	if b.IsError {
+		tool.Status = chat.ToolFailed
+	}
+	var text string
+	if json.Unmarshal(b.Content, &text) != nil {
+		var parts []content
+		_ = json.Unmarshal(b.Content, &parts)
+		for _, part := range parts {
+			text += part.Text
+		}
+	}
+	var shaped struct {
+		Stdout *string `json:"stdout"`
+		Stderr string  `json:"stderr"`
+		Patch  []struct {
+			Lines []string `json:"lines"`
+		} `json:"structuredPatch"`
+	}
+	_ = json.Unmarshal(result, &shaped)
+	switch {
+	case len(shaped.Patch) > 0:
+		// The change as it was made, with the lines around it.
+		var lines []string
+		for i, hunk := range shaped.Patch {
+			if i > 0 {
+				lines = append(lines, " ⋯")
+			}
+			lines = append(lines, hunk.Lines...)
+		}
+		tool.Diff, tool.Added, tool.Removed = strings.Join(lines, "\n"), 0, 0
+		for _, l := range lines {
+			switch {
+			case strings.HasPrefix(l, "+"):
+				tool.Added++
+			case strings.HasPrefix(l, "-"):
+				tool.Removed++
+			}
+		}
+	case b.IsError:
+		tool.Output = text
+	case shaped.Stdout != nil:
+		tool.Output = strings.TrimRight(*shaped.Stdout, "\n")
+		if stderr := strings.TrimRight(shaped.Stderr, "\n"); stderr != "" {
+			tool.Output = strings.TrimLeft(tool.Output+"\n"+stderr, "\n")
+		}
+	case tool.Verb == "Read" || tool.Verb == "Edited" || tool.Verb == "Wrote":
+		// The file itself is not a result worth showing.
+	default:
+		tool.Output = text
+	}
+	item.Tool, item.Done = &tool, true
+	c.to.Put(item)
+	if live {
+		kind := events.ToolFinished
+		if b.IsError {
+			kind = events.ToolFailed
+		}
+		c.to.Report(events.Event{Kind: kind, Provider: Provider, Session: conversation, ToolUse: b.ToolUseID, Digest: digest(line)})
+	}
+}
+
+// asked takes in something Claude Code wants the person to decide.
+func (c *Chat) asked(conversation string, m message, line []byte) {
+	var r struct {
+		Subtype     string            `json:"subtype"`
+		Tool        string            `json:"tool_name"`
+		Display     string            `json:"display_name"`
+		Input       json.RawMessage   `json:"input"`
+		Suggestions []json.RawMessage `json:"permission_suggestions"`
+		ToolUse     string            `json:"tool_use_id"`
+	}
+	if json.Unmarshal(m.Request, &r) != nil || r.Subtype != "can_use_tool" {
+		return
+	}
+	id := "ask:" + m.RequestID
+	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input}
+	ask := chat.Ask{Kind: chat.AskPermission}
+	state := chat.State{Status: chat.StatusBlocked, Kind: "permission"}
+	var input struct {
+		Command   string `json:"command"`
+		File      string `json:"file_path"`
+		Plan      string `json:"plan"`
+		Questions []struct {
+			Question string `json:"question"`
+			Header   string `json:"header"`
+			Many     bool   `json:"multiSelect"`
+			Options  []struct {
+				Label string `json:"label"`
+				Hint  string `json:"description"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	_ = json.Unmarshal(r.Input, &input)
+	switch r.Tool {
+	case "AskUserQuestion":
+		ask.Kind, ask.Title, state.Kind = chat.AskQuestion, "Has a question", "question"
+		for i, q := range input.Questions {
+			question := chat.Question{ID: strconv.Itoa(i), Header: q.Header, Text: q.Question, Many: q.Many}
+			for _, o := range q.Options {
+				question.Options = append(question.Options, chat.Option{ID: o.Label, Label: o.Label, Hint: o.Hint})
+			}
+			ask.Questions = append(ask.Questions, question)
+		}
+		ask.Detail = strings.Join(func() (all []string) {
+			for _, q := range input.Questions {
+				all = append(all, q.Question)
+			}
+			return
+		}(), "\n")
+	case "ExitPlanMode":
+		ask.Title, ask.Detail = "Has a plan to approve", input.Plan
+		ask.Options = []chat.Option{
+			{ID: optionAllow, Label: "Approve plan", Style: chat.StyleAllow},
+			{ID: optionDeny, Label: "Keep planning", Style: chat.StyleDeny},
+		}
+	default:
+		step := step(r.Tool, r.Input, c.Dir)
+		ask.Detail = step.Title
+		switch step.Verb {
+		case "Ran":
+			ask.Title = "Asks before running"
+		case "Edited", "Wrote":
+			ask.Title = "Asks before changing"
+		case "Read":
+			ask.Title = "Asks before reading"
+		default:
+			name := r.Display
+			if name == "" {
+				name = r.Tool
+			}
+			ask.Title = "Asks before using " + name
+		}
+		ask.Options = []chat.Option{{ID: optionAllow, Label: "Allow once", Style: chat.StyleAllow}}
+		// Claude Code offers rules that would stop it asking again. Relay
+		// passes on only the rules, and only for this session: it never has
+		// Claude Code write to a settings file, or change its mode.
+		for _, suggestion := range r.Suggestions {
+			var rule map[string]any
+			if json.Unmarshal(suggestion, &rule) != nil || rule["type"] != "addRules" || rule["behavior"] != "allow" {
+				continue
+			}
+			rule["destination"] = "session"
+			if limited, err := json.Marshal(rule); err == nil {
+				waiting.rules = append(waiting.rules, limited)
+			}
+		}
+		if len(waiting.rules) > 0 {
+			ask.Options = append(ask.Options, chat.Option{ID: optionAlways, Label: "Allow for this session", Style: chat.StyleAlways})
+		}
+		ask.Options = append(ask.Options, chat.Option{ID: optionDeny, Label: "Deny", Style: chat.StyleDeny})
+	}
+	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
+	c.mu.Lock()
+	c.asks[id], c.shown[id] = waiting, item
+	c.mu.Unlock()
+	c.to.Put(item)
+	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: conversation, Tool: r.Tool, ToolUse: r.ToolUse, Detail: ask.Detail, Digest: digest(line)})
+	c.to.State(state)
+}
+
+// ended takes in the end of a turn.
+func (c *Chat) ended(conversation string, m message, line []byte) {
+	c.mu.Lock()
+	stopped := c.stopping
+	c.stopping = false
+	// Whatever was still waiting or running when the turn ended is over.
+	waiting, running := c.shown, c.steps
+	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
+	c.mu.Unlock()
+	for _, item := range waiting {
+		answered := *item.Ask
+		answered.Answer = "No longer needed"
+		item.Ask, item.Done = &answered, true
+		c.to.Put(item)
+	}
+	for _, item := range running {
+		tool := *item.Tool
+		tool.Status = chat.ToolFailed
+		item.Tool, item.Done = &tool, true
+		c.to.Put(item)
+	}
+	failed := m.IsError || (m.Subtype != "" && m.Subtype != "success")
+	switch {
+	case stopped:
+		c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: "Stopped.", Done: true})
+		c.to.Report(events.Event{Kind: events.Interrupted, Provider: Provider, Session: conversation, Detail: "stopped by the person", Digest: digest(line)})
+	case failed:
+		text := strings.TrimSpace(m.Result)
+		if text == "" {
+			text = "Claude Code could not finish this turn."
+		}
+		c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: text, Done: true})
+		c.to.Report(events.Event{Kind: events.TurnFailed, Provider: Provider, Session: conversation, Turn: m.UUID, Detail: text, Digest: digest(line)})
+		if strings.Contains(text, "/login") {
+			c.to.State(chat.State{Status: chat.StatusError, Kind: "auth", Message: "Claude Code is signed out. Run claude in Terminal, sign in, then send your message again."})
+			return
+		}
+	default:
+		c.to.Report(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: conversation, Turn: m.UUID, Result: m.Result, Digest: digest(line)})
+	}
+	c.to.State(chat.State{Status: chat.StatusDone})
+}
+
+// step says how a tool call is shown.
+func step(name string, raw json.RawMessage, dir string) chat.Tool {
+	var input struct {
+		Command     string `json:"command"`
+		File        string `json:"file_path"`
+		Notebook    string `json:"notebook_path"`
+		Old         string `json:"old_string"`
+		New         string `json:"new_string"`
+		Content     string `json:"content"`
+		Pattern     string `json:"pattern"`
+		URL         string `json:"url"`
+		Query       string `json:"query"`
+		Description string `json:"description"`
+		Edits       []struct {
+			Old string `json:"old_string"`
+			New string `json:"new_string"`
+		} `json:"edits"`
+	}
+	_ = json.Unmarshal(raw, &input)
+	file := input.File
+	if file == "" {
+		file = input.Notebook
+	}
+	if inside, err := filepath.Rel(dir, file); err == nil && dir != "" && file != "" && !strings.HasPrefix(inside, "..") {
+		file = inside
+	}
+	tool := chat.Tool{Status: chat.ToolRunning}
+	switch name {
+	case "Bash":
+		tool.Verb, tool.Title = "Ran", input.Command
+	case "Edit", "MultiEdit", "NotebookEdit":
+		tool.Verb, tool.Title = "Edited", file
+		edits := input.Edits
+		if input.Old != "" || input.New != "" {
+			edits = append(edits, struct {
+				Old string `json:"old_string"`
+				New string `json:"new_string"`
+			}{input.Old, input.New})
+		}
+		var lines []string
+		for _, edit := range edits {
+			for _, l := range split(edit.Old) {
+				lines = append(lines, "-"+l)
+				tool.Removed++
+			}
+			for _, l := range split(edit.New) {
+				lines = append(lines, "+"+l)
+				tool.Added++
+			}
+		}
+		tool.Diff = strings.Join(lines, "\n")
+	case "Write":
+		tool.Verb, tool.Title = "Wrote", file
+		lines := split(input.Content)
+		tool.Added = len(lines)
+		if len(lines) > writeShown {
+			lines = append(lines[:writeShown], fmt.Sprintf("⋯ %d more lines", len(lines)-writeShown))
+		}
+		for i, l := range lines {
+			lines[i] = "+" + l
+		}
+		tool.Diff = strings.Join(lines, "\n")
+	case "Read":
+		tool.Verb, tool.Title = "Read", file
+	case "Grep", "Glob":
+		tool.Verb, tool.Title = "Searched", input.Pattern
+	case "WebSearch":
+		tool.Verb, tool.Title = "Searched", input.Query
+	case "WebFetch":
+		tool.Verb, tool.Title = "Fetched", input.URL
+	case "Task", "Agent":
+		tool.Verb, tool.Title = "Delegated", input.Description
+	default:
+		tool.Verb, tool.Title = "Used", strings.ReplaceAll(strings.TrimPrefix(name, "mcp__"), "__", ": ")
+	}
+	return tool
+}
+
+// writeShown is how many lines of a new file are shown.
+const writeShown = 200
+
+// split cuts text into lines, without a last empty one.
+func split(text string) []string {
+	if text == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimRight(text, "\n"), "\n")
+}
+
+// limits reads the subscription limits Claude Code reports after a reply.
+// Each window says how much of it is used, as a part of one.
+func limits(raw json.RawMessage, read time.Time) []usage.Reading {
+	type window struct {
+		Used   *float64 `json:"utilization"`
+		Resets float64  `json:"resetsAt"`
+	}
+	var info struct {
+		Windows struct {
+			FiveHour *window `json:"five_hour"`
+			SevenDay *window `json:"seven_day"`
+		} `json:"unifiedWindows"`
+	}
+	if json.Unmarshal(raw, &info) != nil {
+		return nil
+	}
+	var readings []usage.Reading
+	for _, limit := range []struct {
+		key, label string
+		*window
+	}{{usage.FiveHour, "5 hours", info.Windows.FiveHour}, {usage.Week, "Week", info.Windows.SevenDay}} {
+		if limit.window == nil || limit.Used == nil || *limit.Used < 0 || *limit.Used > 1 {
+			continue
+		}
+		r := usage.Reading{Provider: Provider, Account: usage.LocalAccount, Key: limit.key, Label: limit.label,
+			Left: 100 - *limit.Used*100, Verified: true, Read: read}
+		if limit.Resets > 0 {
+			r.Reset = time.UnixMilli(int64(limit.Resets * 1000))
+		}
+		readings = append(readings, r)
+	}
+	return readings
+}
+
+// history shows the earlier part of a conversation that is being carried
+// on, from the file Claude Code keeps of it. Claude Code calls that file's
+// form its own, so a line that cannot be read is skipped, and a file that
+// cannot be found shows nothing.
+func (c *Chat) history(conversation string) {
+	if !events.SafeID(conversation) || c.Home == "" {
+		return
+	}
+	found, _ := filepath.Glob(filepath.Join(c.Home, ".claude", "projects", "*", conversation+".jsonl"))
+	if len(found) == 0 {
+		return
+	}
+	file, err := os.Open(found[0])
+	if err != nil {
+		return
+	}
+	defer file.Close()
+	lines := bufio.NewReader(file)
+	for {
+		line, err := lines.ReadBytes('\n')
+		if strings.Contains(string(line[:min(len(line), 4096)]), `"type":"`) {
+			var m message
+			if json.Unmarshal(line, &m) == nil {
+				switch m.Type {
+				case "user":
+					c.user(conversation, m, line, false)
+				case "assistant":
+					c.assistant(conversation, m, line, false)
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	// A step with no result was cut short. How it ended is not known.
+	c.mu.Lock()
+	open := c.steps
+	c.steps = map[string]chat.Item{}
+	c.mu.Unlock()
+	for _, item := range open {
+		tool := *item.Tool
+		tool.Status = ""
+		item.Tool, item.Done = &tool, true
+		c.to.Put(item)
+	}
+}
+
+func digest(line []byte) string {
+	sum := sha256.Sum256(line)
+	return hex.EncodeToString(sum[:])
+}
+
+// newConversation returns a random UUID, the form Claude Code names
+// conversations in.
+func newConversation() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("claude: %w", err)
+	}
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
+}
