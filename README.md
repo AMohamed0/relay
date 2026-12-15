@@ -6,7 +6,7 @@ Relay is a macOS app that runs Claude Code, Codex and Antigravity sessions side 
 
 > Relay is in development.
 
-![The Relay workspace: sessions in the sidebar, a session's conversation in the middle, and the inspector with changes, checkpoint, delegations and allowance on the right](docs/images/workspace.png)
+![Relay’s chat shows a code edit, test output and an inline approval request, with sessions on the left and pull request checks on the right](docs/images/workspace.png)
 
 ## Requirements
 
