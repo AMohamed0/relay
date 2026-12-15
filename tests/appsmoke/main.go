@@ -50,6 +50,13 @@ func main() {
 			return session.Find(providers, name)
 		}
 	}
+	if host := os.Getenv("RELAY_SMOKE_HOST"); host != "" {
+		// A stand-in provider is run by the test's own host, which shows
+		// what it prints as a conversation.
+		options.Host = func(provider string, flags []string) []string {
+			return append([]string{host, provider}, flags...)
+		}
+	}
 	var printing sync.Mutex
 	var shown atomic.Pointer[application.WebviewWindow]
 	// What a piece of JavaScript reports comes back as a request to the page's own server.

@@ -5,14 +5,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"net"
 	"os"
-	"os/signal"
-	"path/filepath"
-	"syscall"
 	"time"
-
-	"golang.org/x/term"
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
@@ -69,20 +63,9 @@ func host(ctx context.Context, args []string) error {
 	}
 	defer store.Close()
 	told := os.Getenv("RELAY_NOTIFY")
-	// The window is the only thing let in. RELAY_APP names the app's own
-	// program, as the app set it when it started this session.
-	app, _ := filepath.EvalSymlinks(os.Getenv("RELAY_APP"))
 	one := &chat.Host{
 		Driver:   driver,
 		Terminal: os.Stdout,
-		Allow: func(conn net.Conn) bool {
-			from, err := chat.PeerProgram(conn)
-			if err != nil || app == "" {
-				return false
-			}
-			from, err = filepath.EvalSymlinks(from)
-			return err == nil && from == app
-		},
 		Record: func(e events.Event) {
 			// Stored, the ID is given back to the provider when the session is resumed.
 			if !events.SafeID(e.Session) {
@@ -118,43 +101,7 @@ func host(ctx context.Context, args []string) error {
 		},
 	}
 
-	path := chat.Socket(chats, session)
-	if err := os.MkdirAll(chats, 0o700); err != nil {
-		return err
-	}
-	// A socket left by a host that was killed is in the way of this one.
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	listener, err := net.Listen("unix", path)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(path)
-	if err := os.Chmod(path, 0o600); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGHUP, os.Interrupt)
-	defer stop()
-	go func() {
-		if err := one.Serve(ctx, listener); err != nil {
-			fmt.Fprintln(os.Stderr, "relay host:", err)
-		}
-	}()
-
-	// What the core types arrives as it is typed, not a line at a time, and
-	// is not echoed back. A paste is marked, so its line breaks stay in it.
-	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
-		if was, err := term.MakeRaw(fd); err == nil {
-			defer term.Restore(fd, was)
-		}
-		fmt.Fprint(os.Stdout, chat.AskForPaste)
-	}
-	go chat.Typed(os.Stdin, func(text string) {
-		if err := driver.Send(text); err != nil {
-			fmt.Fprintln(os.Stderr, "relay host:", err)
-		}
-	})
-	return driver.Run(ctx, one)
+	// RELAY_APP names the app's own program, as the app set it when it
+	// started this session. It is the only program the host lets in.
+	return one.Run(ctx, chats, session, os.Getenv("RELAY_APP"))
 }

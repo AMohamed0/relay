@@ -339,7 +339,7 @@ func TestClaudeCodeIsStartedWithoutItsScreenAndAsksThroughRelay(t *testing.T) {
 	// The settings for this hold the one allow rule and nothing that runs.
 	settings, err := ChatSettings("/Applications/Relay.app/Contents/Helpers/relay")
 	if err != nil || strings.Contains(string(settings), "hooks") || strings.Contains(string(settings), "statusLine") ||
-		!strings.Contains(string(settings), `Bash('/Applications/Relay.app/Contents/Helpers/relay' task *)`) {
+		!strings.Contains(string(settings), `Bash('/Applications/Relay.app/Contents/Helpers/relay' task *)`) || !strings.Contains(string(settings), `"showThinkingSummaries": true`) {
 		t.Errorf("settings = %s, %v", settings, err)
 	}
 }

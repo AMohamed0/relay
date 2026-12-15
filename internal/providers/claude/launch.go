@@ -121,12 +121,18 @@ func Settings(reporter string) ([]byte, error) {
 // and Claude Code draws no status line. What is left is the one allow rule
 // described at Settings: a session may run Relay's own task command without
 // being asked, which is how a worker reports by itself.
+//
+// It also asks for summaries of Claude Code's thinking, which the window
+// shows folded. Without the setting the thinking arrives empty. Claude Code
+// 2.1.347 honours it in print mode, though its documentation names only
+// interactive sessions.
 func ChatSettings(reporter string) ([]byte, error) {
 	if !filepath.IsAbs(reporter) {
 		return nil, errors.New("claude: settings need an absolute reporter path")
 	}
 	return json.MarshalIndent(map[string]any{
-		"permissions": map[string][]string{"allow": {"Bash(" + shellQuote(reporter) + " task *)"}},
+		"permissions":           map[string][]string{"allow": {"Bash(" + shellQuote(reporter) + " task *)"}},
+		"showThinkingSummaries": true,
 	}, "", "  ")
 }
 

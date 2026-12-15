@@ -42,6 +42,9 @@ type Options struct {
 	Executable func(name string) (string, error)
 	// Home is the person's home folder. Empty means the real one.
 	Home string
+	// Host builds the command line that runs a provider without its screen.
+	// Nil means the relay command inside the app.
+	Host func(provider string, flags []string) []string
 	// Hidden keeps the window and the Dock icon off the screen.
 	Hidden bool
 	// Middleware sees requests to the page's own server before the pages do.
@@ -154,6 +157,7 @@ func run(o Options) error {
 		Launcher: &session.Launcher{
 			Store: store, Socket: o.Socket, Reporter: reporter, Database: database, Support: o.Support,
 			App:        self,
+			Host:       o.Host,
 			Notify:     filepath.Join(o.Support, "n.sock"),
 			Env:        map[string]string{"PATH": path},
 			Executable: o.Executable,
