@@ -81,6 +81,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/crash/monitor.go":               1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
 		"internal/desktop/pull.go":                1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
 		"internal/integration/cli.go":             1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
+		"internal/providers/claude/chat.go":       1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
 		"cmd/relay/main.go":                       1, // the person's own status line command
 		"internal/providers/antigravity/usage.go": 1, // agy usage --json
 		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits
@@ -284,6 +285,116 @@ func TestRelayNeverRemovesAProvidersOwnChecks(t *testing.T) {
 	}
 }
 
+// Relay shows what a provider asks and passes on the answer the person
+// clicks. It never answers by itself. An answer can leave Relay by one road
+// only: the window calls Chats.Answer, which sends it to the session's host,
+// which hands it to the provider. Every step of that road is in one listed
+// place, so an answer made up anywhere else in the app fails here. What the
+// core types into a session is a message and is never read as an answer.
+func TestOnlyAClickInTheWindowAnswersWhatAProviderAsks(t *testing.T) {
+	_, files := source(t)
+	// Where a provider is handed an answer, and where an answer is put together.
+	hands := map[string]int{"internal/chat/host.go": 1}
+	builds := map[string]int{"internal/desktop/chats.go": 1}
+	handed, built := map[string]int{}, map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Answer" {
+					handed[name]++
+				}
+			case *ast.SelectorExpr:
+				// The command that carries an answer is named in two places
+				// besides where it is defined: where one is built and where
+				// the host reads which command it was given.
+				if from, ok := n.X.(*ast.Ident); ok && from.Name == "chat" && n.Sel.Name == "OpAnswer" {
+					built[name]++
+				}
+			case *ast.BasicLit:
+				// Spelled out instead of named, it would slip past the check above.
+				if value, ok := text(n); ok && value == "answer" && name != "internal/chat/chat.go" {
+					t.Errorf("%s spells out the answer command. Only chat.OpAnswer names it", name)
+				}
+			}
+			return true
+		})
+	}
+	for name, count := range handed {
+		if hands[name] != count {
+			t.Errorf("%s hands a provider an answer in %d places, and %d are listed. Only the host may, with what the window sent", name, count, hands[name])
+		}
+	}
+	for name, count := range built {
+		if builds[name] != count {
+			t.Errorf("%s builds an answer in %d places, and %d are listed. Only Chats.Answer may, from what the person clicked", name, count, builds[name])
+		}
+	}
+	for name, count := range hands {
+		if handed[name] != count {
+			t.Errorf("%s is listed as handing over an answer in %d places and does so in %d. Bring the list up to date", name, count, handed[name])
+		}
+	}
+	for name, count := range builds {
+		if built[name] != count {
+			t.Errorf("%s is listed as building an answer in %d places and does so in %d. Bring the list up to date", name, count, built[name])
+		}
+	}
+
+	// In the host, a command comes from a listener's own line and from
+	// nowhere else: Do is called once, on what the window sent.
+	calls := 0
+	ast.Inspect(files["internal/chat/host.go"], func(node ast.Node) bool {
+		if call, ok := node.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
+				calls++
+			}
+		}
+		return true
+	})
+	if calls != 1 {
+		t.Errorf("the host carries out commands from %d places, want only the one that reads a listener's line", calls)
+	}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok && name != "internal/chat/host.go" {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Do" {
+					if from, ok := sel.X.(*ast.Ident); ok && (from.Name == "host" || from.Name == "one" || from.Name == "h") {
+						t.Errorf("%s carries out a command on a host. Only a listener's own line may", name)
+					}
+				}
+			}
+			return true
+		})
+	}
+
+	// Only the app's own program is let in to follow a conversation or act in it.
+	run, err := os.ReadFile(filepath.Join(root, "internal", "chat", "run.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"PeerProgram(conn)", "from == app", `app == ""`} {
+		if !strings.Contains(string(run), part) {
+			t.Errorf("the host no longer checks who connects to it: %q is gone from internal/chat/run.go", part)
+		}
+	}
+
+	// In the window, an answer is sent from the conversation's own view alone.
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Chats.Answer(") && filepath.Base(path) != "Chat.tsx" {
+			t.Errorf("%s sends an answer to a provider. Only the conversation's view may, when the person clicks", filepath.Base(path))
+		}
+	}
+}
+
 // Only Post can use HTTP. It checks a closed list of destinations, refuses
 // redirects, and limits both time and response size. The frontend still
 // loads nothing from outside the app.
@@ -311,6 +422,8 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 	requests, sends := 0, 0
 	sockets := []string{
 		"internal/notify/notify.go", "internal/terminal/client.go", "internal/terminal/events.go", "internal/terminal/view.go",
+		// A session's host and the window talk over the session's own socket.
+		"internal/chat/host.go", "internal/chat/run.go", "internal/chat/peer_darwin.go", "internal/chat/peer_other.go", "internal/desktop/chats.go",
 	}
 	_, files := source(t)
 	for name, file := range files {
