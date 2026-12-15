@@ -54,3 +54,9 @@ linters:
         text: "ST1005"
         linters:
           - staticcheck
+      # And for why a provider could not take a message or an answer: the
+      # conversation shows it as it is.
+      - path: internal/providers/.*/chat\.go
+        text: "ST1005"
+        linters:
+          - staticcheck

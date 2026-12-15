@@ -82,6 +82,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/desktop/pull.go":                1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
 		"internal/integration/cli.go":             1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"internal/providers/claude/chat.go":       1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/antigravity/chat.go":  1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
 		"cmd/relay/main.go":                       1, // the person's own status line command
 		"internal/providers/antigravity/usage.go": 1, // agy usage --json
 		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits

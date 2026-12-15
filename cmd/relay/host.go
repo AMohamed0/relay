@@ -11,6 +11,7 @@ import (
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/notify"
+	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/usage"
 )
@@ -52,6 +53,10 @@ func host(ctx context.Context, args []string) error {
 	case claude.Provider:
 		driver = &claude.Chat{Dir: dir, Home: home, Launch: claude.Launch{
 			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume,
+		}}
+	case antigravity.Provider:
+		driver = &antigravity.Chat{Dir: dir, Launch: antigravity.Launch{
+			Executable: *executable, Mode: *mode, Model: *model, Effort: *effort, Conversation: *resume,
 		}}
 	default:
 		return fmt.Errorf("host: no provider named %q", provider)

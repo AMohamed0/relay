@@ -150,12 +150,13 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 			break
 		}
 	}
-	err = cmd.Wait()
+	gone := cmd.Wait()
 	to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
 	if ctx.Err() != nil {
-		return nil
+		// It was asked to stop, so how it left is no failure.
+		gone = nil
 	}
-	return err
+	return gone
 }
 
 // write sends Claude Code one line.

@@ -264,13 +264,13 @@ type Launch struct {
 	// Conversation resumes an earlier conversation by its ID. Antigravity
 	// allocates the ID of a new one itself, and Relay learns it from the first hook.
 	Conversation string
-	// Effort is the reasoning effort: low, medium, high, xhigh or max. Empty
+	// Effort is the reasoning effort: low, medium, high or xhigh. Empty
 	// leaves the model's own level in place.
 	Effort string
 }
 
 // efforts are the reasoning efforts Relay passes to Antigravity.
-var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+var efforts = []string{"low", "medium", "high", "xhigh"}
 
 // Efforts returns the reasoning efforts Relay passes to Antigravity.
 func Efforts() []string { return slices.Clone(efforts) }
