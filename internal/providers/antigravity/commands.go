@@ -1,0 +1,236 @@
+package antigravity
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+type modelRequest struct {
+	Session string `json:"sessionId"`
+	Model   string `json:"modelId"`
+}
+
+type option struct {
+	Session string `json:"sessionId"`
+	Config  string `json:"configId"`
+	Value   string `json:"value"`
+}
+
+type menu struct {
+	commands      []chat.SlashCommand
+	models        []chat.Choice
+	model, effort string
+	changing      bool
+	context       struct {
+		Used int64 `json:"used"`
+		Size int64 `json:"size"`
+	}
+}
+
+// configure reads the selected values from agy's full set of options. Return
+// the mode from this response alone so a stale value cannot confirm startup.
+func (m *menu) configure(raw json.RawMessage) string {
+	var r struct {
+		Options []struct {
+			ID    string `json:"id"`
+			Value any    `json:"currentValue"`
+		} `json:"configOptions"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return ""
+	}
+	var mode string
+	for _, o := range r.Options {
+		value, _ := o.Value.(string)
+		switch o.ID {
+		case "mode":
+			mode = value
+		case "model":
+			m.model = value
+		case "thought_level":
+			m.effort = value
+		}
+	}
+	return mode
+}
+
+// advertise replaces the whole command list, including when a command is
+// withdrawn. Configuration is handled separately and never sent as a prompt.
+func (m *menu) advertise(raw json.RawMessage) {
+	var r struct {
+		Commands []struct {
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Input       struct {
+				Hint string `json:"hint"`
+			} `json:"input"`
+		} `json:"availableCommands"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return
+	}
+	m.commands = nil
+	seen := map[string]bool{"model": true, "effort": true, "mode": true, "status": true, "context": true}
+	for _, cmd := range r.Commands {
+		if cmd.Name == "" || seen[cmd.Name] || strings.Contains(cmd.Name, "/") || strings.IndexFunc(cmd.Name, unicode.IsSpace) >= 0 || strings.IndexFunc(cmd.Name, unicode.IsControl) >= 0 {
+			continue
+		}
+		seen[cmd.Name] = true
+		hint := cmd.Input.Hint
+		if cmd.Name == "goal" && hint == "" {
+			hint = "goal"
+		}
+		m.commands = append(m.commands, chat.SlashCommand{Name: cmd.Name, Description: cmd.Description, Argument: hint})
+	}
+}
+
+// agy offers model IDs including their thinking level, but reports the
+// chosen model and level separately. Only offer combinations it knows.
+func (m *menu) controls() []chat.SlashCommand {
+	current := m.model
+	var levels []chat.Choice
+	for _, level := range efforts {
+		id := m.model + "-" + level
+		if offered(m.models, id) {
+			levels = append(levels, chat.Choice{ID: level, Label: level})
+			if level == m.effort {
+				current = id
+			}
+		}
+	}
+	var list []chat.SlashCommand
+	if len(m.models) > 0 {
+		list = append(list, chat.SlashCommand{Name: "model", Description: "Switch the model for this session", Choices: m.models, Current: current})
+	}
+	if len(levels) > 0 {
+		list = append(list, chat.SlashCommand{Name: "effort", Description: "Change the thinking level", Choices: levels, Current: m.effort})
+	}
+	return list
+}
+
+func offered(choices []chat.Choice, id string) bool {
+	return id != "" && slices.ContainsFunc(choices, func(choice chat.Choice) bool { return choice.ID == id })
+}
+
+func (c *Chat) publish() {
+	if !c.ready {
+		return
+	}
+	list := append(c.menu.controls(),
+		chat.SlashCommand{Name: "status", Description: "Show the model, thinking level and mode"},
+		chat.SlashCommand{Name: "context", Description: "Show how much context is in use"},
+	)
+	chat.Publish(c.to, append(list, c.menu.commands...))
+}
+
+func (c *Chat) notice(text string, warn bool) {
+	c.items++
+	c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: text, Warn: warn, Done: true})
+}
+
+var errChanging = errors.New("wait for Antigravity to confirm the change and send again")
+
+// errCommand turns down a message that Antigravity would run as a command.
+var errCommand = errors.New("that message starts with one of Antigravity's commands: pick the command from the menu, or start the message another way")
+
+// Slash runs an explicit command from the window. Only commands advertised
+// by the agent use session/prompt, as specified by ACP v1.
+func (c *Chat) Slash(name, args string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stdin == nil {
+		return errGone
+	}
+	if !c.ready {
+		return errors.New("wait for Antigravity to finish starting")
+	}
+	args = strings.TrimSpace(args)
+	switch name {
+	case "status", "context":
+		if args != "" {
+			return fmt.Errorf("/%s takes no arguments", name)
+		}
+		if name == "status" {
+			settings := []string{c.menu.model}
+			if c.menu.effort != "" {
+				settings = append(settings, c.menu.effort+" thinking")
+			}
+			c.notice(strings.Join(append(settings, c.Launch.Mode+" mode"), " · "), false)
+		} else if u := c.menu.context; u.Size > 0 {
+			c.notice(fmt.Sprintf("Using %d of %d context tokens.", u.Used, u.Size), false)
+		} else {
+			c.notice("Antigravity has not reported context usage yet.", false)
+		}
+		return nil
+	}
+	if c.menu.changing {
+		return errChanging
+	}
+	if c.turn != nil {
+		return errors.New("wait for Antigravity to finish this turn and try again")
+	}
+	for _, cmd := range c.menu.controls() {
+		if cmd.Name == name && offered(cmd.Choices, args) {
+			return c.change(name, args)
+		}
+	}
+	for _, cmd := range c.menu.commands {
+		if cmd.Name != name {
+			continue
+		}
+		if name == "goal" && args == "" {
+			return errors.New("write a goal after /goal")
+		}
+		text := "/" + name
+		if args != "" {
+			text += " " + args
+		}
+		c.queue = append(c.queue, text)
+		return c.advance()
+	}
+	return fmt.Errorf("that /%s command or choice is unavailable in Antigravity", name)
+}
+
+// change serializes setting changes. A rejected choice leaves the session
+// usable and is reported to the person, without starting a model turn.
+func (c *Chat) change(name, value string) error {
+	method := "session/set_config_option"
+	var params any = option{c.session, "thought_level", value}
+	if name == "model" {
+		method, params = "session/set_model", modelRequest{c.session, value}
+	}
+	err := c.call(method, params, func(result json.RawMessage, failed *problem, _ []byte) {
+		c.menu.changing = false
+		if failed != nil {
+			c.notice("Antigravity could not change the "+name+". "+failed.Message, true)
+			return
+		}
+		if name == "model" {
+			// A successful set_model has an empty result.
+			c.menu.model, c.menu.effort = value, ""
+			for _, level := range efforts {
+				if model, ok := strings.CutSuffix(value, "-"+level); ok {
+					c.menu.model, c.menu.effort = model, level
+					break
+				}
+			}
+		} else {
+			c.menu.configure(result)
+			if c.menu.effort != value {
+				c.notice("Antigravity did not confirm the thinking level.", true)
+				return
+			}
+		}
+		c.publish()
+		c.notice("Antigravity set the "+name+" to "+value+".", false)
+	})
+	c.menu.changing = err == nil
+	return err
+}

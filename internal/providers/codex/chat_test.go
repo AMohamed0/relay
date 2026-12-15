@@ -210,7 +210,7 @@ func TestANewConversationOpensAThreadThatAlwaysAsks(t *testing.T) {
 	lines := recording(t, "start.ndjson")
 	c.begin()
 	same(t, "the greeting", sent(wrote), []string{
-		`{"id":1,"method":"initialize","params":{"clientInfo":{"name":"relay","title":"Relay","version":"1"}}}`,
+		`{"id":1,"method":"initialize","params":{"capabilities":{"experimentalApi":true,"requestAttestation":false},"clientInfo":{"name":"relay","title":"Relay","version":"1"}}}`,
 	})
 	if got := rec.status(); len(got) != 0 {
 		t.Errorf("states before the thread is open = %q, want none", got)
@@ -237,8 +237,12 @@ func TestANewConversationOpensAThreadThatAlwaysAsks(t *testing.T) {
 	if week.Key != usage.Week || week.Left != 65 || !week.Verified || !week.Read.Equal(clock) || len(week.Account) != 12 || week.Provider != Provider {
 		t.Errorf("the week = %+v, want 65%% left, under the account's fingerprint", week)
 	}
-	if len(sent(wrote)) != 0 || len(rec.Snapshot().Items) != 0 {
-		t.Error("a new conversation wrote or showed something nobody asked for")
+	same(t, "only discovers models and skills", sent(wrote), []string{
+		`{"id":4,"method":"model/list","params":{}}`,
+		`{"id":5,"method":"skills/list","params":{"cwds":["/Users/sam/project"]}}`,
+	})
+	if len(rec.Snapshot().Items) != 0 {
+		t.Error("a new conversation showed something nobody asked for")
 	}
 }
 
@@ -253,8 +257,8 @@ func TestAMessageSentWhileCodexStartsIsKeptAndSentOnce(t *testing.T) {
 		c.read(line)
 	}
 	all := sent(wrote)
-	want := `{"id":4,"method":"turn/start","params":{"effort":"low","input":[{"text":"hello","type":"text"}],"summary":"auto","threadId":"` + threadEdit + `"}}`
-	if len(all) != 5 || all[4] != want {
+	want := `{"id":6,"method":"turn/start","params":{"effort":"low","input":[{"text":"hello","type":"text"}],"summary":"auto","threadId":"` + threadEdit + `"}}`
+	if len(all) != 7 || all[6] != want {
 		t.Errorf("wrote %q, want the held message last, as %s", all, want)
 	}
 	same(t, "states", rec.status(), []string{chat.StatusIdle, chat.StatusWorking})
@@ -316,9 +320,10 @@ func TestCarryingOnShowsTheEarlierConversationFromCodex(t *testing.T) {
 		t.Errorf("the session started as %+v, want a resume", rec.report(events.SessionStarted))
 	}
 	same(t, "states", rec.status(), []string{chat.StatusIdle})
-	if len(sent(wrote)) != 0 {
-		t.Error("something was written after the last page")
-	}
+	same(t, "only discovers models and skills after the last page", sent(wrote), []string{
+		`{"id":6,"method":"model/list","params":{}}`,
+		`{"id":7,"method":"skills/list","params":{"cwds":["/Users/sam/project"]}}`,
+	})
 }
 
 func TestATurnShowsItsStepsAndReportsThem(t *testing.T) {
@@ -332,7 +337,7 @@ func TestATurnShowsItsStepsAndReportsThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "the message", sent(wrote), []string{
-		`{"id":4,"method":"turn/start","params":{"input":[{"text":"Make the note.","type":"text"}],"summary":"auto","threadId":"` + threadEdit + `"}}`,
+		`{"id":6,"method":"turn/start","params":{"input":[{"text":"Make the note.","type":"text"}],"summary":"auto","threadId":"` + threadEdit + `"}}`,
 	})
 	for _, line := range recording(t, "edit.ndjson") {
 		c.read(line)
@@ -737,10 +742,11 @@ func TestTheOtherStepsAreShownAndWhatIsUnknownIsPassedOver(t *testing.T) {
 	say(c, "turn/plan/updated", `{`+here+`,"explanation":null,"plan":[{"step":"Read","status":"completed"},{"step":"Fix","status":"inProgress"},{"step":"Test","status":"pending"}]}`)
 	say(c, "item/plan/delta", `{`+here+`,"itemId":"p1","delta":"1. Read"}`)
 	end(`{"type":"plan","id":"p1","text":"1. Read\n2. Fix"}`)
+	end(`{"type":"contextCompaction","id":"x1"}`)
+	end(`{"type":"exitedReviewMode","id":"r1","review":"No regressions found."}`)
 	// Kinds of item and notice Relay does not know, and what is not Codex's
 	// protocol at all.
 	begin(`{"type":"hologram","id":"h1","status":{"odd":true},"text":7}`)
-	end(`{"type":"contextCompaction","id":"x1"}`)
 	say(c, "thread/somethingNew", `{"threadId":7,"turn":"soon","item":[1,2]}`)
 	say(c, "item/completed", `{"threadId":"01900000-0000-7000-8000-000000000099","turnId":"t","item":{"type":"agentMessage","id":"msg_2","text":"From a thread nobody knows."}}`)
 	c.read([]byte("not json\n"))
@@ -756,6 +762,8 @@ func TestTheOtherStepsAreShownAndWhatIsUnknownIsPassedOver(t *testing.T) {
 		"  text: They pass.",
 		"Used update_plan [ok]",
 		"text: 1. Read\n2. Fix",
+		"notice: Codex compacted the conversation.",
+		"text: No regressions found.",
 	})
 	if used := rec.item("m1").Tool; used.Output != "found it" {
 		t.Errorf("the tool returned %q", used.Output)
@@ -902,7 +910,7 @@ while IFS= read -r line; do
 	*'"method":"initialized"'*) ;;
 	*'"method":"initialize"'*) echo '{"id":1,"result":{}}' ;;
 	*thread/start*) echo '{"id":3,"result":{"thread":{"id":"`+threadEdit+`"},"cwd":"/Users/sam/project"}}' ;;
-	*turn/start*) echo '{"id":4,"result":{"turn":{"id":"`+turn+`","status":"inProgress"}}}' ;;
+	*turn/start*) echo '{"id":6,"result":{"turn":{"id":"`+turn+`","status":"inProgress"}}}' ;;
 	*turn/interrupt*) echo '{"method":"turn/completed","params":{"threadId":"`+threadEdit+`","turn":{"id":"`+turn+`","status":"interrupted"}}}' ;;
 	esac
 done
@@ -948,7 +956,7 @@ echo left >> '`+seen+`'
 		t.Fatal(err)
 	}
 	// Codex was told to end its turn, and then left by itself.
-	stop := `{"id":5,"method":"turn/interrupt","params":{"threadId":"` + threadEdit + `","turnId":"` + turn + `"}}` + "\nleft\n"
+	stop := `{"id":7,"method":"turn/interrupt","params":{"threadId":"` + threadEdit + `","turnId":"` + turn + `"}}` + "\nleft\n"
 	if !strings.HasSuffix(string(told), stop) {
 		t.Errorf("Codex was told\n%s\nwant it to end with\n%s", told, stop)
 	}

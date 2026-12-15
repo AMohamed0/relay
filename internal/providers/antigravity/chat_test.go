@@ -17,12 +17,15 @@ import (
 
 // record is a conversation as a driver tells it, kept the way a host keeps one.
 type record struct {
-	order   []string
-	items   map[string]chat.Item
-	states  []string
-	message string
-	reports []events.Event
+	order    []string
+	items    map[string]chat.Item
+	states   []string
+	message  string
+	reports  []events.Event
+	commands []chat.SlashCommand
 }
+
+func (r *record) Commands(commands []chat.SlashCommand) { r.commands = commands }
 
 func (r *record) Put(item chat.Item) {
 	if r.items == nil {

@@ -4,7 +4,7 @@
 // is kept by its ID and has its own listeners, so a change to one item draws
 // that item again and nothing else.
 import { createContext, useCallback, useSyncExternalStore } from "react";
-import type { Item, State as Doing, Update } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import type { Item, State as Doing, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 
 export type { Item, Doing };
 export type { Ask, Option, Question, Tool } from "../bindings/github.com/AMohamed0/relay/internal/chat";
@@ -14,6 +14,7 @@ const none: string[] = [];
 
 // The list of top-level items, the provider's state, and "any change at all" each have a key of their own.
 // An item's key is its ID, and the helpers under a step are listed at "under:" and the step's ID.
+const COMMANDS = "commands";
 const LIST = "\u0000list";
 const DOING = "\u0000doing";
 const NEWS = "\u0000news";
@@ -42,6 +43,7 @@ export class Conversation {
   private order: string[] = [];
   private top: string[] = none;
   private nested = new Map<string, string[]>();
+  commands: SlashCommand[] = [];
   private doing: Doing = starting;
   private listeners = new Map<string, Set<() => void>>();
   // told is false until Go has sent the conversation once.
@@ -95,6 +97,10 @@ export class Conversation {
     const dirty = new Set<string>([ANY]);
     let moved = false;
     for (const update of updates) {
+      if (update.snapshot || update.commands) {
+        this.commands = update.snapshot?.commands ?? update.commands ?? [];
+        dirty.add(COMMANDS);
+      }
       if (update.snapshot) {
         if (!this.told) dirty.add(DOING);
         this.told = true;
@@ -184,6 +190,10 @@ export class Conversation {
 function useKey<T>(conversation: Conversation, key: string, read: () => T): T {
   const subscribe = useCallback((listener: () => void) => conversation.on(key, listener), [conversation, key]);
   return useSyncExternalStore(subscribe, read);
+}
+
+export function useCommands(conversation: Conversation) {
+  return useKey(conversation, COMMANDS, () => conversation.commands);
 }
 
 export function useItem(conversation: Conversation, id: string): Item | undefined {

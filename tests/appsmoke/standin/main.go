@@ -5,7 +5,8 @@
 // stand-in: a small shell script that reports its status to the core's way
 // (OSC 7501), prints lines and reads lines. What the script prints becomes
 // the conversation, a message becomes a line it reads, and a prompt of its
-// own becomes an ask that only a click in the window answers. No
+// own becomes an ask that only a click in the window answers. It offers one
+// command of its own, /echo, as a provider offers its commands. No
 // subscription is used.
 //
 // It is started as: standin <provider> --executable <script> [other flags].
@@ -64,6 +65,8 @@ func (b *bridge) id(kind string) string {
 
 func (b *bridge) Run(ctx context.Context, to chat.Sink) error {
 	b.to = to
+	// A command of the stand-in's own, as a real provider offers its commands.
+	chat.Publish(to, []chat.SlashCommand{{Name: "echo", Description: "Say the words back", Argument: "[words]"}})
 	cmd := exec.CommandContext(ctx, b.script, os.Args[2:]...)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -181,3 +184,20 @@ func (b *bridge) Answer(c chat.Command) error {
 }
 
 func (b *bridge) Interrupt() error { return nil }
+
+// Slash runs the stand-in's one command: the script is given a line that
+// says a command was picked, which no message can be mistaken for.
+func (b *bridge) Slash(name, args string) error {
+	if name != "echo" {
+		return errors.New("/" + name + " is unavailable in this stand-in")
+	}
+	b.mu.Lock()
+	if b.ask != nil {
+		b.mu.Unlock()
+		return errors.New("the stand-in is waiting for an answer, and a command is not one")
+	}
+	id := b.id("user")
+	b.mu.Unlock()
+	b.to.Put(chat.Item{ID: id, Kind: chat.KindUser, Text: strings.TrimSpace("/echo " + args), Done: true})
+	return b.write("command echo " + strings.ReplaceAll(args, "\n", " "))
+}

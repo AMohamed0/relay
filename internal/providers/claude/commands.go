@@ -1,0 +1,194 @@
+package claude
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+// Claude Code 2.1.347 sends its commands, models and output styles in the
+// initialize response. A later commands_changed replaces the commands only.
+const commandRequest = "relay-commands"
+
+type commandInfo struct {
+	Name, Description, MenuDescription, ArgumentHint string
+	Aliases                                          []string
+}
+
+func (c *Chat) initializeCommands(raw json.RawMessage) {
+	var reply struct {
+		ID       string `json:"request_id"`
+		Subtype  string
+		Response json.RawMessage
+	}
+	if json.Unmarshal(raw, &reply) != nil || reply.ID != commandRequest || reply.Subtype != "success" {
+		return
+	}
+	c.updateCommands(reply.Response)
+}
+
+func choices(values ...string) []chat.Choice {
+	out := make([]chat.Choice, 0, len(values))
+	for _, value := range values {
+		out = append(out, chat.Choice{ID: value, Label: value})
+	}
+	return out
+}
+
+func (c *Chat) updateCommands(raw json.RawMessage) {
+	var info struct {
+		Commands     []commandInfo
+		Models       []struct{ Value, DisplayName string }
+		Styles       []string `json:"available_output_styles"`
+		FastDisabled string   `json:"fast_mode_disabled_reason"`
+	}
+	if json.Unmarshal(raw, &info) != nil || info.Commands == nil {
+		return
+	}
+	if c.pickers == nil {
+		c.pickers = map[string][]chat.Choice{
+			"effort":       choices(append(Efforts(), "auto", "ultracode on", "ultracode off")...),
+			"output-style": choices(info.Styles...),
+		}
+		if info.FastDisabled == "" {
+			c.pickers["fast"] = choices("on", "off")
+		}
+		for _, m := range info.Models {
+			if m.Value != "" {
+				c.pickers["model"] = append(c.pickers["model"], chat.Choice{ID: m.Value, Label: cmp.Or(m.DisplayName, m.Value)})
+			}
+		}
+	}
+	current := map[string]string{"model": c.Launch.Model, "effort": c.Launch.Effort}
+	for _, cmd := range c.commands {
+		current[cmd.Name] = cmd.Current
+	}
+	seen := map[string]bool{}
+	var commands []chat.SlashCommand
+	for _, cmd := range info.Commands {
+		// Relay starts a new session for /clear. The others require the
+		// terminal or a server-launched workflow.
+		switch cmd.Name {
+		case "clear", "focus", "__remote-workflow", "workflow-launch-exec":
+			continue
+		case "fast":
+			if c.pickers["fast"] == nil {
+				continue
+			}
+		}
+		for _, name := range append([]string{cmd.Name}, cmd.Aliases...) {
+			if seen[name] || name == "" || strings.Contains(name, "/") || strings.IndexFunc(name, unicode.IsSpace) >= 0 || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+				continue
+			}
+			seen[name] = true
+			commands = append(commands, chat.SlashCommand{
+				Name: name, Description: cmp.Or(cmd.MenuDescription, cmd.Description), Argument: cmd.ArgumentHint,
+				Choices: c.pickers[cmd.Name], Current: current[cmd.Name],
+			})
+		}
+	}
+	c.publishCommands(commands)
+}
+
+func (c *Chat) publishCommands(commands []chat.SlashCommand) {
+	c.mu.Lock()
+	c.commands = commands
+	c.mu.Unlock()
+	chat.Publish(c.to, commands)
+}
+
+// Slash uses Claude Code's own command parser. In print mode /model and
+// /effort run locally and skills run with their workspace and arguments.
+func (c *Chat) Slash(name, args string) error {
+	c.mu.Lock()
+	known := slices.ContainsFunc(c.commands, func(cmd chat.SlashCommand) bool { return cmd.Name == name })
+	c.mu.Unlock()
+	if !known {
+		return fmt.Errorf("/%s is unavailable in this Claude Code session", name)
+	}
+	line := commandLine(name, args)
+	if changesPermissions(line) {
+		return errors.New("choose a permission mode when starting a session")
+	}
+	return c.say(line, false)
+}
+
+func commandLine(name, args string) string {
+	if args != "" {
+		return "/" + name + " " + args
+	}
+	return "/" + name
+}
+
+// changesPermissions reports whether a command line would change what Claude
+// Code may do without asking. /settings is Claude Code's alias for /config,
+// and either can set the permission mode or the permission rules. Those are
+// chosen in Relay's own picker when a session starts, from the modes Relay
+// offers, and never from inside a session.
+func changesPermissions(line string) bool {
+	lower := strings.ToLower(strings.TrimSpace(line))
+	fields := strings.Fields(lower)
+	if len(fields) == 0 || (fields[0] != "/config" && fields[0] != "/settings") {
+		return false
+	}
+	return strings.Contains(lower, "permission") || strings.Contains(lower, "defaultmode")
+}
+
+type localCommand struct {
+	Command, Args, Form string
+}
+
+// Local commands do not echo a user message. The assistant's reply names the
+// command, with a note when a setting actually changed.
+func (c *Chat) localCommand(id string, run localCommand) {
+	c.to.Put(chat.Item{ID: "user:" + id, Kind: chat.KindUser, Text: commandLine(run.Command, run.Args), Done: true})
+	if (run.Form != "note" && run.Form != "note_and_more") || len(c.pickers[run.Command]) == 0 {
+		return
+	}
+	commands := slices.Clone(c.commands)
+	for i, cmd := range commands {
+		if cmd.Name == run.Command {
+			commands[i].Current = run.Args
+		}
+	}
+	c.publishCommands(commands)
+}
+
+// Skills are replayed as a user message containing the command name and
+// arguments. The order of the tags differs in the history file.
+func commandText(text string) string {
+	if !strings.HasPrefix(text, "<command-") {
+		return text
+	}
+	_, rest, _ := strings.Cut(text, "<command-name>/")
+	name, _, ok := strings.Cut(rest, "</command-name>")
+	if !ok || name == "" {
+		return text
+	}
+	_, rest, _ = strings.Cut(text, "<command-args>")
+	args, _, _ := strings.Cut(rest, "</command-args>")
+	return commandLine(name, args)
+}
+
+// In history Claude stores local replies as system notes, not assistant turns.
+func (c *Chat) localOutput(id string, line []byte) {
+	var item struct{ Content string }
+	if json.Unmarshal(line, &item) != nil {
+		return
+	}
+	for _, stream := range []string{"stdout", "stderr"} {
+		tag := "local-command-" + stream
+		if text, ok := strings.CutPrefix(item.Content, "<"+tag+">"); ok {
+			text = strings.TrimSuffix(text, "</"+tag+">")
+			if text != "" {
+				c.to.Put(chat.Item{ID: id + ":0", Kind: chat.KindText, Text: text, Done: true})
+			}
+		}
+	}
+}

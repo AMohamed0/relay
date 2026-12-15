@@ -525,6 +525,32 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Errorf("the first message was typed %d times, want once", count)
 	}
 
+	// A slash in the message box opens the commands: the provider's own, as its
+	// host offers them, beside Relay's.
+	box := `smoke.field("Message Claude Code in check the reconnect test")`
+	p.do(box + `.focus(); smoke.fill("Message Claude Code in check the reconnect test", "/")`)
+	p.until("the commands", `document.querySelectorAll(".pane .slash li").length > 3`)
+	if menu := p.read(`[...document.querySelectorAll(".pane .slash li")].filter((row) => ["/echo", "/checkpoint"].includes(row.querySelector("b").textContent)).map((row) => row.querySelector("b").textContent + " by " + row.querySelector("small").textContent).join()`); menu != `"/echo by Claude Code,/checkpoint by Relay"` {
+		t.Errorf("the commands offered are %s, want the provider's /echo and Relay's /checkpoint, each marked as whose it is", menu)
+	}
+	// The provider's command runs when it is picked, with what was written after it.
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "/echo twice over"); smoke.submit(` + box + `)`)
+	p.until("the provider's command carried out", `smoke.screen().includes("heard command echo twice over")`)
+	// A slash that names no command sends nothing, and says so.
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "/nonsense now"); smoke.submit(` + box + `)`)
+	p.until("the unknown command turned down", `document.querySelector(".pane .composer [role=alert]")?.textContent.includes("No message was sent")`)
+	if strings.Contains(p.read(`smoke.screen()`), "nonsense") {
+		t.Error("a slash that names no command reached the provider")
+	}
+	// One of Relay's own commands acts in the window and sends the provider nothing.
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "/inspector"); smoke.submit(` + box + `)`)
+	p.until("the inspector hidden by Relay's command", `!document.querySelector(".inspect")`)
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "/inspector"); smoke.submit(` + box + `)`)
+	p.until("the inspector back", `document.querySelector(".inspect")`)
+	if strings.Contains(p.read(`smoke.screen()`), "inspector") {
+		t.Error("one of Relay's commands reached the provider")
+	}
+
 	// The provider changed a file. The folder is not a repository, and the inspector says so.
 	p.until("the note about Git", `smoke.text(".inspect p").some((line) => line.startsWith("This folder is not a Git repository"))`)
 
@@ -1643,6 +1669,17 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 
 	// The conversation is Relay's own drawing of it: the message that was sent and the provider's reply.
 	p.until("the message and the reply in the conversation", `document.querySelector(".pane .chat .item.user")?.innerText.includes("single word ok") && [...document.querySelectorAll(".pane .chat .item.text")].some((reply) => reply.innerText.toLowerCase().includes("ok"))`)
+
+	// A slash in the message box offers the provider's own commands, as the
+	// running provider lists them, beside Relay's.
+	p.do(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  box.focus();
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, "/");
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+})()`)
+	p.until("the provider's own commands in the menu", fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li small")].filter((tag) => tag.textContent === %q).length > 1`, name))
+	t.Logf("%s offers: %s", name, p.read(fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li")].filter((row) => row.querySelector("small").textContent === %q).map((row) => row.querySelector("b").textContent).join(" ")`, name)))
 
 	store, err := storage.Open(ctx, filepath.Join(support, "relay.db"))
 	if err != nil {

@@ -4,48 +4,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { actions, message } from "./state";
+import { actions, firstCommands, message } from "./state";
 import type { Session, State } from "./state";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
-import "./composer.css";
-
-// Relay commands run in the window. None of them sends text to the provider.
-// To add one, add an entry here.
-type Run = { session: Session; open: (dialog: Dialog) => void };
-type RelayCommand = {
-  name: string;
-  summary: string;
-  // when hides a command that does not apply to this session. Omitted means always.
-  when?: (session: Session) => boolean;
-  run: (ctx: Run) => void | Promise<void>;
-};
-
-const commands: RelayCommand[] = [
-  { name: "new", summary: "Start a session in this workspace", run: () => actions.newSession() },
-  { name: "settings", summary: "Open settings", run: ({ open }) => open({ kind: "settings" }) },
-  { name: "search", summary: "Find a session by name", run: ({ open }) => open({ kind: "search" }) },
-  {
-    name: "find",
-    summary: "Find text in this session",
-    run: () => {
-      window.dispatchEvent(new Event("relay:find"));
-    },
-  },
-  { name: "inspector", summary: "Show or hide the inspector", run: () => actions.inspector() },
-  { name: "rename", summary: "Rename this session", run: ({ session, open }) => open({ kind: "rename", session }) },
-  { name: "handoff", summary: "Hand this work to another session", run: ({ session, open }) => open({ kind: "handoff", session }) },
-  { name: "checkpoint", summary: "Save a checkpoint of this session", run: ({ session, open }) => open({ kind: "checkpoint", session }) },
-  { name: "end", summary: "End this session", run: ({ session, open }) => open({ kind: "end", session }) },
-  { name: "resume", summary: "Carry on the same conversation", when: (s) => !s.live && s.resumable, run: ({ session }) => actions.resume(session.id) },
-  { name: "restart", summary: "Start again in a new conversation", when: (s) => !s.live && !s.resumable, run: ({ session }) => actions.restart(session.id) },
-];
-
-// A command line is "/" and letters with no space yet. Anything else is a message.
-function commandQuery(text: string): string | null {
-  if (!text.startsWith("/") || /\s/.test(text)) return null;
-  return text.slice(1).toLowerCase();
-}
+import { useCommands } from "./conversation";
+import type { Conversation } from "./conversation";
+import { combined, generalCommands, useSlash } from "./Slash";
+import type { Action } from "./Slash";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
@@ -57,25 +23,76 @@ function hold(session: Session): string {
 }
 
 // view is the open conversation the message goes through. It is empty for the moment it takes to open.
-export function Composer({ s, session, view, focused, open, onSent }: { s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void }) {
+export function Composer({ conversation, s, session, view, focused, open, onSent }: { conversation: Conversation; s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  // active is the highlighted command in the menu. closed is the text the person dismissed the menu for.
-  const [active, setActive] = useState(0);
-  const [closed, setClosed] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const name = providerName(s, session.provider);
   const held = hold(session);
   const workspace = s.workspaces.find((w) => w.id === session.workspace);
   const branch = session.branch || s.repos[session.workspace]?.branch;
 
-  const query = commandQuery(text);
-  const items = query === null ? [] : commands.filter((cmd) => (!cmd.when || cmd.when(session)) && cmd.name.startsWith(query));
-  const menuOpen = items.length > 0 && closed !== text && !held;
-  const current = Math.min(active, Math.max(items.length - 1, 0));
-  const listId = `slash-${session.id}`;
-  const optionId = (i: number) => `${listId}-${i}`;
+  const remote = useCommands(conversation);
+  const provider = s.providers.find((p) => p.id === session.provider);
+  const controls = remote.map((cmd) => {
+    if (cmd.choices?.length || cmd.name !== "model") return cmd;
+    return { ...cmd, choices: provider?.models.map((m) => ({ id: m.id, label: m.name })) };
+  });
+  const local: Action[] = [
+    { name: "new", description: "Start a session in this workspace", run: actions.newSession },
+    { name: "clear", description: "Start fresh and keep this session", run: actions.newSession },
+    { name: "find", description: "Find text in this session", run: () => { window.dispatchEvent(new Event("relay:find")); } },
+    { name: "inspector", description: "Show or hide the inspector", run: () => actions.inspector() },
+    { name: "diff", description: "Show changed files in the inspector", run: () => actions.inspector(true) },
+    { name: "rename", description: "Rename this session", argument: "[title]", run: (title) => title ? actions.rename(session.id, title) : open({ kind: "rename", session }) },
+    { name: "handoff", description: "Hand this work to another session", run: () => open({ kind: "handoff", session }) },
+    { name: "checkpoint", description: "Save a checkpoint of this session", run: () => open({ kind: "checkpoint", session }) },
+    { name: "delegate", description: "Delegate a task", run: () => open({ kind: "delegate", session }) },
+    { name: "history", description: "Show session checkpoints", run: () => open({ kind: "history", session }) },
+    { name: "copy", description: "Copy the last reply", run: async () => {
+      const last = conversation.all().reverse().find((item) => item.kind === "text" && !item.parent);
+      if (!last) throw new Error("There is no reply to copy yet.");
+      await navigator.clipboard.writeText(last.text);
+    } },
+    { name: "end", description: "End this session", run: () => open({ kind: "end", session }) },
+    ...generalCommands(open).filter((cmd) => cmd.name !== "usage" || !remote.some((c) => c.name === "usage")),
+  ];
+  if (session.provider === "claude") local.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
+  if (session.status === "working") local.push({ name: "stop", description: "Stop the current turn", run: () => Chats.Stop(view) });
+  if (session.provider === "codex") {
+    for (const alias of ["quit", "exit"]) local.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
+  }
+
+  async function run(name: string, args: string) {
+    onSent();
+    await Chats.Slash(view, name, args);
+  }
+
+  const slash = useSlash({
+    field, provider: name, commands: combined(local, controls, run), text, setText, problem: setProblem, disabled: !!held || busy || !view,
+  });
+
+  // A provider can announce commands after initialisation. Wait for the
+  // requested name, and leave an unavailable command editable on timeout.
+  useEffect(() => {
+    const pending = firstCommands.get(session.id);
+    if (!pending || !view || held) return;
+    if (!pending.name) {
+      firstCommands.delete(session.id);
+      setText("/");
+    } else if (remote.some((cmd) => cmd.name === pending.name)) {
+      firstCommands.delete(session.id);
+      void Chats.Slash(view, pending.name, pending.args).catch((error) => setProblem(message(error)));
+    } else {
+      const timer = window.setTimeout(() => {
+        firstCommands.delete(session.id);
+        setText((now) => now || ("/" + pending.name + " " + pending.args).trimEnd());
+        setProblem("/" + pending.name + " was not offered by " + name + ". No message was sent.");
+      }, 10000);
+      return () => clearTimeout(timer);
+    }
+  }, [session.id, name, view, remote, held]);
 
   // The message box is the place to type whenever this session is the one on screen. When a session
   // that was held can take messages again, the box takes the focus only if nothing else has it.
@@ -108,15 +125,9 @@ export function Composer({ s, session, view, focused, open, onSent }: { s: State
     return () => observer.disconnect();
   }, []);
 
-  // Keep the highlighted command in view when the list scrolls.
-  useEffect(() => {
-    if (menuOpen) document.getElementById(optionId(current))?.scrollIntoView({ block: "nearest" });
-    // optionId depends only on listId, which the effect does not need to track.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [current, menuOpen]);
-
   async function send() {
     if (!text.trim() || busy || held || !view) return;
+    if (slash.submit()) return;
     const sent = text;
     setBusy(true);
     setProblem("");
@@ -134,35 +145,8 @@ export function Composer({ s, session, view, focused, open, onSent }: { s: State
     field.current?.focus();
   }
 
-  async function runCommand(cmd: RelayCommand) {
-    setText("");
-    setClosed(null);
-    setProblem("");
-    try {
-      await cmd.run({ session, open });
-    } catch (error) {
-      setProblem(message(error));
-    }
-  }
-
   function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    // The IME is still composing when Enter confirms a character. That Enter is not a send.
-    // WebKit ends the composition before this keydown, so isComposing is already false there: key code 229 is what marks it.
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (menuOpen) {
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-        event.preventDefault();
-        const step = event.key === "ArrowDown" ? 1 : -1;
-        setActive((current + step + items.length) % items.length);
-      } else if (event.key === "Escape") {
-        event.preventDefault();
-        setClosed(text);
-      } else if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
-        event.preventDefault();
-        void runCommand(items[current]);
-      }
-      return;
-    }
+    if (slash.key(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void send();
@@ -177,30 +161,7 @@ export function Composer({ s, session, view, focused, open, onSent }: { s: State
         void send();
       }}
     >
-      {menuOpen && (
-        <div className="slash">
-          <ul role="listbox" id={listId} aria-label="Commands">
-            {items.map((cmd, i) => (
-              <li
-                key={cmd.name}
-                id={optionId(i)}
-                role="option"
-                aria-selected={i === current}
-                className={i === current ? "on" : undefined}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  void runCommand(cmd);
-                }}
-                onMouseMove={() => setActive(i)}
-              >
-                <b>/{cmd.name}</b>
-                <span>{cmd.summary}</span>
-              </li>
-            ))}
-          </ul>
-          <p className="slashhint">Other slash commands go to {name}.</p>
-        </div>
-      )}
+      {slash.menu}
       <textarea
         ref={field}
         className="field"
@@ -209,19 +170,11 @@ export function Composer({ s, session, view, focused, open, onSent }: { s: State
         maxLength={4000}
         autoComplete="off"
         spellCheck
-        role="combobox"
+        {...slash.input}
         aria-label={`Message ${name} in ${session.title}`}
-        aria-autocomplete="list"
-        aria-expanded={menuOpen}
-        aria-controls={menuOpen ? listId : undefined}
-        aria-activedescendant={menuOpen ? optionId(current) : undefined}
         placeholder={held || `Message ${name}`}
         disabled={!!held}
         value={text}
-        onChange={(event) => {
-          setText(event.target.value);
-          setActive(0);
-        }}
         onKeyDown={onKeyDown}
       />
       <div className="between">
@@ -238,6 +191,7 @@ export function Composer({ s, session, view, focused, open, onSent }: { s: State
           <Icon name="up" width={2.2} />
         </button>
       </div>
+      {slash.hint && <small className="argument">{slash.hint}</small>}
       {problem && (
         <p className="problem" role="alert">
           {problem}

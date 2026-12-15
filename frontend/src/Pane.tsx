@@ -8,6 +8,7 @@ import { states, stateOf } from "./status";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
 import { delegatedBy } from "./Delegations";
+import { Conversation } from "./conversation";
 import { Chat } from "./Chat";
 import { Composer } from "./Composer";
 
@@ -93,6 +94,7 @@ function LimitNotice({ s, session, open }: { s: State; session: Session; open: (
 export function Pane({ s, session, split, focused, open }: { s: State; session: Session; split: boolean; focused: boolean; open: (dialog: Dialog) => void }) {
   const state = stateOf(session);
   // view is the open conversation, which the message box sends through. sent counts the messages sent from here.
+  const [conversation] = useState(() => new Conversation());
   const [view, setView] = useState("");
   const [sent, setSent] = useState(0);
   // A blocked provider says what it waits for, in its status or in its report.
@@ -114,9 +116,9 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
           </button>
         )}
       </div>
-      <Chat session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} gone={session.live ? null : <Gone s={s} session={session} />} />
+      <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} gone={session.live ? null : <Gone s={s} session={session} />} />
       <LimitNotice s={s} session={session} open={open} />
-      <Composer s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} />
+      <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} />
     </section>
   );
 }

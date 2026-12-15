@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -39,6 +41,7 @@ type Host struct {
 
 	mu        sync.Mutex
 	items     []Item
+	commands  []SlashCommand
 	index     map[string]int
 	state     State
 	said      string
@@ -193,9 +196,20 @@ func (h *Host) tell(u Update) {
 	}
 }
 
+// Commands updates the menu for current listeners and anyone reconnecting.
+func (h *Host) Commands(commands []SlashCommand) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.commands = append([]SlashCommand{}, commands...)
+	for i := range h.commands {
+		h.commands[i].Choices = append([]Choice(nil), commands[i].Choices...)
+	}
+	h.tell(Update{Commands: h.commands})
+}
+
 // snapshot is the whole conversation as it is now. The lock is held.
 func (h *Host) snapshot() *Snapshot {
-	return &Snapshot{Items: append([]Item{}, h.items...), State: h.state}
+	return &Snapshot{Commands: h.commands, Items: append([]Item{}, h.items...), State: h.state}
 }
 
 // Snapshot returns the whole conversation as it is now.
@@ -316,6 +330,15 @@ func (h *Host) Do(c Command) error {
 	switch c.Op {
 	case OpSend:
 		return h.Driver.Send(c.Text)
+	case OpSlash:
+		if c.Name == "" || strings.Contains(c.Name, "/") || strings.IndexFunc(c.Name, unicode.IsSpace) >= 0 || strings.IndexFunc(c.Name, unicode.IsControl) >= 0 {
+			return errors.New("invalid slash command")
+		}
+		driver, ok := h.Driver.(interface{ Slash(name, args string) error })
+		if !ok {
+			return errors.New("this session does not support provider commands")
+		}
+		return driver.Slash(c.Name, c.Text)
 	case OpAnswer:
 		return h.Driver.Answer(c)
 	case OpInterrupt:

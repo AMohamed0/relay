@@ -46,6 +46,10 @@ type Chat struct {
 
 	mu    sync.Mutex
 	stdin io.Writer
+	// commands is replaced when Claude Code loads or reloads its skills.
+	commands []chat.SlashCommand
+	// pickers are read and changed only by the reader of Claude Code's output.
+	pickers map[string][]chat.Choice
 	// asks are the requests Claude Code waits on, by the ask item's ID.
 	asks map[string]request
 	// streamed marks the replies whose text arrived piece by piece, so the
@@ -118,6 +122,13 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Lock()
 	c.stdin = stdin
 	c.mu.Unlock()
+	// Ask the running program for its commands before the first turn. This
+	// control request does not send a prompt or start a second Claude process.
+	if err := c.write(map[string]any{"type": "control_request", "request_id": commandRequest, "request": map[string]string{"subtype": "initialize"}}); err != nil {
+		stdin.Close()
+		_ = cmd.Wait()
+		return fmt.Errorf("claude: initialize: %w", err)
+	}
 	source := "startup"
 	if launch.Resume != "" {
 		source = "resume"
@@ -162,14 +173,30 @@ func (c *Chat) write(v any) error {
 
 // Send gives Claude Code a message from the person. A message sent during a
 // turn waits its turn inside Claude Code.
+//
+// A message is never a command. Claude Code runs a message that starts with a
+// slash as one of its commands, so such a message is marked as written
+// outside Claude Code, which makes it read as plain text. That holds for
+// what Relay sends by itself too: a handoff's text can never turn into a
+// command. Commands go through Slash, and only when the person picks one.
 func (c *Chat) Send(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	err := c.write(map[string]any{
+	return c.say(text, strings.HasPrefix(strings.TrimSpace(text), "/"))
+}
+
+// say writes one user message. plain marks it as text that must not be run
+// as a command. Claude Code 2.1.347 takes the mark in its print mode.
+func (c *Chat) say(text string, plain bool) error {
+	message := map[string]any{
 		"type": "user", "parent_tool_use_id": nil,
 		"message": map[string]any{"role": "user", "content": text},
-	})
+	}
+	if plain {
+		message["client_composed"] = true
+	}
+	err := c.write(message)
 	if err == nil {
 		c.to.State(chat.State{Status: chat.StatusWorking})
 	}
@@ -295,6 +322,8 @@ type message struct {
 	APIMessage string          `json:"api_message_id"`
 	RequestID  string          `json:"request_id"`
 	Request    json.RawMessage `json:"request"`
+	Response   json.RawMessage `json:"response"`
+	Local      *localCommand   `json:"local_command_run"`
 	// ToolResult is what a tool returned, in the tool's own shape. The
 	// history file spells it toolUseResult.
 	ToolResult  json.RawMessage `json:"tool_use_result"`
@@ -325,9 +354,18 @@ func (c *Chat) read(conversation string, line []byte) {
 		return
 	}
 	switch m.Type {
+	case "control_response":
+		c.initializeCommands(m.Response)
+	case "system":
+		if m.Subtype == "commands_changed" {
+			c.updateCommands(line)
+		}
 	case "user":
 		c.user(conversation, m, line, true)
 	case "assistant":
+		if m.Local != nil && m.Parent == "" {
+			c.localCommand(m.UUID, *m.Local)
+		}
 		c.assistant(conversation, m, line, true)
 	case "stream_event":
 		if m.Parent == "" {
@@ -367,6 +405,7 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 	}
 	var text string
 	if json.Unmarshal(body.Content, &text) == nil {
+		text = commandText(text)
 		if m.Sidechain || !said(text) {
 			return
 		}
@@ -856,6 +895,10 @@ func (c *Chat) history(conversation string) {
 					c.user(conversation, m, line, false)
 				case "assistant":
 					c.assistant(conversation, m, line, false)
+				case "system":
+					if m.Subtype == "local_command" && !m.Sidechain && !m.Meta {
+						c.localOutput(m.UUID, line)
+					}
 				}
 			}
 		}

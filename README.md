@@ -58,7 +58,7 @@ Run `make` on its own to list every target.
 | ⌘F | Find in the session |
 | ⌘[ / ⌘] | Previous / next session |
 
-In the message box, type `/` to pick a Relay command such as `/checkpoint` or `/handoff`. Other slash commands go to the provider unchanged.
+In the message box, type `/` to pick a command: Relay's own, such as `/checkpoint` and `/handoff`, or the provider's, such as `/model`, `/review` and its skills. A provider's command runs only when you pick it there.
 
 ### Uninstall
 
@@ -119,8 +119,8 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 | Area | Relay does | Relay never does |
 |---|---|---|
 | **Permission prompts** | Shows what the provider asks and passes on the answer you click, to the provider that asked. Allows one command ahead of time, and only in Claude Code sessions it starts: Relay's own `relay task` (which also covers `relay task delegate`), so a worker can report | Answer for you, bypass or auto-approve a provider's permission prompt, or let anything but its own window answer one |
-| **Provider modes** | Launches with a bounded mode (`manual`, `acceptEdits`, `plan`, `auto` for Claude Code; `read-only` or `workspace-write` with approval on request for Codex; `plan`, `accept-edits`, `auto` for Antigravity) | Start a provider in a mode that removes its own checks, or start a read-only delegation in an editing mode |
-| **Messages to sessions** | Sends by itself only a session's first message, a handoff or return, and a review's findings, and only while the provider reports itself at rest | Send a message as the answer to something a provider asked |
+| **Provider modes** | Launches with a bounded mode (`manual`, `acceptEdits`, `plan`, `auto` for Claude Code; `read-only` or `workspace-write` with approval on request for Codex; `plan`, `accept-edits`, `auto` for Antigravity) | Start a provider in a mode that removes its own checks, start a read-only delegation in an editing mode, or let a command change a running session's permission mode |
+| **Messages to sessions** | Sends by itself only a session's first message, a handoff or return, and a review's findings, and only while the provider reports itself at rest | Send a message as the answer to something a provider asked, or have a message run as a provider's command |
 | **Folder trust** | Asks once for each workspace whether you trust its folder, before the first session there. A provider run without its screen never asks, and runs the folder's own hooks and tools | Start a session in a folder you have not said you trust |
 | **Conversations** | Keeps a conversation in memory while its provider runs, and reads an earlier one back from the provider's own history. Stores only each turn's closing message, with the provider's report of the turn | Keep a transcript of its own |
 | **Git** | Runs Git read-only to inspect changes, and `git worktree add` to make a worktree and branch for a writing worker | Merge, push or delete |

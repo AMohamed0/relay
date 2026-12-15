@@ -31,7 +31,10 @@ func (p *provider) note(c chat.Command) error {
 	}
 	return nil
 }
-func (p *provider) Send(text string) error      { return p.note(chat.Command{Op: chat.OpSend, Text: text}) }
+func (p *provider) Send(text string) error { return p.note(chat.Command{Op: chat.OpSend, Text: text}) }
+func (p *provider) Slash(name, args string) error {
+	return p.note(chat.Command{Op: chat.OpSlash, Name: name, Text: args})
+}
 func (p *provider) Answer(c chat.Command) error { return p.note(c) }
 func (p *provider) Interrupt() error            { return p.note(chat.Command{Op: chat.OpInterrupt}) }
 func (p *provider) seen() []chat.Command {
@@ -150,6 +153,9 @@ func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing
 	if err := chats.Stop(view); err != nil {
 		t.Fatal(err)
 	}
+	if err := chats.Slash(ctx, view, "model", "haiku"); err != nil {
+		t.Fatal(err)
+	}
 	// An answer the provider turns down is told to the window, as its reason.
 	if err := chats.Answer(view, "gone", "allow", nil, ""); err != nil {
 		t.Fatal(err)
@@ -159,9 +165,9 @@ func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing
 		t.Errorf("the window was told %q", refused.Problem)
 	}
 	did := p.seen()
-	if len(did) != 4 || did[0].Op != chat.OpSend || did[0].Text != "and add a test" ||
+	if len(did) != 5 || did[0].Op != chat.OpSend || did[0].Text != "and add a test" ||
 		did[1].Op != chat.OpAnswer || did[1].Ask != "ask:1" || did[1].Option != "allow" || did[1].Answers["0"][0] != "Yes" || did[1].Text != "go on" ||
-		did[2].Op != chat.OpInterrupt || did[3].Ask != "gone" {
+		did[2].Op != chat.OpInterrupt || did[3].Op != chat.OpSlash || did[3].Name != "model" || did[3].Text != "haiku" || did[4].Ask != "gone" {
 		t.Errorf("the provider was given %+v", did)
 	}
 

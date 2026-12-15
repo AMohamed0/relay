@@ -55,6 +55,8 @@ type Chat struct {
 	last  int
 	// session is agy's ID for the conversation, once there is one.
 	session string
+	// menu tracks the choices and commands agy advertises for this session.
+	menu menu
 	// greeted means agy answered the first request. opening means a session
 	// was asked for and not given yet, recalling that what agy tells is the
 	// earlier part of a conversation being carried on, and ready that the
@@ -347,6 +349,12 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	}
 	var r struct {
 		Session string `json:"sessionId"`
+		Models  struct {
+			Available []struct {
+				ID   string `json:"modelId"`
+				Name string `json:"name"`
+			} `json:"availableModels"`
+		} `json:"models"`
 	}
 	_ = json.Unmarshal(result, &r)
 	source := "startup"
@@ -360,6 +368,9 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 		return
 	}
 	c.session = r.Session
+	for _, model := range r.Models.Available {
+		c.menu.models = append(c.menu.models, chat.Choice{ID: model.ID, Label: model.Name})
+	}
 	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
 	c.configure(0)
 }
@@ -382,20 +393,12 @@ func (c *Chat) recalled() {
 // own model and with agy's default mode, a loaded one too, so the mode is
 // always set.
 func (c *Chat) configure(step int) {
-	type option struct {
-		Session string `json:"sessionId"`
-		Config  string `json:"configId"`
-		Value   string `json:"value"`
-	}
 	var err error
 	switch {
 	case step == 0 && c.Launch.Model != "":
 		// A model ID names the model and its thinking level in one, as
 		// "agy models" lists them.
-		err = c.call("session/set_model", struct {
-			Session string `json:"sessionId"`
-			Model   string `json:"modelId"`
-		}{c.session, c.Launch.Model}, func(_ json.RawMessage, failed *problem, _ []byte) {
+		err = c.call("session/set_model", modelRequest{c.session, c.Launch.Model}, func(_ json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_model", failed)
 				return
@@ -423,18 +426,9 @@ func (c *Chat) configure(step int) {
 			}
 			// The mode decides what agy asks before doing, so nothing is
 			// sent until agy says it is in the one that was asked for.
-			var r struct {
-				Options []struct {
-					ID    string `json:"id"`
-					Value any    `json:"currentValue"`
-				} `json:"configOptions"`
-			}
-			_ = json.Unmarshal(result, &r)
-			for _, o := range r.Options {
-				if o.ID == "mode" && o.Value == c.Launch.Mode {
-					c.configure(3)
-					return
-				}
+			if c.menu.configure(result) == c.Launch.Mode {
+				c.configure(3)
+				return
 			}
 			c.broken = errors.New("antigravity: agy did not take the mode it was asked for")
 		})
@@ -442,6 +436,7 @@ func (c *Chat) configure(step int) {
 		c.configure(step + 1)
 	default:
 		c.ready = true
+		c.publish()
 		c.to.State(chat.State{Status: chat.StatusIdle})
 		// A message sent while the session was opening is sent now.
 		err = c.advance()
@@ -477,6 +472,22 @@ func (c *Chat) Send(text string) error {
 	defer c.mu.Unlock()
 	if c.stdin == nil {
 		return errGone
+	}
+	if c.menu.changing {
+		return errChanging
+	}
+	// A message is never a command. agy runs a prompt that starts with the
+	// name of one of its commands as that command, so such a message is
+	// turned down. Commands go through Slash, and only when the person
+	// picks one.
+	if name, isCommand := strings.CutPrefix(strings.TrimSpace(text), "/"); isCommand {
+		name, _, _ = strings.Cut(name, " ")
+		name, _, _ = strings.Cut(name, "\n")
+		for _, cmd := range c.menu.commands {
+			if cmd.Name == name {
+				return errCommand
+			}
+		}
 	}
 	c.queue = append(c.queue, text)
 	if c.session == "" && c.greeted && !c.opening {
@@ -634,9 +645,7 @@ func (c *Chat) read(line []byte) {
 	}
 }
 
-// update takes in one thing agy tells about the session. Its commands, its
-// title, how full its memory is and what it is set to are not part of the
-// conversation, and a kind of update Relay does not know is left alone.
+// update takes in one thing agy tells about the session.
 func (c *Chat) update(params json.RawMessage, line []byte) {
 	var p struct {
 		Update json.RawMessage `json:"update"`
@@ -648,6 +657,14 @@ func (c *Chat) update(params json.RawMessage, line []byte) {
 		return
 	}
 	switch kind.Is {
+	case "available_commands_update":
+		c.menu.advertise(p.Update)
+		c.publish()
+	case "config_option_update":
+		c.menu.configure(p.Update)
+		c.publish()
+	case "usage_update":
+		_ = json.Unmarshal(p.Update, &c.menu.context)
 	case "agent_message_chunk":
 		c.piece(chat.KindText, p.Update)
 	case "agent_thought_chunk":

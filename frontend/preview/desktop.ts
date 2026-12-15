@@ -163,12 +163,15 @@ export const Sessions = {
 // The conversations live in chats.ts. They change a session's state through here, as a provider's reports do in the app.
 const chats = conversations({
   live: (id) => find(id)?.live ?? false,
+  provider: (id) => find(id)?.provider ?? "",
   state: (id, status, kind = "", asks = "") => void change(id, { status, kind, asks }),
 });
 export const Chats = chats.service;
 
 export const Providers = {
   List: () => later(providers),
+  // The names of the skills kept in the workspace and the home folder, as Go reads them.
+  Skills: (_workspace: string, provider: string) => later(provider === "antigravity" ? [] : ["release-notes", "test-plan"]),
   DisconnectAntigravity: () => {
     providers[2].hooked = false;
     return later(providers);

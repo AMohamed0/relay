@@ -1,12 +1,19 @@
 // A workspace with no session on screen: choose a provider and say what it
 // should work on.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { Providers } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Dialog } from "./App";
+import { combined, generalCommands, useSlash } from "./Slash";
+import type { Action } from "./Slash";
+import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { State, Workspace } from "./state";
 
-export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
+export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
+  const field = useRef<HTMLInputElement>(null);
+  const [skills, setSkills] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -41,18 +48,59 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
   }
   const mode = provider?.modes.find((m) => m.id === s.modes[provider.id]) ?? provider?.modes[0];
 
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!provider || !mode || !prompt.trim() || busy || !workspace.trusted) return;
+  const tool = provider?.id;
+  useEffect(() => {
+    setSkills([]);
+    if (!tool || !workspace.trusted) return;
+    let closed = false;
+    Providers.Skills(workspace.id, tool).then((names) => {
+      if (!closed) setSkills(names ?? []);
+    }, () => {
+      if (!closed) setProblem("Could not read local skill names.");
+    });
+    return () => { closed = true; };
+  }, [tool, workspace.id, workspace.trusted]);
+
+  async function start(text: string, command?: FirstCommand) {
+    if (!provider || !mode || !text.trim() || busy) return;
+    if (!workspace.trusted) throw new Error("Trust this folder before starting a session.");
     setBusy(true);
     setProblem("");
     try {
-      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt });
+      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text }, command);
     } catch (error) {
-      setProblem(message(error));
       setBusy(false);
+      throw error;
     }
   }
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (slash.submit()) return;
+    void start(prompt).catch((error) => setProblem(message(error)));
+  }
+
+  const commands: Action[] = generalCommands(open);
+  if (provider && mode) {
+    const modes = provider.modes.map((m) => ({ id: m.id, label: m.label }));
+    const chooseMode = (id: string) => actions.mode(provider.id, id);
+    commands.unshift(
+      { name: "model", description: "Choose the model", current: model, choices: [{ id: "", label: "Default model" }, ...provider.models.map((m) => ({ id: m.id, label: m.name }))], run: setModel },
+      { name: "effort", description: "Set thinking effort", current: effort, choices: [{ id: "", label: "Default effort" }, ...provider.efforts.map((id) => ({ id, label: id }))], run: setEffort },
+      { name: "mode", description: "Choose the permission mode", current: mode.id, choices: modes, run: chooseMode },
+      { name: "permissions", description: "Choose the permission mode", current: mode.id, choices: modes, run: chooseMode },
+      { name: "commands", description: "Start a session and load all live commands", run: () => start("New session", { name: "", args: "" }) },
+    );
+    if (modes.some((m) => m.id === "plan")) commands.push({ name: "plan", description: "Start in plan mode", run: () => chooseMode("plan") });
+  }
+
+  function first(name: string, args: string) {
+    return start("/" + name, { name, args });
+  }
+
+  const slash = useSlash({ field, provider: provider?.name ?? "", text: prompt, setText: setPrompt, problem: setProblem, disabled: !provider || busy,
+    commands: combined(commands, initialCommands(tool, skills), first),
+  });
 
   const ask = provider ? `What should ${provider.name} work on?` : "Install a provider to start a session";
   return (
@@ -74,6 +122,7 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
               disabled={!p.installed}
               onClick={() => {
                 actions.provider(p.id);
+                setProblem("");
                 setModel("");
                 setEffort("");
               }}
@@ -102,8 +151,9 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
         <div className="composer">
           <div className="prompt">
             <b>❯</b>
-            <input id="firstMessage" name="message" required maxLength={4000} autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} onChange={(event) => setPrompt(event.target.value)} />
+            <input ref={field} {...slash.input} onKeyDown={slash.key} id="firstMessage" name="message" required maxLength={4000} autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
           </div>
+          {slash.menu}
           <div className="between">
             {provider && mode && (
               <>
@@ -145,6 +195,7 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
               <Icon name="up" width={2.2} />
             </button>
           </div>
+          {slash.hint && <small className="argument">{slash.hint}</small>}
           {problem && (
             <p className="problem" role="alert">
               {problem}
@@ -163,4 +214,20 @@ export function Blank({ s, workspace }: { s: State; workspace: Workspace }) {
       </form>
     </main>
   );
+}
+
+// These controls can start a session. The live menu is authoritative once
+// the provider has loaded workspace settings, plugins and account features.
+function initialCommands(provider: string | undefined, skills: string[]) {
+  const list = [{ name: "status", description: "Show session status", argument: "" }];
+  if (provider === "codex") {
+    list.push({ name: "plan", description: "Enter plan mode", argument: "[task]" },
+      { name: "skills", description: "List available skills", argument: "" });
+  }
+  if (provider === "claude" || provider === "codex") {
+    list.push({ name: "review", description: "Start a code review", argument: "[instructions]" });
+  }
+  list.push({ name: "goal", description: "Set a goal", argument: "goal" });
+  for (const name of skills) list.push({ name, description: "Local skill", argument: "[arguments]" });
+  return list;
 }

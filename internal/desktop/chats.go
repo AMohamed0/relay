@@ -184,6 +184,16 @@ func (c *Chats) Send(ctx context.Context, view, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
+	return c.submit(ctx, view, chat.Command{Op: chat.OpSend, Text: text})
+}
+
+// Slash invokes a provider command explicitly. Typed messages from the core
+// cannot enter this path, even if they start with a slash.
+func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
+	return c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args})
+}
+
+func (c *Chats) submit(ctx context.Context, view string, command chat.Command) error {
 	c.mu.Lock()
 	one := c.views[view]
 	c.mu.Unlock()
@@ -195,7 +205,7 @@ func (c *Chats) Send(ctx context.Context, view, text string) error {
 	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
-	return one.send(chat.Command{Op: chat.OpSend, Text: text})
+	return one.send(command)
 }
 
 // Answer gives the provider the answer the person chose for something it

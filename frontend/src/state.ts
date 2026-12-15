@@ -190,6 +190,11 @@ export async function load() {
   }
 }
 
+// A first slash command belongs to the window, never to the terminal paste
+// path for ordinary prompts. Claim it once, after the host advertises it.
+export type FirstCommand = { name: string; args: string };
+export const firstCommands = new Map<string, FirstCommand>();
+
 export const actions = {
   reload: load,
   refreshRepo,
@@ -208,8 +213,9 @@ export const actions = {
   rail(open = !state.rail) {
     set({ rail: open });
   },
-  inspector() {
-    set({ inspector: !state.inspector });
+  // inspector shows or hides the inspector. Without a say it switches.
+  inspector(open = !state.inspector) {
+    set({ inspector: open });
   },
   still(on: boolean) {
     set({ still: on });
@@ -274,10 +280,11 @@ export const actions = {
     set({ workspaces, workspace: next, closed: state.closed.filter((id) => id !== workspace) });
   },
   // An empty model or effort means the provider's default.
-  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }) {
+  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, command?: FirstCommand) {
     const prompt = request.prompt.trim();
     const title = prompt.length > 48 ? prompt.slice(0, 47).trimEnd() + "…" : prompt;
-    const started = await Sessions.Start({ ...request, prompt, title });
+    const started = await Sessions.Start({ ...request, prompt: command ? "" : prompt, title });
+    if (command) firstCommands.set(started.id, command);
     merge(started);
     actions.pick(started);
   },

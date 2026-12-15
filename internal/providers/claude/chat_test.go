@@ -288,6 +288,8 @@ func TestAnEarlierConversationIsShownFromClaudeCodesOwnHistory(t *testing.T) {
 		`{"type":"session-owner","sessionId":"c1"}`,
 		`{"parentUuid":null,"type":"user","uuid":"u1","message":{"role":"user","content":"Make reattach safe."}}`,
 		`{"type":"user","uuid":"u2","message":{"role":"user","content":"<local-command-stdout>ignored</local-command-stdout>"}}`,
+		`{"type":"user","uuid":"um","message":{"role":"user","content":"<command-name>/model</command-name>\n    <command-message>model</command-message>\n    <command-args>haiku</command-args>"}}`,
+		`{"type":"system","uuid":"sm","subtype":"local_command","content":"<local-command-stdout>Set model to Haiku</local-command-stdout>"}`,
 		`{"type":"user","uuid":"u3","isMeta":true,"message":{"role":"user","content":"a note to itself"}}`,
 		`{"type":"assistant","uuid":"a1","message":{"id":"m1","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"I'll guard Attach."}]}}`,
 		`{"type":"assistant","uuid":"a2","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/Users/sam/Developer/relay/internal/session/session.go","old_string":"a","new_string":"b\nc"}}]}}`,
@@ -306,6 +308,8 @@ func TestAnEarlierConversationIsShownFromClaudeCodesOwnHistory(t *testing.T) {
 	c.history("c1")
 	want := []string{
 		"user: Make reattach safe.",
+		"user: /model haiku",
+		"text: Set model to Haiku",
 		"text: I'll guard Attach.",
 		"tool: Edited internal/session/session.go [ok]",
 		// It was cut short, so how it ended is not claimed.
