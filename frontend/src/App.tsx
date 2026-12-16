@@ -236,7 +236,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
     );
   }
   const session = activeSession(s);
-  if (!session) return <Blank s={s} workspace={workspace} />;
+  if (!session) return <Blank key={workspace.id} s={s} workspace={workspace} open={open} />;
   const place = placeOf(s, s.workspace);
   const others = sessionsIn(s, workspace.id).filter((one) => one.id !== session.id);
   // A split pairs a worker with its parent, and a parent with its first delegation, when it has one.

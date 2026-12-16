@@ -318,3 +318,38 @@ func TestPeerProgramOnLocalSocket(t *testing.T) {
 		t.Errorf("the other end is %q, want this test's own program %q", got, want)
 	}
 }
+
+func (d *driver) Slash(name, args string) error {
+	return d.note(Command{Op: OpSlash, Name: name, Text: args})
+}
+
+func TestSlashCommandsFollowTheSession(t *testing.T) {
+	d := &driver{}
+	h := &Host{Driver: d, Allow: func(net.Conn) bool { return true }}
+	path := serve(t, h)
+	commands := []SlashCommand{{Name: "model", Choices: []Choice{{ID: "m", Label: "Model"}}}}
+	Publish(h, commands)
+	first := follow(t, path)
+	start, _ := first.next(t)
+	if got := start.Snapshot.Commands; len(got) != 1 || got[0].Choices[0].ID != "m" {
+		t.Fatalf("snapshot commands: %v", got)
+	}
+	Publish(h, []SlashCommand{{Name: "review"}})
+	change, _ := first.next(t)
+	if len(change.Commands) != 1 || change.Commands[0].Name != "review" {
+		t.Fatalf("update: %+v", change)
+	}
+	next, _ := follow(t, path).next(t)
+	if got := next.Snapshot.Commands; len(got) != 1 || got[0].Name != "review" {
+		t.Fatalf("reconnected: %v", got)
+	}
+
+	first.do(t, Command{Op: OpSlash, Name: "review", Text: "my changes"})
+	first.do(t, Command{Op: OpSlash, Name: "bad name"})
+	if _, reply := first.next(t); reply == nil || reply.Op != OpSlash {
+		t.Fatal("expected rejection of invalid command name")
+	}
+	if got := d.seen(); len(got) != 1 || got[0].Op != OpSlash || got[0].Name != "review" || got[0].Text != "my changes" {
+		t.Fatalf("driver received %v", got)
+	}
+}

@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -39,6 +41,7 @@ type Host struct {
 
 	mu        sync.Mutex
 	items     []Item
+	commands  []SlashCommand
 	index     map[string]int
 	state     State
 	said      string
@@ -193,9 +196,20 @@ func (h *Host) tell(u Update) {
 	}
 }
 
+// Commands updates the menu for current listeners and anyone reconnecting.
+func (h *Host) Commands(commands []SlashCommand) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.commands = append([]SlashCommand{}, commands...)
+	for i := range h.commands {
+		h.commands[i].Choices = append([]Choice(nil), commands[i].Choices...)
+	}
+	h.tell(Update{Commands: h.commands})
+}
+
 // snapshot is the whole conversation as it is now. The lock is held.
 func (h *Host) snapshot() *Snapshot {
-	return &Snapshot{Items: append([]Item{}, h.items...), State: h.state}
+	return &Snapshot{Commands: h.commands, Items: append([]Item{}, h.items...), State: h.state}
 }
 
 // Snapshot returns the whole conversation as it is now.
@@ -236,6 +250,7 @@ func (h *Host) Serve(ctx context.Context, on net.Listener) error {
 type Reply struct {
 	Op      string `json:"op"`
 	Problem string `json:"problem"`
+	Request string `json:"request,omitempty"`
 }
 
 // follow serves one listener until it leaves.
@@ -270,16 +285,21 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 	go func() {
 		defer close(gone)
 		lines := bufio.NewScanner(conn)
-		lines.Buffer(make([]byte, 64<<10), 4<<20)
+		lines.Buffer(make([]byte, 64<<10), MaxCommandBytes)
 		for lines.Scan() {
 			var c Command
 			if json.Unmarshal(lines.Bytes(), &c) != nil {
 				continue
 			}
-			if err := h.Do(c); err != nil {
+			err := h.Do(c)
+			if err != nil || c.Request != "" {
+				var problem string
+				if err != nil {
+					problem = err.Error()
+				}
 				_ = write(struct {
 					Reply Reply `json:"reply"`
-				}{Reply{Op: c.Op, Problem: err.Error()}})
+				}{Reply{Op: c.Op, Problem: problem, Request: c.Request}})
 			}
 		}
 	}()
@@ -316,6 +336,27 @@ func (h *Host) Do(c Command) error {
 	switch c.Op {
 	case OpSend:
 		return h.Driver.Send(c.Text)
+	case OpDraft:
+		if c.Draft == nil {
+			return errors.New("missing draft")
+		}
+		if err := c.Draft.Validate(); err != nil {
+			return err
+		}
+		driver, ok := h.Driver.(interface{ SendDraft(Draft) error })
+		if !ok {
+			return errors.New("this session does not support attachments or steering")
+		}
+		return driver.SendDraft(*c.Draft)
+	case OpSlash:
+		if c.Name == "" || strings.Contains(c.Name, "/") || strings.IndexFunc(c.Name, unicode.IsSpace) >= 0 || strings.IndexFunc(c.Name, unicode.IsControl) >= 0 {
+			return errors.New("invalid slash command")
+		}
+		driver, ok := h.Driver.(interface{ Slash(name, args string) error })
+		if !ok {
+			return errors.New("this session does not support provider commands")
+		}
+		return driver.Slash(c.Name, c.Text)
 	case OpAnswer:
 		return h.Driver.Answer(c)
 	case OpInterrupt:

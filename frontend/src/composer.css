@@ -1,23 +1,45 @@
-/* The message box at the foot of a session, and its command menu. The card
-   itself is styled in design.css, which the first screen also uses. */
-.pane .composer{position:relative}
+/* The message box at the foot of a session, and the command menu it shares
+   with the first screen. The card itself is styled in design.css. */
+.pane .composer,.blank .composer{position:relative}
 .pane .composer:focus-within{border-color:var(--focus)}
 
 /* The box grows with its text up to a limit, then scrolls inside itself. */
-.pane .composer .field{display:block;width:100%;min-height:21px;max-height:200px;margin:0;padding:3px 0;resize:none;overflow-y:auto;background:none;border:0;outline:0;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word}
+.composer .field{display:block;width:100%;min-height:21px;max-height:200px;margin:0;padding:3px 0;resize:none;overflow-y:auto;background:none;border:0;outline:0;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word}
+.blank .composer .field{display:block;flex:1;min-width:0;font:13px/1.5 var(--code)}
+.blank .prompt{align-items:start}
+.blank .prompt b{padding-top:3px}
+.composer .between{flex-wrap:wrap;gap:8px 14px}
+.composer .draftfiles{display:flex;flex-wrap:wrap;gap:6px;margin:7px 0 0;padding:0;list-style:none}
+.draftfiles li{display:flex;gap:5px;align-items:center;max-width:min(270px,100%);border:1px solid var(--card-line);border-radius:7px;padding:2px 4px 2px 6px;font-size:12px;background:var(--tab)}
+.draftfiles li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.draftfiles button{display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding:0;color:var(--muted);border:0;border-radius:5px;background:transparent;flex:none}
+.draftfiles button:hover{background:var(--soft);color:var(--text)}
+.composer .attach{flex:none}
+.composer .between .steer{padding-inline:8px;height:26px;font-size:11px}
+.composer .references li .icon{flex:none}
 /* The placeholder says why the box is held. It keeps to one line, and a narrow pane cuts it with dots. */
 .pane .composer .field::placeholder{color:var(--dim);opacity:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pane .composer .field:disabled{cursor:not-allowed;opacity:.45}
 .pane .composer .field::-webkit-scrollbar{width:9px}
 .pane .composer .field::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
 
-/* Commands open above the box and cover the screen's last lines. */
-.pane .slash{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:4;padding:5px;border-radius:13px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3)}
-body.light .pane .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
-.pane .slash ul{list-style:none;margin:0;padding:0;max-height:264px;overflow-y:auto}
-.pane .slash li{display:flex;align-items:center;gap:12px;min-height:32px;padding:6px 9px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--fg)}
-.pane .slash li b{flex:none;font:500 13px/1.2 var(--code);color:var(--text)}
-.pane .slash li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--muted)}
-.pane .slash li.on{background:var(--soft)}
-.pane .slash li.on b,.pane .slash li.on span{color:var(--text)}
-.pane .slash .slashhint{margin:4px 0 0;padding:8px 9px 3px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+/* Commands open above the box in a session, where they cover the conversation's last lines, and
+   below it on the first screen, where the box sits high on the page. */
+.slash{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:4;padding:5px;border-radius:13px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3);text-align:left}
+.blank .slash{top:calc(100% + 8px);bottom:auto}
+body.light .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
+.slash ul{list-style:none;margin:0;padding:0;max-height:264px;overflow-y:auto}
+.slash li{display:flex;align-items:center;gap:12px;min-height:32px;padding:6px 9px;border-radius:8px;cursor:pointer;font-size:13px;color:var(--fg)}
+.slash li b{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 13px/1.2 var(--code);color:var(--text)}
+.slash li span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;color:var(--muted)}
+/* Whose command it is: the provider's or Relay's. */
+.slash li small{flex:none;font-size:11px;color:var(--dim)}
+.slash li.on{background:var(--soft)}
+.slash li.on b,.slash li.on span{color:var(--text)}
+.slash .noresults{margin:0;padding:8px 9px;font-size:13px;color:var(--muted)}
+.slash .slashhint{display:flex;justify-content:space-between;gap:12px;margin:4px 0 0;padding:8px 9px 3px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.slash .slashhint span{display:flex;gap:12px;white-space:nowrap;color:var(--dim)}
+@media(max-width:760px){.slash .slashhint span{display:none}}
+/* What a command takes after its name, shown once the name is typed. */
+.composer .argument{display:block;margin-top:6px;font:12px var(--code);color:var(--dim)}
+.slash .slashhint i{font-style:normal}

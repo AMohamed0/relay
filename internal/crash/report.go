@@ -23,10 +23,10 @@ import (
 // out. Only known Relay source locations can cross this boundary.
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
 	`app/(?:alerts|app|menu|window)|autopilot/(?:engine|returns|review|router|routing)|` +
-	`chat/(?:chat|host|peer_darwin|run|typed)|crash/(?:monitor|report)|` +
-	`desktop/(?:autopilot|chats|crashes|desktop|handoffs|providers|pull|repositories|reveal|sessions|settings|tasks|usage|workspaces)|` +
+	`chat/(?:chat|draft|host|peer_darwin|run|typed)|crash/(?:monitor|report)|` +
+	`desktop/(?:autopilot|chat_files|chats|crashes|desktop|handoffs|providers|pull|repositories|reveal|sessions|settings|skills|tasks|usage|workspaces)|` +
 	`events/events|handoff/(?:checkpoint|handoff|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
-	`notify/notify|providers/(?:antigravity/(?:antigravity|chat|usage)|claude/(?:chat|launch)|codex/(?:chat|codex|usage))|` +
+	`notify/notify|providers/(?:antigravity/(?:antigravity|chat|commands|draft|form|usage)|claude/(?:chat|commands|draft|launch|settings)|codex/(?:chat|codex|draft|slash|usage))|` +
 	`repo/repo|session/(?:deliver|environment|launcher)|storage/(?:autopilot|checkpoints|handoffs|proposals|store|tasks|usage|workspaces)|` +
 	`task/(?:proposal|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|workspace/workspace` +
 	`))\.go:[1-9][0-9]{0,5}`

@@ -17,12 +17,15 @@ import (
 
 // record is a conversation as a driver tells it, kept the way a host keeps one.
 type record struct {
-	order   []string
-	items   map[string]chat.Item
-	states  []string
-	message string
-	reports []events.Event
+	order    []string
+	items    map[string]chat.Item
+	states   []string
+	message  string
+	reports  []events.Event
+	commands []chat.SlashCommand
 }
+
+func (r *record) Commands(commands []chat.SlashCommand) { r.commands = commands }
 
 func (r *record) Put(item chat.Item) {
 	if r.items == nil {
@@ -175,7 +178,7 @@ func same[T comparable](t *testing.T, what string, got, want []T) {
 }
 
 const (
-	greeting = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"relay","title":"Relay","version":"1"}}}`
+	greeting = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false,"elicitation":{"form":{}}},"clientInfo":{"name":"relay","title":"Relay","version":"1"}}}`
 	allowed  = `{"jsonrpc":"2.0","id":"1","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`
 	refused  = `{"jsonrpc":"2.0","id":"1","result":{"outcome":{"outcome":"selected","optionId":"deny"}}}`
 	stop     = `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"` + conversation + `"}}`
@@ -288,7 +291,7 @@ func TestASignedOutAgyIsAskedAgainWhenThePersonSends(t *testing.T) {
 	play(t, c, told, lines[2:], nil)
 	same(t, "conversation", told.shown(), []string{"notice: Antigravity is signed out, so your message was not sent."})
 	if len(c.queue) != 0 {
-		t.Errorf("%q still waits to be sent", c.queue)
+		t.Errorf("%d messages still wait to be sent", len(c.queue))
 	}
 	if len(told.reports) != 0 {
 		t.Errorf("reports %q for a session that did not open", told.kinds())

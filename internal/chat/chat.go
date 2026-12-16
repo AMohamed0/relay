@@ -149,9 +149,34 @@ type State struct {
 	SinceMs int64 `json:"sinceMs"`
 }
 
+// SlashCommand is advertised by a running provider. Names omit the leading slash.
+// Argument is a hint for free text. Choices are values for a picker.
+type SlashCommand struct {
+	Name        string   `json:"name"`
+	Category    string   `json:"category,omitempty"`
+	Description string   `json:"description"`
+	Argument    string   `json:"argument"`
+	Current     string   `json:"current,omitempty"`
+	Choices     []Choice `json:"choices,omitempty"`
+}
+
+type Choice struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// Publish replaces the commands offered to the window. A sink that only
+// records the conversation has no need for them.
+func Publish(to Sink, commands []SlashCommand) {
+	if listener, ok := to.(interface{ Commands([]SlashCommand) }); ok {
+		listener.Commands(commands)
+	}
+}
+
 // Update is one change to a conversation, as a Host tells it. Exactly one
 // field is set.
 type Update struct {
+	Commands []SlashCommand `json:"commands,omitempty"`
 	// Snapshot is the whole conversation. It is the first thing a listener
 	// is told, and it is told again in place of changes the listener was too
 	// slow to take.
@@ -165,8 +190,9 @@ type Update struct {
 
 // Snapshot is a whole conversation.
 type Snapshot struct {
-	Items []Item `json:"items"`
-	State State  `json:"state"`
+	Commands []SlashCommand `json:"commands,omitempty"`
+	Items    []Item         `json:"items"`
+	State    State          `json:"state"`
 }
 
 // Append adds text to an item's Text, or to its tool's Output.
@@ -179,6 +205,8 @@ type Append struct {
 // Operations a listener may ask for.
 const (
 	OpSend      = "send"
+	OpDraft     = "draft"
+	OpSlash     = "slash"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
 )
@@ -186,7 +214,11 @@ const (
 // Command is what the person does in the window. Relay passes it on as it
 // is: it never makes one up.
 type Command struct {
-	Op string `json:"op"`
+	Op      string `json:"op"`
+	Draft   *Draft `json:"draft,omitempty"`
+	Request string `json:"request,omitempty"`
+	// Name is the provider command. Text holds its arguments.
+	Name string `json:"name,omitempty"`
 	// Text is the message to send, or what the person wrote as an answer.
 	Text string `json:"text,omitempty"`
 	// Ask is the item being answered, and Option the answer chosen.

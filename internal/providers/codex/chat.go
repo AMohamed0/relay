@@ -55,8 +55,12 @@ type Chat struct {
 	// thread is the conversation, and root the folder Codex says it runs in.
 	thread, root string
 	// ready means the thread takes messages. One sent earlier is held.
-	ready bool
-	held  []string
+	ready    bool
+	held     []string
+	commands commandState
+	// drafts is how each draft the person sent with attachments reads in the
+	// conversation, by the ID Codex echoes it back under.
+	drafts map[string]string
 	// turn is the turn Codex is in, and over is closed when it ends.
 	turn string
 	over chan struct{}
@@ -189,6 +193,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 // attach says where the conversation is reported, before anything is.
 func (c *Chat) attach(to chat.Sink) {
 	c.to = to
+	c.commands.initialEffort = c.Launch.Effort
 	c.calls = map[int]func(json.RawMessage, *refusal){}
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
 	c.writing, c.helpers = map[string]bool{}, map[string]string{}
@@ -245,7 +250,12 @@ func (c *Chat) call(method string, params any, then func(json.RawMessage, *refus
 func (c *Chat) begin() {
 	// Codex asks every client for a name and version. They only label Relay
 	// in Codex's own records.
-	client := map[string]any{"clientInfo": map[string]string{"name": "relay", "title": "Relay", "version": "1"}}
+	// Codex 0.177.4 gates thread/settings/update, including plan mode,
+	// on this capability. No extra approval handlers are requested.
+	client := map[string]any{
+		"clientInfo":   map[string]string{"name": "relay", "title": "Relay", "version": "1"},
+		"capabilities": map[string]bool{"experimentalApi": true, "requestAttestation": false},
+	}
 	_ = c.call("initialize", client, func(_ json.RawMessage, no *refusal) {
 		if no != nil {
 			c.fail(fmt.Errorf("codex: initialize refused: %s", no.Message))
@@ -283,7 +293,10 @@ func (c *Chat) open() {
 			Thread struct {
 				ID string `json:"id"`
 			} `json:"thread"`
-			Cwd string `json:"cwd"`
+			Cwd    string `json:"cwd"`
+			Model  string `json:"model"`
+			Effort string `json:"reasoningEffort"`
+			Tier   string `json:"serviceTier"`
 		}
 		switch {
 		case no != nil:
@@ -300,6 +313,10 @@ func (c *Chat) open() {
 		thread := opened.Thread.ID
 		c.mu.Lock()
 		c.thread, c.root = thread, opened.Cwd
+		c.commands.model, c.commands.effort, c.commands.tier = opened.Model, opened.Effort, opened.Tier
+		if c.commands.initialEffort != "" {
+			c.commands.effort = c.commands.initialEffort
+		}
 		if c.root == "" {
 			c.root = c.Dir
 		}
@@ -321,6 +338,7 @@ func (c *Chat) admit() {
 	held := c.held
 	c.held = nil
 	c.mu.Unlock()
+	c.discover()
 	c.to.State(chat.State{Status: chat.StatusIdle})
 	for _, text := range held {
 		if err := c.Send(text); err != nil {
@@ -389,7 +407,7 @@ func (c *Chat) Send(text string) error {
 		return errors.New("write a message first")
 	}
 	c.mu.Lock()
-	running, ready, thread := c.stdin != nil, c.ready, c.thread
+	running, ready := c.stdin != nil, c.ready
 	if running && !ready {
 		c.held = append(c.held, text)
 	}
@@ -400,15 +418,22 @@ func (c *Chat) Send(text string) error {
 	case !ready:
 		return nil
 	}
+	return c.sendInput([]map[string]string{{"type": "text", "text": text}})
+}
+
+func (c *Chat) sendInput(input []map[string]string) error {
+	c.mu.Lock()
+	thread, effort := c.thread, c.commands.initialEffort
+	c.mu.Unlock()
 	params := map[string]any{
 		"threadId": thread,
-		"input":    []map[string]string{{"type": "text", "text": text}},
+		"input":    input,
 		// Without this Codex keeps its reasoning to itself, and the
 		// conversation has no thinking to show.
 		"summary": "auto",
 	}
-	if c.Launch.Effort != "" {
-		params["effort"] = c.Launch.Effort
+	if effort != "" {
+		params["effort"] = effort
 	}
 	err := c.call("turn/start", params, c.taken)
 	if err == nil {
@@ -608,14 +633,17 @@ const stoppedNote = "Stopped."
 // notice tells the person something nobody said. Without an ID it gets one
 // of its own.
 func (c *Chat) notice(id, text string) {
+	c.note(id, text, text != stoppedNote)
+}
+
+func (c *Chat) note(id, text string, warn bool) {
 	if id == "" {
 		c.mu.Lock()
 		c.notes++
 		id = "notice:" + strconv.Itoa(c.notes)
 		c.mu.Unlock()
 	}
-	// A turn the person stopped is news. Anything else here went wrong.
-	c.to.Put(chat.Item{ID: id, Kind: chat.KindNotice, Text: text, Warn: text != stoppedNote, Done: true})
+	c.to.Put(chat.Item{ID: id, Kind: chat.KindNotice, Text: text, Warn: warn, Done: true})
 }
 
 // message is one line Codex writes: an answer to a request of Relay's, a
@@ -705,21 +733,22 @@ func (c *Chat) read(line []byte) {
 // use for are passed over.
 func (c *Chat) told(m message, line []byte) {
 	var p struct {
-		Thread    string          `json:"threadId"`
-		TurnID    string          `json:"turnId"`
-		Turn      turn            `json:"turn"`
-		Item      json.RawMessage `json:"item"`
-		ItemID    string          `json:"itemId"`
-		Delta     string          `json:"delta"`
-		Part      int             `json:"summaryIndex"`
-		Message   string          `json:"message"`
-		Changes   []change        `json:"changes"`
-		Request   json.RawMessage `json:"requestId"`
-		Limits    json.RawMessage `json:"rateLimits"`
-		Error     *failure        `json:"error"`
-		WillRetry bool            `json:"willRetry"`
-		Why       string          `json:"explanation"`
-		Plan      []struct {
+		Thread     string          `json:"threadId"`
+		TurnID     string          `json:"turnId"`
+		Turn       turn            `json:"turn"`
+		Item       json.RawMessage `json:"item"`
+		ItemID     string          `json:"itemId"`
+		Delta      string          `json:"delta"`
+		Part       int             `json:"summaryIndex"`
+		Message    string          `json:"message"`
+		Changes    []change        `json:"changes"`
+		Request    json.RawMessage `json:"requestId"`
+		Limits     json.RawMessage `json:"rateLimits"`
+		TokenUsage tokenUsage      `json:"tokenUsage"`
+		Error      *failure        `json:"error"`
+		WillRetry  bool            `json:"willRetry"`
+		Why        string          `json:"explanation"`
+		Plan       []struct {
 			Step   string `json:"step"`
 			Status string `json:"status"`
 		} `json:"plan"`
@@ -729,8 +758,19 @@ func (c *Chat) told(m message, line []byte) {
 	_ = json.Unmarshal(m.Params, &p)
 	c.mu.Lock()
 	main := p.Thread == c.thread
+	if main && m.Method == "thread/tokenUsage/updated" {
+		c.commands.usage = p.TokenUsage
+	}
 	c.mu.Unlock()
 	switch m.Method {
+	case "skills/changed":
+		if c.thread != "" {
+			c.loadSkills()
+		}
+	case "thread/settings/updated":
+		if main {
+			c.settingsUpdated(m.Params)
+		}
 	case "turn/started":
 		// A helper's turns are its own. Only the thread's turn is the
 		// person's.
@@ -870,6 +910,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 	switch head.Type {
 	case "userMessage":
 		var m struct {
+			Client  string `json:"clientId"`
 			Content []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
@@ -885,6 +926,14 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			}
 		}
 		text := strings.Join(parts, "\n")
+		// A draft sent with attachments is shown as the person wrote it,
+		// with each attachment by name.
+		c.mu.Lock()
+		if shown, known := c.drafts[m.Client]; known && m.Client != "" {
+			text = shown
+			delete(c.drafts, m.Client)
+		}
+		c.mu.Unlock()
 		if strings.TrimSpace(text) == "" {
 			return
 		}
@@ -941,6 +990,17 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			thought.TookMs = head.Completed - head.Started
 		}
 		c.to.Put(thought)
+	case "enteredReviewMode", "exitedReviewMode":
+		var review struct {
+			Review string `json:"review"`
+		}
+		if when != began && json.Unmarshal(raw, &review) == nil && review.Review != "" {
+			c.to.Put(chat.Item{ID: head.ID, Kind: chat.KindText, Text: review.Review, Done: true, Parent: parent, AtMs: at})
+		}
+	case "contextCompaction":
+		if when != began {
+			c.note(head.ID, "Codex compacted the conversation.", false)
+		}
 	case "subAgentActivity":
 		if when != began {
 			c.helper(raw, session, turn, parent, when, at, line)

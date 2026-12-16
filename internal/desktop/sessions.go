@@ -173,7 +173,7 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 		return Session{}, err
 	}
 	started, err := s.current(ctx, n.ID)
-	if err == nil && s.Backend.Preferences.Current().AutoTitle {
+	if err == nil && strings.TrimSpace(r.Prompt) != "" && s.Backend.Preferences.Current().AutoTitle {
 		go s.suggestTitle(context.WithoutCancel(ctx), n.ID, title, r.Prompt)
 	}
 	return started, err

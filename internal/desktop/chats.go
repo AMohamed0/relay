@@ -41,6 +41,8 @@ type conversation struct {
 	session string
 	conn    net.Conn
 	writing sync.Mutex
+	replies sync.Map
+	done    chan struct{}
 }
 
 // ErrParked means the session handed its work to another, which is now the
@@ -85,7 +87,7 @@ func (c *Chats) Open(ctx context.Context, session string) (string, error) {
 		return "", err
 	}
 	id := hex.EncodeToString(random[:])
-	one := &conversation{session: session, conn: conn}
+	one := &conversation{session: session, conn: conn, done: make(chan struct{})}
 	c.mu.Lock()
 	if c.views == nil {
 		c.views = map[string]*conversation{}
@@ -110,7 +112,11 @@ func (c *Chats) follow(id string, one *conversation) {
 		for in.Scan() {
 			var line told
 			if json.Unmarshal(in.Bytes(), &line) == nil {
-				lines <- line
+				select {
+				case lines <- line:
+				case <-one.done:
+					return
+				}
 			}
 		}
 	}()
@@ -138,7 +144,14 @@ func (c *Chats) follow(id string, one *conversation) {
 			}
 			if line.Reply != nil {
 				flush()
-				c.Backend.Emit(ChatUpdated, ChatEvent{View: id, Problem: line.Reply.Problem})
+				if target, ok := one.replies.Load(line.Reply.Request); ok {
+					select {
+					case target.(chan string) <- line.Reply.Problem:
+					default:
+					}
+				} else if line.Reply.Problem != "" {
+					c.Backend.Emit(ChatUpdated, ChatEvent{View: id, Problem: line.Reply.Problem})
+				}
 				continue
 			}
 			batch = append(batch, line.Update)
@@ -184,18 +197,71 @@ func (c *Chats) Send(ctx context.Context, view, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
+	return c.submit(ctx, view, chat.Command{Op: chat.OpSend, Text: text})
+}
+
+// Slash invokes a provider command explicitly. Typed messages from the core
+// cannot enter this path, even if they start with a slash.
+func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
+	return c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args})
+}
+
+func (c *Chats) writable(ctx context.Context, view string) (*conversation, error) {
 	c.mu.Lock()
 	one := c.views[view]
 	c.mu.Unlock()
 	if one == nil {
-		return errors.New("this conversation is no longer open: open the session again")
+		return nil, errors.New("this conversation is no longer open: open the session again")
 	}
 	if w, err := c.Backend.Store.Work(ctx, one.session); err == nil && w.Holder != "" && w.Holder != one.session {
-		return ErrParked
+		return nil, ErrParked
 	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return nil, err
+	}
+	return one, nil
+}
+
+func (c *Chats) submit(ctx context.Context, view string, command chat.Command) error {
+	one, err := c.writable(ctx, view)
+	if err != nil {
 		return err
 	}
-	return one.send(chat.Command{Op: chat.OpSend, Text: text})
+	return one.send(command)
+}
+
+// SendDraft waits for the host to accept the draft, so a refusal leaves the
+// text and attachments in the composer. It never answers a provider prompt.
+func (c *Chats) SendDraft(ctx context.Context, view string, draft chat.Draft) error {
+	if err := draft.Validate(); err != nil {
+		return err
+	}
+	one, err := c.writable(ctx, view)
+	if err != nil {
+		return err
+	}
+	if err := c.resolveAttachments(ctx, one.session, &draft); err != nil {
+		return err
+	}
+	request := rand.Text()
+	reply := make(chan string, 1)
+	one.replies.Store(request, reply)
+	defer one.replies.Delete(request)
+	if err := one.send(chat.Command{Op: chat.OpDraft, Draft: &draft, Request: request}); err != nil {
+		return err
+	}
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	select {
+	case problem := <-reply:
+		if problem != "" {
+			return errors.New(problem)
+		}
+		return nil
+	case <-one.done:
+		return errors.New("the conversation closed before Relay could confirm delivery")
+	case <-wait.Done():
+		return errors.New("Relay could not confirm delivery. Check the conversation before sending again.")
+	}
 }
 
 // Answer gives the provider the answer the person chose for something it
@@ -220,6 +286,7 @@ func (c *Chats) Close(view string) {
 	delete(c.views, view)
 	c.mu.Unlock()
 	if one != nil {
+		close(one.done)
 		one.conn.Close()
 	}
 }
@@ -231,6 +298,7 @@ func (c *Chats) ServiceShutdown() error {
 	c.views = nil
 	c.mu.Unlock()
 	for _, one := range views {
+		close(one.done)
 		one.conn.Close()
 	}
 	return nil

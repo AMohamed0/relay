@@ -8,13 +8,43 @@ type Option = { id: string; label: string; hint?: string; style?: string };
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
 type Tool = { verb: string; title: string; output: string; diff: string; added: number; removed: number; status: string };
 type Ask = { kind: string; title: string; detail: string; options: Option[]; questions: Question[]; answer: string };
-type Item = { id: string; kind: string; text: string; done: boolean; parent?: string; tool?: Tool; ask?: Ask; atMs: number; tookMs?: number };
+type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
-type Update = { snapshot?: { items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
+type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
+type Update = { snapshot?: { commands?: SlashCommand[]; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
+
+// What each provider offers in a session, as its host tells the window: its own commands and
+// skills, and pickers for what can be changed while it runs.
+const pick = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
+const offered: Record<string, SlashCommand[]> = {
+  claude: [
+    { name: "model", description: "Switch the model", argument: "", current: "opus", choices: [{ id: "fable", label: "Fable" }, { id: "opus", label: "Opus" }, { id: "haiku", label: "Haiku" }] },
+    { name: "effort", description: "Set thinking effort", argument: "", current: "high", choices: pick("low", "medium", "high", "xhigh", "max") },
+    { name: "compact", description: "Summarise the conversation to free context", argument: "[instructions]" },
+    { name: "review", description: "Review the changes on this branch", argument: "[instructions]" },
+    { name: "release-notes", description: "Draft release notes from the commits since the last tag", argument: "[version]" },
+    { name: "test-plan", description: "Write a test plan for the change in hand", argument: "[scope]" },
+  ],
+  codex: [
+    { name: "model", description: "Switch the model for this thread", argument: "model", current: "gpt-6.2-sol", choices: [{ id: "gpt-6.3-astra", label: "Astra" }, { id: "gpt-6.2-sol", label: "Sol" }, { id: "gpt-6-luna", label: "Luna" }] },
+    { name: "effort", description: "Set reasoning effort", argument: "", current: "medium", choices: pick("low", "medium", "high", "xhigh") },
+    { name: "plan", description: "Switch to plan mode", argument: "[task]" },
+    { name: "status", description: "Show the thread's model, effort and sandbox", argument: "" },
+    { name: "review", description: "Review uncommitted changes or give instructions", argument: "[instructions]" },
+    { name: "test-plan", description: "Write a test plan for the change in hand", argument: "[task]" },
+  ],
+  antigravity: [
+    { name: "model", description: "Switch the model for this session", argument: "", current: "gemini-4-neon-high", choices: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }, { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" }] },
+    { name: "status", description: "Show the model, thinking level and mode", argument: "" },
+    { name: "goal", description: "Run until the specified goal is completely finished.", argument: "goal" },
+    { name: "compact", description: "Compact the conversation now", argument: "" },
+  ],
+};
 
 // What a conversation needs from the rest of the demo: whether a session runs, and a way to change its state.
 type Host = {
   live: (session: string) => boolean;
+  provider: (session: string) => string;
   state: (session: string, status: string, kind?: string, asks?: string) => void;
 };
 
@@ -386,7 +416,7 @@ export function conversations(host: Host) {
         regression(session);
       }
       const { items, state: now } = talk(session);
-      setTimeout(() => void Events.Emit(RelayChatUpdated, { view, updates: [{ snapshot: structuredClone({ items, state: now }) }], problem: "" }), 30);
+      setTimeout(() => void Events.Emit(RelayChatUpdated, { view, updates: [{ snapshot: structuredClone({ commands: offered[host.provider(session)] ?? [], items, state: now }) }], problem: "" }), 30);
       return new Promise<string>((resolve) => setTimeout(() => resolve(view), 20));
     },
     Send: async (view: string, text: string) => {
@@ -399,6 +429,26 @@ export function conversations(host: Host) {
       write(session, "thinking", "This follows from the work so far, so nothing has to be read again before answering.", () =>
         write(session, "text", "Noted. I'll take that next:\n\n> " + text.split("\n")[0] + "\n\nThe change stays small, and I'll run the tests for `internal/session` before saying it is done.", () => finish(session)),
       );
+    },
+    // A provider's own command. A picker's choice is taken at once, and anything else starts a turn.
+    Slash: async (view: string, name: string, args: string) => {
+      const session = views.get(view);
+      if (!session) throw new Error("this conversation is no longer open: open the session again");
+      const command = (offered[host.provider(session)] ?? []).find((one) => one.name === name);
+      if (!command) throw new Error("/" + name + " is unavailable in this session");
+      const line = ("/" + name + " " + args).trim();
+      if (command.choices?.length || name === "status") {
+        if (command.choices?.length) command.current = args;
+        return put(session, { ...note(command.choices?.length ? "Set the " + name + " to " + args + "." : "Opus · high effort · Accept edits"), warn: false });
+      }
+      put(session, { id: fresh("user"), kind: "user", text: line, done: true, atMs: Date.now() });
+      if (talk(session).state.status === "working" || talk(session).state.status === "blocked") return;
+      work(session);
+      write(session, "text", "Running `" + line + "` on the work so far.", () => finish(session));
+    },
+    SendDraft: async (view: string, draft: { text: string; attachments: { name: string }[]; steer: boolean }) => {
+      const input = [draft.text, ...draft.attachments.map((file) => "[" + file.name + "]")].filter(Boolean).join("\n");
+      await service.Send(view, input);
     },
     Answer: async (view: string, id: string, option: string, answers: Record<string, string[]>, text: string) => {
       const session = views.get(view);

@@ -396,6 +396,78 @@ func TestOnlyAClickInTheWindowAnswersWhatAProviderAsks(t *testing.T) {
 	}
 }
 
+// A provider's own command runs only when the person picks it. It leaves
+// Relay by one road, as an answer does: the window calls Chats.Slash, which
+// sends it to the session's host, which hands it to the provider. A message
+// is never run as a command, whoever sent it: not one the person typed, and
+// not one Relay sends by itself, such as a handoff's text.
+func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
+	_, files := source(t)
+	hands := map[string]int{"internal/chat/host.go": 1}
+	builds := map[string]int{"internal/desktop/chats.go": 1}
+	handed, built := map[string]int{}, map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Slash" {
+					handed[name]++
+				}
+			case *ast.SelectorExpr:
+				if from, ok := n.X.(*ast.Ident); ok && from.Name == "chat" && n.Sel.Name == "OpSlash" {
+					built[name]++
+				}
+			case *ast.BasicLit:
+				if value, ok := text(n); ok && value == "slash" && name != "internal/chat/chat.go" {
+					t.Errorf("%s spells out the command operation. Only chat.OpSlash names it", name)
+				}
+			}
+			return true
+		})
+	}
+	for _, check := range []struct {
+		what         string
+		found, known map[string]int
+	}{{"hands a provider a command", handed, hands}, {"builds a command", built, builds}} {
+		for name, count := range check.found {
+			if check.known[name] != count {
+				t.Errorf("%s %s in %d places, and %d are listed. Only the window's own call may reach a provider's commands", name, check.what, count, check.known[name])
+			}
+		}
+		for name, count := range check.known {
+			if check.found[name] != count {
+				t.Errorf("%s is listed as one that %s in %d places and does so in %d. Bring the list up to date", name, check.what, count, check.found[name])
+			}
+		}
+	}
+
+	// What the core types into a session is handed over as a message, and
+	// the part of the host that takes it in knows of no other kind.
+	for _, name := range []string{"internal/chat/run.go", "internal/chat/typed.go"} {
+		ast.Inspect(files[name], func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok && (id.Name == "Slash" || id.Name == "OpSlash" || id.Name == "Answer" || id.Name == "OpAnswer") {
+				t.Errorf("%s names %s. What is typed into a session is only ever a message", name, id.Name)
+			}
+			return true
+		})
+	}
+
+	// In the window, a provider's command is sent from the message box alone.
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Chats.Slash(") && filepath.Base(path) != "Composer.tsx" {
+			t.Errorf("%s sends a provider a command. Only the message box may, when the person picks one", filepath.Base(path))
+		}
+	}
+}
+
 // Only Post can use HTTP. It checks a closed list of destinations, refuses
 // redirects, and limits both time and response size. The frontend still
 // loads nothing from outside the app.
@@ -434,6 +506,7 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			case path == "net" && slices.Contains(sockets, name):
 			case path == "net/http" && name == client && spec.Name == nil:
 			case path == "net/url" && name == report && spec.Name == nil: // Escape the scrubbed issue fields locally.
+			case path == "net/url" && name == "internal/providers/antigravity/draft.go" && spec.Name == nil: // Spell a workspace file's path as a file: link for agy. Nothing is fetched.
 			case path == "net" || strings.HasPrefix(path, "net/") || path == "crypto/tls" || strings.HasPrefix(path, "golang.org/x/net"):
 				t.Errorf("%s imports %s. outside the fixed HTTPS client, only local Unix sockets in %q may connect", name, path, sockets)
 			}

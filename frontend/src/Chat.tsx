@@ -163,8 +163,7 @@ function Spoken({ conversation, name }: { conversation: Conversation; name: stri
 // Chat follows a session's conversation for as long as it is on screen. Leaving closes the view
 // only: the provider keeps running. gone is drawn after the conversation when the session's
 // program has ended, so what it last said can still be read.
-export function Chat({ session, name, focused, view, sent, onView, gone }: { session: Session; name: string; focused: boolean; view: string; sent: number; onView: (view: string) => void; gone: ReactNode }) {
-  const [conversation] = useState(() => new Conversation());
+export function Chat({ conversation, session, name, focused, view, sent, onView, gone }: { conversation: Conversation; session: Session; name: string; focused: boolean; view: string; sent: number; onView: (view: string) => void; gone: ReactNode }) {
   // round counts the views that closed under the person, so a new one opens when the program is back.
   const [round, setRound] = useState(0);
   // trouble is why the conversation could not be opened, and refusal what the provider's side turned down.

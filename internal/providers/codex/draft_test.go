@@ -1,0 +1,94 @@
+package codex
+
+import (
+	"encoding/json"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+// Run one request through the same line protocol as a real app server.
+func submitDraft(t *testing.T, c *Chat, draft chat.Draft, result string) (string, error) {
+	t.Helper()
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	defer writer.Close()
+	c.stdin = writer
+	done := make(chan error, 1)
+	go func() { done <- c.SendDraft(draft) }()
+	var raw json.RawMessage
+	if err := json.NewDecoder(reader).Decode(&raw); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":1,` + result + `}`))
+	return string(raw), <-done
+}
+
+func TestCodexDraftUsesNativeInputAndKeepsSkillSelectionOnTheServer(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	c.commands.skills = []skill{{Name: "lint", Path: "/verified/lint/SKILL.md", Enabled: true}}
+	draft := chat.Draft{Text: "Review 日本語", Attachments: []chat.Attachment{
+		{Kind: "image", Name: "screen.png", MediaType: "image/png", Data: "iVBORw0KGgo="},
+		{Kind: "audio", Name: "voice.wav", MediaType: "audio/wav", Data: "UklGRg=="},
+		{Kind: "mention", Name: "guide.md", Path: c.root + "/docs/a guide.md"},
+		{Kind: "skill", Name: "lint"},
+		{Kind: "file", Name: "notes.txt", MediaType: "text/plain", Data: "dGVzdA=="},
+	}}
+	wire, err := submitDraft(t, c, draft, `"result":{"turn":{"id":"t"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"turn/start", "Review 日本語", "data:image/png;base64,iVBORw0KGgo=", "data:audio/wav;base64,UklGRg==", "docs/a guide.md", `"type":"mention"`, `"type":"skill"`, "/verified/lint/SKILL.md", "test", "text_elements"} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("missing %q in %s", want, wire)
+		}
+	}
+	var m struct {
+		Params struct{ ClientUserMessageID string }
+	}
+	if json.Unmarshal([]byte(wire), &m) != nil || m.Params.ClientUserMessageID == "" {
+		t.Fatal("no message identifier")
+	}
+	c.item(json.RawMessage(`{"type":"userMessage","id":"m1","clientId":"`+m.Params.ClientUserMessageID+`","content":[{"type":"text","text":"raw contents"}]}`), threadEdit, "t", finished, nil)
+	if item := rec.item("user:m1"); item.Text != draft.Display() {
+		t.Errorf("transcript shows %q", item.Text)
+	}
+}
+
+func TestCodexDraftRejectsUnusableInputsBeforeWriting(t *testing.T) {
+	c, _, wrote := midway(threadEdit)
+	for _, a := range []chat.Attachment{
+		{Kind: "file", Name: "bad.txt", MediaType: "text/plain", Data: "/w=="},
+		{Kind: "file", Name: "bad.pdf", MediaType: "application/pdf", Data: "JVBERg=="},
+		{Kind: "skill", Name: "unknown"},
+		{Kind: "skill", Name: "lint", Path: "/untrusted/SKILL.md"},
+		{Kind: "mention", Name: "outside", Path: "../outside"},
+	} {
+		if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{a}}); err == nil || wrote.Len() != 0 {
+			t.Fatalf("accepted %+v", a)
+		}
+	}
+	if err := c.SendDraft(chat.Draft{Text: "no turn", Steer: true}); err == nil || wrote.Len() != 0 {
+		t.Fatal("steering started a new turn")
+	}
+}
+
+func TestCodexDraftSteersOnlyTheCurrentTurn(t *testing.T) {
+	c, _, _ := midway(threadEdit)
+	c.enter("turn42")
+	wire, err := submitDraft(t, c, chat.Draft{Steer: true, Text: "Also read the notes"}, `"error":{"message":"turn changed"}`)
+	if err == nil || !strings.Contains(err.Error(), "turn changed") || !strings.Contains(wire, `"method":"turn/steer"`) || !strings.Contains(wire, `"expectedTurnId":"turn42"`) {
+		t.Errorf("sent %s, got %v", wire, err)
+	}
+}
+
+func TestCodexBusyDraftQueuesWithoutSteering(t *testing.T) {
+	c, _, _ := midway(threadEdit)
+	c.enter("turn42")
+	wire, err := submitDraft(t, c, chat.Draft{Text: "Then read the notes"}, `"result":{"queuedSubmission":{"id":"q"}}`)
+	if err != nil || !strings.Contains(wire, `"method":"thread/queue/add"`) {
+		t.Errorf("sent %s, got %v", wire, err)
+	}
+}
