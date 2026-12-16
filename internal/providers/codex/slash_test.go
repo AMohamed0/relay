@@ -149,12 +149,31 @@ func TestCodexShowsCurrentContextAndBackgroundTerminals(t *testing.T) {
 	c, rec, wrote := midway(threadEdit)
 	say(c, "thread/tokenUsage/updated", `{"threadId":"`+threadEdit+`","tokenUsage":{"total":{"totalTokens":12000},"last":{"totalTokens":2100},"modelContextWindow":8100}}`)
 	say(c, "thread/tokenUsage/updated", `{"threadId":"other","tokenUsage":{"total":{"totalTokens":44}}}`)
+	// /status is laid out as the card Codex's terminal titles "Session
+	// status", with the account Codex names when asked.
+	c.Home, c.root, c.permission = "/Users/sam", "/Users/sam/project", "read-only"
+	c.commands.model, c.commands.effort, c.commands.provider, c.commands.sources = "gpt-6-luna", "low", "openai", []string{"/Users/sam/project/AGENTS.md"}
+	say(c, "thread/tokenUsage/updated", `{"threadId":"`+threadEdit+`","tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":77000},"modelContextWindow":272000}}`)
 	if err := c.Slash("status", ""); err != nil {
 		t.Fatal(err)
 	}
-	if items := rec.Snapshot().Items; len(items) != 1 || !strings.Contains(items[0].Text, "2100") || !strings.Contains(items[0].Text, "8100") || !strings.Contains(items[0].Text, "12000") || wrote.Len() != 0 {
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"id":1048577,"method":"account/read"`) {
+		t.Fatalf("status asked %v", got)
+	}
+	c.read([]byte(`{"id":1048577,"result":{"account":{"type":"chatgpt","email":"sam@example.com","planType":"pro","workspaceName":null},"requiresOpenaiAuth":true}}`))
+	items := rec.Snapshot().Items
+	if len(items) != 1 || items[0].Card == nil || items[0].Card.Title != "Session status" {
 		t.Fatalf("status = %+v", items)
 	}
+	var rows []string
+	for _, row := range items[0].Card.Sections[0].Rows {
+		rows = append(rows, row.Label+" "+row.Value)
+	}
+	same(t, "the status card", rows, []string{
+		"Model: gpt-6-luna (reasoning low, summaries auto)", "Model provider: openai", "Directory: ~/project", "Permissions: Read Only (Ask for approval)",
+		"Agents.md: ~/project/AGENTS.md", "Account: sam@example.com (Pro)", "Collaboration mode: Default", "Session: " + threadEdit, "Context window: 75% left (77K used / 272K)",
+	})
+	c.calls, c.last, c.looked = map[int]func(json.RawMessage, *refusal){}, 0, 0
 	if err := c.Slash("ps", ""); err != nil {
 		t.Fatal(err)
 	}

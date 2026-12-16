@@ -1799,6 +1799,21 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	p.until("the provider's own commands in the menu", fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li small")].filter((tag) => tag.textContent === %q).length > 1`, name))
 	t.Logf("%s offers: %s", name, p.read(fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li")].filter((row) => row.querySelector("small").textContent === %q).map((row) => row.querySelector("b").textContent).join(" ")`, name)))
 
+	// A command whose answer is a panel in the provider's terminal is laid
+	// out as a card from the provider's own facts. It starts no turn.
+	if provider != "antigravity" {
+		p.do(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  box.focus();
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, "/status");
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+})()`)
+		p.until("the status command in the menu", `[...document.querySelectorAll(".pane .slash li b")].some((row) => row.textContent === "/status")`)
+		p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+		p.until("the provider's status as a card", `[...document.querySelectorAll(".pane .chat .report dt")].some((label) => label.textContent.startsWith("Model"))`)
+		t.Logf("%s reports: %s", name, p.read(`[...document.querySelectorAll(".pane .chat .report dt:not(.group)")].map((label) => label.textContent).join(", ")`))
+	}
+
 	// The provider's own mode is shown under the box, and the person's pick
 	// of another is the mode the provider then says it is in. No message is
 	// sent for this, so it costs nothing.
@@ -1838,7 +1853,8 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		p.until("read only again", now+`.textContent === "Read Only"`)
 	case "antigravity":
 		pickMode("Plan")
-		p.until("plan mode, as agy reports it", now+`.textContent.startsWith("Plan mode")`)
+		// agy's own line for the mode is shown in the empty box, as in its terminal.
+		p.until("plan mode, as agy reports it", now+`.textContent === "Plan" && document.querySelector(".pane .composer textarea").placeholder.startsWith("Plan mode")`)
 		pickMode("Default")
 		p.until("default mode, as agy reports it", now+`.textContent === "Default"`)
 	}

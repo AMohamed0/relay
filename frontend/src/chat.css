@@ -181,3 +181,12 @@ body.light ::highlight(relay-find-current){background-color:#a55112;color:#fff}
 .chat .approval .answers button.usual{border-color:var(--focus);color:var(--text)}
 .chat .approval .askreason{width:100%;margin-top:9px;height:32px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:var(--side);color:var(--text);font:13px var(--sans)}
 .chat .approval .askreason::placeholder{color:var(--dim)}
+.chat .item.card .callout{margin:0}
+.chat .report .lead{margin:6px 0 0;color:var(--muted);font-size:13px}
+.chat .report dl{margin:10px 0 0;display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:3px 18px;font-size:13px}
+.chat .report dl>div{display:contents}
+.chat .report dt{color:var(--muted)}
+.chat .report dt.group{grid-column:1/-1;margin-top:4px;font-weight:600;color:var(--text)}
+.chat .report dd{margin:0;min-width:0;overflow-wrap:anywhere;color:var(--text)}
+.chat .report dd small{margin-left:9px;font-size:12px;color:var(--dim)}
+.chat .report .warn dd{color:var(--orange)}

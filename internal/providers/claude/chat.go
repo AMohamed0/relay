@@ -147,7 +147,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	// Initialize lists model choices, but only get_settings reports what
 	// the CLI actually selected, including the person's own defaults.
-	_ = c.requestSettings(false)
+	_ = c.requestSettings()
 	source := "startup"
 	if launch.Resume != "" {
 		source = "resume"

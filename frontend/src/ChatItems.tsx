@@ -196,6 +196,32 @@ export const Entry = memo(function Entry({ conversation, id }: { conversation: C
       </Row>
     );
   }
+  if (item.kind === "card" && item.card) {
+    // What one of the provider's commands reports, laid out as its terminal's panel.
+    const card = item.card;
+    return (
+      <Row item={item} look="card">
+        <section className="callout report" aria-label={card.title}>
+          <h4>{card.title}</h4>
+          {card.lead && <p className="lead">{card.lead}</p>}
+          {card.sections.map((section, i) => (
+            <dl key={i + (section.title ?? "")}>
+              {section.title && <dt className="group">{section.title}</dt>}
+              {section.rows.map((row, j) => (
+                <div key={j + row.label} className={row.warn ? "warn" : undefined}>
+                  <dt>{row.label}</dt>
+                  <dd>
+                    {row.value}
+                    {row.note && <small>{row.note}</small>}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ))}
+        </section>
+      </Row>
+    );
+  }
   if (item.kind === "thinking") return <Thinking item={item} />;
   // Text that has not begun takes no room yet.
   if (item.text.trim() === "") return null;

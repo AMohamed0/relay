@@ -240,3 +240,102 @@ func (c *Chat) publishAround() {
 	}
 	chat.PublishAround(c.to, around)
 }
+
+// window words the context window as Codex's status card does: the share
+// left, with the tokens used and the size of the window.
+func (u tokenUsage) window() string {
+	if u.ModelContextWindow <= 0 {
+		return u.meter()
+	}
+	share, _, _ := strings.Cut(u.meter(), " ")
+	return share + " left (" + compact(u.Last.TotalTokens) + " used / " + compact(u.ModelContextWindow) + ")"
+}
+
+// tilde writes a path the way Codex's terminal does, with the home folder as ~.
+func tilde(home, path string) string {
+	if inside, err := filepath.Rel(home, path); home != "" && err == nil && filepath.IsLocal(inside) {
+		return filepath.Join("~", inside)
+	}
+	return path
+}
+
+// status lays out /status as the card Codex's terminal titles "Session
+// status": the model, the folder, what Codex may do, its instruction
+// files, the account, the mode, the thread and the context window. The
+// account is asked of Codex, and the card is shown without it when Codex
+// does not say.
+func (c *Chat) status(s commandState, thread string) error {
+	c.mu.Lock()
+	root, home, permission := c.root, c.Home, c.permission
+	c.mu.Unlock()
+	allowed := permission
+	for _, one := range presets {
+		if one.ID != permission {
+			continue
+		}
+		switch one.sandbox {
+		case "dangerFullAccess":
+			allowed = "Full Access"
+		case "readOnly":
+			allowed = "Read Only (Ask for approval)"
+		default:
+			allowed = "Workspace (" + one.Label + ")"
+		}
+	}
+	model := firstText(s.model, "default")
+	if s.effort != "" {
+		model += " (reasoning " + s.effort + ", summaries auto)"
+	}
+	sources := "<none>"
+	if len(s.sources) > 0 {
+		named := make([]string, len(s.sources))
+		for i, file := range s.sources {
+			named[i] = tilde(home, file)
+		}
+		sources = strings.Join(named, ", ")
+	}
+	mode := "Default"
+	if s.mode == "plan" {
+		mode = "Plan"
+	}
+	rows := []chat.Row{{Label: "Model:", Value: model}}
+	if s.provider != "" {
+		rows = append(rows, chat.Row{Label: "Model provider:", Value: s.provider})
+	}
+	rows = append(rows, chat.Row{Label: "Directory:", Value: tilde(home, root)}, chat.Row{Label: "Permissions:", Value: allowed}, chat.Row{Label: "Agents.md:", Value: sources})
+	rest := []chat.Row{{Label: "Collaboration mode:", Value: mode}, {Label: "Session:", Value: thread}, {Label: "Context window:", Value: s.usage.window()}}
+	id := "card:status:" + strconv.Itoa(c.next())
+	return c.lookup("account/read", map[string]bool{"refreshToken": false}, func(raw json.RawMessage, no *refusal) {
+		var read struct {
+			Account *struct {
+				Type, Email, PlanType string
+				Workspace             string `json:"workspaceName"`
+			}
+		}
+		if no == nil && json.Unmarshal(raw, &read) == nil && read.Account != nil {
+			switch account := read.Account; {
+			case account.Email != "" && account.PlanType != "":
+				rows = append(rows, chat.Row{Label: "Account:", Value: account.Email + " (" + strings.ToUpper(account.PlanType[:1]) + account.PlanType[1:] + ")"})
+			case account.Email != "":
+				rows = append(rows, chat.Row{Label: "Account:", Value: account.Email})
+			case account.Type == "apiKey":
+				rows = append(rows, chat.Row{Label: "Account:", Value: "API key configured (run codex login to use ChatGPT)"})
+			}
+			if read.Account.Workspace != "" {
+				rows = append(rows, chat.Row{Label: "ChatGPT workspace:", Value: read.Account.Workspace})
+			}
+		}
+		c.to.Put(chat.Item{ID: id, Kind: chat.KindCard, Done: true, AtMs: c.now().UnixMilli(), Card: &chat.Card{
+			Title:    "Session status",
+			Sections: []chat.Section{{Rows: append(rows, rest...)}},
+		}})
+	})
+}
+
+// next numbers the cards and notes Relay adds to the conversation itself.
+func (c *Chat) next() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.notes++
+	return c.notes
+}

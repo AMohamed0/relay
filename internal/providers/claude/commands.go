@@ -33,12 +33,14 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(reply.ID, cardRequest):
+		c.reported(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case strings.HasPrefix(reply.ID, modeRequest):
 		c.modeAnswer(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case reply.ID == commandRequest && reply.Subtype == "success":
 		c.updateCommands(reply.Response)
-	case reply.ID == "relay-settings" || strings.HasPrefix(reply.ID, "relay-status-"):
-		c.appliedSettings(reply.ID, reply.Response, reply.Subtype == "success")
+	case reply.ID == "relay-settings":
+		c.appliedSettings(reply.Response, reply.Subtype == "success")
 	}
 }
 
@@ -145,12 +147,14 @@ func (c *Chat) Slash(name, args string) error {
 	if !known {
 		return fmt.Errorf("/%s is unavailable in this Claude Code session", name)
 	}
-	if name == "status" || name == "skills" {
+	// A command whose answer is a panel in the terminal is drawn as a card
+	// from the facts Claude Code hands out for it.
+	if _, drawn := panels[name]; drawn && strings.TrimSpace(args) == "" {
+		return c.panel(name)
+	}
+	if name == "skills" {
 		if strings.TrimSpace(args) != "" {
 			return fmt.Errorf("/%s takes no arguments", name)
-		}
-		if name == "status" {
-			return c.requestSettings(true)
 		}
 		text := cmp.Or(strings.Join(skills, ", "), "No custom skills are available in this session.")
 		c.to.Put(chat.Item{ID: "skills:" + rand.Text(), Kind: chat.KindNotice, Text: text, Done: true})

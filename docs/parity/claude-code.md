@@ -14,7 +14,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-006 | `/color` | Colours the prompt bar (`red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, `cyan`, `default`). | Message `/color x`; the host draws the colour. | partial | Passed through; the colour is never drawn. |
 | CC-CMD-007 | `/compact` | Summarizes the conversation with a "Compacting" spinner, then a boundary line. | Message `/compact [instructions]`; watch `system/status` and `system/compact_boundary`. | partial | Runs, but no compacting indicator or boundary marker. |
 | CC-CMD-008 | `/config` (`/settings`) | Full settings panel with tabs (Status, Config, Usage). | `/config key=value`; `get_settings`, `apply_flag_settings`, `update_settings`. | partial | Passed through as text; permission keys refused; no settings panel. |
-| CC-CMD-009 | `/context` | Coloured context grid with a breakdown. | Message `/context` or `get_context_usage` (`gridRows`). | partial | Text only; no grid. |
+| CC-CMD-009 | `/context` | Coloured context grid with a breakdown. | Message `/context` or `get_context_usage` (`gridRows`). | partial | A card with the model, the share used and each category from `get_context_usage`; no coloured grid. |
 | CC-CMD-010 | `/design-consent` | Records design consent; prints text. | Message `/design-consent`. | done | |
 | CC-CMD-011 | `/design-revoke` | Revokes design consent; prints text. | Message `/design-revoke`. | done | |
 | CC-CMD-012 | `/effort` | Slider for `low`, `medium`, `high`, `xhigh`, `max`, `auto`; Left/Right move, Tab toggles ultracode, `s` for this session only. | Message `/effort <level>`; or `apply_flag_settings {effortLevel}`. | partial | Flat picker with the current value; no slider keys, no session-only choice. |
@@ -27,7 +27,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-019 | `/init` | Runs the prompt that writes CLAUDE.md. | Message `/init`. | done | |
 | CC-CMD-020 | `/insights` | Writes an HTML report. | Message. | done | |
 | CC-CMD-021 | `/list-agents` (`/peers`) | Text list of peers. | Message. | done | |
-| CC-CMD-022 | `/mcp` | Interactive server list with reconnect, enable, disable and OAuth. | Text `/mcp`; or `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `mcp_authenticate`. | partial | Text only; no server list, no OAuth. |
+| CC-CMD-022 | `/mcp` | Interactive server list with reconnect, enable, disable and OAuth. | Text `/mcp`; or `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `mcp_authenticate`. | partial | A card lists each server with its status, transport and scope from `mcp_status`; not interactive: no reconnect, enable, disable or OAuth. |
 | CC-CMD-023 | `/model` | Picker with Left/Right effort, `s` for this session only and a cache warning. | `set_model` or message `/model <name>`; list from `initialize.models`. | partial | Picker with current value; no effort keys, no session-only choice, no cache warning. |
 | CC-CMD-024 | `/output-style` | Lists and switches output styles. | Message `/output-style <style>`; list from `available_output_styles`. | done | |
 | CC-CMD-025 | `/recap` | One-line recap of the session. | Message `/recap`. | done | |
@@ -38,7 +38,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-030 | `/skill-doctor` | Prints a skill report. | Message. | done | |
 | CC-CMD-031 | `/team-onboarding` | Prints onboarding text. | Message. | done | |
 | CC-CMD-032 | `/ultrareview` | Cloud review of a PR or branch. | Message. | done | |
-| CC-CMD-033 | `/usage` (`/cost`, `/stats`) | Settings panel on the Usage and Stats tabs. | Message `/usage` or `get_usage`. | partial | Relay's Usage page reads plan limits only; no breakdown or stats. |
+| CC-CMD-033 | `/usage` (`/cost`, `/stats`) | Settings panel on the Usage and Stats tabs. | Message `/usage` or `get_usage`. | partial | A card with the session cost and the plan limits from `get_usage`; no Stats tab. |
 | CC-CMD-034 | `/usage-credits` | Opens the credits page in the browser. | Message; prints the URL when no browser. | partial | Passed through; the page is not opened. |
 | CC-CMD-035 | `/__remote-workflow` | Server-launched sessions only. | Not for hosts. | done | Hidden by Relay, as the CLI hides it outside such sessions. |
 | CC-CMD-036 | `/workflow-launch-exec` | Server-launched sessions only. | Not for hosts. | done | Hidden by Relay, as the CLI hides it outside such sessions. |
@@ -86,7 +86,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-078 | `/export` | Plain-text export with a copy or save dialog. | `export_conversation` gives `{text, default_filename}`. | missing | |
 | CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | missing | Relay handoff and delegate are different features. |
 | CC-CMD-080 | `/help` | Help dialog and command list. | Host-local. | partial | `/help` only reopens the command menu. |
-| CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | missing | |
+| CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | partial | A card lists each hook under its event from `get_hooks_listing`; not a browser. |
 | CC-CMD-082 | `/ide` | IDE connection status. | Launch flag `--ide`. | missing | Research rates it not relevant to a desktop host. |
 | CC-CMD-083 | `/install-github-app` | Account setup wizard. | None; open the web page. | missing | |
 | CC-CMD-084 | `/install-slack-app` | Account setup wizard. | None; open the web page. | missing | |
@@ -103,7 +103,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-095 | `/login` | Browser sign-in with code entry. | `claude_authenticate`, `claude_oauth_callback`, `claude_oauth_wait_for_completion`; or `claude auth login`. | missing | Relay tells the person to sign in from Terminal. |
 | CC-CMD-096 | `/logout` | Signs out. | `claude auth logout`. | missing | |
 | CC-CMD-097 | `/memory` | Edits CLAUDE.md files, toggles auto memory, views entries. | `get_context_usage.memoryFiles`, `system/init.memory_paths`; host opens files; `autoMemoryEnabled` setting. | missing | |
-| CC-CMD-098 | `/permissions` (`/allowed-tools`) | Rule manager with Allow, Ask, Deny, Workspace and Auto mode tabs. | Read `list_permission_rules`; write settings files, `apply_flag_settings {permissions}` or `updatedPermissions`. | missing | Owner decision 2026-12-16: to be built, rules saved where the CLI saves them. |
+| CC-CMD-098 | `/permissions` (`/allowed-tools`) | Rule manager with Allow, Ask, Deny, Workspace and Auto mode tabs. | Read `list_permission_rules`; write settings files, `apply_flag_settings {permissions}` or `updatedPermissions`. | partial | A card lists the allow, ask and deny rules with where each is kept; rules cannot be added, edited or removed, and there are no tabs. |
 | CC-CMD-099 | `/plan` | Enters plan mode, optionally starting the task. | `set_permission_mode {mode:"plan"}`, then send the description. | missing | Owner decision 2026-12-16: mode changes during a session are to be built. |
 | CC-CMD-100 | `/plugin` | Plugin manager with Discover, Installed, Marketplaces and Built-in tabs. | `claude plugin ...` subcommands, then `reload_plugins`. | missing | |
 | CC-CMD-101 | `/rate-limit-options` | Menu when a limit is hit. | None; host reads `rate_limit_event` and `result` errors. | missing | The automatic wait for the reset is impossible in print mode (CC-TXT-010). |
@@ -127,7 +127,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-119 | `/slides` | Artifact skill. | Only in sessions with artifacts. | missing | |
 | CC-CMD-120 | `/whiteboard` | Artifact skill. | Only in sessions with artifacts. | missing | |
 | CC-CMD-121 | `/motion` | Artifact skill. | Only in sessions with artifacts. | missing | |
-| CC-CMD-122 | `/status` | Settings panel on the Status tab (version, session, cwd, login, model, MCP, setting sources). | `get_status` (ready-made sections and rows). | partial | Relay `/status` prints one line: version, model, effort, permissions, output style. |
+| CC-CMD-122 | `/status` | Settings panel on the Status tab (version, session, cwd, login, model, MCP, setting sources). | `get_status` (ready-made sections and rows). | partial | A card with the sections and rows Claude Code gives for its Status tab; no Config and Usage tabs. |
 | CC-CMD-123 | `/statusline` | Configures the status line through a subagent. | Host draws its own footer. | missing | |
 | CC-CMD-124 | `/stop` | Stops a background session. | `stop_task`. | partial | Relay `/stop` interrupts the turn, which is a different action. |
 | CC-CMD-125 | `/subtask` | Starts a subtask. | Task messages. | missing | |

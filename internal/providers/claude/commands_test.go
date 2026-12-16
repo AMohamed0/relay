@@ -66,7 +66,7 @@ func TestClaudeCodeCommandsFollowTheRunningSession(t *testing.T) {
 		t.Fatalf("an ordinary message was sent as %q, %v", typed.String(), err)
 	}
 	typed.Reset()
-	for _, pair := range [][2]string{{"model", "haiku"}, {"effort", "high"}, {"check", "two words\nnext"}, {"cost", ""}} {
+	for _, pair := range [][2]string{{"model", "haiku"}, {"effort", "high"}, {"check", "two words\nnext"}, {"config", ""}} {
 		if err := c.Slash(pair[0], pair[1]); err != nil {
 			t.Fatal(err)
 		}
@@ -106,6 +106,8 @@ func TestClaudeStatusUsesAppliedSettingsWithoutStartingATurn(t *testing.T) {
 	if told.menu["status"].Name != "status" || told.menu["docx"].Name != "docx" {
 		t.Fatal("missing status or synced docx skill")
 	}
+	// /status is a panel in the terminal. Its facts are asked of Claude Code,
+	// which starts no turn, and what it answers is laid out as it gave it.
 	if err := c.Slash("status", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -114,21 +116,27 @@ func TestClaudeStatusUsesAppliedSettingsWithoutStartingATurn(t *testing.T) {
 		ID      string `json:"request_id"`
 		Request struct{ Subtype string }
 	}
-	if err := json.Unmarshal(typed.Bytes(), &request); err != nil || request.Type != "control_request" || request.Request.Subtype != "get_settings" {
-		t.Fatalf("expected settings request, got %s", typed)
+	if err := json.Unmarshal(typed.Bytes(), &request); err != nil || request.Type != "control_request" || request.Request.Subtype != "get_status" {
+		t.Fatalf("expected a status request, got %s", typed)
 	}
-	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"`+request.ID+`","subtype":"success","response":{"applied":{"model":"claude-haiku-5-5","effort":"high"},"effective":{"env":{"SECRET":"must not appear"}}}}}`))
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"`+request.ID+`","subtype":"success","response":{"sections":[
+	{"title":"Session","rows":[{"label":"Version","value":"2.1.348"},{"label":"cwd","value":"/Users/sam/project"}]},
+	{"title":"Environment","rows":[{"label":"Model","value":"claude-haiku-5-5"}]}]}}}`))
+	card := told.items["card:"+request.ID].Card
+	if card == nil || card.Title != "Status" || len(card.Sections) != 2 || card.Sections[0].Rows[0] != (chat.Row{Label: "Version", Value: "2.1.348"}) || card.Sections[1].Rows[0].Value != "claude-haiku-5-5" {
+		t.Fatalf("the status card is %+v", card)
+	}
+	if len(told.states) != 0 || len(told.reports) != 0 {
+		t.Fatal("status started a turn")
+	}
+	// The settings Claude Code applied keep the pickers true, and what else
+	// its answer holds is never shown.
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"relay-settings","subtype":"success","response":{"applied":{"model":"claude-haiku-5-5","effort":"high"},"effective":{"env":{"SECRET":"must not appear"}}}}}`))
 	if told.menu["model"].Current != "haiku" || told.menu["effort"].Current != "high" {
 		t.Fatalf("stale pickers: %+v", told.menu)
 	}
-	shown := strings.Join(told.shown(), " ")
-	for _, word := range []string{"claude-haiku-5-5", "high", "Concise", "2.1.347"} {
-		if !strings.Contains(shown, word) {
-			t.Errorf("missing %q in %q", word, shown)
-		}
-	}
-	if len(told.states) != 0 || len(told.reports) != 0 || strings.Contains(shown, "must not appear") {
-		t.Fatal("status exposed settings or started a turn")
+	if shown := strings.Join(told.shown(), " "); strings.Contains(shown, "must not appear") {
+		t.Fatal("the settings answer was shown")
 	}
 	typed.Reset()
 	if err := c.Slash("skills", ""); err != nil || typed.Len() != 0 || !strings.Contains(strings.Join(told.shown(), " "), "/docx") {

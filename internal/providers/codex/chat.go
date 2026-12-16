@@ -324,10 +324,12 @@ func (c *Chat) open() {
 			Thread struct {
 				ID string `json:"id"`
 			} `json:"thread"`
-			Cwd    string `json:"cwd"`
-			Model  string `json:"model"`
-			Effort string `json:"reasoningEffort"`
-			Tier   string `json:"serviceTier"`
+			Cwd      string   `json:"cwd"`
+			Model    string   `json:"model"`
+			Effort   string   `json:"reasoningEffort"`
+			Tier     string   `json:"serviceTier"`
+			Provider string   `json:"modelProvider"`
+			Sources  []string `json:"instructionSources"`
 		}
 		switch {
 		case no != nil:
@@ -345,6 +347,7 @@ func (c *Chat) open() {
 		c.mu.Lock()
 		c.thread, c.root, c.permission = thread, opened.Cwd, c.Launch.Sandbox
 		c.commands.model, c.commands.effort, c.commands.tier = opened.Model, opened.Effort, opened.Tier
+		c.commands.provider, c.commands.sources = opened.Provider, opened.Sources
 		if c.commands.initialEffort != "" {
 			c.commands.effort = c.commands.initialEffort
 		}

@@ -10,7 +10,7 @@ type Option = { id: string; label: string; hint?: string; style?: string; defaul
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
 type Tool = { verb: string; title: string; output: string; diff: string; added: number; removed: number; status: string };
 type Ask = { kind: string; title: string; detail: string; heading?: string; note?: string; prompt?: string; reason?: string; diff?: string; options: Option[]; questions: Question[]; answer: string };
-type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; atMs: number; tookMs?: number };
+type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; card?: { title: string; lead?: string; sections: { title?: string; rows: { label: string; value?: string; note?: string; warn?: boolean }[] }[] }; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
 type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
 type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: Modes; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
@@ -475,7 +475,14 @@ export function conversations(host: Host) {
       const line = ("/" + name + " " + args).trim();
       if (command.choices?.length || name === "status") {
         if (command.choices?.length) command.current = args;
-        return put(session, { ...note(command.choices?.length ? "Set the " + name + " to " + args + "." : "Opus · high effort · Accept edits"), warn: false });
+        if (name === "status") {
+          // The provider's own status panel, laid out as a card.
+          return put(session, { id: fresh("card"), kind: "card", text: "", done: true, atMs: Date.now(), card: { title: "Status", sections: [
+            { title: "Session", rows: [{ label: "Version", value: "2.1.348" }, { label: "cwd", value: "/Users/sam/Developer/relay" }, { label: "Login method", value: "Claude Max account" }] },
+            { title: "Environment", rows: [{ label: "Model", value: "claude-opus-5-5" }, { label: "MCP servers", value: "2 connected · /mcp" }, { label: "Setting sources", value: "User settings" }] },
+          ] } });
+        }
+        return put(session, { ...note("Set the " + name + " to " + args + "."), warn: false });
       }
       put(session, { id: fresh("user"), kind: "user", text: line, done: true, atMs: Date.now() });
       if (talk(session).state.status === "working" || talk(session).state.status === "blocked") return;
