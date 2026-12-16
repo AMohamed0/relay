@@ -295,6 +295,12 @@ export const actions = {
   async resume(id: string) {
     merge(await Sessions.Resume(id));
   },
+  // fork starts a session on a copy of another session's conversation, and shows it.
+  async fork(id: string) {
+    const copy = await Sessions.Fork(id);
+    merge(copy);
+    actions.pick(copy);
+  },
   async restart(id: string) {
     merge(await Sessions.Restart(id));
   },

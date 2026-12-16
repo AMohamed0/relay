@@ -2005,6 +2005,20 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		t.Errorf("%s's limits never arrived from its session's host", name)
 	}
 	t.Logf("%s's limits: %s", name, strings.Join(limits, ", "))
+	// A fork carries the conversation on as a copy in a session of its own,
+	// which shows what was said before. Nothing is sent for this.
+	said := `[...document.querySelectorAll(".pane .chat .item")].map((item) => item.innerText).join(" ")`
+	fill("/fork")
+	p.until("the fork command in the menu", `[...document.querySelectorAll(".pane .slash li b")].some((row) => row.textContent === "/fork")`)
+	p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+	p.until("a second session, on a copy of the conversation", `smoke.text(".session b").length === 2 && smoke.text(".session b").some((title) => title.endsWith("(fork)"))`)
+	for copied := time.Now().Add(time.Minute); !strings.Contains(p.read(said), "Reply with the single word ok"); time.Sleep(400 * time.Millisecond) {
+		if time.Now().After(copied) {
+			t.Fatalf("the fork of %s's conversation never showed what was said before; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
+	}
+	t.Logf("%s forked the conversation into a session of its own", name)
+
 	// The conversation just had is in the provider's own records, as its
 	// /resume would list it. Picked there, it is carried on in a session of
 	// its own, which shows what was said before. Nothing is sent for this.
@@ -2013,14 +2027,15 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	p.do(`document.querySelector(".pane .composer").requestSubmit()`)
 	p.until("the provider's own conversations", `document.querySelectorAll("dialog[open] .resumelist .searchResult").length > 0`)
 	t.Logf("%s keeps %s earlier conversations for the folder, the newest named %s", name, p.read(`document.querySelectorAll("dialog[open] .resumelist .searchResult").length`), p.read(`document.querySelector("dialog[open] .resumelist .searchResult span").textContent`))
-	// Codex lets one program at a time write to a thread, and the session
-	// above still holds the newest, so the one before it is carried on.
+	// Codex lets one program at a time write to a thread, and the two
+	// sessions above still hold the two newest, so the one before them is
+	// carried on.
 	pick := 0
 	if provider == "codex" {
-		pick = 1
+		pick = 2
 	}
 	p.do(fmt.Sprintf(`document.querySelectorAll("dialog[open] .resumelist .searchResult")[%d].click()`, pick))
-	p.until("a second session, carrying the conversation on", `smoke.text(".session b").length === 2 && !document.querySelector("dialog[open]")`)
+	p.until("a third session, carrying the conversation on", `smoke.text(".session b").length === 3 && !document.querySelector("dialog[open]")`)
 	carried := time.Now().Add(time.Minute)
 	for !strings.Contains(p.read(`[...document.querySelectorAll(".pane .chat .item")].map((item) => item.innerText).join(" ")`), "Reply with the single word ok") {
 		if time.Now().After(carried) {
@@ -2028,7 +2043,7 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		}
 		time.Sleep(400 * time.Millisecond)
 	}
-	for range 2 {
+	for range 3 {
 		p.do(`smoke.click("End session")`)
 		p.until("the question", `document.querySelector("dialog[open] h2")?.textContent === "End this session?"`)
 		left := p.read(`smoke.text(".session b").length`)

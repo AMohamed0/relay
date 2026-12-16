@@ -198,6 +198,45 @@ func (s *Sessions) suggestTitle(parent context.Context, id, original, prompt str
 	}
 }
 
+// Fork starts a session that carries on a copy of another session's
+// conversation, as the providers' own fork and branch commands do. The
+// session it was copied from goes on as it is. The copy starts in the mode
+// the first session was started in, unless that mode skips the provider's
+// checks: such a mode is picked for one session at a time, so the copy
+// starts in the provider's first mode that asks.
+func (s *Sessions) Fork(ctx context.Context, id string) (Session, error) {
+	from, err := s.Backend.Store.Session(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	conversation, err := s.Backend.Store.Conversation(ctx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	if conversation == "" {
+		return Session{}, errors.New("This session has no conversation to fork yet. Send a message first.")
+	}
+	mode := from.Mode
+	for _, entry := range catalogue {
+		if entry.ID != from.Provider {
+			continue
+		}
+		for _, known := range entry.Modes {
+			if known.ID == mode && known.Open {
+				mode = entry.Modes[0].ID
+			}
+		}
+	}
+	n, err := s.Backend.Launcher.Start(ctx, session.Request{
+		Workspace: from.Workspace, Provider: from.Provider, Title: from.Title + " (fork)", Model: from.Model, Effort: from.Effort, Mode: mode,
+		Resume: conversation, Fork: true,
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return s.current(ctx, n.ID)
+}
+
 // Resume starts the provider again for a session whose program has gone.
 func (s *Sessions) Resume(ctx context.Context, id string) (Session, error) {
 	if err := s.Backend.Launcher.Resume(ctx, id); err != nil {

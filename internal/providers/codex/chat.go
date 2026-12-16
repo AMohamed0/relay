@@ -320,6 +320,10 @@ func (c *Chat) open() {
 		// The earlier turns are read a page at a time afterwards. Codex no
 		// longer gives them whole with the thread.
 		params["threadId"], params["excludeTurns"] = c.Launch.Resume, true
+		if c.Launch.Fork {
+			// Codex copies the thread and answers with the copy.
+			method = "thread/fork"
+		}
 	}
 	_ = c.call(method, params, func(result json.RawMessage, no *refusal) {
 		var opened struct {

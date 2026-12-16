@@ -36,7 +36,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-028 | `/credits` | AI credit balance and purchase links. | Not over ACP; `agy -p /credits` prints a report. | missing | |
 | AG-CMD-029 | `/resume` (`/switch`, `/conversation`) | Conversation picker grouped by workspace, with rename (F2) and delete (F4). | `session/list`, then `session/load` or `session/resume`. | partial | Lists agy conversations for the folder, with search, and carries one on in a new session; no rename, delete or grouping by workspace. |
 | AG-CMD-030 | `/clear` (`/new`) | Resets to a new conversation. | Relay's `/new` and `/clear` start a new Relay session. | done | Relay starts a new process instead of `session/close` plus `session/new`. |
-| AG-CMD-031 | `/fork` (`/branch`) `[project_id]` | Branches into a new parallel conversation. | `session/fork`, or after a given turn with `_meta.jetbrains.air.fork.messageId`. | missing | |
+| AG-CMD-031 | `/fork` (`/branch`) `[project_id]` | Branches into a new parallel conversation. | `session/fork`, or after a given turn with `_meta.jetbrains.air.fork.messageId`. | partial | `/fork` and `/branch` start a new session on the copy `session/fork` makes; no project argument, and not from a chosen turn. |
 | AG-CMD-032 | `/rewind` (`/undo`) | Rolls the conversation back to an earlier message; picker asks "Yes, run command again to rewind". | No `session/rewind`; nearest is `session/fork` at the `messageId` before the chosen turn. | missing | Reverting files with it is impossible: `session/rewind` answers `-32601` and no file-checkpoint method exists. |
 | AG-CMD-033 | `/rename <name>` | Renames the conversation, even before the first message. | None: `session/set_title` answers `-32601`. | impossible | Evidence: `session/set_title` is `-32601`. Stand-in: Relay's `/rename` changes the Relay label. |
 | AG-CMD-034 | `/copy [n or btw]` | Copies the last, the n-th response, or the last btw answer. | Host-side from the transcript. | partial | Relay copies the last reply only; no n, no btw. |
@@ -244,7 +244,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-SES-005 | Rename | `/rename`, F2. | None (`session/set_title` is `-32601`). | impossible | Evidence: `session/set_title` answers `-32601`. Stand-in: Relay's session label. |
 | AG-SES-006 | Delete | F4 in the picker. | `agy conversations clean`; `session/delete` is `-32601`. | missing | |
 | AG-SES-007 | Auto title | Updates as the session goes on. | `session_info_update.title`. | missing | Ignored. |
-| AG-SES-008 | Fork | `/fork [project_id]`. | `session/fork`; after a turn with `_meta.jetbrains.air.fork.messageId` (`step-N` ids). | missing | |
+| AG-SES-008 | Fork | `/fork [project_id]`. | `session/fork`; after a turn with `_meta.jetbrains.air.fork.messageId` (`step-N` ids). | partial | The whole conversation is copied; not from a chosen turn. |
 | AG-SES-009 | Rewind or undo | `/rewind` reverts history and files; Esc Esc history only. | History only by fork at `messageId`. | missing | File revert is impossible: no rewind or checkpoint method over ACP. |
 | AG-SES-010 | Close | Exit. | `session/close`, which also stops sub-agents and background tasks. | partial | Relay ends the process and never sends `session/close`. |
 | AG-SES-011 | Compact | `/compact [msg]` and auto-compaction. | `/compact` prompt. | done | |

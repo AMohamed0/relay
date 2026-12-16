@@ -208,6 +208,17 @@ func TestASessionCarriesOnAnEarlierConversation(t *testing.T) {
 	if _, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: "codex", Title: "x", Mode: "read-only", Resume: "--help"}); err == nil {
 		t.Error("a conversation name that is no name was taken")
 	}
+	// A fork carries the conversation on as a copy, and needs one to copy.
+	copied, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: "codex", Title: "Port the tests (fork)", Mode: "read-only", Resume: earlier, Fork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv := b.terminalOf(t, ctx, copied.ID).Argv; !slices.Equal(argv[len(argv)-3:], []string{"--resume", earlier, "--fork"}) {
+		t.Errorf("started %q, want a copy of the earlier conversation", argv)
+	}
+	if _, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: "codex", Title: "x", Mode: "read-only", Fork: true}); err == nil {
+		t.Error("a fork of nothing was started")
+	}
 }
 
 func TestEndStopsTheProgramAndResumeCarriesOn(t *testing.T) {

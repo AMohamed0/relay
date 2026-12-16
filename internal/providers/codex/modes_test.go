@@ -192,3 +192,12 @@ func TestTheQueueIsShownAndAMessageCanBeTakenBack(t *testing.T) {
 		t.Errorf("taking back: %v, wrote %q", err, wrote.String())
 	}
 }
+
+// A fork asks Codex for a copy of the thread, which Codex answers with.
+func TestAForkAsksCodexForACopyOfTheThread(t *testing.T) {
+	c, _, wrote := driver(Launch{Sandbox: "read-only", Resume: threadEdit, Fork: true})
+	c.open()
+	if line := wrote.String(); !strings.Contains(line, `"method":"thread/fork"`) || !strings.Contains(line, `"threadId":"`+threadEdit+`"`) {
+		t.Errorf("wrote %q", line)
+	}
+}

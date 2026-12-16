@@ -90,6 +90,9 @@ type Request struct {
 	// the provider's own name for it. The session carries it on in place of
 	// starting a new one. Empty starts a new conversation.
 	Resume string
+	// Fork carries the conversation named by Resume on as a copy, and leaves
+	// the one it was copied from as it is.
+	Fork bool
 	// Open says the person picked this session's mode themselves, in the
 	// window. A mode in which the provider asks for nothing is started for
 	// no other request: Relay never puts a session in one by itself.
@@ -123,7 +126,7 @@ func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error
 	if err := l.Store.CreateSession(ctx, n); err != nil {
 		return storage.Session{}, err
 	}
-	if err := l.launch(ctx, n, r.Resume); err != nil {
+	if err := l.launch(ctx, n, r.Resume, r.Fork); err != nil {
 		// A session that never started is over. If that cannot be stored
 		// either, both failures are told.
 		return storage.Session{}, errors.Join(err, l.Store.EndSession(ctx, n.ID, l.now()))
@@ -158,12 +161,12 @@ func (l *Launcher) Prepare(ctx context.Context, r Request) (storage.Session, err
 
 // Launch starts the provider for a stored session on a new conversation.
 func (l *Launcher) Launch(ctx context.Context, n storage.Session) error {
-	return l.launch(ctx, n, "")
+	return l.launch(ctx, n, "", false)
 }
 
 // launch starts the provider for a stored session, on a new conversation
 // or on the earlier one it is to carry on.
-func (l *Launcher) launch(ctx context.Context, n storage.Session, resume string) error {
+func (l *Launcher) launch(ctx context.Context, n storage.Session, resume string, fork bool) error {
 	workspace, err := l.Store.Workspace(ctx, n.Workspace)
 	if err != nil {
 		return err
@@ -171,6 +174,12 @@ func (l *Launcher) launch(ctx context.Context, n storage.Session, resume string)
 	argv, err := l.argv(n, resume)
 	if err != nil {
 		return err
+	}
+	if fork {
+		if resume == "" {
+			return errors.New("session: a fork needs the conversation to copy")
+		}
+		argv = append(argv, "--fork")
 	}
 	return l.run(ctx, n, workspace, argv)
 }

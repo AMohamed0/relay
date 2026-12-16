@@ -42,6 +42,9 @@ type Launch struct {
 	// Effort is the thinking level: low, medium, high, xhigh or max. Empty
 	// leaves the person's own default in place.
 	Effort string
+	// Fork carries the conversation named by Resume on as a copy under
+	// SessionID, and leaves the one it was copied from as it is.
+	Fork bool
 }
 
 // efforts are the thinking levels Claude Code accepts.
@@ -75,6 +78,10 @@ func (l Launch) ChatArgv() ([]string, error) {
 		argv = append(argv, "--effort", l.Effort)
 	}
 	switch {
+	case l.Fork && (l.Resume == "" || l.SessionID == ""):
+		return nil, errors.New("claude: a fork needs the conversation to copy and a name for the copy")
+	case l.Fork && events.SafeID(l.Resume) && events.SafeID(l.SessionID):
+		return append(argv, "--resume", l.Resume, "--fork-session", "--session-id", l.SessionID), nil
 	case l.Resume != "" && l.SessionID != "":
 		return nil, errors.New("claude: launch can name a new conversation or resume one, not both")
 	case (l.Resume != "" && !events.SafeID(l.Resume)) || (l.SessionID != "" && !events.SafeID(l.SessionID)):

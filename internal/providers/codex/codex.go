@@ -35,6 +35,9 @@ type Launch struct {
 	// Effort is the reasoning effort: low, medium, high or xhigh. Empty
 	// leaves the person's own default in place.
 	Effort string
+	// Fork carries the thread named by Resume on as a copy, and leaves the
+	// one it was copied from as it is.
+	Fork bool
 }
 
 // efforts are the reasoning efforts Relay passes to Codex.

@@ -71,7 +71,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-063 | `/artifact-diagramming` | Artifact diagram reference. | None known. | missing | |
 | CC-CMD-064 | `/autofix-pr` | Cloud session that watches the PR. | None known in print mode. | missing | |
 | CC-CMD-065 | `/background` (`/bg`) | Detaches the session as a background agent. | Not for a host that owns the process; `claude --bg`. | missing | Relay sessions already outlive the window. |
-| CC-CMD-066 | `/branch` | Branches the conversation and switches into it. | Restart with `--resume <id> --fork-session`. | missing | |
+| CC-CMD-066 | `/branch` | Branches the conversation and switches into it. | Restart with `--resume <id> --fork-session`. | partial | `/branch` and `/fork` start a new session on a copy made with `--fork-session` and show it; the first session is kept beside it and not switched away from. |
 | CC-CMD-067 | `/btw` | Side question overlay with no tools, kept out of history. | `side_question {question, history}`. | missing | |
 | CC-CMD-068 | `/bug` (`/share`) | Feedback dialog with consent. | `submit_feedback`. | missing | |
 | CC-CMD-069 | `/feedback` | Feedback dialog with consent. | `submit_feedback`. | missing | |
@@ -84,7 +84,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-076 | `/diff` | Diff panel with per-turn views and an `ask` button for a file. | Host-local: `git diff` plus each turn's `structuredPatch`. | partial | Relay `/diff` shows changed files in the inspector; no per-turn view or "ask about this file". |
 | CC-CMD-077 | `/exit` (`/quit`) | Exits. | Host ends the process. | partial | Relay uses `/end`; `/exit` and `/quit` are offered for Codex only. |
 | CC-CMD-078 | `/export` | Plain-text export with a copy or save dialog. | `export_conversation` gives `{text, default_filename}`. | missing | |
-| CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | missing | Relay handoff and delegate are different features. |
+| CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | partial | The copy opens as a session of its own, not in the background. |
 | CC-CMD-080 | `/help` | Help dialog and command list. | Host-local. | partial | `/help` only reopens the command menu. |
 | CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | partial | A card lists each hook under its event from `get_hooks_listing`; not a browser. |
 | CC-CMD-082 | `/ide` | IDE connection status. | Launch flag `--ide`. | missing | Research rates it not relevant to a desktop host. |
@@ -297,7 +297,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 |---|---|---|---|---|---|
 | CC-SES-001 | Resume | `claude --resume`, `/resume` picker. | `--resume <id>`; list transcripts. | partial | Any of Claude Code conversations for the folder can be carried on from `/resume`; only this folder is listed. |
 | CC-SES-002 | Continue most recent | `claude -c`. | `--continue`. | missing | |
-| CC-SES-003 | Fork or branch | `--fork-session`, `/branch`, `/fork`. | `--resume <id> --fork-session`, `--resume-session-at`. | missing | |
+| CC-SES-003 | Fork or branch | `--fork-session`, `/branch`, `/fork`. | `--resume <id> --fork-session`, `--resume-session-at`. | partial | The whole conversation is copied; not from a chosen message (`--resume-session-at`). |
 | CC-SES-004 | Rewind conversation | Esc Esc, `/rewind`; old prompt back in the box. | `rewind_conversation` (`prefillText`). | missing | |
 | CC-SES-005 | Rewind code | Rewind menu "restore code". | `rewind_files` with the checkpointing env var. | missing | |
 | CC-SES-006 | Summarize from here or up to here | Rewind menu rows; "Summarized conversation" marker. | No control request found. | missing | |

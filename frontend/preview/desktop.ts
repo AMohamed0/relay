@@ -152,6 +152,7 @@ export const Sessions = {
     if (r.prompt) chats.begin(made.id, r.prompt);
     return later(made);
   },
+  Fork: (id: string) => Sessions.Start({ workspace: find(id).workspace, provider: find(id).provider, title: find(id).title + " (fork)", mode: find(id).mode, model: "", effort: "" }),
   Resume: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
   Restart: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
   End: (id: string) => {

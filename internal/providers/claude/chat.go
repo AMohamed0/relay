@@ -114,6 +114,14 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		launch.SessionID, conversation = id, id
 	} else {
 		c.history(conversation)
+		if launch.Fork {
+			// The copy is a conversation of its own, under a name of its own.
+			id, err := newConversation()
+			if err != nil {
+				return err
+			}
+			launch.SessionID, conversation = id, id
+		}
 	}
 	argv, err := launch.ChatArgv()
 	if err != nil {

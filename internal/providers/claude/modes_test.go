@@ -161,3 +161,21 @@ func TestClaudeCodesTodosAreAChecklist(t *testing.T) {
 		t.Errorf("todos = %+v", list)
 	}
 }
+
+// A fork resumes the conversation as a copy under a name of its own, so
+// that the one it was copied from stays as it is.
+func TestAForkIsACopyUnderANameOfItsOwn(t *testing.T) {
+	base := Launch{Executable: "/opt/homebrew/bin/claude", Settings: "/tmp/relay/claude.json", Mode: "manual", Resume: "10000000-0000-4000-8000-000000000001"}
+	fork := base
+	fork.Fork, fork.SessionID = true, "10000000-0000-4000-8000-000000000002"
+	argv, err := fork.ChatArgv()
+	if want := []string{"--resume", base.Resume, "--fork-session", "--session-id", fork.SessionID}; err != nil || !slices.Equal(argv[len(argv)-5:], want) {
+		t.Errorf("a fork is started with %q, %v, want %q last", argv, err, want)
+	}
+	for name, bad := range map[string]Launch{"no copy name": {Executable: base.Executable, Settings: base.Settings, Mode: "manual", Resume: base.Resume, Fork: true},
+		"nothing to copy": {Executable: base.Executable, Settings: base.Settings, Mode: "manual", SessionID: fork.SessionID, Fork: true}} {
+		if _, err := bad.ChatArgv(); err == nil {
+			t.Errorf("%s: the fork was accepted", name)
+		}
+	}
+}

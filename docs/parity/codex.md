@@ -28,7 +28,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-020 | `/archive` | "archive this session" with a confirmation. | `thread/archive`, `thread/unarchive`. | missing | |
 | CX-CMD-021 | `/delete` | "permanently delete this session" with a confirmation. | `thread/delete`. | missing | |
 | CX-CMD-022 | `/resume` | "resume a saved chat": full-screen picker with search, preview and pages. | `thread/list`, `thread/read`, `thread/resume`. Relay `/resume` opens its own session search. | partial | Lists the threads Codex keeps for the folder, with search, and carries one on in a new session; no preview or paging, and a thread open in another program is refused by Codex. |
-| CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | missing | |
+| CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | partial | `/fork` starts a new session on the copy `thread/fork` makes; no name argument. |
 | CX-CMD-024 | `/worktree` | "start or continue a conversation in a new worktree" (gated). | Local git, then `thread/start {cwd}`. Relay has its own worktree feature. | missing | |
 | CX-CMD-025 | `/app` | "continue this session in the Desktop app". | No app-server route: opens a `codex://` link. | missing | |
 | CX-CMD-026 | `/init` | "create an AGENTS.md file with instructions for Codex": submits a canned prompt. | `turn/start` with the CLI's init prompt text. | missing | |
@@ -354,7 +354,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 |---|---|---|---|---|---|
 | CX-SES-001 | New thread | `/new`, `/clear` start a thread in the same process. | `thread/start`. Relay starts a new session and process. | partial | Not the same process or thread list. |
 | CX-SES-002 | Resume | `codex resume` and `/resume` picker with search, preview, pages, archived toggle, by id or name. | `thread/list`, `thread/read`, `thread/resume`. Relay resumes sessions it recorded. | partial | Any of Codex threads for the folder can be carried on from `/resume`; only this folder is listed. |
-| CX-SES-003 | Fork | `/fork [name]`; fork at a turn. | `thread/fork`. | missing | |
+| CX-SES-003 | Fork | `/fork [name]`; fork at a turn. | `thread/fork`. | partial | The whole thread is copied; not from a chosen turn. |
 | CX-SES-004 | Side conversation | `/side`, `/btw`, Ctrl+/. | `thread/fork` side presentation. | missing | |
 | CX-SES-005 | Archive | `/archive` with confirmation; unarchive prompt on resume. | `thread/archive`, `thread/unarchive`. | missing | |
 | CX-SES-006 | Delete | `/delete` with confirmation. | `thread/delete`. | missing | |

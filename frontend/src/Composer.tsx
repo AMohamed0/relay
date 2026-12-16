@@ -103,6 +103,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       await navigator.clipboard.writeText(last.text);
     } },
     { name: "end", description: "End this session", run: () => open({ kind: "end", session }) },
+    { name: "fork", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) },
+    ...(session.provider === "codex" ? [] : [{ name: "branch", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) }]),
     { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
     ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !remote.some((c) => c.name === "usage"))),
   ];

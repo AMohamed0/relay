@@ -152,6 +152,9 @@ type Launch struct {
 	// Effort is the reasoning effort: low, medium, high or xhigh. Empty
 	// leaves the model's own level in place.
 	Effort string
+	// Fork carries the conversation named by Conversation on as a copy, and
+	// leaves the one it was copied from as it is.
+	Fork bool
 }
 
 // efforts are the reasoning efforts Relay passes to Antigravity.

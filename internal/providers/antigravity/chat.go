@@ -67,6 +67,8 @@ type Chat struct {
 	inputs promptCapabilities
 	// turn is the prompt agy is working on. Nil means it is at rest.
 	turn *turn
+	// forked means the conversation to carry on has been copied already.
+	forked bool
 	// running is the context agy runs in. A command the person typed is
 	// stopped with it.
 	running context.Context
@@ -345,6 +347,28 @@ func (c *Chat) open() {
 	}{Dir: c.Dir, Servers: []struct{}{}}
 	if c.Launch.Conversation != "" {
 		method, params.Session = "session/load", c.Launch.Conversation
+	}
+	if c.Launch.Fork && c.Launch.Conversation != "" && !c.forked {
+		// agy copies the conversation and names the copy. The copy is then
+		// loaded like any earlier conversation, which tells all of it again.
+		if err := c.call("session/fork", params, func(result json.RawMessage, failed *problem, _ []byte) {
+			var copied struct {
+				Session string `json:"sessionId"`
+			}
+			switch {
+			case failed != nil:
+				c.fail("session/fork", failed)
+				return
+			case json.Unmarshal(result, &copied) != nil || !events.SafeID(copied.Session):
+				c.broken = errors.New("antigravity: session/fork named no copy")
+				return
+			}
+			c.forked, c.Launch.Conversation = true, copied.Session
+			c.open()
+		}); err != nil {
+			c.broken = err
+		}
+		return
 	}
 	if err := c.call(method, params, func(result json.RawMessage, failed *problem, line []byte) {
 		c.opened(method, result, failed)

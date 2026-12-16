@@ -37,6 +37,7 @@ func host(ctx context.Context, args []string) error {
 	model := flags.String("model", "", "the provider's model")
 	effort := flags.String("effort", "", "the thinking level")
 	resume := flags.String("resume", "", "a conversation to carry on")
+	fork := flags.Bool("fork", false, "carry the conversation on as a copy")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errUsage
 	}
@@ -53,15 +54,15 @@ func host(ctx context.Context, args []string) error {
 	switch provider := args[0]; provider {
 	case claude.Provider:
 		driver = &claude.Chat{Dir: dir, Home: home, Launch: claude.Launch{
-			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume,
+			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
 		}}
 	case codex.Provider:
 		driver = &codex.Chat{Dir: dir, Home: home, Launch: codex.Launch{
-			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume,
+			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
 		}}
 	case antigravity.Provider:
 		driver = &antigravity.Chat{Dir: dir, Launch: antigravity.Launch{
-			Executable: *executable, Mode: *mode, Model: *model, Effort: *effort, Conversation: *resume,
+			Executable: *executable, Mode: *mode, Model: *model, Effort: *effort, Conversation: *resume, Fork: *fork,
 		}}
 	default:
 		return fmt.Errorf("host: no provider named %q", provider)
