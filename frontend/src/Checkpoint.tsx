@@ -218,7 +218,9 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  const pickedMode = chosen?.modes.find((m) => m.id === (mode || s.modes[provider])) ?? chosen?.modes[0];
+  // Work is never handed on in a mode that skips the provider's checks.
+  const modes = chosen?.modes.filter((m) => !m.open) ?? [];
+  const pickedMode = modes.find((m) => m.id === (mode || s.modes[provider])) ?? modes[0];
 
   async function read() {
     setBusy(true);
@@ -287,7 +289,7 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
             <label>
               What {chosen.name} may do without asking
               <select value={pickedMode.id} onChange={(event) => setMode(event.target.value)}>
-                {chosen.modes.map((m) => (
+                {modes.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.label}
                   </option>

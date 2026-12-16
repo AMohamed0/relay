@@ -1,0 +1,71 @@
+package antigravity
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+type modeRecord struct {
+	record
+	modes []chat.Modes
+}
+
+func (r *modeRecord) Modes(m chat.Modes) { r.modes = append(r.modes, m) }
+
+const options = `{"configOptions":[{"id":"mode","currentValue":"%s","options":[` +
+	`{"value":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},` +
+	`{"value":"accept-edits","name":"Accept edits","description":"Approve file edits in the workspace without asking."},` +
+	`{"value":"plan","name":"Plan","description":"Plan carefully before executing a task."}]}]}`
+
+// agy lists its own modes for a session. The window shows that list, in
+// agy's words, and Shift+Tab steps through it in the order agy's terminal
+// does, leaving out a mode agy does not offer here.
+func TestTheModeFollowsWhatThePersonPicksAndAgyReports(t *testing.T) {
+	c, _, typed := resting(t, 0)
+	told := &modeRecord{}
+	c.to = told
+	c.took([]byte(strings.Replace(options, "%s", "accept-edits", 1)))
+	if len(told.modes) != 1 || told.modes[0].Current != "accept-edits" || !slices.Equal(told.modes[0].Cycle, []string{"default", "accept-edits", "plan"}) || told.modes[0].Flag != "" {
+		t.Fatalf("the window was told %+v", told.modes)
+	}
+	if hint := told.modes[0].Options[1].Hint; hint != "Accept-edits mode: file edits auto-approved (shift+tab to cycle)" {
+		t.Errorf("the hint is %q, want the line agy's terminal shows", hint)
+	}
+	if err := c.SetMode("auto"); err == nil || typed.Len() != 0 {
+		t.Fatalf("a mode agy does not offer here was asked for: %v, wrote %q", err, typed.String())
+	}
+	if err := c.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
+	if line := typed.String(); !strings.Contains(line, `"method":"session/set_config_option"`) || !strings.Contains(line, `"configId":"mode","value":"plan"`) {
+		t.Fatalf("wrote %q, want agy's own request to change the mode", line)
+	}
+	if err := c.SetMode("default"); err != errChanging {
+		t.Errorf("a second change before agy answered the first: %v", err)
+	}
+	c.read([]byte(`{"jsonrpc":"2.0","id":1,"result":` + strings.Replace(options, "%s", "plan", 1) + `}`))
+	if len(told.modes) != 2 || told.modes[1].Current != "plan" {
+		t.Errorf("after agy's answer the window was told %+v, want plan", told.modes)
+	}
+}
+
+// Started with agy's switch that approves everything, the session says so
+// beside whatever mode agy is in, and the mode is left to agy.
+func TestASessionThatSkipsPermissionsSaysSo(t *testing.T) {
+	if err := (Launch{Executable: "/opt/homebrew/bin/agy", Mode: proceeding}).Check(); err != nil {
+		t.Fatal(err)
+	}
+	told := &modeRecord{}
+	c := &Chat{Launch: Launch{Mode: proceeding}, to: told}
+	c.took([]byte(strings.Replace(options, "%s", "default", 1)))
+	if len(told.modes) != 1 || told.modes[0].Current != "default" || told.modes[0].Flag != "always-proceed (turbo)" {
+		t.Errorf("the window was told %+v", told.modes)
+	}
+	last := LaunchModes()[len(LaunchModes())-1]
+	if last.ID != proceeding || !last.Open || last.Confirm == nil {
+		t.Errorf("the launch list ends with %+v, want the switch with its warning", last)
+	}
+}

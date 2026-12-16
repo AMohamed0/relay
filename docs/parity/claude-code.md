@@ -207,7 +207,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-018 | Ctrl+V | Pastes an image. | Image block. | partial | Cmd+V works; Ctrl+V does not. |
 | CC-KEY-019 | Ctrl+J | Newline. | Host-local. | missing | |
 | CC-KEY-020 | Shift+Enter, Option+Enter, `\` Enter | Newline. | Host-local. | partial | Shift+Enter only. |
-| CC-KEY-021 | Shift+Tab | Cycles Manual, accept edits, plan, then bypass permissions and auto where available. | `set_permission_mode`; `system/status.permissionMode` confirms. | missing | Owner decision 2026-12-16: mode switching and bypass permissions to be built. |
+| CC-KEY-021 | Shift+Tab | Cycles Manual, accept edits, plan, then bypass permissions and auto where available. | `set_permission_mode`; `system/status.permissionMode` confirms. | done | |
 | CC-KEY-022 | Option+P | Model picker without clearing the prompt. | `set_model`. | missing | The `/model` picker exists. |
 | CC-KEY-023 | Option+T | Toggles extended thinking. | `set_max_thinking_tokens`. | missing | |
 | CC-KEY-024 | Option+O | Toggles fast mode. | `/fast`. | missing | |
@@ -244,7 +244,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 |---|---|---|---|---|---|
 | CC-BOX-001 | Default status line | Footer with mode, hints, model, context left and PR badge. | Host draws it from `system/init`, `system/status`, `get_settings`, `get_context_usage`, `result`. | partial | Footer shows branch or folder and provider name only. |
 | CC-BOX-002 | Custom status line script | Runs the user's `statusLine` command with a JSON payload and prints its output. | Host runs the script itself with the same payload. | impossible | Print mode never runs the script (the spike's script wrote nothing in four runs); Relay could run it itself, not built. |
-| CC-BOX-003 | Permission mode indicator | "Manual", "accept edits on", "plan mode on" or "auto mode" under the prompt with a Shift+Tab hint. | `initialize.current_permission_mode`, `system/status.permissionMode`. | partial | Mode shown only by `/status`; no live indicator. Owner decision 2026-12-16: switching to be built. |
+| CC-BOX-003 | Permission mode indicator | "Manual", "accept edits on", "plan mode on" or "auto mode" under the prompt with a Shift+Tab hint. | `initialize.current_permission_mode`, `system/status.permissionMode`. | done | |
 | CC-BOX-004 | Model and effort indicator | Model name in the footer and status panel. | `get_settings.applied`, `system/init.model`. | partial | Only in the `/model` and `/effort` pickers and `/status`. |
 | CC-BOX-005 | Context-left warning | "Context left until auto-compact: N%" near the limit. | `get_context_usage {detail:"summary"}`. | missing | |
 | CC-BOX-006 | Token and cost | Tokens in the spinner; `/usage` and `/cost`. | `result.total_cost_usd`, `result.usage`, `get_usage`, `get_session_cost`. | partial | Plan limits only. |
@@ -313,7 +313,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-SES-016 | Effort switch mid-session | `/effort`. | Message or `apply_flag_settings`. | done | |
 | CC-SES-017 | Fast mode | `/fast`, Option+O. | Opt in with `fastMode: true`, then `/fast on` or `off`. | missing | Blocked until Relay opts in. |
 | CC-SES-018 | Thinking on or off | Option+T. | `set_max_thinking_tokens`. | missing | |
-| CC-SES-019 | Permission mode switch | Shift+Tab, `/plan`. | `set_permission_mode`. | missing | Owner decision 2026-12-16: to be built, including bypass permissions. |
+| CC-SES-019 | Permission mode switch | Shift+Tab, `/plan`. | `set_permission_mode`. | partial | Shift+Tab and the mode list change the mode, bypass permissions included in a session started with it; `/plan` is still passed through as text. |
 | CC-SES-020 | Hooks | Settings `hooks`, `/hooks`. | Hooks run headless; `get_hooks_listing`. | partial | Hooks run; no view. |
 | CC-SES-021 | MCP server management | `/mcp`, `claude mcp`. | `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `mcp_authenticate`. | missing | |
 | CC-SES-022 | Plugins and marketplaces | `/plugin`, `claude plugin`. | Subcommands plus `reload_plugins`. | missing | |

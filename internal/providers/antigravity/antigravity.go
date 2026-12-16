@@ -128,15 +128,20 @@ func readHooks(path string) (map[string]json.RawMessage, error) {
 	return file, nil
 }
 
-// Agent modes Relay may start Antigravity in.
-var modes = []string{"accept-edits", "auto", "plan"}
+// Agent modes Relay may start Antigravity in by itself: each of them leaves
+// agy's own checks in place. The switch that removes them is in modes.go,
+// and only the person picks it.
+var modes = []string{"default", "accept-edits", "auto", "plan"}
 
 // Launch describes how to start Antigravity for one Relay session.
 type Launch struct {
 	// Executable is the absolute path to agy.
 	Executable string
-	// Mode is the agent mode. It is always set, because the default mode
-	// approves edits and safe commands without asking.
+	// Mode is the agent mode. It is always set, because the mode agy picks
+	// by itself approves edits and safe commands without asking. The one
+	// exception is always-proceed, which the person picks knowing that agy
+	// then asks for nothing: it starts agy with its own switch for that and
+	// leaves the mode to agy.
 	Mode string
 	// Model is a model ID from "agy models", such as gemini-4-neon-high.
 	// Empty leaves the person's own default in place.
@@ -160,7 +165,7 @@ func (l Launch) Check() error {
 	if !filepath.IsAbs(l.Executable) {
 		return errors.New("antigravity: launch needs an absolute executable path")
 	}
-	if !slices.Contains(modes, l.Mode) {
+	if !slices.Contains(modes, l.Mode) && !Open(l.Mode) {
 		return errors.New("antigravity: launch needs an agent mode Relay supports")
 	}
 	if l.Effort != "" && !slices.Contains(efforts, l.Effort) {

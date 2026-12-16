@@ -12,7 +12,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-004 | `/presets` | "run or save reusable prompts and slash commands": quick-dial menu of numbered saved inputs with save, edit, delete and a leader key. | Config `quick_dials` via `config/value/write`; recall submits the text. | missing | |
 | CX-CMD-005 | `/daybreak` | "turn Daybreak on or off", errors when the account is not eligible. | Preference saved locally; eligibility from `model/list`; program sent on `turn/start`. | missing | |
 | CX-CMD-006 | `/ide` | "include current selection, open files, and other context from your IDE". | No app-server route: local IPC to the editor extension. Relay could add its own context with `turn/start`. | missing | |
-| CX-CMD-007 | `/permissions` | "choose what Codex is allowed to do": popup "Update Model Permissions" with Ask for approval, Approve for me, Full Access, Read Only and custom profiles. | `permissionProfile/list`, then `thread/settings/update {permissions, approvalPolicy, approvalsReviewer}`. | missing | Owner decision 2026-12-16: to be built, Full Access included. Sandbox is fixed at launch today. |
+| CX-CMD-007 | `/permissions` | "choose what Codex is allowed to do": popup "Update Model Permissions" with Ask for approval, Approve for me, Full Access, Read Only and custom profiles. | `permissionProfile/list`, then `thread/settings/update {permissions, approvalPolicy, approvalsReviewer}`. | partial | The four presets work, with the "Enable full access?" confirmation; custom profiles from config are not listed. |
 | CX-CMD-008 | `/keymap` | "remap TUI shortcuts", with a debug view. | Relay does this itself: saved key settings. | missing | |
 | CX-CMD-009 | `/vim` | "toggle Vim mode for the composer". | Relay does this itself in the message box. | missing | |
 | CX-CMD-010 | `/setup-default-sandbox` | "set up elevated agent sandbox" (Windows only). | `windowsSandbox/*`. | done | Not offered on a macOS release build; nothing to match. |
@@ -117,7 +117,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-001 | Ctrl+C | Interrupts a turn; idle, first press shows "⌃c again to quit", second quits; cancels popups. | `turn/interrupt`. Relay has a Stop button and `/interrupt`. | missing | No key. |
 | CX-KEY-002 | Ctrl+D | Quits on an empty box. | Close stdin. | impossible | Terminal exit key; a window closes instead. Relay offers `/end`. |
 | CX-KEY-003 | Ctrl+V, Ctrl+Alt+V | Paste an image from the clipboard. | Image input. Relay takes Cmd+V. | partial | Cmd+V only. |
-| CX-KEY-004 | Shift+Tab | Cycles collaboration mode Default and Plan. | `thread/settings/update {collaborationMode}`. | missing | Owner decision 2026-12-16: to be built. |
+| CX-KEY-004 | Shift+Tab | Cycles collaboration mode Default and Plan. | `thread/settings/update {collaborationMode}`. | done | |
 | CX-KEY-005 | Esc while working | Interrupts the running turn. | `turn/interrupt`. | missing | Esc only closes Relay menus. |
 | CX-KEY-006 | Esc Esc on empty box | Edit previous message (backtrack). | `thread/revert`. | missing | |
 | CX-KEY-007 | Alt+Left, Alt+Right | Previous or next agent thread on an empty prompt. | `thread/read` of subagent threads. | missing | |
@@ -190,7 +190,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-003 | Interrupt hint | `esc to interrupt` while a turn streams. | `turn/interrupt`. Relay shows a Stop button. | partial | No key hint and no Esc. |
 | CX-BOX-004 | Context meter | Right side: `72% context left`, or `{n} used` when the window is unknown. | `thread/tokenUsage/updated`. | missing | Relay keeps usage for `/status` and `/context` only. |
 | CX-BOX-005 | Queue hint | `tab to queue message` with a draft while a turn runs. | Relay does this itself. | missing | |
-| CX-BOX-006 | Plan mode indicator | `Plan mode (⇧tab to cycle)` in magenta, or `Plan mode`. | `thread/settings/updated`. | missing | `/plan` works but nothing shows it. |
+| CX-BOX-006 | Plan mode indicator | `Plan mode (⇧tab to cycle)` in magenta, or `Plan mode`. | `thread/settings/updated`. | partial | `Plan mode (⇧tab to cycle)` is shown under the box, not in magenta. |
 | CX-BOX-007 | Goal indicator | `Pursuing goal`, `Goal paused (/goal resume)`, `Goal achieved` and other states with usage. | `thread/goal/updated`, `thread/goal/cleared`. | missing | |
 | CX-BOX-008 | IDE context indicator | Cyan `IDE context`. | Local IDE bridge. | missing | |
 | CX-BOX-009 | Quit reminder | `⌃c again to quit` after a first Ctrl+C. | No route. | impossible | Terminal quit flow; a window closes instead. Relay offers `/end`. |
@@ -227,7 +227,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-040 | Status item `pull-request-number` | `PR #{n}`, linked. | Local `gh`. | missing | |
 | CX-BOX-041 | Status item `branch-changes` | `+{adds} -{dels}` or `No changes`. | Local git. | missing | |
 | CX-BOX-042 | Status item `run-state` | `Starting`, `Ready`, `Working`, `Waiting`, `Thinking`. | MCP startup, turn and reasoning notifications. Relay status row. | partial | Relay words differ and sit in the conversation. |
-| CX-BOX-043 | Status item `permissions` | Active permission profile; `Permissions unknown` until known. | `thread/start` response. | missing | Only in the `/status` note. |
+| CX-BOX-043 | Status item `permissions` | Active permission profile; `Permissions unknown` until known. | `thread/start` response. | partial | The active preset is named under the box; it is not a configurable status line item. |
 | CX-BOX-044 | Status item `approval-mode` | Approval mode label. | `thread/start` response. | missing | |
 | CX-BOX-045 | Status item `context-remaining` | `Context {n}% left`. | `thread/tokenUsage/updated`. | missing | |
 | CX-BOX-046 | Status item `context-used` | `Context {n}% used`. | `thread/tokenUsage/updated`. | missing | |
@@ -366,8 +366,8 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-SES-012 | Model and effort | "Select Model and Effort", all efforts including Max, Ultra, Persistent; scope choice "Changes apply only to this session."; Alt+, and Alt+. | `model/list`, `thread/settings/update`; `config/value/write` for a default. | partial | Pickers only; no scope choice; launch efforts limited to low to xhigh. |
 | CX-SES-013 | Service tier | `/fast`. | `thread/settings/update {serviceTier}`. | done | |
 | CX-SES-014 | Personality | Removed in 0.177.4. | None. | done | Not in this CLI version; nothing to match. |
-| CX-SES-015 | Permissions presets | `/permissions`: Ask for approval, Approve for me, Full Access ("Use with caution: Codex can edit files outside this workspace and access the internet without approval"), Read Only, custom profiles. | `permissionProfile/list`, `thread/settings/update`. Relay picks read-only or workspace-write at launch. | partial | Owner decision 2026-12-16: in-session switch and Full Access to be built; Approve for me missing. |
-| CX-SES-016 | Collaboration modes | `/plan`, Shift+Tab cycle, "Plan mode (⇧tab to cycle)". | `thread/settings/update {collaborationMode}`. Relay has `/plan`, `/default`. | partial | No indicator or Shift+Tab. |
+| CX-SES-015 | Permissions presets | `/permissions`: Ask for approval, Approve for me, Full Access ("Use with caution: Codex can edit files outside this workspace and access the internet without approval"), Read Only, custom profiles. | `permissionProfile/list`, `thread/settings/update`. Relay picks read-only or workspace-write at launch. | partial | The four presets work at launch (not Approve for me) and while running; custom profiles are not listed. |
+| CX-SES-016 | Collaboration modes | `/plan`, Shift+Tab cycle, "Plan mode (⇧tab to cycle)". | `thread/settings/update {collaborationMode}`. Relay has `/plan`, `/default`. | done | |
 | CX-SES-017 | MCP management | `/mcp`, `/mcp verbose`, `/mcp login`; startup status. | `mcpServerStatus/list`, `mcpServer/oauth/login`, `config/mcpServer/reload`. Relay lists. | partial | No login, reload or status. |
 | CX-SES-018 | Apps | `/apps`, `$app` mentions, app link views. | `app/list`, `app/read`. Relay lists installed apps. | partial | No mentions or views. |
 | CX-SES-019 | Plugins | `/plugins` list or cloud browser with install and marketplaces. | `plugin/*`, `marketplace/*`. Relay lists installed plugins. | partial | No browse or install. |

@@ -1,0 +1,104 @@
+package codex
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+func rows(m *chat.Modes) []string {
+	var out []string
+	for _, one := range m.Options {
+		out = append(out, one.Label)
+	}
+	return out
+}
+
+// Codex's /permissions list has four rows. The person's pick is sent as the
+// permission profile, the approval policy and the reviewer Codex's own
+// terminal sends for that row, and the window shows what Codex reports.
+func TestPermissionsFollowWhatThePersonPicksAndCodexReports(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	c.read([]byte(`{"method":"thread/settings/updated","params":{"threadId":"` + threadEdit + `","threadSettings":{"model":"gpt-6-luna","sandboxPolicy":{"type":"workspaceWrite"},"approvalPolicy":"on-request","approvalsReviewer":"user","collaborationMode":{"mode":"default"}}}}`))
+	told := rec.Snapshot().Modes
+	if told == nil || told.Current != "workspace-write" || told.Title != "Update Model Permissions" || !slices.Equal(rows(told), []string{"Ask for approval", "Full Access", "Read Only"}) {
+		t.Fatalf("the window was told %+v", told)
+	}
+	sent(wrote)
+
+	for _, pick := range []struct{ id, want string }{
+		{"read-only", `"approvalPolicy":"on-request","approvalsReviewer":"user","permissions":":read-only"`},
+		{"danger-full-access", `"approvalPolicy":"never","approvalsReviewer":"user","permissions":":danger-full-access"`},
+	} {
+		if err := c.SetMode(pick.id); err != nil {
+			t.Fatal(err)
+		}
+		lines := sent(wrote)
+		if len(lines) != 1 || !strings.Contains(lines[0], `"method":"thread/settings/update"`) || !strings.Contains(lines[0], pick.want) {
+			t.Errorf("%s wrote %q, want %s", pick.id, lines, pick.want)
+		}
+	}
+	// What Codex says it runs with is what is shown.
+	c.read([]byte(`{"method":"thread/settings/updated","params":{"threadId":"` + threadEdit + `","threadSettings":{"model":"gpt-6-luna","sandboxPolicy":{"type":"dangerFullAccess"},"approvalPolicy":"never","approvalsReviewer":"user","collaborationMode":{"mode":"plan"}}}}`))
+	told = rec.Snapshot().Modes
+	if told.Current != "danger-full-access" || told.At != "plan" || told.AtLabel != "Plan mode" {
+		t.Errorf("after Codex's report the window was told %+v, want full access in plan mode", told)
+	}
+	full := told.Options[slices.Index(rows(told), "Full Access")]
+	if !full.Open || full.Confirm == nil || full.Confirm.Title != "Enable full access?" || full.Confirm.Accept != "Yes, continue anyway" {
+		t.Errorf("full access is offered as %+v, want Codex's own warning", full)
+	}
+	if err := c.SetMode("host"); err == nil || wrote.Len() != 0 {
+		t.Errorf("an unknown row was asked for: %v, wrote %q", err, wrote.String())
+	}
+}
+
+// "Approve for me" needs Codex to review approvals itself. It is offered
+// only when Codex says it can.
+func TestApproveForMeIsOfferedOnlyWhenCodexCanReview(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	c.permission = "workspace-write"
+	if err := c.SetMode("auto-review"); err == nil || wrote.Len() != 0 {
+		t.Fatalf("the row was taken before Codex said it can review: %v", err)
+	}
+	c.reviewing()
+	lines := sent(wrote)
+	if len(lines) != 1 || !strings.Contains(lines[0], `"id":1048577,"method":"experimentalFeature/list"`) {
+		t.Fatalf("looked up %q", lines)
+	}
+	c.read([]byte(`{"id":1048577,"result":{"data":[{"name":"guardian_approval","enabled":true}]}}`))
+	if told := rec.Snapshot().Modes; told == nil || !slices.Contains(rows(told), "Approve for me") {
+		t.Fatalf("the window was told %+v, want the row", told)
+	}
+	if err := c.SetMode("auto-review"); err != nil || !strings.Contains(wrote.String(), `"approvalsReviewer":"auto_review","permissions":":workspace"`) {
+		t.Errorf("picking it: %v, wrote %q", err, wrote.String())
+	}
+}
+
+// Shift+Tab in Codex's terminal steps between its default mode and plan
+// mode. It changes no permission.
+func TestSteppingToPlanModeChangesNoPermission(t *testing.T) {
+	c, _, wrote := midway(threadEdit)
+	c.commands.model = "gpt-6-luna"
+	if err := c.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
+	line := wrote.String()
+	if !strings.Contains(line, `"collaborationMode":{"mode":"plan"`) || strings.Contains(line, "permissions") || strings.Contains(line, "approvalPolicy") {
+		t.Errorf("wrote %q, want only the collaboration mode", line)
+	}
+}
+
+// A thread in full access is opened with the approval policy that goes with
+// it in Codex's own list. Every other sandbox asks on request.
+func TestAThreadIsOpenedWithItsSandboxesOwnApprovalPolicy(t *testing.T) {
+	for sandbox, want := range map[string]string{"read-only": "on-request", "workspace-write": "on-request", "danger-full-access": "never"} {
+		c, _, wrote := driver(Launch{Sandbox: sandbox})
+		c.open()
+		if line := wrote.String(); !strings.Contains(line, `"approvalPolicy":"`+want+`"`) || !strings.Contains(line, `"sandbox":"`+sandbox+`"`) {
+			t.Errorf("%s: wrote %q, want approval %s", sandbox, line, want)
+		}
+	}
+}

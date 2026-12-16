@@ -84,9 +84,29 @@ type Request struct {
 	Effort string
 	// Mode is how much the provider may do without asking, in its own terms:
 	// a permission mode for Claude Code, a sandbox for Codex, an agent mode
-	// for Antigravity. Relay always states one and never offers a mode that
-	// removes the provider's own checks.
+	// for Antigravity. Relay always states one.
 	Mode string
+	// Open says the person picked this session's mode themselves, in the
+	// window. A mode in which the provider asks for nothing is started for
+	// no other request: Relay never puts a session in one by itself.
+	Open bool
+}
+
+// ErrOpen is returned for a mode that skips the provider's checks when the
+// person did not pick it for the session.
+var ErrOpen = errors.New("session: only the person can start a session in a mode that skips the provider's checks")
+
+// open reports whether a provider asks for nothing in a mode.
+func open(provider, mode string) bool {
+	switch provider {
+	case claude.Provider:
+		return claude.Open(mode)
+	case codex.Provider:
+		return codex.Open(mode)
+	case antigravity.Provider:
+		return antigravity.Open(mode)
+	}
+	return false
 }
 
 // Start stores a new session and starts its provider in the workspace folder.
@@ -111,6 +131,9 @@ func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error
 // or starting it. A request Relay cannot run is refused here, so a caller
 // that stores more than the session can do so before anything starts.
 func (l *Launcher) Prepare(ctx context.Context, r Request) (storage.Session, error) {
+	if open(r.Provider, r.Mode) && !r.Open {
+		return storage.Session{}, ErrOpen
+	}
 	workspace, err := l.Store.Workspace(ctx, r.Workspace)
 	if err != nil {
 		return storage.Session{}, err

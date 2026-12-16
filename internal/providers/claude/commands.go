@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,11 +27,14 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 		ID       string `json:"request_id"`
 		Subtype  string
 		Response json.RawMessage
+		Error    string
 	}
 	if json.Unmarshal(raw, &reply) != nil {
 		return
 	}
 	switch {
+	case strings.HasPrefix(reply.ID, modeRequest):
+		c.modeAnswer(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case reply.ID == commandRequest && reply.Subtype == "success":
 		c.updateCommands(reply.Response)
 	case reply.ID == "relay-settings" || strings.HasPrefix(reply.ID, "relay-status-"):
@@ -154,11 +156,7 @@ func (c *Chat) Slash(name, args string) error {
 		c.to.Put(chat.Item{ID: "skills:" + rand.Text(), Kind: chat.KindNotice, Text: text, Done: true})
 		return nil
 	}
-	line := commandLine(name, args)
-	if changesPermissions(line) {
-		return errors.New("choose a permission mode when starting a session")
-	}
-	return c.say(line, false)
+	return c.say(commandLine(name, args), false)
 }
 
 func commandLine(name, args string) string {
@@ -166,20 +164,6 @@ func commandLine(name, args string) string {
 		return "/" + name + " " + args
 	}
 	return "/" + name
-}
-
-// changesPermissions reports whether a command line would change what Claude
-// Code may do without asking. /settings is Claude Code's alias for /config,
-// and either can set the permission mode or the permission rules. Those are
-// chosen in Relay's own picker when a session starts, from the modes Relay
-// offers, and never from inside a session.
-func changesPermissions(line string) bool {
-	lower := strings.ToLower(strings.TrimSpace(line))
-	fields := strings.Fields(lower)
-	if len(fields) == 0 || (fields[0] != "/config" && fields[0] != "/settings") {
-		return false
-	}
-	return strings.Contains(lower, "permission") || strings.Contains(lower, "defaultmode")
 }
 
 type localCommand struct {

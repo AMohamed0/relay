@@ -257,7 +257,7 @@ func TestASessionThatDidNotTakeItsModeIsNotUsed(t *testing.T) {
 
 func TestALaunchRelayDoesNotSupportIsRefusedBeforeAgyIsStarted(t *testing.T) {
 	for _, launch := range []Launch{
-		{Executable: "/opt/homebrew/bin/agy", Mode: "default"},
+		{Executable: "/opt/homebrew/bin/agy", Mode: "turbo"},
 		{Executable: "/opt/homebrew/bin/agy", Mode: ""},
 		{Executable: "/opt/homebrew/bin/agy", Mode: "auto", Effort: "none"},
 		{Executable: "/opt/homebrew/bin/agy", Mode: "auto", Conversation: "--help"},

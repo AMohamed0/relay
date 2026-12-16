@@ -1,0 +1,182 @@
+package codex
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+// fullAccess is the one sandbox in which Codex asks for nothing and is held
+// to nothing. Relay starts a session in it only when the person picked it
+// for that session, and never by itself.
+const fullAccess = "danger-full-access"
+
+// Open reports whether a sandbox removes Codex's own limits.
+func Open(sandbox string) bool { return sandbox == fullAccess }
+
+// preset is one row of Codex's /permissions list: a permission profile, when
+// Codex asks, and who answers.
+type preset struct {
+	chat.Mode
+	profile, approval, reviewer string
+	// sandbox is the kind of sandbox policy Codex reports for the profile.
+	sandbox string
+}
+
+// presets are the rows of the list Codex's terminal titles "Update Model
+// Permissions", in its order and its words. A preset's ID is the sandbox a
+// session is started in, where it has one.
+var presets = []preset{
+	{chat.Mode{ID: "workspace-write", Label: "Ask for approval", Description: "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace"},
+		":workspace", "on-request", "user", "workspaceWrite"},
+	{chat.Mode{ID: "auto-review", Label: "Approve for me", Description: "Only ask for actions detected as potentially unsafe"},
+		":workspace", "on-request", "auto_review", "workspaceWrite"},
+	{chat.Mode{ID: fullAccess, Label: "Full Access", Description: "Use with caution: Codex can edit files outside this workspace and access the internet without approval", Open: true, Confirm: &chat.Confirm{
+		Title: "Enable full access?",
+		Body: "When Codex runs with full access, it can edit any file on your computer and run commands with network, without your approval. " +
+			"Exercise caution when enabling full access. This significantly increases the risk of data loss, leaks, or unexpected behavior.",
+		Accept: "Yes, continue anyway", Cancel: "Cancel",
+	}}, ":danger-full-access", "never", "user", "dangerFullAccess"},
+	{chat.Mode{ID: "read-only", Label: "Read Only", Description: "Read workspace files, with approval required for edits or internet access"},
+		":read-only", "on-request", "user", "readOnly"},
+}
+
+// LaunchModes are the sandboxes a session can be started in, mildest first,
+// under the names Codex's permissions list gives them.
+func LaunchModes() []chat.Mode {
+	var out []chat.Mode
+	for _, id := range []string{"read-only", "workspace-write", fullAccess} {
+		for _, one := range presets {
+			if one.ID == id {
+				out = append(out, one.Mode)
+			}
+		}
+	}
+	return out
+}
+
+// approval is when Codex asks the person, for a session started in a sandbox.
+func approval(sandbox string) string {
+	if Open(sandbox) {
+		return "never"
+	}
+	return "on-request"
+}
+
+// permitted is what Codex says a thread may do: its sandbox and who reviews.
+type permitted struct {
+	Sandbox  struct{ Type string } `json:"sandbox"`
+	Policy   struct{ Type string } `json:"sandboxPolicy"`
+	Reviewer string                `json:"approvalsReviewer"`
+}
+
+// preset names the row of the list that what Codex reports comes to.
+func (p permitted) preset() string {
+	kind := p.Policy.Type
+	if kind == "" {
+		kind = p.Sandbox.Type
+	}
+	for _, one := range presets {
+		if one.sandbox == kind && (one.reviewer == p.Reviewer || one.sandbox != "workspaceWrite") {
+			return one.ID
+		}
+	}
+	return ""
+}
+
+// allowed takes in what Codex says the thread may do, and tells the window.
+func (c *Chat) allowed(raw json.RawMessage) {
+	var p permitted
+	if json.Unmarshal(raw, &p) != nil {
+		return
+	}
+	id := p.preset()
+	c.mu.Lock()
+	if id != "" {
+		c.permission = id
+	}
+	c.mu.Unlock()
+	c.publishModes()
+}
+
+// publishModes tells the window the permissions Codex runs with and the rows
+// of its list. Shift+Tab in Codex's terminal steps between its default mode
+// and plan mode, and changes no permission.
+func (c *Chat) publishModes() {
+	c.mu.Lock()
+	out := chat.Modes{Current: c.permission, Title: "Update Model Permissions", Cycle: []string{"default", "plan"}, At: "default", Key: "(⇧tab to cycle)"}
+	if c.commands.mode == "plan" {
+		out.At, out.AtLabel = "plan", "Plan mode"
+	}
+	for _, one := range presets {
+		if one.reviewer == "auto_review" && !c.reviews {
+			continue
+		}
+		out.Options = append(out.Options, one.Mode)
+	}
+	c.mu.Unlock()
+	if out.Current == "" {
+		return
+	}
+	chat.PublishModes(c.to, out)
+	// The /permissions command shows which row is the current one.
+	c.publishCommands()
+}
+
+// SetMode changes what Codex may do in the running thread to a row the
+// person picked, or steps between its default mode and plan mode. Codex
+// says what it runs with afterwards, and that is what the window shows.
+func (c *Chat) SetMode(id string) error {
+	c.mu.Lock()
+	s, thread, ready, reviews := c.commands, c.thread, c.ready && c.stdin != nil, c.reviews
+	c.mu.Unlock()
+	if ready && (id == "plan" || id == "default") {
+		return c.updateSetting(id, "", s, thread)
+	}
+	at := slices.IndexFunc(presets, func(one preset) bool { return one.ID == id })
+	switch {
+	case !ready:
+		return errors.New("wait for Codex to finish opening this thread")
+	case at < 0, presets[at].reviewer == "auto_review" && !reviews:
+		return errors.New("Codex has no permissions named " + id)
+	}
+	one := presets[at]
+	params := map[string]any{"threadId": thread, "permissions": one.profile, "approvalPolicy": one.approval, "approvalsReviewer": one.reviewer}
+	return c.call("thread/settings/update", params, func(_ json.RawMessage, no *refusal) {
+		if no != nil {
+			c.notice("", "Codex did not change its permissions: "+no.Message)
+			return
+		}
+		c.mu.Lock()
+		c.permission = one.ID
+		c.mu.Unlock()
+		c.publishModes()
+		c.note("", "Permissions updated to "+one.Label, false)
+	})
+}
+
+// reviewing asks Codex whether it can review approvals itself, which is
+// what the "Approve for me" row needs.
+func (c *Chat) reviewing() {
+	_ = c.lookup("experimentalFeature/list", map[string]any{}, func(raw json.RawMessage, no *refusal) {
+		var list struct {
+			Data []struct {
+				Name    string
+				Enabled bool
+			}
+		}
+		if no != nil || json.Unmarshal(raw, &list) != nil {
+			return
+		}
+		for _, feature := range list.Data {
+			if feature.Name == "guardian_approval" && feature.Enabled {
+				c.mu.Lock()
+				c.reviews = true
+				c.mu.Unlock()
+				c.publishModes()
+			}
+		}
+	})
+}

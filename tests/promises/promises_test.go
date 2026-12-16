@@ -198,15 +198,21 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 	}
 }
 
-// Relay never starts a provider in a mode that removes its own checks, and
-// never names a flag that would. The modes it may pass are read from the
-// source, and every piece of text in the app is searched for the flags.
-func TestRelayNeverRemovesAProvidersOwnChecks(t *testing.T) {
+// A provider's mode that skips its own checks is the person's to pick, for
+// one session at a time: Claude Code's bypass permissions, Codex's full
+// access, and agy started with its switch that approves everything. Relay
+// never puts a session in one by itself. So the modes Relay may start a
+// provider in for its own purposes (a worker, a handoff, Autopilot) are a
+// fixed list of modes that ask, each mode that skips is named in its
+// provider's one file and nowhere else, a session is started in one only
+// through the window's own call, and a running session's mode is changed
+// only by the window's own call too.
+func TestOnlyThePersonPutsASessionInAModeThatSkipsAProvidersChecks(t *testing.T) {
 	_, files := source(t)
 	lists := map[string][]string{
-		"internal/providers/claude/launch.go:modes":           {"acceptEdits", "auto", "manual", "plan"},
+		"internal/providers/claude/launch.go:modes":           {"acceptEdits", "auto", "dontAsk", "manual", "plan"},
 		"internal/providers/codex/codex.go:sandboxes":         {"read-only", "workspace-write"},
-		"internal/providers/antigravity/antigravity.go:modes": {"accept-edits", "auto", "plan"},
+		"internal/providers/antigravity/antigravity.go:modes": {"accept-edits", "auto", "default", "plan"},
 	}
 	for key, want := range lists {
 		name, variable, _ := strings.Cut(key, ":")
@@ -236,38 +242,120 @@ func TestRelayNeverRemovesAProvidersOwnChecks(t *testing.T) {
 		}
 		sort.Strings(got)
 		if !found || !slices.Equal(got, want) {
-			t.Errorf("%s lists %q, and the modes Relay may start that provider in are %q", key, got, want)
+			t.Errorf("%s lists %q, and the modes Relay may start that provider in by itself are %q", key, got, want)
 		}
 	}
 
-	forbidden := []string{
-		"dangerously", "bypasspermissions", "bypass-permissions", "danger-full-access", "dontask",
-		"skip-permissions", "yolo", "--no-verify", "--force", "full-auto",
+	// Each word that names a way around a provider's checks, and the files
+	// that may hold it: where that provider's own mode for it is defined
+	// and, for agy, where its switch is passed. Anywhere else, the word
+	// would be a second road to the same mode.
+	skipping := map[string][]string{
+		"bypasspermissions":  {"internal/providers/claude/modes.go"},
+		"bypass-permissions": nil,
+		"danger-full-access": {"internal/providers/codex/modes.go"},
+		"dangerously":        {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go"},
+		"skip-permissions":   {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go"},
+		"always-proceed":     {"internal/providers/antigravity/modes.go"},
+		"yolo":               nil,
+		"--no-verify":        nil,
+		"--force":            nil,
+		"full-auto":          nil,
 	}
+	// started counts where a session is asked for with the person's own
+	// pick of mode, set counts where a provider is handed a new mode, and
+	// built where the command that carries one is named.
+	started, set, built := map[string]int{}, map[string]int{}, map[string]int{}
 	for name, file := range files {
 		ast.Inspect(file, func(node ast.Node) bool {
-			lit, ok := node.(*ast.BasicLit)
-			if !ok {
-				return true
-			}
-			value, ok := text(lit)
-			if !ok {
-				return true
-			}
-			lower := strings.ToLower(value)
-			for _, word := range forbidden {
-				if strings.Contains(lower, word) {
-					t.Errorf("%s holds the text %q, which names a way around a provider's checks (%s)", name, value, word)
+			switch n := node.(type) {
+			case *ast.BasicLit:
+				value, ok := text(n)
+				if !ok {
+					return true
 				}
-			}
-			// Codex's approval policy "never" would stop it asking at all.
-			if value == "never" {
-				t.Errorf("%s holds the text \"never\". As Codex's approval policy it stops Codex from asking the person", name)
+				lower := strings.ToLower(value)
+				for word, where := range skipping {
+					if strings.Contains(lower, word) && !slices.Contains(where, name) {
+						t.Errorf("%s holds the text %q, which names a way around a provider's checks (%s). Only %q may", name, value, word, where)
+					}
+				}
+				// Codex's approval policy "never" stops it asking at all. It
+				// belongs to full access and to nothing else.
+				if value == "never" && name != "internal/providers/codex/modes.go" {
+					t.Errorf("%s holds the text \"never\". As Codex's approval policy it stops Codex from asking the person", name)
+				}
+			case *ast.KeyValueExpr:
+				key, isKey := n.Key.(*ast.Ident)
+				value, isValue := n.Value.(*ast.Ident)
+				if isKey && isValue && key.Name == "Open" && value.Name == "true" && !strings.HasSuffix(name, "/modes.go") {
+					started[name]++
+				}
+			case *ast.CallExpr:
+				if sel, ok := n.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "SetMode" {
+					set[name]++
+				}
+			case *ast.SelectorExpr:
+				if from, ok := n.X.(*ast.Ident); ok && from.Name == "chat" && n.Sel.Name == "OpMode" {
+					built[name]++
+				}
 			}
 			return true
 		})
 	}
-	// The window is searched the same way, as plain text.
+	for _, check := range []struct {
+		what         string
+		found, known map[string]int
+	}{
+		// The window's own call to start a session is the one place that
+		// says the person picked the mode.
+		{"starts a session with the person's own pick of mode", started, map[string]int{"internal/desktop/sessions.go": 1}},
+		// The host hands a provider the mode the window sent. Codex's own
+		// /permissions command, which only the window can run, is the other.
+		{"hands a provider a new mode", set, map[string]int{"internal/chat/host.go": 1, "internal/providers/codex/slash.go": 1}},
+		{"builds a change of mode", built, map[string]int{"internal/desktop/chats.go": 1}},
+	} {
+		for name, count := range check.found {
+			if check.known[name] != count {
+				t.Errorf("%s %s in %d places, and %d are listed. Only the person's pick in the window may", name, check.what, count, check.known[name])
+			}
+		}
+		for name, count := range check.known {
+			if check.found[name] != count {
+				t.Errorf("%s is listed as one that %s in %d places and does so in %d. Bring the list up to date", name, check.what, count, check.found[name])
+			}
+		}
+	}
+	// Whoever asks the launcher for a session without saying the person
+	// picked its mode is refused one that skips checks.
+	launcher := false
+	ast.Inspect(files["internal/session/launcher.go"], func(node ast.Node) bool {
+		if fn, ok := node.(*ast.FuncDecl); ok && fn.Name.Name == "Prepare" {
+			ast.Inspect(fn.Body, func(inner ast.Node) bool {
+				if id, ok := inner.(*ast.Ident); ok && id.Name == "ErrOpen" {
+					launcher = true
+				}
+				return true
+			})
+		}
+		return true
+	})
+	if !launcher {
+		t.Error("the launcher no longer refuses a mode that skips checks when the person did not pick it")
+	}
+	// What the core types into a session is a message. It changes no mode.
+	for _, name := range []string{"internal/chat/run.go", "internal/chat/typed.go"} {
+		ast.Inspect(files[name], func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok && (id.Name == "SetMode" || id.Name == "OpMode") {
+				t.Errorf("%s names %s. What is typed into a session is only ever a message", name, id.Name)
+			}
+			return true
+		})
+	}
+
+	// The window holds no mode of its own: each comes from its provider's
+	// driver, with the provider's warning. A mode is changed from the mode
+	// line under the message box alone.
 	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
 	if err != nil || len(window) < 10 {
 		t.Fatalf("the window's source: %d files, %v", len(window), err)
@@ -278,10 +366,13 @@ func TestRelayNeverRemovesAProvidersOwnChecks(t *testing.T) {
 			t.Fatal(err)
 		}
 		lower := strings.ToLower(string(data))
-		for _, word := range forbidden {
+		for word := range skipping {
 			if strings.Contains(lower, word) {
-				t.Errorf("%s names a way around a provider's checks (%s)", filepath.Base(path), word)
+				t.Errorf("%s names a way around a provider's checks (%s). The window shows only what a provider's driver tells it", filepath.Base(path), word)
 			}
+		}
+		if strings.Contains(string(data), "Chats.Mode(") && filepath.Base(path) != "Modes.tsx" {
+			t.Errorf("%s changes a provider's mode. Only the mode line may, when the person picks one", filepath.Base(path))
 		}
 	}
 }

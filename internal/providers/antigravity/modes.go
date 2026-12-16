@@ -1,0 +1,129 @@
+package antigravity
+
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+// proceeding is what Relay calls a session started with agy's own switch
+// that approves every tool by itself: agy's name for that permission
+// setting. Relay starts a session with it only when the person picked it
+// for that session, and never by itself.
+const proceeding = "always-proceed"
+
+// Open reports whether a launch mode makes agy approve everything by itself.
+func Open(mode string) bool { return mode == proceeding }
+
+// cycle is the order agy's terminal steps through its modes with Shift+Tab.
+// A mode agy does not offer here is left out, as its terminal leaves it out.
+var cycle = []string{"default", "accept-edits", "auto", "plan"}
+
+// hints are the lines agy's terminal shows in the message box for each mode.
+var hints = map[string]string{
+	"accept-edits": "Accept-edits mode: file edits auto-approved (shift+tab to cycle)",
+	"auto":         "Auto mode: edits & safe commands auto-approved (shift+tab to cycle)",
+	"plan":         "Plan mode: research & plan only (shift+tab to cycle)",
+}
+
+// LaunchModes are the modes a session can be started in, mildest first, in
+// agy's own words, and last the switch that makes it approve everything.
+func LaunchModes() []chat.Mode {
+	return []chat.Mode{
+		{ID: "default", Label: "Default", Description: "Ask before edits and commands, per your permission settings."},
+		{ID: "accept-edits", Label: "Accept edits", Description: "Approve file edits in the workspace without asking."},
+		{ID: "auto", Label: "Auto", Description: "Approve edits and safe commands; ask before irreversible actions."},
+		{ID: "plan", Label: "Plan", Description: "Plan carefully before executing a task."},
+		{ID: proceeding, Label: "Skip permissions", Description: "Auto-approve all tool permission requests", Open: true, Confirm: &chat.Confirm{
+			Title:  "Skip permissions?",
+			Body:   "This starts Antigravity with --dangerously-skip-permissions, which approves all tool calls, including file writes and command execution. Prefer scoped permission rules unless you fully trust the prompt and environment.",
+			Accept: "Start without permission checks", Cancel: "Cancel",
+		}},
+	}
+}
+
+// offered reads the modes agy offers for this session, in its own words.
+func (m *menu) offered(raw json.RawMessage) {
+	var r struct {
+		Options []struct {
+			ID      string `json:"id"`
+			Choices []struct {
+				Value       string `json:"value"`
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"options"`
+		} `json:"configOptions"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return
+	}
+	for _, o := range r.Options {
+		if o.ID != "mode" || len(o.Choices) == 0 {
+			continue
+		}
+		m.modes = m.modes[:0]
+		for _, choice := range o.Choices {
+			m.modes = append(m.modes, chat.Mode{ID: choice.Value, Label: choice.Name, Description: choice.Description, Hint: hints[choice.Value]})
+		}
+	}
+}
+
+// publishModes tells the window the mode agy is in and the modes it offers.
+// The caller holds the lock.
+func (c *Chat) publishModes() {
+	if c.menu.mode == "" || len(c.menu.modes) == 0 {
+		return
+	}
+	out := chat.Modes{Current: c.menu.mode, Options: slices.Clone(c.menu.modes)}
+	for _, id := range cycle {
+		if slices.ContainsFunc(out.Options, func(m chat.Mode) bool { return m.ID == id }) {
+			out.Cycle = append(out.Cycle, id)
+		}
+	}
+	if Open(c.Launch.Mode) {
+		out.Flag = "always-proceed (turbo)"
+	}
+	chat.PublishModes(c.to, out)
+}
+
+// SetMode changes agy's mode to one the person picked, among those agy
+// offers. agy says which mode it is in afterwards, and that is what the
+// window shows.
+func (c *Chat) SetMode(id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case c.stdin == nil:
+		return errGone
+	case !c.ready:
+		return errors.New("wait for Antigravity to finish opening this session")
+	case c.menu.changing:
+		return errChanging
+	case !slices.ContainsFunc(c.menu.modes, func(m chat.Mode) bool { return m.ID == id }):
+		return errors.New("Antigravity offers no mode named " + id + " here")
+	}
+	err := c.call("session/set_config_option", option{c.session, "mode", id}, func(result json.RawMessage, failed *problem, _ []byte) {
+		c.menu.changing = false
+		if failed != nil {
+			c.notice("Antigravity could not change the mode. "+failed.Message, true)
+			return
+		}
+		c.took(result)
+	})
+	c.menu.changing = err == nil
+	return err
+}
+
+// took takes in the options agy reports, and tells the window when the mode
+// among them changed. It returns the mode. The caller holds the lock.
+func (c *Chat) took(raw json.RawMessage) string {
+	c.menu.offered(raw)
+	mode := c.menu.configure(raw)
+	if mode != "" && mode != c.menu.mode {
+		c.menu.mode = mode
+		c.publishModes()
+	}
+	return mode
+}

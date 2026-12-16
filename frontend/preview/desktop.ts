@@ -5,6 +5,7 @@
 import { Events } from "./runtime";
 import { RelayInboxChanged, RelaySessionChanged } from "./events";
 import { conversations } from "./chats";
+import { launch } from "./modes";
 
 const minute = 60_000;
 const now = Date.now();
@@ -71,11 +72,11 @@ let reports: Item[] = [
 
 // ?hooked shows Antigravity with the hook an earlier Relay left in its settings.
 const providers = [
-  { id: "claude", name: "Claude Code", installed: true, modes: [{ id: "manual", label: "Ask before edits" }, { id: "acceptEdits", label: "Accept edits" }, { id: "plan", label: "Plan only" }, { id: "auto", label: "Auto" }],
+  { id: "claude", name: "Claude Code", installed: true, modes: launch.claude,
     models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }], efforts: ["low", "medium", "high"], hooked: false },
-  { id: "codex", name: "Codex", installed: true, modes: [{ id: "read-only", label: "Read only" }, { id: "workspace-write", label: "Write in workspace" }],
+  { id: "codex", name: "Codex", installed: true, modes: launch.codex,
     models: [{ id: "astra", name: "Astra" }, { id: "luna", name: "Luna" }], efforts: ["low", "medium", "high"], hooked: false },
-  { id: "antigravity", name: "Antigravity", installed: true, modes: [{ id: "plan", label: "Plan only" }, { id: "accept-edits", label: "Accept edits" }, { id: "auto", label: "Auto" }],
+  { id: "antigravity", name: "Antigravity", installed: true, modes: launch.antigravity,
     models: [{ id: "neon", name: "Gemini 4 Neon" }], efforts: [], hooked: new URLSearchParams(location.search).has("hooked") },
 ];
 
@@ -164,6 +165,7 @@ export const Sessions = {
 const chats = conversations({
   live: (id) => find(id)?.live ?? false,
   provider: (id) => find(id)?.provider ?? "",
+  mode: (id) => find(id)?.mode ?? "",
   state: (id, status, kind = "", asks = "") => void change(id, { status, kind, asks }),
 });
 export const Chats = chats.service;

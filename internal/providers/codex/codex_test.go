@@ -8,14 +8,16 @@ import (
 )
 
 func TestLaunchNeedsASandboxRelayOffers(t *testing.T) {
-	for _, sandbox := range []string{"read-only", "workspace-write"} {
+	// Full access is a sandbox a launch may name. Who may ask for it is the
+	// launcher's to decide: only a session the person picked it for.
+	for _, sandbox := range []string{"read-only", "workspace-write", "danger-full-access"} {
 		if err := (Launch{Executable: "/opt/homebrew/bin/codex", Sandbox: sandbox, Model: "gpt-6.2-sol"}).Check(); err != nil {
 			t.Errorf("%s: %v", sandbox, err)
 		}
 	}
 	for name, launch := range map[string]Launch{
 		"bare command": {Executable: "codex", Sandbox: "read-only"},
-		"full access":  {Executable: "/opt/homebrew/bin/codex", Sandbox: "danger-full-access"},
+		"unknown":      {Executable: "/opt/homebrew/bin/codex", Sandbox: "host"},
 		"no sandbox":   {Executable: "/opt/homebrew/bin/codex"},
 	} {
 		if err := launch.Check(); err == nil {

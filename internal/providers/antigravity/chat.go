@@ -163,7 +163,13 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	// The mode is set once the session is open. agy has no way to name it
 	// here, and the flags it does have are none Relay wants.
-	cmd := exec.CommandContext(ctx, c.Launch.Executable, "acp")
+	argv := []string{"acp"}
+	if Open(c.Launch.Mode) {
+		// The person picked this for the session, knowing agy then approves
+		// every tool by itself.
+		argv = append(argv, "--dangerously-skip-permissions")
+	}
+	cmd := exec.CommandContext(ctx, c.Launch.Executable, argv...)
 	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -377,6 +383,11 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 		return
 	}
 	c.session = r.Session
+	c.menu.offered(result)
+	if Open(c.Launch.Mode) {
+		// The mode is left to agy, so the one it opened in is the one shown.
+		c.took(result)
+	}
 	for _, model := range r.Models.Available {
 		c.menu.models = append(c.menu.models, chat.Choice{ID: model.ID, Label: model.Name})
 	}
@@ -427,7 +438,7 @@ func (c *Chat) configure(step int) {
 			}
 			c.configure(2)
 		})
-	case step == 2:
+	case step == 2 && !Open(c.Launch.Mode):
 		err = c.call("session/set_config_option", option{c.session, "mode", c.Launch.Mode}, func(result json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_config_option", failed)
@@ -435,7 +446,7 @@ func (c *Chat) configure(step int) {
 			}
 			// The mode decides what agy asks before doing, so nothing is
 			// sent until agy says it is in the one that was asked for.
-			if c.menu.configure(result) == c.Launch.Mode {
+			if c.took(result) == c.Launch.Mode {
 				c.configure(3)
 				return
 			}
@@ -615,7 +626,7 @@ func (c *Chat) update(params json.RawMessage, line []byte) {
 		c.menu.advertise(p.Update)
 		c.publish()
 	case "config_option_update":
-		c.menu.configure(p.Update)
+		c.took(p.Update)
 		c.publish()
 	case "usage_update":
 		_ = json.Unmarshal(p.Update, &c.menu.context)

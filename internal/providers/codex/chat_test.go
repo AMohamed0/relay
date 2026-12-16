@@ -237,9 +237,10 @@ func TestANewConversationOpensAThreadThatAlwaysAsks(t *testing.T) {
 	if week.Key != usage.Week || week.Left != 65 || !week.Verified || !week.Read.Equal(clock) || len(week.Account) != 12 || week.Provider != Provider {
 		t.Errorf("the week = %+v, want 65%% left, under the account's fingerprint", week)
 	}
-	same(t, "only discovers models and skills", sent(wrote), []string{
+	same(t, "only looks up models, skills and what the account can do", sent(wrote), []string{
 		`{"id":4,"method":"model/list","params":{}}`,
 		`{"id":5,"method":"skills/list","params":{"cwds":["/Users/sam/project"]}}`,
+		`{"id":1048577,"method":"experimentalFeature/list","params":{}}`,
 	})
 	if len(rec.Snapshot().Items) != 0 {
 		t.Error("a new conversation showed something nobody asked for")
@@ -258,7 +259,7 @@ func TestAMessageSentWhileCodexStartsIsKeptAndSentOnce(t *testing.T) {
 	}
 	all := sent(wrote)
 	want := `{"id":6,"method":"turn/start","params":{"effort":"low","input":[{"text":"hello","type":"text"}],"summary":"auto","threadId":"` + threadEdit + `"}}`
-	if len(all) != 7 || all[6] != want {
+	if len(all) != 8 || all[7] != want {
 		t.Errorf("wrote %q, want the held message last, as %s", all, want)
 	}
 	same(t, "states", rec.status(), []string{chat.StatusIdle, chat.StatusWorking})
@@ -320,9 +321,10 @@ func TestCarryingOnShowsTheEarlierConversationFromCodex(t *testing.T) {
 		t.Errorf("the session started as %+v, want a resume", rec.report(events.SessionStarted))
 	}
 	same(t, "states", rec.status(), []string{chat.StatusIdle})
-	same(t, "only discovers models and skills after the last page", sent(wrote), []string{
+	same(t, "only looks up models, skills and what the account can do after the last page", sent(wrote), []string{
 		`{"id":6,"method":"model/list","params":{}}`,
 		`{"id":7,"method":"skills/list","params":{"cwds":["/Users/sam/project"]}}`,
+		`{"id":1048577,"method":"experimentalFeature/list","params":{}}`,
 	})
 }
 

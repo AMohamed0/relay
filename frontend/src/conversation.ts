@@ -4,7 +4,7 @@
 // is kept by its ID and has its own listeners, so a change to one item draws
 // that item again and nothing else.
 import { createContext, useCallback, useSyncExternalStore } from "react";
-import type { Item, State as Doing, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import type { Item, Modes, State as Doing, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 
 export type { Item, Doing };
 export type { Ask, Option, Question, Tool } from "../bindings/github.com/AMohamed0/relay/internal/chat";
@@ -15,6 +15,7 @@ const none: string[] = [];
 // The list of top-level items, the provider's state, and "any change at all" each have a key of their own.
 // An item's key is its ID, and the helpers under a step are listed at "under:" and the step's ID.
 const COMMANDS = "commands";
+const MODES = "modes";
 const LIST = "\u0000list";
 const DOING = "\u0000doing";
 const NEWS = "\u0000news";
@@ -44,6 +45,8 @@ export class Conversation {
   private top: string[] = none;
   private nested = new Map<string, string[]>();
   commands: SlashCommand[] = [];
+  // modes is the provider's mode and the modes it offers, once it has said.
+  modes: Modes | null = null;
   private doing: Doing = starting;
   private listeners = new Map<string, Set<() => void>>();
   // told is false until Go has sent the conversation once.
@@ -100,6 +103,10 @@ export class Conversation {
       if (update.snapshot || update.commands) {
         this.commands = update.snapshot?.commands ?? update.commands ?? [];
         dirty.add(COMMANDS);
+      }
+      if (update.snapshot || update.modes) {
+        this.modes = update.snapshot ? (update.snapshot.modes ?? null) : update.modes!;
+        dirty.add(MODES);
       }
       if (update.snapshot) {
         if (!this.told) dirty.add(DOING);
@@ -190,6 +197,10 @@ export class Conversation {
 function useKey<T>(conversation: Conversation, key: string, read: () => T): T {
   const subscribe = useCallback((listener: () => void) => conversation.on(key, listener), [conversation, key]);
   return useSyncExternalStore(subscribe, read);
+}
+
+export function useOffered(conversation: Conversation) {
+  return useKey(conversation, MODES, () => conversation.modes);
 }
 
 export function useCommands(conversation: Conversation) {

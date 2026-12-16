@@ -120,7 +120,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-008 | Ctrl+D | Exits on an empty prompt; forward delete otherwise. | `session/close`. | partial | Forward delete works natively; exit on an empty prompt does nothing. |
 | AG-KEY-009 | Ctrl+L | Redraws the screen. | None. | impossible | Evidence: a terminal redraw has no meaning in a window and no ACP route. |
 | AG-KEY-010 | Ctrl+Z | Suspends the CLI. | None. | impossible | Evidence: terminal job control has no equivalent in a window app. |
-| AG-KEY-011 | Shift+Tab | Cycles `default > accept-edits > auto > plan > default` (`auto` skipped when unavailable); in `default` with a pending edit prompt, switching approves the pending edits. | `session/set_mode` or `set_config_option mode`; echoed by `current_mode_update`. | missing | Mode is fixed at launch and `default` is never offered. |
+| AG-KEY-011 | Shift+Tab | Cycles `default > accept-edits > auto > plan > default` (`auto` skipped when unavailable); in `default` with a pending edit prompt, switching approves the pending edits. | `session/set_mode` or `set_config_option mode`; echoed by `current_mode_update`. | partial | Cycles and switches as agy lists its modes; whether a switch approves a pending edit prompt is not checked. |
 | AG-KEY-012 | Alt+M | Sends with the opposite Queued Messages behaviour. | Steer is a `session/prompt` during a turn; queue is host-side. | partial | Option+Return steers instead; no Alt+M, no setting to flip. |
 | AG-KEY-013 | Ctrl+B twice | Moves the running shell command to the background. | None. | missing | |
 | AG-KEY-014 | Ctrl+O | Expands or collapses step details. | Host. | partial | Steps open one by one; no global toggle. |
@@ -171,7 +171,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | AG-BOX-001 | Mode indicator | Bottom right shows `accept-edits`, `auto` or `plan`; nothing in default. | `current_mode_update`, `config_option_update` (`mode`). | partial | Only the launch mode, in `/status`; `current_mode_update` is ignored. |
-| AG-BOX-002 | Placeholder per mode | e.g. `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`. | Host text keyed on the mode. | missing | Relay's placeholder is "Message Antigravity". |
+| AG-BOX-002 | Placeholder per mode | e.g. `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`. | Host text keyed on the mode. | partial | The hint is shown on the mode line under the box, not as the placeholder. |
 | AG-BOX-003 | Model and effort | Shown in the built-in status line. | `config_option_update` (`model`, `thought_level`). | partial | Only in `/status` and the pickers. |
 | AG-BOX-004 | Quota bar | `▇ 82%` and reset `(3h)` (opt-in `usageIndicators`). | `agy usage --json`; `/usage` reply. | partial | Relay's limits view is global, not by the box. |
 | AG-BOX-005 | Context on the divider | `ctx 42%` (opt-in). | `usage_update {used, size}`. | partial | Only the `/context` notice. |
@@ -250,8 +250,8 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-SES-011 | Compact | `/compact [msg]` and auto-compaction. | `/compact` prompt. | done | |
 | AG-SES-012 | Projects | `/projects`, `--project`, `--new-project`. | None in ACP or `agy acp` flags. | impossible | Evidence: `agy acp --help` has neither flag. |
 | AG-SES-013 | Custom agents | `/agents`, `--agent`, `agy agents`. | `agy acp --agent <name>` at process start; list with `agy agents`. | missing | Switching inside a running session is impossible; stand-in: a new process per agent. |
-| AG-SES-014 | Modes | Shift+Tab, `--mode`, `agentMode`: `default`, `accept-edits`, `auto`, `plan`. | `session/set_mode` or `set_config_option mode`; `current_mode_update`. | partial | Set at launch only; `default` never offered. |
-| AG-SES-015 | Mode that skips every check | `--dangerously-skip-permissions`, `toolPermission: "always-proceed"` ("turbo"). | `agy acp --dangerously-skip-permissions`; settings.json. | missing | |
+| AG-SES-014 | Modes | Shift+Tab, `--mode`, `agentMode`: `default`, `accept-edits`, `auto`, `plan`. | `session/set_mode` or `set_config_option mode`; `current_mode_update`. | done | |
+| AG-SES-015 | Mode that skips every check | `--dangerously-skip-permissions`, `toolPermission: "always-proceed"` ("turbo"). | `agy acp --dangerously-skip-permissions`; settings.json. | partial | Offered when a session starts, with a warning; the `toolPermission` setting is not edited. |
 | AG-SES-016 | Model switch | `/model` saves the choice; `--model`. | `session/set_model` or `set_config_option model`. | partial | Session only; not saved to settings.json. |
 | AG-SES-017 | Thinking level | `/effort`, `--effort`. | `set_config_option thought_level`. | partial | `none` and `max` unreachable. |
 | AG-SES-018 | Orchestrator mode | Orchestrator models (Neon, Carbon, Argon). | Models in the list. | done | Planner and executor overrides only through settings.json. |

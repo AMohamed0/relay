@@ -3,6 +3,8 @@
 // runs, and an answer clicked in the window moves the conversation on.
 import { Events } from "./runtime";
 import { RelayChatEnded, RelayChatUpdated } from "./events";
+import { running } from "./modes";
+import type { Modes } from "./modes";
 
 type Option = { id: string; label: string; hint?: string; style?: string };
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
@@ -11,7 +13,7 @@ type Ask = { kind: string; title: string; detail: string; options: Option[]; que
 type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
 type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
-type Update = { snapshot?: { commands?: SlashCommand[]; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
+type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: Modes; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
 
 // What each provider offers in a session, as its host tells the window: its own commands and
 // skills, and pickers for what can be changed while it runs.
@@ -45,6 +47,7 @@ const offered: Record<string, SlashCommand[]> = {
 type Host = {
   live: (session: string) => boolean;
   provider: (session: string) => string;
+  mode: (session: string) => string;
   state: (session: string, status: string, kind?: string, asks?: string) => void;
 };
 
@@ -406,7 +409,25 @@ export function conversations(host: Host) {
     return option === "deny" ? "Denied" : option === "always" ? "Allowed for this session" : "Allowed";
   }
 
+  // Each session's mode, as its stand-in provider would report it.
+  const moded = new Map<string, Modes>();
+  const modes = (session: string) => {
+    if (!moded.has(session)) moded.set(session, running(host.provider(session), host.mode(session)));
+    return moded.get(session)!;
+  };
+
   const service = {
+    // The person's pick of a mode. The stand-in takes it and says so, as a provider does.
+    Mode: async (view: string, mode: string) => {
+      const session = views.get(view);
+      if (!session) throw new Error("this conversation is no longer open: open the session again");
+      const now = modes(session);
+      const next = now.cycle?.includes(mode) && !now.options.some((m) => m.id === mode)
+        ? { ...now, at: mode, atLabel: mode === "plan" ? "Plan mode" : undefined }
+        : { ...now, current: mode };
+      moded.set(session, next);
+      for (const [open, of] of views) if (of === session) void Events.Emit(RelayChatUpdated, { view: open, updates: [{ modes: structuredClone(next) }], problem: "" });
+    },
     Open: (session: string) => {
       if (!host.live(session)) return Promise.reject(new Error("this session's program is not running"));
       const view = "v" + ++opened;
@@ -416,7 +437,7 @@ export function conversations(host: Host) {
         regression(session);
       }
       const { items, state: now } = talk(session);
-      setTimeout(() => void Events.Emit(RelayChatUpdated, { view, updates: [{ snapshot: structuredClone({ commands: offered[host.provider(session)] ?? [], items, state: now }) }], problem: "" }), 30);
+      setTimeout(() => void Events.Emit(RelayChatUpdated, { view, updates: [{ snapshot: structuredClone({ commands: offered[host.provider(session)] ?? [], modes: modes(session), items, state: now }) }], problem: "" }), 30);
       return new Promise<string>((resolve) => setTimeout(() => resolve(view), 20));
     },
     Send: async (view: string, text: string) => {

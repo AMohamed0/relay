@@ -551,6 +551,34 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("one of Relay's commands reached the provider")
 	}
 
+	// The provider's mode is shown under the message box in the provider's
+	// own words. Shift+Tab steps through the provider's cycle.
+	line := `document.querySelector(".pane .composer .modeline")`
+	now := `document.querySelector(".pane .composer .modeline .now")`
+	p.until("the provider's mode", now+`?.textContent === "careful mode on"`)
+	p.do(box + `.focus(); ` + box + `.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }))`)
+	p.until("the next mode of the cycle", now+`.textContent === "edits mode on" && smoke.screen().includes("heard mode edits")`)
+	// A mode in which the provider asks for nothing is no part of the cycle.
+	// Picked from the list, it waits for the answer to the provider's warning.
+	p.do(line + `.click()`)
+	p.until("the provider's modes", `smoke.text(".pane .slash.modes li b").join() === "Careful,Edits,Wide open"`)
+	p.do(`[...document.querySelectorAll(".pane .slash.modes li")].find((row) => row.querySelector("b").textContent === "Wide open").click()`)
+	p.until("the provider's warning", `document.querySelector(".pane .modewarn h3")?.textContent === "Run wide open?"`)
+	if p.read(now+`.textContent`) != `"edits mode on"` || strings.Contains(p.read(`smoke.screen()`), "heard mode open") {
+		t.Error("the mode changed before the person answered the warning")
+	}
+	p.do(`[...document.querySelectorAll(".pane .modewarn button")].find((button) => button.textContent === "Cancel").click()`)
+	p.until("the warning gone", `!document.querySelector(".pane .modewarn")`)
+	if p.read(now+`.textContent`) != `"edits mode on"` || strings.Contains(p.read(`smoke.screen()`), "heard mode open") {
+		t.Error("cancelling the warning changed the mode")
+	}
+	p.do(line + `.click()`)
+	p.until("the provider's modes again", `document.querySelectorAll(".pane .slash.modes li").length === 3`)
+	p.do(`[...document.querySelectorAll(".pane .slash.modes li")].find((row) => row.querySelector("b").textContent === "Wide open").click()`)
+	p.until("the provider's warning again", `!!document.querySelector(".pane .modewarn")`)
+	p.do(`[...document.querySelectorAll(".pane .modewarn button")].find((button) => button.textContent === "Yes, wide open").click()`)
+	p.until("the mode the person accepted", now+`.textContent === "wide open" && `+line+`.classList.contains("open") && smoke.screen().includes("heard mode open")`)
+
 	// An at sign in the message box offers the workspace's files, and a picked one goes with the message.
 	p.do(box + `.focus(); smoke.fill("Message Claude Code in check the reconnect test", "read @note")`)
 	p.until("the workspace's files offered", `[...document.querySelectorAll(".pane .slash.references li")].some((row) => row.textContent.trim() === "notes.txt")`)
@@ -1095,7 +1123,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 		t.Fatalf("before the yes there are %d sessions, %v; want the same %d", len(waiting), err, len(before))
 	}
 	// What the yes would start is all on the request: read only, and in the mode the session named.
-	if meta := p.read(`document.querySelector(".event small").textContent`); !strings.Contains(meta, "Read only") || !strings.Contains(meta, "Mode: Read only") {
+	if meta := p.read(`document.querySelector(".event small").textContent`); !strings.Contains(meta, "Read only") || !strings.Contains(meta, "Mode: Read Only") {
 		t.Errorf("the request says %s, want its access and the mode it asked for", meta)
 	}
 	// A request to read in a mode that edits never gets as far as the Inbox.
@@ -1698,6 +1726,48 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 })()`)
 	p.until("the provider's own commands in the menu", fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li small")].filter((tag) => tag.textContent === %q).length > 1`, name))
 	t.Logf("%s offers: %s", name, p.read(fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li")].filter((row) => row.querySelector("small").textContent === %q).map((row) => row.querySelector("b").textContent).join(" ")`, name)))
+
+	// The provider's own mode is shown under the box, and the person's pick
+	// of another is the mode the provider then says it is in. No message is
+	// sent for this, so it costs nothing.
+	line := `document.querySelector(".pane .composer .modeline")`
+	now := `document.querySelector(".pane .composer .modeline .now")`
+	p.until("the provider's mode", now+`?.textContent.trim().length > 0`)
+	before := p.read(now + `.textContent`)
+	pickMode := func(label string) {
+		p.do(line + `.click()`)
+		p.until("the provider's modes", `document.querySelectorAll(".pane .slash.modes li").length > 1`)
+		p.do(fmt.Sprintf(`[...document.querySelectorAll(".pane .slash.modes li")].find((row) => row.querySelector("b").textContent === %q).click()`, label))
+	}
+	switch provider {
+	case "claude":
+		// Shift+Tab steps through Claude Code's own cycle.
+		p.do(`(() => { const box = document.querySelector(".pane .composer textarea"); box.focus(); box.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true })); })()`)
+		p.until("the next mode, as Claude Code reports it", now+`.textContent !== `+before)
+		pickMode("Plan")
+		p.until("plan mode, as Claude Code reports it", now+`.textContent === "⏸ plan mode on"`)
+		pickMode("Manual")
+		p.until("manual mode, as Claude Code reports it", now+`.textContent === "⏸ manual mode on"`)
+	case "codex":
+		pickMode("Read Only")
+		p.until("read only, as Codex reports it", now+`.textContent === "Read Only"`)
+		// Full access waits for the answer to Codex's own warning.
+		pickMode("Full Access")
+		p.until("Codex's warning", `document.querySelector(".pane .modewarn h3")?.textContent === "Enable full access?"`)
+		if p.read(now+`.textContent`) != `"Read Only"` {
+			t.Error("Codex's permissions changed before the warning was answered")
+		}
+		p.do(`[...document.querySelectorAll(".pane .modewarn button")].find((button) => button.textContent === "Yes, continue anyway").click()`)
+		p.until("full access, as Codex reports it", now+`.textContent === "Full Access" && `+line+`.classList.contains("open")`)
+		pickMode("Ask for approval")
+		p.until("asking again, as Codex reports it", now+`.textContent === "Ask for approval" && !`+line+`.classList.contains("open")`)
+	case "antigravity":
+		pickMode("Plan")
+		p.until("plan mode, as agy reports it", now+`.textContent.startsWith("Plan mode")`)
+		pickMode("Default")
+		p.until("default mode, as agy reports it", now+`.textContent === "Default"`)
+	}
+	t.Logf("%s started in %s and changed mode as picked", name, before)
 
 	// A file of the workspace mentioned in a message reaches the provider:
 	// it can say what the file holds. The proof folder's README.md starts "# proof".

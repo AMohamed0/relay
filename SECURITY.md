@@ -12,7 +12,8 @@ Relay is not a sandbox. Every session it starts runs under your account with wha
 
 ## In scope
 
-- Relay answering, bypassing or pre-approving a provider's own permission prompt, beyond the one allow rule the README names, or starting a provider in a mode that removes its checks.
+- Relay answering, bypassing or pre-approving a provider's own permission prompt, beyond the one allow rule the README names.
+- A session in a mode that skips its provider's checks without the person having picked that mode for that session in Relay's own window: started in one, or changed to one, by a worker, a handoff, Autopilot, a message or anything else.
 - Relay merging, pushing or deleting without the person.
 - Anything but a click in Relay's own window answering what a provider asks, or a message being taken as an answer.
 - What Relay writes for the providers: the settings file it passes to Claude Code, and its removal of an entry an earlier version left in Antigravity's hooks file.
