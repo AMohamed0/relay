@@ -235,6 +235,31 @@ type Confirm struct {
 	Cancel string `json:"cancel"`
 }
 
+// Around is what the provider's terminal shows around its message box, in
+// the terminal's own words.
+type Around struct {
+	// Placeholder is the dim text of an empty box.
+	Placeholder string `json:"placeholder,omitempty"`
+	// Items are the parts of the status line, such as the model and its
+	// thinking level, in the terminal's order.
+	Items []string `json:"items,omitempty"`
+	// Meter is how much of the context is left or used, as the terminal words it.
+	Meter string `json:"meter,omitempty"`
+	// Empty is the hint under an empty box, Drafting the hint beside a draft
+	// while a turn runs, and Working the hint beside the working mark.
+	Empty    string `json:"empty,omitempty"`
+	Drafting string `json:"drafting,omitempty"`
+	Working  string `json:"working,omitempty"`
+}
+
+// PublishAround tells the window what to show around the message box. A
+// sink that only records the conversation has no need for it.
+func PublishAround(to Sink, around Around) {
+	if listener, ok := to.(interface{ Around(Around) }); ok {
+		listener.Around(around)
+	}
+}
+
 // PublishModes tells the window the provider's mode and the modes on offer.
 // A sink that only records the conversation has no need for them.
 func PublishModes(to Sink, modes Modes) {
@@ -248,6 +273,7 @@ func PublishModes(to Sink, modes Modes) {
 type Update struct {
 	Commands []SlashCommand `json:"commands,omitempty"`
 	Modes    *Modes         `json:"modes,omitempty"`
+	Around   *Around        `json:"around,omitempty"`
 	// Snapshot is the whole conversation. It is the first thing a listener
 	// is told, and it is told again in place of changes the listener was too
 	// slow to take.
@@ -263,6 +289,7 @@ type Update struct {
 type Snapshot struct {
 	Commands []SlashCommand `json:"commands,omitempty"`
 	Modes    *Modes         `json:"modes,omitempty"`
+	Around   *Around        `json:"around,omitempty"`
 	Items    []Item         `json:"items"`
 	State    State          `json:"state"`
 }

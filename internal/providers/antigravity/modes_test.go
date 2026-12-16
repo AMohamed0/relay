@@ -10,10 +10,12 @@ import (
 
 type modeRecord struct {
 	record
-	modes []chat.Modes
+	modes  []chat.Modes
+	around chat.Around
 }
 
-func (r *modeRecord) Modes(m chat.Modes) { r.modes = append(r.modes, m) }
+func (r *modeRecord) Modes(m chat.Modes)   { r.modes = append(r.modes, m) }
+func (r *modeRecord) Around(a chat.Around) { r.around = a }
 
 const options = `{"configOptions":[{"id":"mode","currentValue":"%s","options":[` +
 	`{"value":"default","name":"Default","description":"Ask before edits and commands, per your permission settings."},` +
@@ -33,6 +35,13 @@ func TestTheModeFollowsWhatThePersonPicksAndAgyReports(t *testing.T) {
 	}
 	if hint := told.modes[0].Options[1].Hint; hint != "Accept-edits mode: file edits auto-approved (shift+tab to cycle)" {
 		t.Errorf("the hint is %q, want the line agy's terminal shows", hint)
+	}
+	// The mode's own line is what agy's terminal shows in the empty box, and
+	// the context in use is told as it is on the terminal's divider.
+	c.menu.model, c.menu.effort = "gemini-4-neon", "high"
+	c.read([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + conversation + `","update":{"sessionUpdate":"usage_update","used":42000,"size":100000}}}`))
+	if told.around.Placeholder != "Accept-edits mode: file edits auto-approved (shift+tab to cycle)" || told.around.Meter != "ctx 42%" || !slices.Equal(told.around.Items, []string{"gemini-4-neon (high)"}) {
+		t.Errorf("around the box: %+v", told.around)
 	}
 	if err := c.SetMode("auto"); err == nil || typed.Len() != 0 {
 		t.Fatalf("a mode agy does not offer here was asked for: %v, wrote %q", err, typed.String())

@@ -3,7 +3,10 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
 )
@@ -123,6 +126,7 @@ func (c *Chat) publishModes() {
 	chat.PublishModes(c.to, out)
 	// The /permissions command shows which row is the current one.
 	c.publishCommands()
+	c.publishAround()
 }
 
 // SetMode changes what Codex may do in the running thread to a row the
@@ -179,4 +183,60 @@ func (c *Chat) reviewing() {
 			}
 		}
 	})
+}
+
+// baseline is what Codex counts as used before the conversation starts. Its
+// terminal leaves it out of the context meter.
+const baseline = 12000
+
+// meter words how much of the context is left, as Codex's terminal does:
+// a share of what the conversation can use, or the tokens used when the
+// size of the window is not known.
+func (u tokenUsage) meter() string {
+	used := u.Last.TotalTokens
+	if u.ModelContextWindow <= baseline {
+		if used <= 0 {
+			return "100% context left"
+		}
+		return compact(used) + " used"
+	}
+	room := u.ModelContextWindow - baseline
+	left := room - max(0, used-baseline)
+	return strconv.FormatInt(min(100, max(0, (left*100+room/2)/room)), 10) + "% context left"
+}
+
+// compact writes a count of tokens the short way: 950, 1.2K, 172K, 1.5M.
+func compact(n int64) string {
+	switch {
+	case n < 1000:
+		return strconv.FormatInt(n, 10)
+	case n < 10_000:
+		return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1000, 'f', 1, 64), ".0") + "K"
+	case n < 1_000_000:
+		return strconv.FormatInt(n/1000, 10) + "K"
+	}
+	return strings.TrimSuffix(strconv.FormatFloat(float64(n)/1_000_000, 'f', 1, 64), ".0") + "M"
+}
+
+// publishAround tells the window what Codex's terminal shows around its
+// box: its placeholder, its status line of model with reasoning level and
+// folder, its context meter and its key hints.
+func (c *Chat) publishAround() {
+	c.mu.Lock()
+	s, root, home := c.commands, c.root, c.Home
+	c.mu.Unlock()
+	around := chat.Around{
+		Placeholder: "Ask Codex to do anything", Meter: s.usage.meter(),
+		Empty: "? for shortcuts", Drafting: "tab to queue message", Working: "esc to interrupt",
+	}
+	if model := strings.TrimSpace(s.model + " " + s.effort); model != "" {
+		around.Items = append(around.Items, model)
+	}
+	if root != "" {
+		if inside, err := filepath.Rel(home, root); home != "" && err == nil && filepath.IsLocal(inside) {
+			root = filepath.Join("~", inside)
+		}
+		around.Items = append(around.Items, root)
+	}
+	chat.PublishAround(c.to, around)
 }

@@ -74,6 +74,10 @@ func (c *Chat) appliedSettings(id string, raw json.RawMessage, ok bool) {
 	if changed {
 		c.publishCommands(commands)
 	}
+	// The model Claude Code runs, with its thinking level, is shown by the
+	// box, as its terminal's status line shows it.
+	around := chat.Around{Working: "esc to interrupt", Empty: "? for shortcuts", Items: []string{strings.TrimSpace(s.model + " " + s.effort)}}
+	chat.PublishAround(c.to, around)
 	if show {
 		text := fmt.Sprintf("Claude Code %s · Model %s · Effort %s · Permissions %s", s.version, s.model, cmp.Or(s.effort, "auto"), cmp.Or(s.mode, "default"))
 		if style := cmp.Or(current["output-style"], s.style); style != "" {

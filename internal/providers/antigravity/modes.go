@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
 )
@@ -86,6 +88,7 @@ func (c *Chat) publishModes() {
 		out.Flag = "always-proceed (turbo)"
 	}
 	chat.PublishModes(c.to, out)
+	c.publishAround()
 }
 
 // SetMode changes agy's mode to one the person picked, among those agy
@@ -126,4 +129,33 @@ func (c *Chat) took(raw json.RawMessage) string {
 		c.publishModes()
 	}
 	return mode
+}
+
+// publishAround tells the window what agy's terminal shows around its box:
+// the mode's own line in the empty box, the model with its thinking level,
+// and how much of the context is in use. The caller holds the lock.
+func (c *Chat) publishAround() {
+	around := chat.Around{Working: "esc to interrupt"}
+	for _, m := range c.menu.modes {
+		if m.ID == c.menu.mode {
+			around.Placeholder = m.Hint
+		}
+	}
+	model := c.menu.model
+	for _, known := range c.menu.models {
+		if known.ID == c.menu.model || strings.HasPrefix(known.ID, c.menu.model+"-") {
+			model, _, _ = strings.Cut(known.Label, " (")
+			break
+		}
+	}
+	if model != "" {
+		if c.menu.effort != "" {
+			model += " (" + c.menu.effort + ")"
+		}
+		around.Items = append(around.Items, model)
+	}
+	if size := c.menu.context.Size; size > 0 {
+		around.Meter = "ctx " + strconv.FormatInt((c.menu.context.Used*100+size/2)/size, 10) + "%"
+	}
+	chat.PublishAround(c.to, around)
 }

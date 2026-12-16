@@ -561,6 +561,10 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("one of Relay's commands reached the provider")
 	}
 
+	// Around the box is what the provider's own terminal shows there: its
+	// placeholder, its status line, its context meter and its hint.
+	p.until("what the provider shows around its box", box+`.placeholder === "Ask the stand-in" && smoke.text(".pane .composer .between .around").join("|") === "stand-in 1|? for shortcuts|90% context left"`)
+
 	// The provider's mode is shown under the message box in the provider's
 	// own words. Shift+Tab steps through the provider's cycle.
 	line := `document.querySelector(".pane .composer .modeline")`
@@ -617,6 +621,27 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("a shell command reached the provider as a message")
 	}
 	p.until("the box empty again", box+`.value === "" && !document.querySelector(".pane .composer .shellmode")`)
+
+	// The box takes the keys of Claude Code's terminal: Ctrl+J for a new
+	// line, Ctrl+W for the word before the caret, and Esc twice to clear.
+	key := func(key string, more string) {
+		p.do(fmt.Sprintf(`(() => { const at = %s; at.focus(); at.setSelectionRange(at.value.length, at.value.length); at.dispatchEvent(new KeyboardEvent("keydown", { key: %q, bubbles: true, cancelable: true%s })); })()`, box, key, more))
+	}
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "first line")`)
+	key("j", ", ctrlKey: true")
+	p.until("a new line", box+`.value === "first line\n"`)
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "first line\nsecond word")`)
+	key("w", ", ctrlKey: true")
+	p.until("the last word gone", box+`.value === "first line\nsecond "`)
+	key("Escape", "")
+	if kept := p.read(box + `.value`); kept != `"first line\nsecond "` {
+		t.Errorf("one Esc changed the draft to %s", kept)
+	}
+	key("Escape", "")
+	p.until("the draft cleared by the second Esc", box+`.value === ""`)
+	if strings.Contains(p.read(`smoke.screen()`), "heard first line") {
+		t.Error("a key of the box sent the draft")
+	}
 
 	// Up in the empty box recalls what was sent before, and Ctrl+R searches it.
 	press := func(key string, more string) {
@@ -1808,6 +1833,9 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		p.until("full access, as Codex reports it", now+`.textContent === "Full Access" && `+line+`.classList.contains("open")`)
 		pickMode("Ask for approval")
 		p.until("asking again, as Codex reports it", now+`.textContent === "Ask for approval" && !`+line+`.classList.contains("open")`)
+		// Left in read only, where Codex asks before it writes.
+		pickMode("Read Only")
+		p.until("read only again", now+`.textContent === "Read Only"`)
 	case "antigravity":
 		pickMode("Plan")
 		p.until("plan mode, as agy reports it", now+`.textContent.startsWith("Plan mode")`)
@@ -1867,6 +1895,44 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 			t.Fatalf("%s never said what the mentioned file holds (the session shows %s, the message box says %s); the conversation:\n%s", name, mark, p.read(`document.querySelector(".pane .composer .problem")?.textContent ?? ""`), p.read(`smoke.screen()`))
 		}
 		time.Sleep(500 * time.Millisecond)
+	}
+
+	// What the provider asks before a command reads as in its own terminal,
+	// and the yes the person clicks lets the command run.
+	fill("Run the shell command `touch relay-proof.txt` and then say done. Do not do anything else.")
+	p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+	card := `[...document.querySelectorAll(".pane .chat .approval")].find((card) => !card.closest(".answered") && card.querySelector("button:not(:disabled)"))`
+	asked := time.Now().Add(2 * time.Minute)
+	for p.read(`!!`+card) != "true" {
+		if time.Now().After(asked) {
+			t.Fatalf("%s never asked before running the command; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	answers := p.read(`[...` + card + `.querySelectorAll("button")].map((button) => button.querySelector("span")?.textContent ?? button.textContent).join(" | ")`)
+	t.Logf("%s asks: %s %s", name, p.read(card+`.querySelector(".askprompt")?.textContent ?? ""`), answers)
+	if !strings.Contains(answers, "Yes") && provider != "antigravity" {
+		t.Errorf("%s offers %s, want its terminal's own answers", name, answers)
+	}
+	p.do(card + `.querySelector("button").click()`)
+	made := filepath.Join(work, "relay-proof.txt")
+	for ran := time.Now().Add(2 * time.Minute); ; time.Sleep(400 * time.Millisecond) {
+		if _, err := os.Stat(made); err == nil {
+			break
+		}
+		if time.Now().After(ran) {
+			t.Fatalf("after the yes, %s never ran the command; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
+	}
+	_ = os.Remove(made)
+	for settled := time.Now().Add(2 * time.Minute); !strings.Contains(p.read(`smoke.text(".session .mark em").join()`), "Done"); time.Sleep(400 * time.Millisecond) {
+		// A second prompt, such as one for the file the command touches, is answered the same way.
+		if p.read(`!!`+card) == "true" {
+			p.do(card + `.querySelector("button").click()`)
+		}
+		if time.Now().After(settled) {
+			t.Fatalf("%s never finished the turn after the yes; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
 	}
 
 	store, err := storage.Open(ctx, filepath.Join(support, "relay.db"))

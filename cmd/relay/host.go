@@ -56,7 +56,7 @@ func host(ctx context.Context, args []string) error {
 			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume,
 		}}
 	case codex.Provider:
-		driver = &codex.Chat{Dir: dir, Launch: codex.Launch{
+		driver = &codex.Chat{Dir: dir, Home: home, Launch: codex.Launch{
 			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume,
 		}}
 	case antigravity.Provider:

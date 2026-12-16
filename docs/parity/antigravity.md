@@ -111,17 +111,17 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | AG-KEY-001 | Enter | Sends the prompt or picks a menu item. | `session/prompt`. | done | |
-| AG-KEY-002 | Shift+Enter, Ctrl+J, Alt+Enter | Newline. | Host. | partial | Shift+Enter only. |
-| AG-KEY-003 | `\` then Enter | Newline. | Host. | missing | |
-| AG-KEY-004 | Esc | Interrupts the turn, closes a panel, clears search. | `session/cancel`; pending permissions answered `cancelled`. | partial | Esc only closes Relay's menus; stopping needs the Stop button or `/stop`. |
-| AG-KEY-005 | Esc Esc on a non-empty prompt | Clears the prompt. | Host. | missing | |
+| AG-KEY-002 | Shift+Enter, Ctrl+J, Alt+Enter | Newline. | Host. | done | |
+| AG-KEY-003 | `\` then Enter | Newline. | Host. | done | |
+| AG-KEY-004 | Esc | Interrupts the turn, closes a panel, clears search. | `session/cancel`; pending permissions answered `cancelled`. | done | |
+| AG-KEY-005 | Esc Esc on a non-empty prompt | Clears the prompt. | Host. | done | |
 | AG-KEY-006 | Esc Esc on an empty idle prompt | Opens transcript mode or the chat-only rewind picker. | Fork at `messageId` (see AG-IN-019). | missing | |
-| AG-KEY-007 | Ctrl+C | Interrupts; twice when idle exits. | `session/cancel`. | partial | No key; the Stop button and `/stop` cancel. |
+| AG-KEY-007 | Ctrl+C | Interrupts; twice when idle exits. | `session/cancel`. | done | |
 | AG-KEY-008 | Ctrl+D | Exits on an empty prompt; forward delete otherwise. | `session/close`. | partial | Forward delete works natively; exit on an empty prompt does nothing. |
 | AG-KEY-009 | Ctrl+L | Redraws the screen. | None. | impossible | Evidence: a terminal redraw has no meaning in a window and no ACP route. |
 | AG-KEY-010 | Ctrl+Z | Suspends the CLI. | None. | impossible | Evidence: terminal job control has no equivalent in a window app. |
 | AG-KEY-011 | Shift+Tab | Cycles `default > accept-edits > auto > plan > default` (`auto` skipped when unavailable); in `default` with a pending edit prompt, switching approves the pending edits. | `session/set_mode` or `set_config_option mode`; echoed by `current_mode_update`. | partial | Cycles and switches as agy lists its modes; whether a switch approves a pending edit prompt is not checked. |
-| AG-KEY-012 | Alt+M | Sends with the opposite Queued Messages behaviour. | Steer is a `session/prompt` during a turn; queue is host-side. | partial | Option+Return steers instead; no Alt+M, no setting to flip. |
+| AG-KEY-012 | Alt+M | Sends with the opposite Queued Messages behaviour. | Steer is a `session/prompt` during a turn; queue is host-side. | partial | Alt+M sends into the running turn; there is no setting to make that the default. |
 | AG-KEY-013 | Ctrl+B twice | Moves the running shell command to the background. | None. | missing | |
 | AG-KEY-014 | Ctrl+O | Expands or collapses step details. | Host. | partial | Steps open one by one; no global toggle. |
 | AG-KEY-015 | Ctrl+R | Opens the Artifact Review panel. | Host, from artifact tool calls. | missing | |
@@ -170,11 +170,11 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| AG-BOX-001 | Mode indicator | Bottom right shows `accept-edits`, `auto` or `plan`; nothing in default. | `current_mode_update`, `config_option_update` (`mode`). | partial | Only the launch mode, in `/status`; `current_mode_update` is ignored. |
-| AG-BOX-002 | Placeholder per mode | e.g. `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`. | Host text keyed on the mode. | partial | The hint is shown on the mode line under the box, not as the placeholder. |
-| AG-BOX-003 | Model and effort | Shown in the built-in status line. | `config_option_update` (`model`, `thought_level`). | partial | Only in `/status` and the pickers. |
+| AG-BOX-001 | Mode indicator | Bottom right shows `accept-edits`, `auto` or `plan`; nothing in default. | `current_mode_update`, `config_option_update` (`mode`). | done | |
+| AG-BOX-002 | Placeholder per mode | e.g. `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`. | Host text keyed on the mode. | done | |
+| AG-BOX-003 | Model and effort | Shown in the built-in status line. | `config_option_update` (`model`, `thought_level`). | done | |
 | AG-BOX-004 | Quota bar | `▇ 82%` and reset `(3h)` (opt-in `usageIndicators`). | `agy usage --json`; `/usage` reply. | partial | Relay's limits view is global, not by the box. |
-| AG-BOX-005 | Context on the divider | `ctx 42%` (opt-in). | `usage_update {used, size}`. | partial | Only the `/context` notice. |
+| AG-BOX-005 | Context on the divider | `ctx 42%` (opt-in). | `usage_update {used, size}`. | partial | Shown by the box whenever agy reports it, not only when `usageIndicators` is on. |
 | AG-BOX-006 | Custom `statusLine` script | Runs a script with a JSON payload (cwd, title, model, context, quota, mode, sub-agents, pending input and more). | Host assembles most fields from ACP updates and `agy usage --json`, then runs the script. | missing | Cost, email, sandbox state, task count and transcript path have no ACP source, so those fields are impossible. |
 | AG-BOX-007 | Running light, tips, progress | `runningLightSpeed`, `showTips`, OSC 9;4 progress while working. | Host. | partial | Relay shows "Working" and elapsed time; no tips. |
 | AG-BOX-008 | Active sub-agents and background tasks | Listed below the prompt (`hideActiveItems`). | Sub-agent and background tool calls (shape unverified). | missing | |

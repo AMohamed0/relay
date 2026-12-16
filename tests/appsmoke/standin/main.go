@@ -68,6 +68,7 @@ func (b *bridge) Run(ctx context.Context, to chat.Sink) error {
 	// A command of the stand-in's own, as a real provider offers its commands.
 	chat.Publish(to, []chat.SlashCommand{{Name: "echo", Description: "Say the words back", Argument: "[words]"}})
 	chat.PublishModes(to, modes("careful"))
+	chat.PublishAround(to, chat.Around{Placeholder: "Ask the stand-in", Items: []string{"stand-in 1"}, Meter: "90% context left", Empty: "? for shortcuts", Working: "esc to interrupt"})
 	cmd := exec.CommandContext(ctx, b.script, os.Args[2:]...)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()

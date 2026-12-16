@@ -116,3 +116,43 @@ func TestAShellCommandGoesToCodexsOwnRequest(t *testing.T) {
 		t.Errorf("wrote %q", line)
 	}
 }
+
+// The context meter reads as in Codex's terminal: the share left of what
+// the conversation can use, which leaves out what Codex counts as used
+// before the conversation starts, or the tokens used when the window's
+// size is not known.
+func TestTheContextMeterReadsAsInCodexsTerminal(t *testing.T) {
+	for _, one := range []struct {
+		used, window int64
+		want         string
+	}{
+		{0, 272000, "100% context left"},
+		{12000, 272000, "100% context left"},
+		{142000, 272000, "50% context left"},
+		{272000, 272000, "0% context left"},
+		{400000, 272000, "0% context left"},
+		{0, 0, "100% context left"},
+		{1234, 0, "1.2K used"},
+		{172400, 0, "172K used"},
+	} {
+		var u tokenUsage
+		u.Last.TotalTokens, u.ModelContextWindow = one.used, one.window
+		if got := u.meter(); got != one.want {
+			t.Errorf("%d of %d reads %q, want %q", one.used, one.window, got, one.want)
+		}
+	}
+}
+
+// Around its box Codex's terminal shows its placeholder, the model with its
+// reasoning level, the folder with the home folder as ~, and its key hints.
+func TestWhatCodexShowsAroundItsBox(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	c.Home, c.root = "/Users/sam", "/Users/sam/project"
+	c.commands.model, c.commands.effort = "gpt-6-luna", "low"
+	c.read([]byte(`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + threadEdit + `","turnId":"t","tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":77000},"modelContextWindow":272000}}}`))
+	around := rec.Snapshot().Around
+	if around == nil || around.Placeholder != "Ask Codex to do anything" || !slices.Equal(around.Items, []string{"gpt-6-luna low", "~/project"}) ||
+		around.Meter != "75% context left" || around.Empty != "? for shortcuts" || around.Drafting != "tab to queue message" || around.Working != "esc to interrupt" {
+		t.Errorf("around the box: %+v", around)
+	}
+}

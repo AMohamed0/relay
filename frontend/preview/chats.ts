@@ -411,6 +411,13 @@ export function conversations(host: Host) {
     return option === "deny" ? (text ? "No: " + text : "No") : ask.options.find((one) => one.id === option)?.label ?? "Yes";
   }
 
+  // What each provider's terminal shows around its box.
+  const around = (provider: string, hint = "") => provider === "codex"
+    ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
+    : provider === "antigravity"
+      ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", working: "esc to interrupt" }
+      : { items: ["claude-opus-5-5 high"], empty: "? for shortcuts", working: "esc to interrupt" };
+
   // Each session's mode, as its stand-in provider would report it.
   const moded = new Map<string, Modes>();
   const modes = (session: string) => {
@@ -445,7 +452,7 @@ export function conversations(host: Host) {
         regression(session);
       }
       const { items, state: now } = talk(session);
-      setTimeout(() => void Events.Emit(RelayChatUpdated, { view, updates: [{ snapshot: structuredClone({ commands: offered[host.provider(session)] ?? [], modes: modes(session), items, state: now }) }], problem: "" }), 30);
+      setTimeout(() => void Events.Emit(RelayChatUpdated, { view, updates: [{ snapshot: structuredClone({ commands: offered[host.provider(session)] ?? [], modes: modes(session), around: around(host.provider(session), modes(session).options.find((m) => m.id === modes(session).current)?.hint), items, state: now }) }], problem: "" }), 30);
       return new Promise<string>((resolve) => setTimeout(() => resolve(view), 20));
     },
     Send: async (view: string, text: string) => {

@@ -636,6 +636,7 @@ func (c *Chat) update(params json.RawMessage, line []byte) {
 		c.publish()
 	case "usage_update":
 		_ = json.Unmarshal(p.Update, &c.menu.context)
+		c.publishAround()
 	case "agent_message_chunk":
 		c.piece(chat.KindText, p.Update)
 	case "agent_thought_chunk":

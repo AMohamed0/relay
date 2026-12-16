@@ -131,6 +131,7 @@ func (c *Chat) publish() {
 		chat.SlashCommand{Name: "context", Description: "Show how much context is in use"},
 	)
 	chat.Publish(c.to, append(list, c.menu.commands...))
+	c.publishAround()
 }
 
 func (c *Chat) notice(text string, warn bool) {
