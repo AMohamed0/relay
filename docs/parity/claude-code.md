@@ -165,7 +165,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-013 | `?` on empty input | Toggles the shortcut help panel. | Host-local. | done | |
 | CC-IN-014 | Paste image | Ctrl+V inserts an `[Image #N]` chip that can be referred to by position. | Image blocks before the text. | partial | Paste, drop and attach button work; chips are not positional `[Image #N]` references. |
 | CC-IN-015 | Drag and drop files | Dropping an image adds it like a paste; a typed image path also works. | Image or document blocks, or `@path`. | done | Images, PDF and plain text, up to 12 items and 6 MB. |
-| CC-IN-016 | Paste long text | Over 800 characters or three lines collapses to `[Pasted text #1 +120 lines]`; marked as pasted. | `pasted_content` or `inline_pastes` on the user message. | missing | |
+| CC-IN-016 | Paste long text | Over 800 characters or three lines collapses to `[Pasted text #1 +120 lines]`; marked as pasted. | `pasted_content` or `inline_pastes` on the user message. | partial | More than 800 characters or three lines shows as `[Pasted text #1 +N lines]`, Backspace takes it out whole and the full text is sent; it is not marked to Claude Code as pasted. |
 | CC-IN-017 | Invisible characters | Removed on Enter with a notice. | Host-local. | missing | |
 | CC-IN-018 | `\` then Enter | Newline. | Host-local. | done | |
 | CC-IN-019 | Option+Enter | Newline. | Host-local. | done | |

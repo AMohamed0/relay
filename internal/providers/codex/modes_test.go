@@ -225,3 +225,20 @@ func TestGoingBackRevertsTheThreadToBeforeTheMessagesTurn(t *testing.T) {
 		t.Errorf("after going back the conversation is %+v", items)
 	}
 }
+
+// Codex's warnings are kept and shown by /warnings, as its terminal keeps them.
+func TestWarningsAreKeptForTheWarningsCommand(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	c.commands.skillsReady = true
+	say(c, "configWarning", `{"summary":"Unknown key tui.foo","details":"in ~/.codex/config.toml"}`)
+	say(c, "warning", `{"threadId":"other","message":"not this thread"}`)
+	say(c, "warning", `{"threadId":"`+threadEdit+`","message":"Model fell back to gpt-6-luna"}`)
+	if err := c.Slash("warnings", ""); err != nil {
+		t.Fatal(err)
+	}
+	items := rec.Snapshot().Items
+	card := items[len(items)-1].Card
+	if card == nil || card.Lead != "2 warnings" || card.Sections[0].Rows[0] != (chat.Row{Label: "Config", Value: "Unknown key tui.foo", Note: "in ~/.codex/config.toml", Warn: true}) || card.Sections[0].Rows[1].Value != "Model fell back to gpt-6-luna" {
+		t.Errorf("warnings: %+v", card)
+	}
+}

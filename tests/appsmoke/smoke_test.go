@@ -674,6 +674,18 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("the prompt put in the box", box+`.value === "typed in the terminal" && !document.querySelector(".pane .slash.recall")`)
 	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "")`)
 
+	// A long paste is held as Claude Code's terminal shows it, and sent whole.
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "")`)
+	p.do(`(() => {
+  const data = new DataTransfer();
+  data.setData("text/plain", ["first pasted line", "second pasted line", "third pasted line", "fourth pasted line"].join("\n"));
+  ` + box + `.focus();
+  ` + box + `.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+})()`)
+	p.until("the paste held as a placeholder", box+`.value === "[Pasted text #1 +3 lines]"`)
+	p.do(`smoke.submit(` + box + `)`)
+	p.until("the paste sent whole", `[...document.querySelectorAll(".pane .chat .item.user")].some((item) => item.innerText.includes("fourth pasted line"))`)
+
 	// What was sent from Relay is in Claude Code's own history, for its terminal to recall.
 	if kept, err := os.ReadFile(typed); err != nil || !strings.Contains(string(kept), `"display":"check the reconnect test"`) || !strings.Contains(string(kept), `"display":"edit the notes"`) {
 		t.Errorf("Claude Code's history holds %s, %v, want the messages sent from Relay", kept, err)
@@ -1824,6 +1836,23 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		p.do(`document.querySelector(".pane .composer").requestSubmit()`)
 		p.until("the provider's status as a card", `[...document.querySelectorAll(".pane .chat .report dt")].some((label) => label.textContent.startsWith("Model"))`)
 		t.Logf("%s reports: %s", name, p.read(`[...document.querySelectorAll(".pane .chat .report dt:not(.group)")].map((label) => label.textContent).join(", ")`))
+	}
+
+	// A dollar sign offers Codex's own skills, as in its terminal.
+	if provider == "codex" {
+		typed := func(text string) {
+			p.do(fmt.Sprintf(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  box.focus();
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, %q);
+  box.setSelectionRange(box.value.length, box.value.length);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+})()`, text))
+		}
+		typed("$")
+		p.until("Codex's skills", `document.querySelectorAll(".pane .slash.references li").length > 0`)
+		t.Logf("Codex offers %s skills on $", p.read(`document.querySelectorAll(".pane .slash.references li").length`))
+		typed("")
 	}
 
 	// Claude Code's terminal commands that print mode does not run as a

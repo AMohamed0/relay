@@ -81,7 +81,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-004 | `@` file and folder mentions | Fuzzy path search showing File or Directory and full path; Tab into a folder lists its children; `@~/` or `@/` reach outside the workspace; the pick stays as `@path` text. | `resource_link` per mention from Relay's `ComposerFiles` search. | partial | Pick becomes a chip, not inline `@path`; paths outside the workspace refused; no Tab into folders. |
 | AG-IN-005 | `@<type>:<role>` message to a sub-agent | First token `@research:Name ...`; suggests running sub-agents; confirms "Sent message to ...". | None advertised; agy may parse a leading `@name` in prompt text (unverified). | missing | |
 | AG-IN-006 | `!` bash mode | In an empty prompt `!` switches to shell mode; output shows in the conversation; Esc leaves. | No ACP method; the host runs the command and sends the output as text. | partial | Runs and shows the output; the output is not sent to agy, since its terminal does not document that it is. |
-| AG-IN-007 | `?` on empty prompt | Opens the Keyboard Shortcuts list. | Host-side. | missing | |
+| AG-IN-007 | `?` on empty prompt | Opens the Keyboard Shortcuts list. | Host-side. | done | |
 | AG-IN-008 | Paste or attach images | Ctrl+V, Alt+V, Cmd+V; PNG, JPEG, GIF, WebP, BMP, TIFF, SVG. | `image` block. | partial | PNG, JPEG, GIF and WebP only; BMP, TIFF and SVG are refused. |
 | AG-IN-009 | Paste or attach video | MP4, MOV, WebM, AVI. | Embedded `resource` with a `video/*` blob. | missing | |
 | AG-IN-010 | Audio | Dictation gives text; audio files attach. | `audio` block. | done | |
@@ -94,7 +94,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-017 | History search | Not documented for the prompt. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-018 | External editor | Ctrl+G opens `$EDITOR` for the prompt. | Host-side. | missing | |
 | AG-IN-019 | Edit and resend an earlier prompt (rewind) | Esc Esc on an empty idle prompt opens a chat-only rewind picker; the chosen prompt goes back in the box. | `session/fork` at the `messageId` before the chosen prompt; put the text back in the box. | missing | File revert with `/rewind` is impossible: no rewind or checkpoint method. |
-| AG-IN-020 | Fork | `/fork [project_id]`. | `session/fork`. | missing | |
+| AG-IN-020 | Fork | `/fork [project_id]`. | `session/fork`. | partial | `/fork` copies the whole conversation into a new session with `session/fork`; not from a chosen message. |
 | AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | missing | |
 | AG-IN-022 | Voice live call | F6 start or mute, Shift+F6 mute, F7 end; duplex, speed, volume. | None. | impossible | Evidence: TUI-local Gemini Live feature with nothing in ACP. Stand-in: dictation. |
 | AG-IN-023 | Vim editor mode | `editorMode: "vim"`, `vimInsertFirst`; normal, insert, visual modes, motions, `:` search. | Host-side editor feature. | missing | |
@@ -132,7 +132,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-020 | Ctrl+Y | Yanks from the kill ring. | Host. | partial | Depends on the text field's own Ctrl+K and Ctrl+Y. |
 | AG-KEY-021 | Ctrl+A, Ctrl+E | Line start and end. | Native macOS editing. | done | |
 | AG-KEY-022 | Up, Down | Prompt history. | Host. | done | |
-| AG-KEY-023 | `?` on an empty prompt | Keyboard Shortcuts list. | Host. | missing | |
+| AG-KEY-023 | `?` on an empty prompt | Keyboard Shortcuts list. | Host. | done | |
 | AG-KEY-024 | `!` on an empty prompt | Bash mode. | Host shell. | done | |
 | AG-KEY-025 | Alt+J | Focuses the next sub-agent waiting for approval. | Sub-agent asks arrive as ordinary `session/request_permission`. | missing | The ask shows inline; no jump. |
 | AG-KEY-026 | Ctrl+K | Approves the waiting sub-agent request. | Reply `allow` to that request. | missing | |

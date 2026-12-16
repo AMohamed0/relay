@@ -198,6 +198,7 @@ func (c *Chat) publishCommands() {
 		{Name: "plugins", Description: "List installed plugins"},
 		{Name: "hooks", Description: "List configured hooks"},
 		{Name: "skills", Description: "Browse enabled skills", Argument: "[name and task]"},
+		{Name: "warnings", Description: "view retained warnings and diagnostic details"},
 	}
 	if fast != "" {
 		current := "off"
@@ -210,7 +211,8 @@ func (c *Chat) publishCommands() {
 		if slices.ContainsFunc(commands, func(cmd chat.SlashCommand) bool { return cmd.Name == sk.Name }) {
 			continue
 		}
-		commands = append(commands, chat.SlashCommand{Name: sk.Name, Description: firstText(sk.Interface.ShortDescription, sk.ShortDescription, sk.Description, "Run this skill"), Argument: "[task]"})
+		// Marked as skills, they are what $ offers in the message box, as in Codex's terminal.
+		commands = append(commands, chat.SlashCommand{Name: sk.Name, Category: "skill", Description: firstText(sk.Interface.ShortDescription, sk.ShortDescription, sk.Description, "Run this skill"), Argument: "[task]"})
 	}
 	chat.Publish(c.to, commands)
 }
@@ -289,6 +291,17 @@ func (c *Chat) Slash(name, args string) error {
 		})
 	case "goal":
 		return c.goal(thread, args)
+	case "warnings":
+		c.mu.Lock()
+		kept := slices.Clone(c.warnings)
+		c.mu.Unlock()
+		card := &chat.Card{Title: "Warnings", Lead: "No warnings in this session."}
+		if len(kept) > 0 {
+			card.Lead = strconv.Itoa(len(kept)) + " warnings"
+			card.Sections = []chat.Section{{Rows: kept}}
+		}
+		c.to.Put(chat.Item{ID: "card:warnings:" + strconv.Itoa(c.next()), Kind: chat.KindCard, Card: card, Done: true})
+		return nil
 	case "mcp", "apps", "plugins", "hooks", "ps":
 		if name == "mcp" && args != "" && args != "verbose" {
 			return errors.New("use /mcp or /mcp verbose")

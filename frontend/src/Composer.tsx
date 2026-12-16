@@ -41,7 +41,14 @@ const shortcuts: Record<string, [string, string][]> = {
     ["esc", "interrupt"], ["ctrl + c", "interrupt, or clear the draft"],
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"],
-    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"],
+    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"], ["f2", "warnings"],
+  ],
+  antigravity: [
+    ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle modes"],
+    ["enter", "send"], ["alt + m", "send into the running turn"],
+    ["esc", "interrupt"], ["esc esc", "clear the prompt"], ["ctrl + c", "interrupt, or clear the prompt"],
+    ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
+    ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"],
   ],
 };
 
@@ -205,7 +212,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   async function send(how: "send" | "steer" | "queue" = "send") {
     if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading) return;
     if (slash.submit()) return;
-    const sent = draft.current;
+    // Long pastes held as placeholders go whole.
+    const typed = draft.current;
+    const sent = draft.whole(typed);
+    const full = sent.text;
     const waits = session.provider === "codex" && doing.status === "working";
     setBusy(true);
     setProblem("");
@@ -214,18 +224,18 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       if (shell) {
         // A line that starts with "!" is the person's own shell command,
         // run the way the provider's terminal runs one. It is no message.
-        await Chats.Shell(view, text.slice(1).trim());
+        await Chats.Shell(view, full.slice(1).trim());
       } else if (how === "steer") {
         await Chats.SendDraft(view, { ...sent, steer: true }).catch((error) => {
           if (!waits) throw error;
           return Chats.SendDraft(view, { ...sent, steer: false });
         });
-      } else if (how === "queue" || waits || attachments.length || new TextEncoder().encode(text).length > 4000) {
+      } else if (how === "queue" || waits || attachments.length || new TextEncoder().encode(full).length > 4000) {
         await Chats.SendDraft(view, { ...sent, steer: false });
       } else {
-        await Chats.Send(view, text);
+        await Chats.Send(view, full);
       }
-      draft.sent(sent);
+      draft.sent(sent, true, typed);
     } catch (error) {
       setProblem(message(error));
     } finally {
@@ -253,7 +263,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       setKeys(false);
       if (event.key === "Escape" || event.key === "?") return done();
     }
-    if (event.key === "?" && !text && !attachments.length && provider !== "antigravity" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (event.key === "?" && !text && !attachments.length && !event.metaKey && !event.ctrlKey && !event.altKey) {
       // A question mark in an empty box lists the keys, as in the terminals.
       setKeys(true);
       return done();
@@ -303,6 +313,11 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       // Alt+Up takes the last queued message back into the box.
       const last = around.queue[around.queue.length - 1];
       void takeBack(last.id, last.text);
+      return done();
+    }
+    if (provider === "codex" && event.key === "F2" && bare) {
+      // F2 opens Codex's warnings.
+      void Chats.Slash(view, "warnings", "").catch((error) => setProblem(message(error)));
       return done();
     }
     if (provider === "codex" && event.key === "Tab" && bare && (text.trim() || attachments.length)) {

@@ -23,8 +23,8 @@ import (
 // sees that it was meant.
 var remaining = map[string]int{
 	"claude-code.md": 196,
-	"codex.md":       278,
-	"antigravity.md": 164,
+	"codex.md":       275,
+	"antigravity.md": 162,
 }
 
 // dir is where the ledgers live, from this test's folder.

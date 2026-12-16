@@ -66,6 +66,8 @@ type Chat struct {
 	reviews    bool
 	// looked counts the lookups asked of Codex.
 	looked int
+	// warnings are what Codex warned of in this session, kept for /warnings.
+	warnings []chat.Row
 	// began is the turn each message of the person's began, by the message's item.
 	began map[string]string
 	// queued are the messages that wait in Codex's queue for the turn to end.
@@ -805,6 +807,27 @@ func (c *Chat) told(m message, line []byte) {
 		c.publishAround()
 	}
 	switch m.Method {
+	case "warning", "configWarning", "deprecationNotice", "guardianWarning":
+		// Codex's terminal keeps these for /warnings.
+		var w struct {
+			Thread  *string `json:"threadId"`
+			Message string  `json:"message"`
+			Summary string  `json:"summary"`
+			Details *string `json:"details"`
+		}
+		if json.Unmarshal(m.Params, &w) == nil && (w.Thread == nil || *w.Thread == c.thread) {
+			row := chat.Row{Label: map[string]string{"warning": "Warning", "configWarning": "Config", "deprecationNotice": "Deprecated", "guardianWarning": "Auto review"}[m.Method], Value: firstText(w.Message, w.Summary), Warn: true}
+			if w.Details != nil {
+				row.Note = *w.Details
+			}
+			if row.Value != "" {
+				c.mu.Lock()
+				if len(c.warnings) < 100 {
+					c.warnings = append(c.warnings, row)
+				}
+				c.mu.Unlock()
+			}
+		}
 	case "skills/changed":
 		if c.thread != "" {
 			c.loadSkills()
