@@ -76,6 +76,9 @@ type Item struct {
 	Tool *Tool `json:"tool,omitempty"`
 	Ask  *Ask  `json:"ask,omitempty"`
 	Card *Card `json:"card,omitempty"`
+	// Tasks is the provider's list of what it means to do, when a step sets
+	// or updates one: its todos, or the steps of its plan.
+	Tasks []Task `json:"tasks,omitempty"`
 	// AtMs is when the item began, in milliseconds since 1970. TookMs is
 	// how long thinking took, once it is done.
 	AtMs   int64 `json:"atMs"`
@@ -106,6 +109,19 @@ type Tool struct {
 	Added   int    `json:"added"`
 	Removed int    `json:"removed"`
 	Status  string `json:"status"`
+}
+
+// States of a task in a provider's list.
+const (
+	TaskPending = "pending"
+	TaskActive  = "active"
+	TaskDone    = "done"
+)
+
+// Task is one line of a provider's list of what it means to do.
+type Task struct {
+	Text  string `json:"text"`
+	State string `json:"state"`
 }
 
 // Kinds of ask.
@@ -277,6 +293,36 @@ type Around struct {
 	Empty    string `json:"empty,omitempty"`
 	Drafting string `json:"drafting,omitempty"`
 	Working  string `json:"working,omitempty"`
+	// Queue are the messages the person sent that wait for the turn to end,
+	// in the order they will go, under the heading the terminal gives them.
+	Queue      []Queued `json:"queue,omitempty"`
+	QueueTitle string   `json:"queueTitle,omitempty"`
+	// Rewind are the ways the provider can go back to an earlier message
+	// of the person's, in the order its terminal offers them: both, the
+	// conversation alone, or the files alone. Empty means it cannot.
+	Rewind []string `json:"rewind,omitempty"`
+}
+
+// The ways a provider can go back to an earlier message.
+const (
+	RewindBoth         = "both"
+	RewindConversation = "conversation"
+	RewindCode         = "code"
+)
+
+// Cut takes a message of the person's and everything after it out of the
+// conversation, once the provider has gone back to before it. A sink that
+// only records has nothing to take out.
+func Cut(to Sink, id string) {
+	if holder, ok := to.(interface{ Cut(string) }); ok {
+		holder.Cut(id)
+	}
+}
+
+// Queued is a message the person sent that waits for the provider's turn to end.
+type Queued struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // PublishAround tells the window what to show around the message box. A
@@ -335,6 +381,8 @@ const (
 	OpSlash     = "slash"
 	OpMode      = "mode"
 	OpShell     = "shell"
+	OpUnqueue   = "unqueue"
+	OpRewind    = "rewind"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
 )
@@ -345,13 +393,15 @@ type Command struct {
 	Op      string `json:"op"`
 	Draft   *Draft `json:"draft,omitempty"`
 	Request string `json:"request,omitempty"`
-	// Name is the provider command, or the mode to change to. Text holds a
+	// Name is the provider command, the mode to change to, or the queued
+	// message to take back. Text holds a
 	// command's arguments.
 	Name string `json:"name,omitempty"`
 	// Text is the message to send, what the person wrote as an answer, or
 	// the shell command they typed after "!".
 	Text string `json:"text,omitempty"`
-	// Ask is the item being answered, and Option the answer chosen.
+	// Ask is the item being answered, or the message to go back to, and
+	// Option the answer chosen, or what to take back with the message.
 	Ask    string `json:"ask,omitempty"`
 	Option string `json:"option,omitempty"`
 	// Answers are the options picked for each question, by question ID.

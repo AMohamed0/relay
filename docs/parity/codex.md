@@ -28,7 +28,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-020 | `/archive` | "archive this session" with a confirmation. | `thread/archive`, `thread/unarchive`. | missing | |
 | CX-CMD-021 | `/delete` | "permanently delete this session" with a confirmation. | `thread/delete`. | missing | |
 | CX-CMD-022 | `/resume` | "resume a saved chat": full-screen picker with search, preview and pages. | `thread/list`, `thread/read`, `thread/resume`. Relay `/resume` opens its own session search. | partial | Lists the threads Codex keeps for the folder, with search, and carries one on in a new session; no preview or paging, and a thread open in another program is refused by Codex. |
-| CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | missing | |
+| CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | partial | `/fork` starts a new session on the copy `thread/fork` makes; no name argument. |
 | CX-CMD-024 | `/worktree` | "start or continue a conversation in a new worktree" (gated). | Local git, then `thread/start {cwd}`. Relay has its own worktree feature. | missing | |
 | CX-CMD-025 | `/app` | "continue this session in the Desktop app". | No app-server route: opens a `codex://` link. | missing | |
 | CX-CMD-026 | `/init` | "create an AGENTS.md file with instructions for Codex": submits a canned prompt. | `turn/start` with the CLI's init prompt text. | missing | |
@@ -91,11 +91,11 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-007 | Drag and drop | Dropping a file pastes its path; image paths attach as images. | Same as image paste. Relay attaches dropped files. | partial | Non-image files are attached or refused instead of becoming path text. |
 | CX-IN-008 | Large paste placeholder | Over 1000 characters becomes `[Pasted Content N chars]`, expanded on submit, removed by one Backspace. | Relay does this itself; full text goes in the text item. | missing | Long text stays inline; it does send through `SendDraft`. |
 | CX-IN-009 | Multi-line | Newline with Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M; blockquote `>` continues on paste. | Relay does this itself. | partial | Shift+Enter, Alt+Enter and Ctrl+J; not Ctrl+M, and a pasted blockquote does not continue. |
-| CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | Tab queues through `thread/queue/add` and Codex sends it after the turn; no visible queue, no edit or take back. |
+| CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | Tab queues through `thread/queue/add`, the queue is shown as `Queued follow-up inputs` and a message can be taken back; slash commands do not queue and a queued message is not edited in place. |
 | CX-IN-011 | Steer a running turn | Enter while a turn runs steers with `turn/steer` and `expectedTurnId`, falls back to the queue when not steerable; preview row. | `turn/steer`. Relay Steer button and Option+Enter use it; plain Enter uses `turn/start`. | partial | Enter steers with `turn/steer` and falls back to the queue; no preview row. |
 | CX-IN-012 | History recall | Up and Down at the first or last line recall prompts from `~/.codex/history.jsonl` plus this session. | Relay keeps 10 prompts per session in memory. | done | |
 | CX-IN-013 | History search | Ctrl+R reverse search, Ctrl+S forward; footer `reverse-i-search`; Enter accepts, Esc restores. | Relay does this itself. | done | |
-| CX-IN-014 | Esc Esc edit previous | Empty box: Esc primes, second Esc browses past prompts; Enter reverts the thread before that turn and puts the prompt back (files untouched). | `thread/revert {threadId, beforeTurnId}`. | missing | |
+| CX-IN-014 | Esc Esc edit previous | Empty box: Esc primes, second Esc browses past prompts; Enter reverts the thread before that turn and puts the prompt back (files untouched). | `thread/revert {threadId, beforeTurnId}`. | partial | Esc twice lists the person messages and Enter reverts to before the picked one with the prompt back in the box; no transcript browsing and no priming hint. |
 | CX-IN-015 | Fork from a point | `/fork` the whole thread or fork at a turn. | `thread/fork {lastTurnId or beforeTurnId}`. | missing | |
 | CX-IN-016 | External editor | Ctrl+G opens `$VISUAL` or `$EDITOR` on the draft. | Relay does this itself. | missing | |
 | CX-IN-017 | Prompt predictions | Not used by the 0.177.4 TUI. | `thread/prediction/request` exists. | done | Not in this CLI version; nothing to match. |
@@ -119,7 +119,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-003 | Ctrl+V, Ctrl+Alt+V | Paste an image from the clipboard. | Image input. Relay takes Cmd+V. | partial | Cmd+V only. |
 | CX-KEY-004 | Shift+Tab | Cycles collaboration mode Default and Plan. | `thread/settings/update {collaborationMode}`. | done | |
 | CX-KEY-005 | Esc while working | Interrupts the running turn. | `turn/interrupt`. | done | |
-| CX-KEY-006 | Esc Esc on empty box | Edit previous message (backtrack). | `thread/revert`. | missing | |
+| CX-KEY-006 | Esc Esc on empty box | Edit previous message (backtrack). | `thread/revert`. | done | |
 | CX-KEY-007 | Alt+Left, Alt+Right | Previous or next agent thread on an empty prompt. | `thread/read` of subagent threads. | missing | |
 | CX-KEY-008 | `/` at token start | Opens the slash popup. | Relay does this itself. | done | |
 | CX-KEY-009 | `!` at token start | Shell mode. | `thread/shellCommand`. | done | |
@@ -139,11 +139,11 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-023 | F9 | Mute voice. | Realtime methods. | missing | |
 | CX-KEY-024 | Alt+, or Shift+Down | Less reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+, works; Shift+Down does not. |
 | CX-KEY-025 | Alt+. or Shift+Up | More reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+. works; Shift+Up does not. |
-| CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | missing | |
+| CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | partial | Alt+Up takes the last queued message back into an empty box; Shift+Left does not. |
 | CX-KEY-027 | Shift+Right or Alt+Down | Prompt stack back. | Relay does this itself. | missing | |
 | CX-KEY-028 | Ctrl+] | Skip a question. | Answer with empty answers. | missing | Skip is a button only. |
 | CX-KEY-029 | Enter | Submit; steers while running. | `turn/start`, `turn/steer`. | done | |
-| CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | partial | Queues while a turn runs and submits when idle; the queue is not shown. |
+| CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | done | |
 | CX-KEY-031 | `?` on empty box | Toggles the shortcut overlay. | Relay does this itself. | done | |
 | CX-KEY-032 | Ctrl+R | History search back. | Relay does this itself. | done | |
 | CX-KEY-033 | Ctrl+S | History search forward. | Relay does this itself. | done | |
@@ -170,7 +170,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-054 | Pager keys | Up, Down, j, k, PgUp, PgDn, Space, half page, Home, End, q to close, F3 or `/` find, `m` mark. | No route. | impossible | Terminal pager keys (research 7); Relay scrolls natively and has a find bar. |
 | CX-KEY-055 | Esc or Left in backtrack | Previous prompt. | `thread/revert`. | missing | |
 | CX-KEY-056 | Right in backtrack | Next prompt. | `thread/revert`. | missing | |
-| CX-KEY-057 | Enter in backtrack | Confirm edit of that prompt. | `thread/revert`. | missing | |
+| CX-KEY-057 | Enter in backtrack | Confirm edit of that prompt. | `thread/revert`. | done | |
 | CX-KEY-058 | Agents view keys | Groups, o resume, search, n new, w worktree, f fork, r rename, x stop, a archive, Backspace delete, h hide, p pin, g grouping. | `thread/list`, `thread/resume`, `thread/fork`, `thread/name/set`, `turn/interrupt`, `thread/archive`, `thread/delete`. | missing | |
 | CX-KEY-059 | Approval `y` | Approve once. | Reply `accept`. | missing | Buttons only. |
 | CX-KEY-060 | Approval `a` | Approve for the session. | Reply `acceptForSession`. | missing | Buttons only. |
@@ -210,7 +210,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-023 | Background terminals footer | `{n} background terminal(s) running · /ps to view · /stop to close`. | Running `commandExecution` items; `thread/backgroundTerminals/*`. | missing | |
 | CX-BOX-024 | Hook status | `• {Status message}` while a hook runs. | `hook/started`, `hook/completed`. | missing | Hook notifications ignored. |
 | CX-BOX-025 | Pending approvals elsewhere | `! Approval needed in {thread label}` and `/subagents to review requests`. | Requests for other threads. Relay shows the ask inline under the helper. | partial | No summary line. |
-| CX-BOX-026 | Queued messages preview | `Messages to be submitted after next tool call`, `Queued follow-up inputs`, `↳` rows, `... edit last queued message`. | Client queue, `thread/queue/changed`. | missing | |
+| CX-BOX-026 | Queued messages preview | `Messages to be submitted after next tool call`, `Queued follow-up inputs`, `↳` rows, `... edit last queued message`. | Client queue, `thread/queue/changed`. | partial | `Queued follow-up inputs` with `↳` rows from `thread/queue/list`; no steer preview section and no edit hint. |
 | CX-BOX-027 | Warning count | Warning label in the hint row, opens the warnings view. | `warning`, `configWarning`. | missing | |
 | CX-BOX-028 | Actionable banner | Numbered banner, `Press a number to choose · esc to dismiss · type to continue`. | Backend banners. | missing | |
 | CX-BOX-029 | Terminal title | Spinner, thread name, project; `[ ! ] Action Required` when input is needed. | Relay window and session list. | partial | Relay's own status glyphs and names. |
@@ -318,7 +318,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | CX-TXT-001 | Proposed plan | Plan mode's plan shown as a `Proposed Plan` markdown block. | `plan` item, `item/plan/delta`. Relay shows it as text. | partial | No `Proposed Plan` block. |
-| CX-TXT-002 | Plan updates | `Updated Plan` checklist (✔, □, in progress highlighted) with an explanation. | `turn/plan/updated`. Relay shows an "update_plan" tool row with text marks. | partial | Not a checklist cell; explanation not shown. |
+| CX-TXT-002 | Plan updates | `Updated Plan` checklist (✔, □, in progress highlighted) with an explanation. | `turn/plan/updated`. Relay shows an "update_plan" tool row with text marks. | done | |
 | CX-TXT-003 | User message | `›` block, images as `[Image #N]`, mentions highlighted. | `userMessage` item. Relay shows the text and attachment names. | partial | Images and mentions not shown as the CLI does. |
 | CX-TXT-004 | Agent message | Streamed markdown with highlighting, tables and links. | `item/agentMessage/delta`. Relay renders markdown. | done | |
 | CX-TXT-005 | Reasoning | Not a cell in the main view; drives the status header; full text in the Ctrl+T transcript. | `item/reasoning/summaryTextDelta`. Relay shows a folded Thinking row. | partial | Shown in the main view; no header use. |
@@ -354,12 +354,12 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 |---|---|---|---|---|---|
 | CX-SES-001 | New thread | `/new`, `/clear` start a thread in the same process. | `thread/start`. Relay starts a new session and process. | partial | Not the same process or thread list. |
 | CX-SES-002 | Resume | `codex resume` and `/resume` picker with search, preview, pages, archived toggle, by id or name. | `thread/list`, `thread/read`, `thread/resume`. Relay resumes sessions it recorded. | partial | Any of Codex threads for the folder can be carried on from `/resume`; only this folder is listed. |
-| CX-SES-003 | Fork | `/fork [name]`; fork at a turn. | `thread/fork`. | missing | |
+| CX-SES-003 | Fork | `/fork [name]`; fork at a turn. | `thread/fork`. | partial | The whole thread is copied; not from a chosen turn. |
 | CX-SES-004 | Side conversation | `/side`, `/btw`, Ctrl+/. | `thread/fork` side presentation. | missing | |
 | CX-SES-005 | Archive | `/archive` with confirmation; unarchive prompt on resume. | `thread/archive`, `thread/unarchive`. | missing | |
 | CX-SES-006 | Delete | `/delete` with confirmation. | `thread/delete`. | missing | |
 | CX-SES-007 | Rename | `/rename [name]`, agents view `r`. | `thread/name/set`. Relay renames its own session. | partial | Codex thread name untouched. |
-| CX-SES-008 | Undo and revert | Esc Esc reverts history, not files; old `/undo` removed. | `thread/revert`. Relay has its own checkpoints. | missing | |
+| CX-SES-008 | Undo and revert | Esc Esc reverts history, not files; old `/undo` removed. | `thread/revert`. Relay has its own checkpoints. | partial | History is reverted with `thread/revert`; files are untouched, as in Codex. |
 | CX-SES-009 | Compact | `/compact` and automatic compaction. | `thread/compact/start`. | done | |
 | CX-SES-010 | Review | `/review` presets with branch and commit pickers. | `review/start`. Relay takes text flags. | partial | No presets or pickers. |
 | CX-SES-011 | Goals | `/goal` menu with `Goal:`, `Status:`, `Time used:`, `Tokens used:`, `Token budget:`; `Resume paused goal?`. | `thread/goal/*`. Relay has text commands. | partial | No menu, budget or time. |

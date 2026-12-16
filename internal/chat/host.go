@@ -94,6 +94,22 @@ func (h *Host) Put(item Item) {
 	h.tell(Update{Item: &item})
 }
 
+// Cut takes an item and everything after it out of the conversation, and
+// tells every listener the conversation as it now is.
+func (h *Host) Cut(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	at, known := h.index[id]
+	if !known {
+		return
+	}
+	for _, gone := range h.items[at:] {
+		delete(h.index, gone.ID)
+	}
+	h.items = h.items[:at]
+	h.tell(Update{Snapshot: h.snapshot()})
+}
+
 // Append adds text to an item that is being written. Text for an item
 // nobody put is dropped.
 func (h *Host) Append(id, text string) {
@@ -204,9 +220,10 @@ func (h *Host) tell(u Update) {
 func (h *Host) Around(around Around) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	around.Items = append([]string(nil), around.Items...)
+	around.Items, around.Queue = append([]string(nil), around.Items...), append([]Queued(nil), around.Queue...)
 	if h.around != nil && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Empty == around.Empty &&
-		h.around.Drafting == around.Drafting && h.around.Working == around.Working && slices.Equal(h.around.Items, around.Items) {
+		h.around.Drafting == around.Drafting && h.around.Working == around.Working && h.around.QueueTitle == around.QueueTitle &&
+		slices.Equal(h.around.Items, around.Items) && slices.Equal(h.around.Queue, around.Queue) && slices.Equal(h.around.Rewind, around.Rewind) {
 		return
 	}
 	h.around = &around
@@ -383,6 +400,18 @@ func (h *Host) Do(c Command) error {
 			return errors.New("this session does not support provider commands")
 		}
 		return driver.Slash(c.Name, c.Text)
+	case OpRewind:
+		driver, ok := h.Driver.(interface{ Rewind(item, what string) error })
+		if !ok {
+			return errors.New("this provider cannot go back to an earlier message")
+		}
+		return driver.Rewind(c.Ask, c.Option)
+	case OpUnqueue:
+		driver, ok := h.Driver.(interface{ Unqueue(id string) error })
+		if !ok {
+			return errors.New("this session keeps no queue of messages")
+		}
+		return driver.Unqueue(c.Name)
 	case OpShell:
 		driver, ok := h.Driver.(interface{ Shell(command string) error })
 		if !ok {

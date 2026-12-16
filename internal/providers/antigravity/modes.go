@@ -135,7 +135,10 @@ func (c *Chat) took(raw json.RawMessage) string {
 // the mode's own line in the empty box, the model with its thinking level,
 // and how much of the context is in use. The caller holds the lock.
 func (c *Chat) publishAround() {
-	around := chat.Around{Working: "esc to interrupt"}
+	around := chat.Around{Working: "esc to interrupt", QueueTitle: "Queued messages"}
+	for i, waiting := range c.queue {
+		around.Queue = append(around.Queue, chat.Queued{ID: "q" + strconv.Itoa(i), Text: chat.Brief(waiting.Display())})
+	}
 	for _, m := range c.menu.modes {
 		if m.ID == c.menu.mode {
 			around.Placeholder = m.Hint
@@ -158,4 +161,18 @@ func (c *Chat) publishAround() {
 		around.Meter = "ctx " + strconv.FormatInt((c.menu.context.Used*100+size/2)/size, 10) + "%"
 	}
 	chat.PublishAround(c.to, around)
+}
+
+// Unqueue takes back a message that waits for agy's turn to end, so that it
+// is never sent. A message is named by its place in the line.
+func (c *Chat) Unqueue(id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	at, err := strconv.Atoi(strings.TrimPrefix(id, "q"))
+	if err != nil || !strings.HasPrefix(id, "q") || at < 0 || at >= len(c.queue) {
+		return errors.New("that message is no longer waiting: Antigravity has taken it")
+	}
+	c.queue = slices.Delete(c.queue, at, at+1)
+	c.publishAround()
+	return nil
 }

@@ -67,6 +67,8 @@ type Chat struct {
 	inputs promptCapabilities
 	// turn is the prompt agy is working on. Nil means it is at rest.
 	turn *turn
+	// forked means the conversation to carry on has been copied already.
+	forked bool
 	// running is the context agy runs in. A command the person typed is
 	// stopped with it.
 	running context.Context
@@ -346,6 +348,28 @@ func (c *Chat) open() {
 	if c.Launch.Conversation != "" {
 		method, params.Session = "session/load", c.Launch.Conversation
 	}
+	if c.Launch.Fork && c.Launch.Conversation != "" && !c.forked {
+		// agy copies the conversation and names the copy. The copy is then
+		// loaded like any earlier conversation, which tells all of it again.
+		if err := c.call("session/fork", params, func(result json.RawMessage, failed *problem, _ []byte) {
+			var copied struct {
+				Session string `json:"sessionId"`
+			}
+			switch {
+			case failed != nil:
+				c.fail("session/fork", failed)
+				return
+			case json.Unmarshal(result, &copied) != nil || !events.SafeID(copied.Session):
+				c.broken = errors.New("antigravity: session/fork named no copy")
+				return
+			}
+			c.forked, c.Launch.Conversation = true, copied.Session
+			c.open()
+		}); err != nil {
+			c.broken = err
+		}
+		return
+	}
 	if err := c.call(method, params, func(result json.RawMessage, failed *problem, line []byte) {
 		c.opened(method, result, failed)
 	}); err != nil {
@@ -480,6 +504,7 @@ func (c *Chat) unsent() {
 		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Warn: true, Done: true})
 	}
 	c.queue = nil
+	c.publishAround()
 	c.to.State(signedOut)
 }
 
@@ -1048,35 +1073,38 @@ func (c *Chat) asked(m message, line []byte) {
 		step.merge(r.Tool)
 	}
 	tool := c.shown(step)
-	ask := chat.Ask{Kind: chat.AskPermission, Detail: tool.Title}
+	// The prompt reads as in agy's terminal: its question for the kind of
+	// step, and its words for yes and no.
+	ask := chat.Ask{Kind: chat.AskPermission, Detail: tool.Title, Diff: tool.Diff}
+	yes, no := "Yes, allow tool call", "No, deny tool call"
 	switch tool.Verb {
 	case "Ran":
-		ask.Title = "Asks before running"
-	case "Edited", "Wrote":
-		ask.Title = "Asks before changing"
+		ask.Title, ask.Prompt, yes, no = "Asks before running", "Run this command?", "Yes", "No"
+	case "Edited":
+		ask.Title, ask.Prompt, yes, no = "Asks before changing", "Accept this file edit?", "Yes, accept this change", "No, reject this change"
+	case "Wrote":
+		ask.Title, ask.Prompt, yes, no = "Asks before changing", "Accept this file edit?", "Yes, allow creation", "No, deny creation"
 	case "Read":
-		ask.Title = "Asks before reading"
+		ask.Title, ask.Prompt, yes, no = "Asks before reading", "Allow access to this file?", "Yes, allow access", "No, deny access"
 	default:
 		name := step.Name
 		if name == "" {
 			name = step.Title
 		}
-		ask.Title = "Asks before using " + name
+		ask.Title, ask.Prompt = "Asks before using "+name, "Allow this tool call?"
 	}
-	// The answers are agy's own, in its order, and Relay adds none. A plain
-	// label stands for a kind of answer that is offered once. Where agy
-	// offers two of a kind, or one that lasts, its own words say which.
-	offered := map[string]int{}
-	for _, o := range r.Options {
-		offered[o.Kind]++
-	}
+	// The answers are agy's own, in its order, and Relay adds none. agy
+	// names a plain yes and no only "Allow" and "Deny" here, where its
+	// terminal words them for the kind of step. Any other name it gives is
+	// its own wording, and is kept.
+	plain := func(name string) bool { return name == "" || name == "Allow" || name == "Deny" || name == "Reject" }
 	for _, o := range r.Options {
 		option := chat.Option{ID: o.ID, Label: o.Name}
 		switch o.Kind {
 		case "allow_once":
 			option.Style = chat.StyleAllow
-			if offered[o.Kind] == 1 || o.Name == "" {
-				option.Label = "Allow once"
+			if plain(o.Name) {
+				option.Label = yes
 			}
 		case "allow_always":
 			option.Style = chat.StyleAlways
@@ -1085,8 +1113,8 @@ func (c *Chat) asked(m message, line []byte) {
 			}
 		case "reject_once":
 			option.Style = chat.StyleDeny
-			if offered[o.Kind] == 1 || o.Name == "" {
-				option.Label = "Deny"
+			if plain(o.Name) {
+				option.Label = no
 			}
 		case "reject_always":
 			option.Style = chat.StyleDeny
@@ -1095,6 +1123,9 @@ func (c *Chat) asked(m message, line []byte) {
 			}
 		}
 		ask.Options = append(ask.Options, option)
+	}
+	if len(ask.Options) > 0 {
+		ask.Options[0].Default = true
 	}
 	item := chat.Item{ID: "ask:" + strings.Trim(string(m.ID), `"`), Kind: chat.KindAsk, Ask: &ask}
 	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, item: item}
@@ -1115,18 +1146,16 @@ func (c *Chat) plan(raw json.RawMessage) {
 	if json.Unmarshal(raw, &u) != nil || len(u.Entries) == 0 {
 		return
 	}
-	lines := []string{"**Plan**", ""}
+	var list []chat.Task
 	for _, e := range u.Entries {
-		switch e.Status {
-		case "completed":
-			lines = append(lines, "- [x] "+e.Content)
-		case "in_progress":
-			lines = append(lines, "- [ ] **"+e.Content+"**")
-		default:
-			lines = append(lines, "- [ ] "+e.Content)
+		state := map[string]string{"completed": chat.TaskDone, "in_progress": chat.TaskActive}[e.Status]
+		if state == "" {
+			state = chat.TaskPending
 		}
+		list = append(list, chat.Task{Text: e.Content, State: state})
 	}
-	c.to.Put(chat.Item{ID: "plan:" + strconv.Itoa(c.turns), Kind: chat.KindText, Text: strings.Join(lines, "\n"), Done: true})
+	// One list a turn, which each new form of it takes the place of.
+	c.to.Put(chat.Item{ID: "plan:" + strconv.Itoa(c.turns), Kind: chat.KindTool, Done: true, Tasks: list, Tool: &chat.Tool{Verb: "Tasks", Status: chat.ToolOK}})
 }
 
 // short says why agy ended a turn early for a reason of its own. A turn

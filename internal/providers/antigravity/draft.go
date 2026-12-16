@@ -121,6 +121,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	}
 	d.Attachments = slices.Clone(d.Attachments)
 	c.queue = append(c.queue, d)
+	c.publishAround()
 	if c.session == "" && c.greeted && !c.opening {
 		// The person may have signed in since the last request.
 		c.open()
@@ -133,6 +134,7 @@ func (c *Chat) advance() {
 		d := c.queue[0]
 		c.queue[0] = chat.Draft{}
 		c.queue = c.queue[1:]
+		c.publishAround()
 		if err := c.dispatch(d); err != nil {
 			c.notice("Antigravity did not receive your queued message. "+err.Error(), true)
 		}

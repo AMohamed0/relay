@@ -33,6 +33,8 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(reply.ID, rewindRequest):
+		c.rewound(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case strings.HasPrefix(reply.ID, cardRequest):
 		c.reported(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case strings.HasPrefix(reply.ID, modeRequest):

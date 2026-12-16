@@ -71,7 +71,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-063 | `/artifact-diagramming` | Artifact diagram reference. | None known. | missing | |
 | CC-CMD-064 | `/autofix-pr` | Cloud session that watches the PR. | None known in print mode. | missing | |
 | CC-CMD-065 | `/background` (`/bg`) | Detaches the session as a background agent. | Not for a host that owns the process; `claude --bg`. | missing | Relay sessions already outlive the window. |
-| CC-CMD-066 | `/branch` | Branches the conversation and switches into it. | Restart with `--resume <id> --fork-session`. | missing | |
+| CC-CMD-066 | `/branch` | Branches the conversation and switches into it. | Restart with `--resume <id> --fork-session`. | partial | `/branch` and `/fork` start a new session on a copy made with `--fork-session` and show it; the first session is kept beside it and not switched away from. |
 | CC-CMD-067 | `/btw` | Side question overlay with no tools, kept out of history. | `side_question {question, history}`. | missing | |
 | CC-CMD-068 | `/bug` (`/share`) | Feedback dialog with consent. | `submit_feedback`. | missing | |
 | CC-CMD-069 | `/feedback` | Feedback dialog with consent. | `submit_feedback`. | missing | |
@@ -84,7 +84,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-076 | `/diff` | Diff panel with per-turn views and an `ask` button for a file. | Host-local: `git diff` plus each turn's `structuredPatch`. | partial | Relay `/diff` shows changed files in the inspector; no per-turn view or "ask about this file". |
 | CC-CMD-077 | `/exit` (`/quit`) | Exits. | Host ends the process. | partial | Relay uses `/end`; `/exit` and `/quit` are offered for Codex only. |
 | CC-CMD-078 | `/export` | Plain-text export with a copy or save dialog. | `export_conversation` gives `{text, default_filename}`. | missing | |
-| CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | missing | Relay handoff and delegate are different features. |
+| CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | partial | The copy opens as a session of its own, not in the background. |
 | CC-CMD-080 | `/help` | Help dialog and command list. | Host-local. | partial | `/help` only reopens the command menu. |
 | CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | partial | A card lists each hook under its event from `get_hooks_listing`; not a browser. |
 | CC-CMD-082 | `/ide` | IDE connection status. | Launch flag `--ide`. | missing | Research rates it not relevant to a desktop host. |
@@ -110,7 +110,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-102 | `/remote-control` (`/rc`) | Makes the session reachable from claude.ai. | `remote_control` control (fields to check). | missing | |
 | CC-CMD-103 | `/restart` (`/update`) | Restarts to apply an update. | Host restarts the process with `--resume`. | partial | No `/restart` command; Relay restarts sessions only on its own. |
 | CC-CMD-104 | `/resume` (`/continue`) | Full-screen session picker with search, preview, rename and scope keys. | List transcripts or SDK `listSessions()`; start with `--resume <id>`. | partial | Lists Claude Code own conversations for the folder, with search, and carries one on in a new session; no preview, rename, pull-request search, or all-projects, worktree and branch scopes. |
-| CC-CMD-105 | `/rewind` (`/checkpoint`, `/undo`) | Pick a past prompt, then **Restore code and conversation**, **Restore conversation**, **Restore code**, **Summarize from here**, **Summarize up to here** or **Never mind**; old prompt goes back in the box. | `rewind_conversation` plus `rewind_files` (needs the checkpointing env var). | missing | Relay's checkpoint is its own git-level feature. |
+| CC-CMD-105 | `/rewind` (`/checkpoint`, `/undo`) | Pick a past prompt, then **Restore code and conversation**, **Restore conversation**, **Restore code**, **Summarize from here**, **Summarize up to here** or **Never mind**; old prompt goes back in the box. | `rewind_conversation` plus `rewind_files` (needs the checkpointing env var). | partial | Restore code and conversation, Restore conversation, Restore code and Never mind work and the old prompt goes back in the box; the two Summarize rows are missing. |
 | CC-CMD-106 | `/sandbox` | Toggles the sandbox. | Setting `sandbox` via `--settings`. | missing | |
 | CC-CMD-107 | `/scroll-speed` | Sets terminal scroll speed. | None. | impossible | Terminal renderer setting with no route; the window scrolls natively. |
 | CC-CMD-108 | `/tui` | Terminal UI options. | None. | impossible | Terminal renderer setting with no route and no meaning in a window. |
@@ -191,7 +191,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-002 | Ctrl+X Enter | Sends marked to wait its turn. | `priority:"later"`. | missing | |
 | CC-KEY-003 | Ctrl+Enter, Ctrl+X Ctrl+S | Sends queued messages and the draft now. | `priority:"now"`, `origin:{kind:"human"}`. | missing | |
 | CC-KEY-004 | Esc | Interrupts the turn, closes a dialog, declines a permission prompt. | `interrupt`; deny answer. | done | |
-| CC-KEY-005 | Esc Esc | Clears a non-empty draft; on empty input opens the rewind menu. | Host-local plus `rewind_conversation`, `rewind_files`. | partial | Clears a non-empty draft; no rewind menu on an empty box. |
+| CC-KEY-005 | Esc Esc | Clears a non-empty draft; on empty input opens the rewind menu. | Host-local plus `rewind_conversation`, `rewind_files`. | done | |
 | CC-KEY-006 | Ctrl+C | Interrupts; else clears input; second press exits. | `interrupt`. | done | |
 | CC-KEY-007 | Ctrl+D | Exits when pressed twice. | None. | impossible | Exits the terminal process; a window closes another way, and Ctrl+D is forward delete. |
 | CC-KEY-008 | Ctrl+L | Redraws the screen. | None. | impossible | Terminal redraw with no meaning in a window. |
@@ -278,7 +278,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | CC-TXT-001 | Thinking | "Thinking..." then "Thought for Ns"; Ctrl+O shows the text; token estimate. | `stream_event` thinking deltas; `system/thinking_tokens`. | partial | Folded with duration; no token estimate. |
-| CC-TXT-002 | Task checklist | Up to five items with pending, in progress and done marks; Ctrl+T. | Task or TodoWrite tool calls. | missing | Shown as generic "Used" steps. |
+| CC-TXT-002 | Task checklist | Up to five items with pending, in progress and done marks; Ctrl+T. | Task or TodoWrite tool calls. | partial | Each update of the todo list is shown as a checklist with done, in progress and pending marks; not held to five items, and Ctrl+T does not hide it. |
 | CC-TXT-003 | Tool calls | One-line header, result preview, "+N lines (ctrl+o to expand)"; runs of reads, searches and MCP calls collapse ("Called slack 3 times"). | From `assistant` tool_use and `user` tool_result blocks, `tool_use_summary`. | partial | Verb and title, 14 lines with "Show all N lines"; no collapsing of runs. |
 | CC-TXT-004 | Diffs | Coloured, line-numbered, syntax-highlighted hunks. | `tool_use_result.structuredPatch`. | partial | No line numbers or syntax colours. |
 | CC-TXT-005 | Subagents | Nested block with agent type, tool count and tokens; panel for background agents. | `parent_tool_use_id`, `task_*` messages, `--forward-subagent-text`. | partial | Helper steps nest under "Delegated"; no type, progress, tokens or the subagent's text. |
@@ -297,9 +297,9 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 |---|---|---|---|---|---|
 | CC-SES-001 | Resume | `claude --resume`, `/resume` picker. | `--resume <id>`; list transcripts. | partial | Any of Claude Code conversations for the folder can be carried on from `/resume`; only this folder is listed. |
 | CC-SES-002 | Continue most recent | `claude -c`. | `--continue`. | missing | |
-| CC-SES-003 | Fork or branch | `--fork-session`, `/branch`, `/fork`. | `--resume <id> --fork-session`, `--resume-session-at`. | missing | |
-| CC-SES-004 | Rewind conversation | Esc Esc, `/rewind`; old prompt back in the box. | `rewind_conversation` (`prefillText`). | missing | |
-| CC-SES-005 | Rewind code | Rewind menu "restore code". | `rewind_files` with the checkpointing env var. | missing | |
+| CC-SES-003 | Fork or branch | `--fork-session`, `/branch`, `/fork`. | `--resume <id> --fork-session`, `--resume-session-at`. | partial | The whole conversation is copied; not from a chosen message (`--resume-session-at`). |
+| CC-SES-004 | Rewind conversation | Esc Esc, `/rewind`; old prompt back in the box. | `rewind_conversation` (`prefillText`). | done | |
+| CC-SES-005 | Rewind code | Rewind menu "restore code". | `rewind_files` with the checkpointing env var. | done | |
 | CC-SES-006 | Summarize from here or up to here | Rewind menu rows; "Summarized conversation" marker. | No control request found. | missing | |
 | CC-SES-007 | Compact | `/compact`, automatic. | Message `/compact`; `--autocompact`. | partial | No indicator. |
 | CC-SES-008 | Clear | `/clear` in the same session. | Message `/clear` plus `conversation_reset`, or a new process. | partial | A new Relay session instead. |

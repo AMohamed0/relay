@@ -114,13 +114,27 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		launch.SessionID, conversation = id, id
 	} else {
 		c.history(conversation)
+		if launch.Fork {
+			// The copy is a conversation of its own, under a name of its own.
+			id, err := newConversation()
+			if err != nil {
+				return err
+			}
+			launch.SessionID, conversation = id, id
+		}
 	}
 	argv, err := launch.ChatArgv()
 	if err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
+	// Claude Code keeps the files as they were at each message, so that the
+	// person can go back to one.
+	env := c.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, append(slices.Clone(env), checkpoints), os.Stderr
 	// Asked to stop, Claude Code is interrupted first so that it ends its turn.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second
@@ -514,7 +528,7 @@ func (c *Chat) assistant(conversation string, m message, line []byte, live bool)
 		case "tool_use":
 			tool := step(b.Name, b.Input, c.Dir)
 			c.mu.Lock()
-			c.steps[b.ID] = chat.Item{ID: b.ID, Kind: chat.KindTool, Tool: &tool, Parent: m.Parent}
+			c.steps[b.ID] = chat.Item{ID: b.ID, Kind: chat.KindTool, Tool: &tool, Tasks: todos(b.Name, b.Input), Parent: m.Parent}
 			item := c.steps[b.ID]
 			c.mu.Unlock()
 			c.to.Put(item)
@@ -792,6 +806,27 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.to.State(chat.State{Status: chat.StatusDone})
 }
 
+// todos reads the list Claude Code keeps of what it means to do, from the
+// tool call that sets it. Any other call has none.
+func todos(name string, raw json.RawMessage) []chat.Task {
+	if name != "TodoWrite" {
+		return nil
+	}
+	var input struct {
+		Todos []struct{ Content, Status string } `json:"todos"`
+	}
+	_ = json.Unmarshal(raw, &input)
+	var list []chat.Task
+	for _, todo := range input.Todos {
+		state := map[string]string{"completed": chat.TaskDone, "in_progress": chat.TaskActive}[todo.Status]
+		if state == "" {
+			state = chat.TaskPending
+		}
+		list = append(list, chat.Task{Text: todo.Content, State: state})
+	}
+	return list
+}
+
 // step says how a tool call is shown.
 func step(name string, raw json.RawMessage, dir string) chat.Tool {
 	var input struct {
@@ -820,6 +855,9 @@ func step(name string, raw json.RawMessage, dir string) chat.Tool {
 	}
 	tool := chat.Tool{Status: chat.ToolRunning}
 	switch name {
+	case "TodoWrite":
+		// Claude Code's list of what it means to do. The list itself is read by todos.
+		tool.Verb = "Update Todos"
 	case "Bash":
 		tool.Verb, tool.Title = "Ran", input.Command
 	case "Edit", "MultiEdit", "NotebookEdit":

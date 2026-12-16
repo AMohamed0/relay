@@ -767,7 +767,7 @@ func TestTheOtherStepsAreShownAndWhatIsUnknownIsPassedOver(t *testing.T) {
 		`Ran grep -n 'a b' "$HOME/x" [failed]`,
 		"Delegated Check the tests [ok]",
 		"  text: They pass.",
-		"Used update_plan [ok]",
+		"Updated Plan  [ok]",
 		"text: 1. Read\n2. Fix",
 		"notice: Codex compacted the conversation.",
 		"text: No regressions found.",
@@ -778,8 +778,9 @@ func TestTheOtherStepsAreShownAndWhatIsUnknownIsPassedOver(t *testing.T) {
 	if failed := rec.item("m2").Tool; failed.Output != "no such page" {
 		t.Errorf("the failed tool said %q", failed.Output)
 	}
-	if plan := rec.item("plan:01900000-0000-7000-8000-000000000002").Tool; plan.Output != "[x] Read\n[>] Fix\n[ ] Test" {
-		t.Errorf("the plan = %q", plan.Output)
+	// The plan is the checklist Codex's terminal titles "Updated Plan".
+	if plan := rec.item("plan:01900000-0000-7000-8000-000000000002").Tasks; !slices.Equal(plan, []chat.Task{{Text: "Read", State: chat.TaskDone}, {Text: "Fix", State: chat.TaskActive}, {Text: "Test", State: chat.TaskPending}}) {
+		t.Errorf("the plan = %+v", plan)
 	}
 	if tool := rec.report(events.ToolStarted); tool.Tool != "mcp__docs__search" || tool.ToolUse != "m1" {
 		t.Errorf("the tool was reported as %+v", tool)

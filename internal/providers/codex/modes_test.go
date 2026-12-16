@@ -168,3 +168,60 @@ func TestCodexsOwnThreadsForAFolderAreListed(t *testing.T) {
 		t.Errorf("listed %+v, %v", got, err)
 	}
 }
+
+// What waits in Codex's queue is read from Codex whenever it says the queue
+// changed, and shown under the heading its terminal gives it. A message
+// taken back is deleted from Codex's own queue.
+func TestTheQueueIsShownAndAMessageCanBeTakenBack(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	say(c, "thread/queue/changed", `{"threadId":"`+threadEdit+`"}`)
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"id":1048577,"method":"thread/queue/list","params":{"threadId":"`+threadEdit+`"}`) {
+		t.Fatalf("asked %v", got)
+	}
+	c.read([]byte(`{"id":1048577,"result":{"data":[
+	{"id":"q-1","clientUserMessageId":"m1","input":[{"type":"text","text":"Then show the day\nfor far limits","text_elements":[]},{"type":"mention","name":"README.md","path":"/Users/sam/project/README.md"}]},
+	{"id":"q-2","clientUserMessageId":"m2","input":[{"type":"image","url":"data:image/png;base64,AAAA"}]}],"nextCursor":null}}`))
+	around := rec.Snapshot().Around
+	if around == nil || around.QueueTitle != "Queued follow-up inputs" || !slices.Equal(around.Queue, []chat.Queued{{ID: "q-1", Text: "Then show the day for far limits [README.md]"}, {ID: "q-2", Text: "[image]"}}) {
+		t.Fatalf("the queue shown: %+v", around)
+	}
+	if err := c.Unqueue("q-9"); err == nil || wrote.Len() != 0 {
+		t.Errorf("a message that is not waiting was taken back: %v", err)
+	}
+	if err := c.Unqueue("q-1"); err != nil || !strings.Contains(wrote.String(), `"method":"thread/queue/delete","params":{"queuedSubmissionId":"q-1","threadId":"`+threadEdit+`"}`) {
+		t.Errorf("taking back: %v, wrote %q", err, wrote.String())
+	}
+}
+
+// A fork asks Codex for a copy of the thread, which Codex answers with.
+func TestAForkAsksCodexForACopyOfTheThread(t *testing.T) {
+	c, _, wrote := driver(Launch{Sandbox: "read-only", Resume: threadEdit, Fork: true})
+	c.open()
+	if line := wrote.String(); !strings.Contains(line, `"method":"thread/fork"`) || !strings.Contains(line, `"threadId":"`+threadEdit+`"`) {
+		t.Errorf("wrote %q", line)
+	}
+}
+
+// Going back takes the thread back to before the turn the message began,
+// with Codex's own request, and cuts the conversation once Codex has.
+func TestGoingBackRevertsTheThreadToBeforeTheMessagesTurn(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	say(c, "item/completed", `{"threadId":"`+threadEdit+`","turnId":"turn-7","item":{"type":"userMessage","id":"u7","content":[{"type":"text","text":"Fix the parser"}]}}`)
+	sent(wrote)
+	if err := c.Rewind("user:u7", chat.RewindCode); err == nil || wrote.Len() != 0 {
+		t.Errorf("Codex was asked to restore files: %v", err)
+	}
+	if err := c.Rewind("user:u7", chat.RewindConversation); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"method":"thread/revert","params":{"beforeTurnId":"turn-7","threadId":"`+threadEdit+`"}`) {
+		t.Fatalf("asked %v", got)
+	}
+	if len(rec.Snapshot().Items) != 1 {
+		t.Fatal("the conversation was cut before Codex went back")
+	}
+	c.read([]byte(`{"id":1,"result":{"thread":{"id":"` + threadEdit + `"}}}`))
+	if items := rec.Snapshot().Items; len(items) != 0 {
+		t.Errorf("after going back the conversation is %+v", items)
+	}
+}

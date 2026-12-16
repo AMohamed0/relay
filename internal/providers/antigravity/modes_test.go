@@ -91,3 +91,29 @@ func TestAgysOwnConversationsForAFolderAreListed(t *testing.T) {
 		t.Errorf("listed %+v, %v", got, err)
 	}
 }
+
+// A message sent while agy works waits for the turn to end. It is shown as
+// waiting, and can be taken back before it goes.
+func TestAMessageThatWaitsIsShownAndCanBeTakenBack(t *testing.T) {
+	c, _, typed := resting(t, 0)
+	told := &modeRecord{}
+	c.to = told
+	if err := c.Send("first"); err != nil {
+		t.Fatal(err)
+	}
+	typed.Reset()
+	for _, text := range []string{"second", "third"} {
+		if err := c.SendDraft(chat.Draft{Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if typed.Len() != 0 || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: "second"}, {ID: "q1", Text: "third"}}) {
+		t.Fatalf("the queue shown: %+v, wrote %q", told.around.Queue, typed.String())
+	}
+	if err := c.Unqueue("q5"); err == nil {
+		t.Error("a message that is not waiting was taken back")
+	}
+	if err := c.Unqueue("q0"); err != nil || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: "third"}}) {
+		t.Errorf("after taking one back: %+v, %v", told.around.Queue, err)
+	}
+}

@@ -14,6 +14,7 @@ import type { Conversation } from "./conversation";
 import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
 import { useModes } from "./Modes";
+import { useRewind } from "./Rewind";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
@@ -103,6 +104,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       await navigator.clipboard.writeText(last.text);
     } },
     { name: "end", description: "End this session", run: () => open({ kind: "end", session }) },
+    ...(around?.rewind?.length ? [{ name: "rewind", description: "Go back to before one of your messages", run: () => { rewind.open(); } }, { name: "undo", description: "Go back to before one of your messages", run: () => { rewind.open(); } }] : []),
+    { name: "fork", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) },
+    ...(session.provider === "codex" ? [] : [{ name: "branch", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) }]),
     { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
     ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !remote.some((c) => c.name === "usage"))),
   ];
@@ -113,6 +117,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   }
 
   const mode = useModes({ conversation, view, provider: name, field, disabled: !!held || busy || !view, problem: setProblem, placed: around?.placeholder });
+
+  const rewind = useRewind({ conversation, view, field, offered: around?.rewind ?? [], setText, problem: setProblem, disabled: !!held || busy || !view });
 
   async function run(name: string, args: string) {
     onSent();
@@ -229,7 +235,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (slash.key(event) || draft.key(event) || mode.key(event)) return;
+    if (rewind.key(event) || slash.key(event) || draft.key(event) || mode.key(event)) return;
     if (shell && event.key === "Escape" && text.trim() === "!") {
       // Esc on an empty shell line leaves shell mode, as in the terminals.
       event.preventDefault();
@@ -256,7 +262,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       // Esc and Ctrl+C stop the turn. With nothing running, Ctrl+C clears
       // the draft, and so does a second Esc in Claude Code and Antigravity.
       if (working) void Chats.Stop(view).catch((error) => setProblem(message(error)));
-      else if (!text) return;
+      else if (!text && event.key === "Escape" && around?.rewind?.length && !attachments.length) {
+        // Esc twice in an empty box goes back to an earlier message.
+        if (Date.now() - escaped.current < 700) { escaped.current = 0; rewind.open(); } else escaped.current = Date.now();
+      } else if (!text) return;
       else if (event.key === "c" || (provider !== "codex" && Date.now() - escaped.current < 700)) setText("");
       else escaped.current = Date.now();
       return done();
@@ -290,6 +299,12 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       void send("steer");
       return done();
     }
+    if (event.key === "ArrowUp" && event.altKey && !event.metaKey && !event.ctrlKey && around?.queue?.length) {
+      // Alt+Up takes the last queued message back into the box.
+      const last = around.queue[around.queue.length - 1];
+      void takeBack(last.id, last.text);
+      return done();
+    }
     if (provider === "codex" && event.key === "Tab" && bare && (text.trim() || attachments.length)) {
       // Tab queues the message behind the running turn, and sends it when nothing runs.
       void send(working ? "queue" : "send");
@@ -298,6 +313,19 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void send(provider === "codex" && working && !shell ? "steer" : "send");
+    }
+  }
+
+  // takeBack takes a queued message out of the provider's queue, so that it
+  // is never sent, and puts it in an empty box to be changed.
+  async function takeBack(id: string, queued: string) {
+    setProblem("");
+    try {
+      await Chats.Unqueue(view, id);
+      if (!text && !attachments.length) setText(queued);
+      field.current?.focus();
+    } catch (error) {
+      setProblem(message(error));
     }
   }
 
@@ -329,7 +357,23 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         void send();
       }}
     >
-      {mode.menu || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {rewind.menu || mode.menu || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {!!around?.queue?.length && (
+        <div className="queued" role="group" aria-label={around.queueTitle || "Queued messages"}>
+          <p>{around.queueTitle || "Queued messages"}</p>
+          <ul>
+            {around.queue.map((waiting) => (
+              <li key={waiting.id}>
+                <span aria-hidden="true">↳</span>
+                <span className="what">{waiting.text}</span>
+                <button type="button" className="mini" title="Take this message back" aria-label={"Take back: " + waiting.text} disabled={!view} onClick={() => void takeBack(waiting.id, waiting.text)}>
+                  <Icon name="x" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <textarea
         ref={field}
         className={shell ? "field shell" : "field"}

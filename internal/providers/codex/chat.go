@@ -66,6 +66,10 @@ type Chat struct {
 	reviews    bool
 	// looked counts the lookups asked of Codex.
 	looked int
+	// began is the turn each message of the person's began, by the message's item.
+	began map[string]string
+	// queued are the messages that wait in Codex's queue for the turn to end.
+	queued []chat.Queued
 	// drafts is how each draft the person sent with attachments reads in the
 	// conversation, by the ID Codex echoes it back under.
 	drafts map[string]string
@@ -318,6 +322,10 @@ func (c *Chat) open() {
 		// The earlier turns are read a page at a time afterwards. Codex no
 		// longer gives them whole with the thread.
 		params["threadId"], params["excludeTurns"] = c.Launch.Resume, true
+		if c.Launch.Fork {
+			// Codex copies the thread and answers with the copy.
+			method = "thread/fork"
+		}
 	}
 	_ = c.call(method, params, func(result json.RawMessage, no *refusal) {
 		var opened struct {
@@ -805,6 +813,10 @@ func (c *Chat) told(m message, line []byte) {
 		if main {
 			c.settingsUpdated(m.Params)
 		}
+	case "thread/queue/changed":
+		if main {
+			c.queueChanged()
+		}
 	case "turn/started":
 		// A helper's turns are its own. Only the thread's turn is the
 		// person's.
@@ -855,20 +867,19 @@ func (c *Chat) told(m message, line []byte) {
 		if !ours || len(p.Plan) == 0 {
 			return
 		}
-		var lines []string
-		if why := strings.TrimSpace(p.Why); why != "" {
-			lines = append(lines, why)
-		}
+		// The plan is shown as the checklist Codex's terminal titles
+		// "Updated Plan", with what Codex says about the change.
+		var list []chat.Task
 		for _, part := range p.Plan {
-			mark := map[string]string{"completed": "[x] ", "inProgress": "[>] "}[part.Status]
-			if mark == "" {
-				mark = "[ ] "
+			state := map[string]string{"completed": chat.TaskDone, "inProgress": chat.TaskActive}[part.Status]
+			if state == "" {
+				state = chat.TaskPending
 			}
-			lines = append(lines, mark+part.Step)
+			list = append(list, chat.Task{Text: part.Step, State: state})
 		}
 		// One item a turn, which each new form of the plan takes the place of.
-		tool := chat.Tool{Verb: "Used", Title: "update_plan", Output: strings.Join(lines, "\n"), Status: chat.ToolOK}
-		c.to.Put(chat.Item{ID: "plan:" + p.TurnID, Kind: chat.KindTool, Tool: &tool, Done: true, Parent: parent})
+		tool := chat.Tool{Verb: "Updated Plan", Output: strings.TrimSpace(p.Why), Status: chat.ToolOK}
+		c.to.Put(chat.Item{ID: "plan:" + p.TurnID, Kind: chat.KindTool, Tool: &tool, Tasks: list, Done: true, Parent: parent})
 	case "serverRequest/resolved":
 		c.mu.Lock()
 		ask := ""
@@ -972,6 +983,16 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			return
 		}
 		c.to.Put(chat.Item{ID: "user:" + head.ID, Kind: chat.KindUser, Text: text, Done: true, Parent: parent, AtMs: at})
+		if parent == "" && turn != "" {
+			// The turn a message of the person's began is where the thread
+			// is taken back to when they go back to that message.
+			c.mu.Lock()
+			if c.began == nil {
+				c.began = map[string]string{}
+			}
+			c.began["user:"+head.ID] = turn
+			c.mu.Unlock()
+		}
 		if when == finished && parent == "" {
 			c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: session, Turn: turn, Digest: digest(line)})
 			c.resume()

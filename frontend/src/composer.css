@@ -76,3 +76,12 @@ body.light .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
 .composer .between .right{display:flex;align-items:center;gap:12px;margin-left:auto;flex:none;max-width:100%}
 .composer .between .right .around{color:var(--dim)}
 .chat .status .hint{color:var(--dim);font-size:12.5px}
+.composer .queued{margin:0 0 8px;padding:0 0 8px;border-bottom:1px solid var(--line);font-size:12.5px}
+.composer .queued p{margin:0 0 3px;color:var(--dim)}
+.composer .queued ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.composer .queued li{display:flex;align-items:center;gap:8px;color:var(--muted);min-height:24px}
+.composer .queued li>span[aria-hidden]{flex:none;color:var(--dim)}
+.composer .queued .what{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.composer .queued button{flex:none;width:22px;height:22px;padding:0;display:flex;align-items:center;justify-content:center;border:0;border-radius:5px;background:transparent;color:var(--dim)}
+.composer .queued button:hover:not(:disabled){background:var(--soft);color:var(--text)}
+.slash.rewind li span{color:var(--fg)}
