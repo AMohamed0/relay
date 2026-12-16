@@ -102,3 +102,17 @@ func TestAThreadIsOpenedWithItsSandboxesOwnApprovalPolicy(t *testing.T) {
 		}
 	}
 }
+
+// A command the person typed after "!" goes to Codex's own request for it.
+func TestAShellCommandGoesToCodexsOwnRequest(t *testing.T) {
+	c, _, wrote := midway(threadEdit)
+	if err := c.Shell("  "); err == nil || wrote.Len() != 0 {
+		t.Fatalf("an empty command was sent: %v", err)
+	}
+	if err := c.Shell("git status | head -3"); err != nil {
+		t.Fatal(err)
+	}
+	if line := wrote.String(); !strings.Contains(line, `"method":"thread/shellCommand","params":{"command":"git status | head -3","threadId":"`+threadEdit+`"}`) {
+		t.Errorf("wrote %q", line)
+	}
+}

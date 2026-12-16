@@ -267,6 +267,7 @@ const (
 	OpDraft     = "draft"
 	OpSlash     = "slash"
 	OpMode      = "mode"
+	OpShell     = "shell"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
 )
@@ -280,7 +281,8 @@ type Command struct {
 	// Name is the provider command, or the mode to change to. Text holds a
 	// command's arguments.
 	Name string `json:"name,omitempty"`
-	// Text is the message to send, or what the person wrote as an answer.
+	// Text is the message to send, what the person wrote as an answer, or
+	// the shell command they typed after "!".
 	Text string `json:"text,omitempty"`
 	// Ask is the item being answered, and Option the answer chosen.
 	Ask    string `json:"ask,omitempty"`

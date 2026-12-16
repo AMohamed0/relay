@@ -417,6 +417,12 @@ export function conversations(host: Host) {
   };
 
   const service = {
+    // The person's own shell command, shown with what it printed.
+    Shell: async (view: string, command: string) => {
+      const session = views.get(view);
+      if (!session) throw new Error("this conversation is no longer open: open the session again");
+      put(session, { id: fresh("shell"), kind: "tool", text: "", done: true, atMs: Date.now(), tool: { verb: "!", title: command, output: command.startsWith("git status") ? "On branch feat/session-recovery\nnothing to commit, working tree clean" : "ok", diff: "", added: 0, removed: 0, status: "ok" } });
+    },
     // The person's pick of a mode. The stand-in takes it and says so, as a provider does.
     Mode: async (view: string, mode: string) => {
       const session = views.get(view);

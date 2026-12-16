@@ -78,6 +78,7 @@ func selector(call *ast.CallExpr, pkg string, names ...string) bool {
 // the moment to ask what it runs and on whose word.
 func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	allowed := map[string]int{
+		"internal/chat/shell.go":                  1, // The person's own command, typed after "!" in the message box, with a deadline and bounded output.
 		"internal/crash/monitor.go":               1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
 		"internal/desktop/pull.go":                1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
 		"internal/integration/cli.go":             1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
@@ -555,6 +556,83 @@ func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 		}
 		if strings.Contains(string(data), "Chats.Slash(") && filepath.Base(path) != "Composer.tsx" {
 			t.Errorf("%s sends a provider a command. Only the message box may, when the person picks one", filepath.Base(path))
+		}
+	}
+}
+
+// A shell command runs only when the person types one after "!" in the
+// message box, as in the providers' own terminals. It leaves Relay by one
+// road: the window calls Chats.Shell, which sends it to the session's host,
+// which hands it to the provider's driver. A message is never run as a
+// command, whoever sent it and whatever it starts with, and nothing a
+// provider writes reaches the place that runs one.
+func TestAShellCommandRunsOnlyWhenThePersonTypesIt(t *testing.T) {
+	_, files := source(t)
+	handed, built, run := map[string]int{}, map[string]int{}, map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				sel, ok := n.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				from, _ := sel.X.(*ast.Ident)
+				switch {
+				case from != nil && from.Name == "chat" && (sel.Sel.Name == "Shell" || sel.Sel.Name == "ShellStep"):
+					run[name]++
+				case sel.Sel.Name == "Shell":
+					handed[name]++
+				}
+			case *ast.SelectorExpr:
+				if from, ok := n.X.(*ast.Ident); ok && from.Name == "chat" && n.Sel.Name == "OpShell" {
+					built[name]++
+				}
+			}
+			return true
+		})
+	}
+	for _, check := range []struct {
+		what         string
+		found, known map[string]int
+	}{
+		{"hands a provider's driver a shell command", handed, map[string]int{"internal/chat/host.go": 1}},
+		{"builds a shell command", built, map[string]int{"internal/desktop/chats.go": 1}},
+		// Claude Code and agy have no request for it, so their drivers run
+		// what the host handed them. Codex runs its own.
+		{"runs a shell command", run, map[string]int{"internal/providers/claude/shell.go": 1, "internal/providers/antigravity/shell.go": 1}},
+	} {
+		for name, count := range check.found {
+			if check.known[name] != count {
+				t.Errorf("%s %s in %d places, and %d are listed. Only what the person typed after ! may be run", name, check.what, count, check.known[name])
+			}
+		}
+		for name, count := range check.known {
+			if check.found[name] != count {
+				t.Errorf("%s is listed as one that %s in %d places and does so in %d. Bring the list up to date", name, check.what, count, check.found[name])
+			}
+		}
+	}
+	// What the core types into a session is handed over as a message.
+	for _, name := range []string{"internal/chat/run.go", "internal/chat/typed.go"} {
+		ast.Inspect(files[name], func(node ast.Node) bool {
+			if id, ok := node.(*ast.Ident); ok && (id.Name == "Shell" || id.Name == "ShellStep" || id.Name == "OpShell") {
+				t.Errorf("%s names %s. What is typed into a session is only ever a message", name, id.Name)
+			}
+			return true
+		})
+	}
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Chats.Shell(") && filepath.Base(path) != "Composer.tsx" {
+			t.Errorf("%s runs a shell command. Only the message box may, with what the person typed", filepath.Base(path))
 		}
 	}
 }

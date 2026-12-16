@@ -86,7 +86,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-002 | `@` mention | Tabs for plugins, files and skills; fuzzy file search over the cwd; a picked file becomes plain path text (quoted if it has spaces). | `fuzzyFileSearch {query, roots}`; path inserted as text. Relay lists files with `ComposerFiles` and sends a chip as a `mention` item. | partial | Ranking is Relay's own; chip instead of plain path text; no plugin or skill tabs. |
 | CX-IN-003 | `$` mention | Lists skills and apps, usage ranked; inserts `$name` and adds a `skill` or app `mention` item. | `skills/list`, `app/list`; `turn/start` with text and a `skill` item. Relay's `$` menu filters on a skill category Codex never gets. | missing | The `$` menu is empty; skills only through `/name`. |
 | CX-IN-004 | `$` skills popup | Typing `$` opens the skill popup with fuzzy match; picking binds the skill path. | `skills/list {cwds}`; input `{type: skill, name, path}`. Relay sends skill items from `/name` and from chips. | missing | Popup never shows for Codex. |
-| CX-IN-005 | `!` shell command | Typed leading `!` switches to shell mode ("Shell mode", prompt glyph `!`); Enter runs the line as a user shell command shown as an exec cell; queued while busy. | `thread/shellCommand {threadId, command}`. | missing | Owner decision 2026-12-16: to be built. |
+| CX-IN-005 | `!` shell command | Typed leading `!` switches to shell mode ("Shell mode", prompt glyph `!`); Enter runs the line as a user shell command shown as an exec cell; queued while busy. | `thread/shellCommand {threadId, command}`. | partial | Runs through `thread/shellCommand`; a pasted `!` also starts shell mode, and the prompt glyph does not change. |
 | CX-IN-006 | Image paste | Ctrl+V reads a clipboard image into an `[Image #N]` placeholder; a pasted image path attaches too; "Paste pending." while staging. | `turn/start` input `localImage` or `image` data URL. Relay pastes, drops and attaches PNG, JPEG, GIF, WebP as data URLs. | partial | Chips instead of positional `[Image #N]`; Cmd+V not Ctrl+V; pasted image paths stay text. |
 | CX-IN-007 | Drag and drop | Dropping a file pastes its path; image paths attach as images. | Same as image paste. Relay attaches dropped files. | partial | Non-image files are attached or refused instead of becoming path text. |
 | CX-IN-008 | Large paste placeholder | Over 1000 characters becomes `[Pasted Content N chars]`, expanded on submit, removed by one Backspace. | Relay does this itself; full text goes in the text item. | missing | Long text stays inline; it does send through `SendDraft`. |
@@ -122,7 +122,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-006 | Esc Esc on empty box | Edit previous message (backtrack). | `thread/revert`. | missing | |
 | CX-KEY-007 | Alt+Left, Alt+Right | Previous or next agent thread on an empty prompt. | `thread/read` of subagent threads. | missing | |
 | CX-KEY-008 | `/` at token start | Opens the slash popup. | Relay does this itself. | done | |
-| CX-KEY-009 | `!` at token start | Shell mode. | `thread/shellCommand`. | missing | Owner decision 2026-12-16: to be built. |
+| CX-KEY-009 | `!` at token start | Shell mode. | `thread/shellCommand`. | done | |
 | CX-KEY-010 | `@` at token start | File and plugin mention popup. | `fuzzyFileSearch`. Relay opens its file menu. | partial | Relay's own file list; no plugins. |
 | CX-KEY-011 | `$` at token start | Skill and app mention popup. | `skills/list`, `app/list`. | missing | Menu is empty for Codex. |
 | CX-KEY-012 | Ctrl+T | Open the full transcript pager with details. | Relay does this itself. | missing | |
@@ -197,7 +197,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-010 | Esc backtrack hint | `esc esc to edit previous message`, then `esc again to edit previous message`. | Relay does this itself. | missing | |
 | CX-BOX-011 | Shortcut overlay | `Keyboard shortcuts  ·  Tab: Keyboard` with Compose, Session and Transcript columns. | Relay does this itself. | missing | |
 | CX-BOX-012 | History search footer | `reverse-i-search: <query>  enter accept · esc cancel`. | Relay does this itself. | done | |
-| CX-BOX-013 | Shell mode indicator | Prompt glyph `!` and `Shell mode`. | Relay does this itself. | missing | Owner decision 2026-12-16: to be built with `!`. |
+| CX-BOX-013 | Shell mode indicator | Prompt glyph `!` and `Shell mode`. | Relay does this itself. | partial | `Shell mode` is shown; the prompt glyph does not become `!`. |
 | CX-BOX-014 | Paste pending | Dim `Paste pending.` while an image attaches. | Relay does this itself. | missing | |
 | CX-BOX-015 | Active agent label | Subagent label like `Robie [explorer]` and `← for agents`. | `thread/started`, `collabAgentToolCall`. | missing | Helpers are nested, never named by the box. |
 | CX-BOX-016 | Status line row | One dim row, items joined by ` · `; defaults model with reasoning, current dir, thread name. | Relay does this itself from thread data. | missing | |
@@ -385,5 +385,5 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-SES-031 | Thread attachments | Worktree tools attach files to threads. | `thread/attachment/*`. | missing | |
 | CX-SES-032 | Read state and sections | Agents overview pins and sections. | `thread/readState/update`, `threadSection/*`. | missing | |
 | CX-SES-033 | Interrupt | Esc or Ctrl+C. | `turn/interrupt`. Relay Stop button and `/interrupt`. | partial | No Esc or Ctrl+C key. |
-| CX-SES-034 | Shell command | `!cmd`. | `thread/shellCommand`. | missing | Owner decision 2026-12-16: to be built. |
+| CX-SES-034 | Shell command | `!cmd`. | `thread/shellCommand`. | done | |
 | CX-SES-035 | Export and copy | `/export`, `/copy` picker. | Local from `thread/turns/list`. Relay `/copy` copies the last reply. | partial | No export, no picker. |

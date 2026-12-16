@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
 )
@@ -100,5 +102,52 @@ func TestALaunchAcceptsTheModesClaudeCodesCommandLineTakes(t *testing.T) {
 		if Open(m.ID) != m.Open {
 			t.Errorf("%s: listed open = %v, and Open says %v", m.ID, m.Open, Open(m.ID))
 		}
+	}
+}
+
+type locked struct {
+	mu   sync.Mutex
+	kept bytes.Buffer
+}
+
+func (l *locked) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.kept.Write(p)
+}
+
+func (l *locked) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.kept.String()
+}
+
+// Without its screen Claude Code has no shell mode, so Relay runs what the
+// person typed after "!" and hands Claude Code the command and its output
+// under the tags its own terminal files them under.
+func TestAShellCommandIsRunAndHandedOverInTheTerminalsForm(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	told, typed := &chat.Host{}, &locked{}
+	c := &Chat{to: told, stdin: typed, Dir: t.TempDir(), running: t.Context()}
+	if err := c.Shell("echo '<done>'"); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); typed.text() == "" && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	var sent struct {
+		Type    string
+		Message struct{ Content string }
+	}
+	want := "<bash-input>echo &#39;&lt;done&gt;&#39;</bash-input>\n<bash-stdout>&lt;done&gt;</bash-stdout><bash-stderr></bash-stderr>"
+	if json.Unmarshal([]byte(typed.text()), &sent) != nil || sent.Type != "user" || sent.Message.Content != want {
+		t.Errorf("handed over %q\nwant %q", typed.text(), want)
+	}
+	if items := told.Snapshot().Items; len(items) != 1 || items[0].Tool.Title != "echo '<done>'" || items[0].Tool.Output != "<done>" {
+		t.Errorf("shown as %+v", items)
+	}
+	// What Claude Code echoes of it is its own note, and is not shown as the person's message.
+	if said(want) {
+		t.Error("the handed-over output would be shown as a message the person wrote")
 	}
 }

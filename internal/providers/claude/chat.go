@@ -69,6 +69,9 @@ type Chat struct {
 	stopping bool
 	// mode is the permission mode Claude Code last said it is in.
 	mode string
+	// running is the context Claude Code runs in. A command the person
+	// typed is stopped with it.
+	running context.Context
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -91,6 +94,9 @@ func (c *Chat) now() time.Time {
 // Run starts Claude Code and returns when it has gone.
 func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.to = to
+	c.mu.Lock()
+	c.running = ctx
+	c.mu.Unlock()
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
 	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
 	launch := c.Launch

@@ -148,6 +148,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     return () => observer.disconnect();
   }, []);
 
+  // A draft that starts with "!" is a shell command, as in the providers' terminals.
+  const shell = text.startsWith("!") && !attachments.length;
+  const canSteer = !shell && doing.status === "working" && (session.provider === "codex" || session.provider === "antigravity");
+
   async function send(steer = false) {
     if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading) return;
     if (slash.submit()) return;
@@ -156,7 +160,11 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     setProblem("");
     onSent();
     try {
-      if (steer || attachments.length || new TextEncoder().encode(text).length > 4000) {
+      if (shell) {
+        // A line that starts with "!" is the person's own shell command,
+        // run the way the provider's terminal runs one. It is no message.
+        await Chats.Shell(view, text.slice(1).trim());
+      } else if (steer || attachments.length || new TextEncoder().encode(text).length > 4000) {
         await Chats.SendDraft(view, { ...sent, steer });
       } else {
         await Chats.Send(view, text);
@@ -172,14 +180,19 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
     if (slash.key(event) || draft.key(event) || mode.key(event)) return;
+    if (shell && event.key === "Escape" && text.trim() === "!") {
+      // Esc on an empty shell line leaves shell mode, as in the terminals.
+      event.preventDefault();
+      setText("");
+      return;
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void send(event.altKey && canSteer);
     }
   }
 
-  const canSteer = doing.status === "working" && (session.provider === "codex" || session.provider === "antigravity");
-  const cannotSend = !!held || busy || !view || draft.loading || (!text.trim() && !attachments.length);
+  const cannotSend = !!held || busy || !view || draft.loading || (!text.trim() && !attachments.length) || (shell && text.trim() === "!");
   return (
     <form
       className="composer"
@@ -193,7 +206,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       {mode.menu || draft.menu || slash.menu}
       <textarea
         ref={field}
-        className="field"
+        className={shell ? "field shell" : "field"}
         name="message"
         rows={1}
         maxLength={maxDraftText}
@@ -220,6 +233,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         </span>
         {mode.line}
         <span className="gap" />
+        {shell && <span className="shellmode">Shell mode</span>}
         {draft.picker}
         {canSteer && <button type="button" className="line steer" title="Steer current turn (Option+Return)" disabled={cannotSend} onClick={() => void send(true)}>Steer</button>}
         <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>

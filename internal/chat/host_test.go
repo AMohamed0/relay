@@ -319,6 +319,10 @@ func TestPeerProgramOnLocalSocket(t *testing.T) {
 	}
 }
 
+func (d *driver) Shell(command string) error {
+	return d.note(Command{Op: OpShell, Text: command})
+}
+
 func (d *driver) SetMode(id string) error {
 	return d.note(Command{Op: OpMode, Name: id})
 }
@@ -343,8 +347,10 @@ func TestTheModeFollowsTheSessionAndAPickReachesTheProvider(t *testing.T) {
 		t.Fatalf("update: %+v", change)
 	}
 	first.do(t, Command{Op: OpMode, Name: "plan"})
+	// A shell command the person typed reaches the provider's driver as typed.
+	first.do(t, Command{Op: OpShell, Text: "git status"})
 	follow(t, path).next(t)
-	if got := d.seen(); len(got) != 1 || got[0].Op != OpMode || got[0].Name != "plan" {
+	if got := d.seen(); len(got) != 2 || got[0].Op != OpMode || got[0].Name != "plan" || got[1].Op != OpShell || got[1].Text != "git status" {
 		t.Fatalf("driver received %v", got)
 	}
 }
