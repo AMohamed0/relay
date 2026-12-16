@@ -138,7 +138,7 @@ func (c *Chat) notice(text string, warn bool) {
 var errChanging = errors.New("wait for Antigravity to confirm the change and send again")
 
 // errCommand turns down a message that Antigravity would run as a command.
-var errCommand = errors.New("that message starts with one of Antigravity's commands: pick the command from the menu, or start the message another way")
+var errCommand = errors.New("that message looks like a command. Pick it from the menu or start the message another way")
 
 // Slash runs an explicit command from the window. Only commands advertised
 // by the agent use session/prompt, as specified by ACP v1.
@@ -192,8 +192,7 @@ func (c *Chat) Slash(name, args string) error {
 		if args != "" {
 			text += " " + args
 		}
-		c.queue = append(c.queue, text)
-		return c.advance()
+		return c.prompt(chat.Draft{Text: text}, []block{{Type: "text", Text: text}})
 	}
 	return fmt.Errorf("that /%s command or choice is unavailable in Antigravity", name)
 }

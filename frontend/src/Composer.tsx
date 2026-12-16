@@ -1,14 +1,15 @@
 // The message box at the foot of a session. It sends text to the provider,
 // and a line that starts with "/" can open a Relay command instead.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { actions, firstCommands, message } from "./state";
+import { actions, firstCommands, firstDrafts, message } from "./state";
 import type { Session, State } from "./state";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
-import { useCommands } from "./conversation";
+import { maxDraftText, useDraft } from "./Draft";
+import { useCommands, useDoing } from "./conversation";
 import type { Conversation } from "./conversation";
 import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
@@ -24,7 +25,6 @@ function hold(session: Session): string {
 
 // view is the open conversation the message goes through. It is empty for the moment it takes to open.
 export function Composer({ conversation, s, session, view, focused, open, onSent }: { conversation: Conversation; s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void }) {
-  const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
@@ -34,6 +34,12 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const branch = session.branch || s.repos[session.workspace]?.branch;
 
   const remote = useCommands(conversation);
+  const doing = useDoing(conversation);
+  const draft = useDraft({ id: "session:" + session.id, field, workspace: session.workspace, session: session.id, provider: session.provider, disabled: !!held || busy || !view, problem: setProblem,
+    skills: useMemo(() => remote.filter((cmd) => cmd.category === "skill").map((cmd) => cmd.name), [remote]),
+  });
+  const { text, attachments } = draft.current;
+  const setText = draft.setText;
   const provider = s.providers.find((p) => p.id === session.provider);
   const controls = remote.map((cmd) => {
     if (cmd.choices?.length || cmd.name !== "model") return cmd;
@@ -59,7 +65,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     ...generalCommands(open).filter((cmd) => cmd.name !== "usage" || !remote.some((c) => c.name === "usage")),
   ];
   if (session.provider === "claude") local.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
-  if (session.status === "working") local.push({ name: "stop", description: "Stop the current turn", run: () => Chats.Stop(view) });
+  if (session.status === "working") local.push({ name: session.provider === "codex" ? "interrupt" : "stop", description: "Stop the current turn", run: () => Chats.Stop(view) });
   if (session.provider === "codex") {
     for (const alias of ["quit", "exit"]) local.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
   }
@@ -80,19 +86,30 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     if (!pending || !view || held) return;
     if (!pending.name) {
       firstCommands.delete(session.id);
-      setText("/");
+      draft.setText("/");
     } else if (remote.some((cmd) => cmd.name === pending.name)) {
       firstCommands.delete(session.id);
       void Chats.Slash(view, pending.name, pending.args).catch((error) => setProblem(message(error)));
     } else {
       const timer = window.setTimeout(() => {
         firstCommands.delete(session.id);
-        setText((now) => now || ("/" + pending.name + " " + pending.args).trimEnd());
+        if (!field.current?.value) draft.setText(("/" + pending.name + " " + pending.args).trimEnd());
         setProblem("/" + pending.name + " was not offered by " + name + ". No message was sent.");
       }, 10000);
       return () => clearTimeout(timer);
     }
   }, [session.id, name, view, remote, held]);
+
+  useEffect(() => {
+    const pending = firstDrafts.get(session.id);
+    if (!pending || !view || held || !["idle", "done"].includes(doing.status)) return;
+    firstDrafts.delete(session.id);
+    void Chats.SendDraft(view, pending).catch((error) => {
+      if (!field.current?.value) draft.store(pending);
+      setProblem(message(error));
+    });
+    // A pending first draft is claimed exactly once, when the session is ready.
+  }, [session.id, view, held, doing.status]);
 
   // The message box is the place to type whenever this session is the one on screen. When a session
   // that was held can take messages again, the box takes the focus only if nothing else has it.
@@ -125,58 +142,67 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     return () => observer.disconnect();
   }, []);
 
-  async function send() {
-    if (!text.trim() || busy || held || !view) return;
+  async function send(steer = false) {
+    if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading) return;
     if (slash.submit()) return;
-    const sent = text;
+    const sent = draft.current;
     setBusy(true);
     setProblem("");
-    // Said before the message goes, not after: what the provider's side makes of this
-    // message, a refusal included, can come back before the call itself returns.
     onSent();
     try {
-      await Chats.Send(view, sent);
-      // What the person wrote while the message was on its way stays in the box.
-      setText((now) => (now === sent ? "" : now));
+      if (steer || attachments.length || new TextEncoder().encode(text).length > 4000) {
+        await Chats.SendDraft(view, { ...sent, steer });
+      } else {
+        await Chats.Send(view, text);
+      }
+      draft.sent(sent);
     } catch (error) {
       setProblem(message(error));
+    } finally {
+      setBusy(false);
+      field.current?.focus();
     }
-    setBusy(false);
-    field.current?.focus();
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (slash.key(event)) return;
+    if (slash.key(event) || draft.key(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      void send();
+      void send(event.altKey && canSteer);
     }
   }
 
+  const canSteer = doing.status === "working" && (session.provider === "codex" || session.provider === "antigravity");
+  const cannotSend = !!held || busy || !view || draft.loading || (!text.trim() && !attachments.length);
   return (
     <form
       className="composer"
+      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files") && !held) event.preventDefault(); }}
+      onDrop={draft.drop}
       onSubmit={(event) => {
         event.preventDefault();
         void send();
       }}
     >
-      {slash.menu}
+      {draft.menu || slash.menu}
       <textarea
         ref={field}
         className="field"
         name="message"
         rows={1}
-        maxLength={4000}
+        maxLength={maxDraftText}
         autoComplete="off"
         spellCheck
         {...slash.input}
+        {...draft.input}
+        onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
         aria-label={`Message ${name} in ${session.title}`}
         placeholder={held || `Message ${name}`}
         disabled={!!held}
         value={text}
         onKeyDown={onKeyDown}
       />
+      {draft.chips}
       <div className="between">
         <span title={session.worktree || workspace?.path}>
           <Icon name={branch ? "branch" : "folder"} />
@@ -187,7 +213,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           {name}
         </span>
         <span className="gap" />
-        <button type="submit" className="solid send" aria-label="Send" disabled={!!held || busy || !view || !text.trim()}>
+        {draft.picker}
+        {canSteer && <button type="button" className="line steer" title="Steer current turn (Option+Return)" disabled={cannotSend} onClick={() => void send(true)}>Steer</button>}
+        <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>
           <Icon name="up" width={2.2} />
         </button>
       </div>

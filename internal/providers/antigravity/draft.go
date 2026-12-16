@@ -1,0 +1,180 @@
+package antigravity
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net/url"
+	"path/filepath"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
+)
+
+type promptCapabilities struct {
+	Image    bool `json:"image"`
+	Audio    bool `json:"audio"`
+	Embedded bool `json:"embeddedContext"`
+}
+
+// One ACP content block. Files selected inside the workspace are references,
+// while pasted files carry their own bytes and have no local path.
+type block struct {
+	Type      string    `json:"type"`
+	Text      string    `json:"text,omitempty"`
+	URI       string    `json:"uri,omitempty"`
+	Name      string    `json:"name,omitempty"`
+	MediaType string    `json:"mimeType,omitempty"`
+	Data      string    `json:"data,omitempty"`
+	Resource  *resource `json:"resource,omitempty"`
+}
+
+type resource struct {
+	URI       string `json:"uri"`
+	MediaType string `json:"mimeType"`
+	Text      string `json:"text,omitempty"`
+	Blob      string `json:"blob,omitempty"`
+}
+
+func (c *Chat) attachment(a chat.Attachment) (block, error) {
+	switch a.Kind {
+	case "image", "audio":
+		if a.Kind == "image" && !c.inputs.Image || a.Kind == "audio" && !c.inputs.Audio {
+			return block{}, errors.New("this Antigravity session does not support that media type")
+		}
+		return block{Type: a.Kind, MediaType: a.MediaType, Data: a.Data}, nil
+	case "mention", "file":
+		if a.Path != "" {
+			path := a.Path
+			if filepath.IsAbs(path) {
+				rel, err := filepath.Rel(c.Dir, path)
+				if err != nil {
+					return block{}, err
+				}
+				path = rel
+			}
+			if !filepath.IsLocal(path) {
+				return block{}, errors.New("choose a file or folder in this workspace")
+			}
+			link := url.URL{Scheme: "file", Path: filepath.Join(c.Dir, path)}
+			return block{Type: "resource_link", URI: link.String(), Name: a.Name}, nil
+		}
+		if !c.inputs.Embedded {
+			return block{}, errors.New("this Antigravity session does not support embedded files")
+		}
+		link := url.URL{Scheme: "attachment", Path: "/" + filepath.Base(a.Name)}
+		file := &resource{URI: link.String(), MediaType: a.MediaType}
+		if a.MediaType == "text/plain" {
+			raw, err := base64.StdEncoding.Strict().DecodeString(a.Data)
+			if err != nil || !utf8.Valid(raw) {
+				return block{}, errors.New("the attached text file must use UTF-8")
+			}
+			file.Text = string(raw)
+		} else {
+			file.Blob = a.Data
+		}
+		return block{Type: "resource", Resource: file}, nil
+	default:
+		return block{}, errors.New("choose an Antigravity skill from the command menu")
+	}
+}
+
+// agy recognizes commands in a prompt even before it announces them. Treat
+// any leading /name as a possible command, but leave paths like /tmp/x alone.
+func commandLike(text string) bool {
+	if !strings.HasPrefix(strings.TrimSpace(text), "/") {
+		return false
+	}
+	fields := strings.Fields(text)
+	return len(fields) > 0 && len(fields[0]) > 1 && !strings.Contains(fields[0][1:], "/")
+}
+
+func (c *Chat) Send(text string) error {
+	return c.SendDraft(chat.Draft{Text: text})
+}
+
+// SendDraft sends a message, queues it behind an earlier one, or steers an
+// active turn. A late steer must not start a fresh turn.
+func (c *Chat) SendDraft(d chat.Draft) error {
+	if err := d.Validate(); err != nil {
+		return err
+	}
+	if commandLike(d.Text) {
+		return errCommand
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stdin == nil {
+		return errGone
+	}
+	if c.menu.changing {
+		return errChanging
+	}
+	if d.Steer && (c.turn == nil || c.turn.stopping || len(c.asks) > 0) {
+		return errors.New("you can steer only while Antigravity is working and has no unanswered request")
+	}
+	if c.ready && (c.turn == nil || d.Steer) {
+		return c.dispatch(d)
+	}
+	d.Attachments = slices.Clone(d.Attachments)
+	c.queue = append(c.queue, d)
+	if c.session == "" && c.greeted && !c.opening {
+		// The person may have signed in since the last request.
+		c.open()
+	}
+	return nil
+}
+
+func (c *Chat) advance() {
+	for c.ready && c.turn == nil && len(c.queue) > 0 {
+		d := c.queue[0]
+		c.queue[0] = chat.Draft{}
+		c.queue = c.queue[1:]
+		if err := c.dispatch(d); err != nil {
+			c.notice("Antigravity did not receive your queued message. "+err.Error(), true)
+		}
+	}
+}
+
+func (c *Chat) dispatch(d chat.Draft) error {
+	if commandLike(d.Text) {
+		return errCommand
+	}
+	parts := make([]block, 0, len(d.Attachments)+1)
+	if strings.TrimSpace(d.Text) != "" {
+		parts = append(parts, block{Type: "text", Text: d.Text})
+	}
+	for _, a := range d.Attachments {
+		part, err := c.attachment(a)
+		if err != nil {
+			return err
+		}
+		parts = append(parts, part)
+	}
+	return c.prompt(d, parts)
+}
+
+func (c *Chat) prompt(d chat.Draft, parts []block) error {
+	err := c.call("session/prompt", struct {
+		Session string  `json:"sessionId"`
+		Prompt  []block `json:"prompt"`
+	}{c.session, parts}, c.ended)
+	if err != nil {
+		return err
+	}
+	id := rand.Text()
+	if c.turn == nil {
+		c.turn = &turn{id: id}
+		c.turns++
+		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: c.session, Turn: id, Digest: digest([]byte("prompt " + id))})
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	} else {
+		c.close()
+	}
+	c.turn.pending++
+	c.to.Put(chat.Item{ID: "user:" + id, Kind: chat.KindUser, Text: d.Display(), Done: true})
+	return nil
+}

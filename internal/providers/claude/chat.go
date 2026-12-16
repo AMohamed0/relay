@@ -50,6 +50,9 @@ type Chat struct {
 	commands []chat.SlashCommand
 	// pickers are read and changed only by the reader of Claude Code's output.
 	pickers map[string][]chat.Choice
+	// session settings reported by the running program, and its skill names.
+	settings settings
+	skills   []string
 	// asks are the requests Claude Code waits on, by the ask item's ID.
 	asks map[string]request
 	// streamed marks the replies whose text arrived piece by piece, so the
@@ -129,6 +132,9 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		_ = cmd.Wait()
 		return fmt.Errorf("claude: initialize: %w", err)
 	}
+	// Initialize lists model choices, but only get_settings reports what
+	// the CLI actually selected, including the person's own defaults.
+	_ = c.requestSettings(false)
 	source := "startup"
 	if launch.Resume != "" {
 		source = "resume"
@@ -178,20 +184,21 @@ func (c *Chat) write(v any) error {
 // slash as one of its commands, so such a message is marked as written
 // outside Claude Code, which makes it read as plain text. That holds for
 // what Relay sends by itself too: a handoff's text can never turn into a
-// command. Commands go through Slash, and only when the person picks one.
+// command or expand a file reference. Commands go through Slash, and only
+// when the person picks one. SendDraft carries explicit file references.
 func (c *Chat) Send(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	return c.say(text, strings.HasPrefix(strings.TrimSpace(text), "/"))
+	return c.say(text, strings.HasPrefix(strings.TrimSpace(text), "/") || strings.Contains(text, "@"))
 }
 
 // say writes one user message. plain marks it as text that must not be run
 // as a command. Claude Code 2.1.347 takes the mark in its print mode.
-func (c *Chat) say(text string, plain bool) error {
+func (c *Chat) say(body any, plain bool) error {
 	message := map[string]any{
 		"type": "user", "parent_tool_use_id": nil,
-		"message": map[string]any{"role": "user", "content": text},
+		"message": map[string]any{"role": "user", "content": body},
 	}
 	if plain {
 		message["client_composed"] = true
@@ -336,6 +343,7 @@ type message struct {
 
 // content is one block of a message.
 type content struct {
+	Title     string          `json:"title"`
 	Type      string          `json:"type"`
 	Text      string          `json:"text"`
 	Thinking  string          `json:"thinking"`
@@ -355,7 +363,7 @@ func (c *Chat) read(conversation string, line []byte) {
 	}
 	switch m.Type {
 	case "control_response":
-		c.initializeCommands(m.Response)
+		c.controlResponse(m.Response)
 	case "system":
 		if m.Subtype == "commands_changed" {
 			c.updateCommands(line)
@@ -409,30 +417,34 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 		if m.Sidechain || !said(text) {
 			return
 		}
-		c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: text, Done: true, Parent: m.Parent})
-		if live {
-			c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: conversation, Turn: m.UUID, Digest: digest(line)})
-			c.to.State(chat.State{Status: chat.StatusWorking})
+	} else {
+		var blocks []content
+		if json.Unmarshal(body.Content, &blocks) != nil {
+			return
 		}
-		return
-	}
-	var blocks []content
-	if json.Unmarshal(body.Content, &blocks) != nil {
-		return
-	}
-	for _, b := range blocks {
-		switch b.Type {
-		case "tool_result":
-			result := m.ToolResult
-			if len(result) == 0 {
-				result = m.ToolResult2
-			}
-			c.returned(conversation, b, result, line, live)
-		case "text":
-			if !m.Sidechain && m.Parent == "" && said(b.Text) {
-				c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: b.Text, Done: true})
+		var parts []string
+		for _, b := range blocks {
+			if b.Type == "tool_result" {
+				result := m.ToolResult
+				if len(result) == 0 {
+					result = m.ToolResult2
+				}
+				c.returned(conversation, b, result, line, live)
+			} else if !m.Sidechain && m.Parent == "" {
+				if shown := displayBlock(b); shown != "" {
+					parts = append(parts, shown)
+				}
 			}
 		}
+		if len(parts) == 0 {
+			return
+		}
+		text = strings.Join(parts, "\n")
+	}
+	c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: text, Done: true, Parent: m.Parent})
+	if live {
+		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: conversation, Turn: m.UUID, Digest: digest(line)})
+		c.to.State(chat.State{Status: chat.StatusWorking})
 	}
 }
 

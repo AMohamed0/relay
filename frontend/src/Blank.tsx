@@ -6,15 +6,15 @@ import { Providers } from "../bindings/github.com/AMohamed0/relay/internal/deskt
 import type { Dialog } from "./App";
 import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
+import { maxDraftText, useDraft } from "./Draft";
 import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { State, Workspace } from "./state";
 
 export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
-  const field = useRef<HTMLInputElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
   const [skills, setSkills] = useState<string[]>([]);
-  const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [disconnecting, setDisconnecting] = useState(false);
@@ -61,13 +61,20 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     return () => { closed = true; };
   }, [tool, workspace.id, workspace.trusted]);
 
+  const draft = useDraft({ id: "workspace:" + workspace.id, field, workspace: workspace.id, provider: tool ?? "", disabled: !workspace.trusted || !provider || busy, problem: setProblem, skills });
+  const { text: prompt, attachments } = draft.current;
+
   async function start(text: string, command?: FirstCommand) {
-    if (!provider || !mode || !text.trim() || busy) return;
+    if (!provider || !mode || (!text.trim() && !attachments.length) || busy || draft.loading) return;
     if (!workspace.trusted) throw new Error("Trust this folder before starting a session.");
     setBusy(true);
     setProblem("");
     try {
-      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text }, command);
+      const rich = !command && (attachments.length > 0 || new TextEncoder().encode(text).length > 4000);
+      const sent = draft.current;
+      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text.trim() || attachments[0].name },
+        command, rich ? { ...sent, steer: false } : undefined);
+      draft.sent(sent);
     } catch (error) {
       setBusy(false);
       throw error;
@@ -98,9 +105,16 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     return start("/" + name, { name, args });
   }
 
-  const slash = useSlash({ field, provider: provider?.name ?? "", text: prompt, setText: setPrompt, problem: setProblem, disabled: !provider || busy,
+  const slash = useSlash({ field, provider: provider?.name ?? "", text: prompt, setText: draft.setText, problem: setProblem, disabled: !provider || busy,
     commands: combined(commands, initialCommands(tool, skills), first),
   });
+
+  useEffect(() => {
+    const input = field.current;
+    if (!input) return;
+    input.style.height = "auto";
+    input.style.height = input.scrollHeight + "px";
+  }, [prompt]);
 
   const ask = provider ? `What should ${provider.name} work on?` : "Install a provider to start a session";
   return (
@@ -148,12 +162,23 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             </div>
           </div>
         )}
-        <div className="composer">
+        <div className="composer" onDragOver={(event) => { if (workspace.trusted && event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={draft.drop}>
           <div className="prompt">
             <b>❯</b>
-            <input ref={field} {...slash.input} onKeyDown={slash.key} id="firstMessage" name="message" required maxLength={4000} autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
+            <textarea ref={field} {...slash.input} {...draft.input}
+              onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
+              onKeyDown={(event) => {
+                if (slash.key(event) || draft.key(event)) return;
+                if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
+                  event.preventDefault();
+                  event.currentTarget.form?.requestSubmit();
+                }
+              }}
+              id="firstMessage" className="field" name="message" rows={1} maxLength={maxDraftText}
+              autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
           </div>
-          {slash.menu}
+          {draft.menu || slash.menu}
+          {draft.chips}
           <div className="between">
             {provider && mode && (
               <>
@@ -191,7 +216,8 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
               </>
             )}
             <span className="gap" />
-            <button type="submit" className="solid send" aria-label="Start session" disabled={!provider || busy || !workspace.trusted || !prompt.trim()}>
+            {draft.picker}
+            <button type="submit" className="solid send" aria-label="Start session" disabled={!provider || busy || !workspace.trusted || draft.loading || (!prompt.trim() && !attachments.length)}>
               <Icon name="up" width={2.2} />
             </button>
           </div>

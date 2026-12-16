@@ -446,6 +446,10 @@ export function conversations(host: Host) {
       work(session);
       write(session, "text", "Running `" + line + "` on the work so far.", () => finish(session));
     },
+    SendDraft: async (view: string, draft: { text: string; attachments: { name: string }[]; steer: boolean }) => {
+      const input = [draft.text, ...draft.attachments.map((file) => "[" + file.name + "]")].filter(Boolean).join("\n");
+      await service.Send(view, input);
+    },
     Answer: async (view: string, id: string, option: string, answers: Record<string, string[]>, text: string) => {
       const session = views.get(view);
       const item = session && talk(session).items.find((one) => one.id === id);

@@ -3,7 +3,6 @@ package antigravity
 import (
 	"bufio"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -62,9 +61,10 @@ type Chat struct {
 	// earlier part of a conversation being carried on, and ready that the
 	// session has the model, thinking level and mode it was launched with.
 	greeted, opening, recalling, ready bool
-	// queue holds the messages agy has not been given yet. It takes one
-	// prompt at a time, and a second one would end the turn it is in.
-	queue []string
+	// A normal message waits for the current turn. Only an explicit steer
+	// may send a second prompt before the first one ends.
+	queue  []chat.Draft
+	inputs promptCapabilities
 	// turn is the prompt agy is working on. Nil means it is at rest.
 	turn *turn
 	// turns and items count what was shown, to name each item.
@@ -84,6 +84,8 @@ type Chat struct {
 // turn is one prompt and what agy makes of it.
 type turn struct {
 	id string
+	// Each steering prompt has its own reply, all within this turn.
+	pending int
 	// said is the last message agy wrote in the turn.
 	said string
 	// stopping means the person asked for the turn to stop.
@@ -97,6 +99,7 @@ type stream struct {
 
 // approval is one request for permission, kept until it is answered.
 type approval struct {
+	form *formSchema
 	id   json.RawMessage
 	tool string
 	item chat.Item
@@ -242,9 +245,13 @@ func (c *Chat) start(to chat.Sink, stdin io.Writer) error {
 		Read  bool `json:"readTextFile"`
 		Write bool `json:"writeTextFile"`
 	}
+	type elicitation struct {
+		Form struct{} `json:"form"`
+	}
 	type capabilities struct {
-		Files    files `json:"fs"`
-		Terminal bool  `json:"terminal"`
+		Files       files       `json:"fs"`
+		Terminal    bool        `json:"terminal"`
+		Elicitation elicitation `json:"elicitation"`
 	}
 	type client struct {
 		Name    string `json:"name"`
@@ -298,7 +305,8 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 	var r struct {
 		Version int `json:"protocolVersion"`
 		Agent   struct {
-			Load bool `json:"loadSession"`
+			Load   bool               `json:"loadSession"`
+			Inputs promptCapabilities `json:"promptCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if json.Unmarshal(result, &r) != nil || r.Version != 1 {
@@ -309,6 +317,7 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 		c.broken = errors.New("antigravity: this agy cannot carry on an earlier conversation")
 		return
 	}
+	c.inputs = r.Agent.Inputs
 	c.greeted = true
 	c.open()
 }
@@ -439,7 +448,7 @@ func (c *Chat) configure(step int) {
 		c.publish()
 		c.to.State(chat.State{Status: chat.StatusIdle})
 		// A message sent while the session was opening is sent now.
-		err = c.advance()
+		c.advance()
 	}
 	if err != nil {
 		c.broken = err
@@ -460,71 +469,6 @@ func (c *Chat) unsent() {
 // unsigned reports whether a request failed because nobody is signed in.
 func unsigned(failed *problem) bool {
 	return failed.Code == authRequired || strings.Contains(strings.ToLower(failed.Message), "authentication required")
-}
-
-// Send gives agy a message from the person. A message sent during a turn
-// waits in Relay until that turn has ended.
-func (c *Chat) Send(text string) error {
-	if strings.TrimSpace(text) == "" {
-		return errors.New("write a message first")
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.stdin == nil {
-		return errGone
-	}
-	if c.menu.changing {
-		return errChanging
-	}
-	// A message is never a command. agy runs a prompt that starts with the
-	// name of one of its commands as that command, so such a message is
-	// turned down. Commands go through Slash, and only when the person
-	// picks one.
-	if name, isCommand := strings.CutPrefix(strings.TrimSpace(text), "/"); isCommand {
-		name, _, _ = strings.Cut(name, " ")
-		name, _, _ = strings.Cut(name, "\n")
-		for _, cmd := range c.menu.commands {
-			if cmd.Name == name {
-				return errCommand
-			}
-		}
-	}
-	c.queue = append(c.queue, text)
-	if c.session == "" && c.greeted && !c.opening {
-		// agy was signed out when the session was asked for. The person
-		// may have signed in since.
-		c.open()
-		return nil
-	}
-	return c.advance()
-}
-
-// advance sends the next message that waits, if agy is free to take it.
-func (c *Chat) advance() error {
-	if !c.ready || c.turn != nil || len(c.queue) == 0 {
-		return nil
-	}
-	type block struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
-	}
-	text, id := c.queue[0], rand.Text()
-	c.queue = c.queue[1:]
-	err := c.call("session/prompt", struct {
-		Session string  `json:"sessionId"`
-		Prompt  []block `json:"prompt"`
-	}{c.session, []block{{"text", text}}}, c.ended)
-	if err != nil {
-		// agy has gone. The person is told the message was not sent.
-		return err
-	}
-	c.turn = &turn{id: id}
-	c.turns++
-	// agy does not tell the message back, so it is shown from here.
-	c.to.Put(chat.Item{ID: "user:" + id, Kind: chat.KindUser, Text: text, Done: true})
-	c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: c.session, Turn: id, Digest: digest([]byte("prompt " + id))})
-	c.to.State(chat.State{Status: chat.StatusWorking})
-	return nil
 }
 
 // Interrupt stops the turn agy is in.
@@ -564,7 +508,12 @@ func (c *Chat) dismiss() {
 	var nobody decision
 	nobody.Outcome.Outcome = "cancelled"
 	for _, id := range slices.Sorted(maps.Keys(c.asks)) {
-		_ = c.write(frame{ID: c.asks[id].id, Result: nobody})
+		req := c.asks[id]
+		if req.form != nil {
+			_ = c.write(frame{ID: req.id, Result: formReply{Action: "cancel"}})
+		} else {
+			_ = c.write(frame{ID: req.id, Result: nobody})
+		}
 		c.settle(id, "No longer needed")
 	}
 }
@@ -576,6 +525,9 @@ func (c *Chat) Answer(a chat.Command) error {
 	asked, waiting := c.asks[a.Ask]
 	if !waiting {
 		return errAnswered
+	}
+	if asked.form != nil {
+		return c.formAnswer(asked, a)
 	}
 	at := slices.IndexFunc(asked.item.Ask.Options, func(o chat.Option) bool { return o.ID == a.Option })
 	if at < 0 {
@@ -626,6 +578,8 @@ func (c *Chat) read(line []byte) {
 	}
 	asks := len(m.ID) > 0 && string(m.ID) != "null"
 	switch {
+	case m.Method == "elicitation/create" && asks:
+		c.form(m, line)
 	case m.Method == "session/request_permission" && asks:
 		c.asked(m, line)
 	case m.Method != "" && asks:
@@ -1177,6 +1131,15 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	if turn == nil {
 		return
 	}
+	// A steer can end the earlier request while its tools are still
+	// running. Keep their output, pending asks and queued messages intact.
+	turn.pending--
+	if turn.pending > 0 {
+		if failed != nil && !turn.stopping {
+			c.notice("Antigravity could not process a prompt. "+failed.Message, true)
+		}
+		return
+	}
 	c.close()
 	c.turn = nil
 	// Whatever was still waiting or running when the turn ended is over.
@@ -1218,7 +1181,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	}
 	c.to.State(chat.State{Status: chat.StatusDone})
 	// A message that waited for this turn is sent now.
-	_ = c.advance()
+	c.advance()
 }
 
 func digest(line []byte) string {

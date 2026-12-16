@@ -148,7 +148,7 @@ export const Sessions = {
     if (!workspaces.find((w) => w.id === r.workspace)?.trusted) return Promise.reject(new Error("Trust this folder before starting a session in it."));
     const made = { ...session("a1b2c3d4e5f600" + String(sessions.length + 1).padStart(2, "0"), r.workspace, r.provider, r.title, r.mode, "working", 0), model: r.model, effort: r.effort };
     sessions = [...sessions, made];
-    chats.begin(made.id, r.prompt || r.title);
+    if (r.prompt) chats.begin(made.id, r.prompt);
     return later(made);
   },
   Resume: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
@@ -171,7 +171,10 @@ export const Chats = chats.service;
 export const Providers = {
   List: () => later(providers),
   // The names of the skills kept in the workspace and the home folder, as Go reads them.
-  Skills: (_workspace: string, provider: string) => later(provider === "antigravity" ? [] : ["release-notes", "test-plan"]),
+  ComposerFiles: (_workspace: string, _session: string, query: string) => later(
+    ["README.md", "internal/session/session.go", "internal/session/session_test.go", "docs/recovery.md"].filter((path) => path.toLowerCase().includes(query.toLowerCase())),
+  ),
+  Skills: (_workspace: string, provider: string) => later(provider === "claude" ? ["docx", "release-notes", "test-plan"] : ["release-notes", "test-plan"]),
   DisconnectAntigravity: () => {
     providers[2].hooked = false;
     return later(providers);

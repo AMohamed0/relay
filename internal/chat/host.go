@@ -250,6 +250,7 @@ func (h *Host) Serve(ctx context.Context, on net.Listener) error {
 type Reply struct {
 	Op      string `json:"op"`
 	Problem string `json:"problem"`
+	Request string `json:"request,omitempty"`
 }
 
 // follow serves one listener until it leaves.
@@ -284,16 +285,21 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 	go func() {
 		defer close(gone)
 		lines := bufio.NewScanner(conn)
-		lines.Buffer(make([]byte, 64<<10), 4<<20)
+		lines.Buffer(make([]byte, 64<<10), MaxCommandBytes)
 		for lines.Scan() {
 			var c Command
 			if json.Unmarshal(lines.Bytes(), &c) != nil {
 				continue
 			}
-			if err := h.Do(c); err != nil {
+			err := h.Do(c)
+			if err != nil || c.Request != "" {
+				var problem string
+				if err != nil {
+					problem = err.Error()
+				}
 				_ = write(struct {
 					Reply Reply `json:"reply"`
-				}{Reply{Op: c.Op, Problem: err.Error()}})
+				}{Reply{Op: c.Op, Problem: problem, Request: c.Request}})
 			}
 		}
 	}()
@@ -330,6 +336,18 @@ func (h *Host) Do(c Command) error {
 	switch c.Op {
 	case OpSend:
 		return h.Driver.Send(c.Text)
+	case OpDraft:
+		if c.Draft == nil {
+			return errors.New("missing draft")
+		}
+		if err := c.Draft.Validate(); err != nil {
+			return err
+		}
+		driver, ok := h.Driver.(interface{ SendDraft(Draft) error })
+		if !ok {
+			return errors.New("this session does not support attachments or steering")
+		}
+		return driver.SendDraft(*c.Draft)
 	case OpSlash:
 		if c.Name == "" || strings.Contains(c.Name, "/") || strings.IndexFunc(c.Name, unicode.IsSpace) >= 0 || strings.IndexFunc(c.Name, unicode.IsControl) >= 0 {
 			return errors.New("invalid slash command")

@@ -98,3 +98,72 @@ func TestCodexRejectsUnknownCommandsAndNeverPromptsOnARefusal(t *testing.T) {
 		t.Fatalf("refusal = %v, sent %q", got, wrote)
 	}
 }
+
+func TestCodexThreadCommandsUseOnlyTheCurrentThread(t *testing.T) {
+	for _, tc := range []struct{ name, args, method string }{
+		{"hooks", "", "hooks/list"},
+		{"ps", "", "thread/backgroundTerminals/list"},
+		{"stop", "", "thread/backgroundTerminals/clean"},
+		{"clean", "", "thread/backgroundTerminals/clean"},
+		{"goal", "edit", "thread/goal/get"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _, wrote := midway(threadEdit)
+			c.enter("active")
+			if err := c.Slash(tc.name, tc.args); err != nil {
+				t.Fatal(err)
+			}
+			same(t, "a thread operation, not an interruption or a message", sent(wrote), []string{
+				`{"id":1,"method":"` + tc.method + `","params":{"threadId":"` + threadEdit + `"}}`,
+			})
+		})
+	}
+}
+
+func TestCodexGoalEditsAreExplicit(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	if err := c.Slash("goal", "edit"); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":1,"result":{"goal":{"objective":"Fix the parser","status":"active"}}}`))
+	if items := rec.Snapshot().Items; len(items) != 1 || !strings.Contains(items[0].Text, "Fix the parser") || !strings.Contains(items[0].Text, "/goal edit ") {
+		t.Fatalf("goal editor instructions: %v", items)
+	}
+	sent(wrote)
+	if err := c.Slash("goal", "edit Fix numeric parsing"); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "only the new objective", sent(wrote), []string{
+		`{"id":2,"method":"thread/goal/set","params":{"objective":"Fix numeric parsing","origin":"user","threadId":"` + threadEdit + `"}}`,
+	})
+	if err := c.Slash("goal", "unexpected replacement"); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":3,"result":{"goal":{"objective":"Fix numeric parsing","status":"active"}}}`))
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], "thread/goal/get") {
+		t.Errorf("overwrote an existing goal without edit: %s", got)
+	}
+}
+
+func TestCodexShowsCurrentContextAndBackgroundTerminals(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	say(c, "thread/tokenUsage/updated", `{"threadId":"`+threadEdit+`","tokenUsage":{"total":{"totalTokens":12000},"last":{"totalTokens":2100},"modelContextWindow":8100}}`)
+	say(c, "thread/tokenUsage/updated", `{"threadId":"other","tokenUsage":{"total":{"totalTokens":44}}}`)
+	if err := c.Slash("status", ""); err != nil {
+		t.Fatal(err)
+	}
+	if items := rec.Snapshot().Items; len(items) != 1 || !strings.Contains(items[0].Text, "2100") || !strings.Contains(items[0].Text, "8100") || !strings.Contains(items[0].Text, "12000") || wrote.Len() != 0 {
+		t.Fatalf("status = %+v", items)
+	}
+	if err := c.Slash("ps", ""); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":1,"result":{"data":[{"processId":"proc","command":"npm test"}],"nextCursor":"next"}}`))
+	if got := sent(wrote); len(got) != 2 || !strings.Contains(got[1], `"cursor":"next"`) {
+		t.Fatalf("page requests = %v", got)
+	}
+	c.read([]byte(`{"id":2,"result":{"data":[{"processId":"job","command":"go test ./..."}],"nextCursor":null}}`))
+	if items := rec.Snapshot().Items; len(items) != 2 || !strings.Contains(items[1].Text, "proc") || !strings.Contains(items[1].Text, "go test ./...") {
+		t.Errorf("terminals = %+v", items)
+	}
+}

@@ -4,7 +4,19 @@
 .pane .composer:focus-within{border-color:var(--focus)}
 
 /* The box grows with its text up to a limit, then scrolls inside itself. */
-.pane .composer .field{display:block;width:100%;min-height:21px;max-height:200px;margin:0;padding:3px 0;resize:none;overflow-y:auto;background:none;border:0;outline:0;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word}
+.composer .field{display:block;width:100%;min-height:21px;max-height:200px;margin:0;padding:3px 0;resize:none;overflow-y:auto;background:none;border:0;outline:0;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word}
+.blank .composer .field{display:block;flex:1;min-width:0;font:13px/1.5 var(--code)}
+.blank .prompt{align-items:start}
+.blank .prompt b{padding-top:3px}
+.composer .between{flex-wrap:wrap;gap:8px 14px}
+.composer .draftfiles{display:flex;flex-wrap:wrap;gap:6px;margin:7px 0 0;padding:0;list-style:none}
+.draftfiles li{display:flex;gap:5px;align-items:center;max-width:min(270px,100%);border:1px solid var(--card-line);border-radius:7px;padding:2px 4px 2px 6px;font-size:12px;background:var(--tab)}
+.draftfiles li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.draftfiles button{display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding:0;color:var(--muted);border:0;border-radius:5px;background:transparent;flex:none}
+.draftfiles button:hover{background:var(--soft);color:var(--text)}
+.composer .attach{flex:none}
+.composer .between .steer{padding-inline:8px;height:26px;font-size:11px}
+.composer .references li .icon{flex:none}
 /* The placeholder says why the box is held. It keeps to one line, and a narrow pane cuts it with dots. */
 .pane .composer .field::placeholder{color:var(--dim);opacity:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pane .composer .field:disabled{cursor:not-allowed;opacity:.45}

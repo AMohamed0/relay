@@ -185,6 +185,24 @@ func (b *bridge) Answer(c chat.Command) error {
 
 func (b *bridge) Interrupt() error { return nil }
 
+// SendDraft takes a message with what the person attached to it. The script
+// is told the message and each attachment by name and kind.
+func (b *bridge) SendDraft(d chat.Draft) error {
+	b.mu.Lock()
+	if b.ask != nil {
+		b.mu.Unlock()
+		return errors.New("the stand-in is waiting for an answer, and a message is not one")
+	}
+	id := b.id("user")
+	b.mu.Unlock()
+	b.to.Put(chat.Item{ID: id, Kind: chat.KindUser, Text: d.Display(), Done: true})
+	line := "draft " + strings.ReplaceAll(d.Text, "\n", " ")
+	for _, a := range d.Attachments {
+		line += " +" + a.Kind + ":" + a.Name
+	}
+	return b.write(line)
+}
+
 // Slash runs the stand-in's one command: the script is given a line that
 // says a command was picked, which no message can be mistaken for.
 func (b *bridge) Slash(name, args string) error {

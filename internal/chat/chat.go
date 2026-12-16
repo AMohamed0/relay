@@ -153,6 +153,7 @@ type State struct {
 // Argument is a hint for free text. Choices are values for a picker.
 type SlashCommand struct {
 	Name        string   `json:"name"`
+	Category    string   `json:"category,omitempty"`
 	Description string   `json:"description"`
 	Argument    string   `json:"argument"`
 	Current     string   `json:"current,omitempty"`
@@ -204,6 +205,7 @@ type Append struct {
 // Operations a listener may ask for.
 const (
 	OpSend      = "send"
+	OpDraft     = "draft"
 	OpSlash     = "slash"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
@@ -212,7 +214,9 @@ const (
 // Command is what the person does in the window. Relay passes it on as it
 // is: it never makes one up.
 type Command struct {
-	Op string `json:"op"`
+	Op      string `json:"op"`
+	Draft   *Draft `json:"draft,omitempty"`
+	Request string `json:"request,omitempty"`
 	// Name is the provider command. Text holds its arguments.
 	Name string `json:"name,omitempty"`
 	// Text is the message to send, or what the person wrote as an answer.

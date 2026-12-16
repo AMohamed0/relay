@@ -2,6 +2,7 @@ package claude
 
 import (
 	"cmp"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,18 +20,24 @@ const commandRequest = "relay-commands"
 type commandInfo struct {
 	Name, Description, MenuDescription, ArgumentHint string
 	Aliases                                          []string
+	Builtin                                          bool
 }
 
-func (c *Chat) initializeCommands(raw json.RawMessage) {
+func (c *Chat) controlResponse(raw json.RawMessage) {
 	var reply struct {
 		ID       string `json:"request_id"`
 		Subtype  string
 		Response json.RawMessage
 	}
-	if json.Unmarshal(raw, &reply) != nil || reply.ID != commandRequest || reply.Subtype != "success" {
+	if json.Unmarshal(raw, &reply) != nil {
 		return
 	}
-	c.updateCommands(reply.Response)
+	switch {
+	case reply.ID == commandRequest && reply.Subtype == "success":
+		c.updateCommands(reply.Response)
+	case reply.ID == "relay-settings" || strings.HasPrefix(reply.ID, "relay-status-"):
+		c.appliedSettings(reply.ID, reply.Response, reply.Subtype == "success")
+	}
 }
 
 func choices(values ...string) []chat.Choice {
@@ -44,7 +51,10 @@ func choices(values ...string) []chat.Choice {
 func (c *Chat) updateCommands(raw json.RawMessage) {
 	var info struct {
 		Commands     []commandInfo
-		Models       []struct{ Value, DisplayName string }
+		Models       []struct{ Value, DisplayName, ResolvedModel string }
+		Version      string   `json:"claude_code_version"`
+		Mode         string   `json:"current_permission_mode"`
+		Style        string   `json:"output_style"`
 		Styles       []string `json:"available_output_styles"`
 		FastDisabled string   `json:"fast_mode_disabled_reason"`
 	}
@@ -52,6 +62,10 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		return
 	}
 	if c.pickers == nil {
+		c.settings.mode = cmp.Or(info.Mode, c.Launch.Mode)
+		c.settings.version = info.Version
+		c.settings.style = info.Style
+		c.settings.resolved = map[string]string{}
 		c.pickers = map[string][]chat.Choice{
 			"effort":       choices(append(Efforts(), "auto", "ultracode on", "ultracode off")...),
 			"output-style": choices(info.Styles...),
@@ -61,16 +75,26 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		}
 		for _, m := range info.Models {
 			if m.Value != "" {
+				c.settings.resolved[m.Value] = m.ResolvedModel
 				c.pickers["model"] = append(c.pickers["model"], chat.Choice{ID: m.Value, Label: cmp.Or(m.DisplayName, m.Value)})
 			}
 		}
 	}
-	current := map[string]string{"model": c.Launch.Model, "effort": c.Launch.Effort}
+	current := map[string]string{
+		"model": cmp.Or(c.Launch.Model, "default"), "effort": cmp.Or(c.Launch.Effort, "auto"), "output-style": c.settings.style,
+	}
 	for _, cmd := range c.commands {
 		current[cmd.Name] = cmd.Current
 	}
-	seen := map[string]bool{}
-	var commands []chat.SlashCommand
+	if c.commands == nil {
+		c.settings.update(current)
+	}
+	seen := map[string]bool{"status": true, "skills": true}
+	commands := []chat.SlashCommand{
+		{Name: "status", Description: "Show Claude Code’s model, effort and permissions"},
+		{Name: "skills", Description: "List available custom skills and commands"},
+	}
+	var skills []string
 	for _, cmd := range info.Commands {
 		// Relay starts a new session for /clear. The others require the
 		// terminal or a server-launched workflow.
@@ -87,12 +111,18 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 				continue
 			}
 			seen[name] = true
+			if !cmd.Builtin && name == cmd.Name {
+				skills = append(skills, "/"+name)
+			}
 			commands = append(commands, chat.SlashCommand{
 				Name: name, Description: cmp.Or(cmd.MenuDescription, cmd.Description), Argument: cmd.ArgumentHint,
 				Choices: c.pickers[cmd.Name], Current: current[cmd.Name],
 			})
 		}
 	}
+	c.mu.Lock()
+	c.skills = skills
+	c.mu.Unlock()
 	c.publishCommands(commands)
 }
 
@@ -108,9 +138,21 @@ func (c *Chat) publishCommands(commands []chat.SlashCommand) {
 func (c *Chat) Slash(name, args string) error {
 	c.mu.Lock()
 	known := slices.ContainsFunc(c.commands, func(cmd chat.SlashCommand) bool { return cmd.Name == name })
+	skills := c.skills
 	c.mu.Unlock()
 	if !known {
 		return fmt.Errorf("/%s is unavailable in this Claude Code session", name)
+	}
+	if name == "status" || name == "skills" {
+		if strings.TrimSpace(args) != "" {
+			return fmt.Errorf("/%s takes no arguments", name)
+		}
+		if name == "status" {
+			return c.requestSettings(true)
+		}
+		text := cmp.Or(strings.Join(skills, ", "), "No custom skills are available in this session.")
+		c.to.Put(chat.Item{ID: "skills:" + rand.Text(), Kind: chat.KindNotice, Text: text, Done: true})
+		return nil
 	}
 	line := commandLine(name, args)
 	if changesPermissions(line) {

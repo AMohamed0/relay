@@ -58,6 +58,9 @@ type Chat struct {
 	ready    bool
 	held     []string
 	commands commandState
+	// drafts is how each draft the person sent with attachments reads in the
+	// conversation, by the ID Codex echoes it back under.
+	drafts map[string]string
 	// turn is the turn Codex is in, and over is closed when it ends.
 	turn string
 	over chan struct{}
@@ -730,21 +733,22 @@ func (c *Chat) read(line []byte) {
 // use for are passed over.
 func (c *Chat) told(m message, line []byte) {
 	var p struct {
-		Thread    string          `json:"threadId"`
-		TurnID    string          `json:"turnId"`
-		Turn      turn            `json:"turn"`
-		Item      json.RawMessage `json:"item"`
-		ItemID    string          `json:"itemId"`
-		Delta     string          `json:"delta"`
-		Part      int             `json:"summaryIndex"`
-		Message   string          `json:"message"`
-		Changes   []change        `json:"changes"`
-		Request   json.RawMessage `json:"requestId"`
-		Limits    json.RawMessage `json:"rateLimits"`
-		Error     *failure        `json:"error"`
-		WillRetry bool            `json:"willRetry"`
-		Why       string          `json:"explanation"`
-		Plan      []struct {
+		Thread     string          `json:"threadId"`
+		TurnID     string          `json:"turnId"`
+		Turn       turn            `json:"turn"`
+		Item       json.RawMessage `json:"item"`
+		ItemID     string          `json:"itemId"`
+		Delta      string          `json:"delta"`
+		Part       int             `json:"summaryIndex"`
+		Message    string          `json:"message"`
+		Changes    []change        `json:"changes"`
+		Request    json.RawMessage `json:"requestId"`
+		Limits     json.RawMessage `json:"rateLimits"`
+		TokenUsage tokenUsage      `json:"tokenUsage"`
+		Error      *failure        `json:"error"`
+		WillRetry  bool            `json:"willRetry"`
+		Why        string          `json:"explanation"`
+		Plan       []struct {
 			Step   string `json:"step"`
 			Status string `json:"status"`
 		} `json:"plan"`
@@ -754,6 +758,9 @@ func (c *Chat) told(m message, line []byte) {
 	_ = json.Unmarshal(m.Params, &p)
 	c.mu.Lock()
 	main := p.Thread == c.thread
+	if main && m.Method == "thread/tokenUsage/updated" {
+		c.commands.usage = p.TokenUsage
+	}
 	c.mu.Unlock()
 	switch m.Method {
 	case "skills/changed":
@@ -903,6 +910,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 	switch head.Type {
 	case "userMessage":
 		var m struct {
+			Client  string `json:"clientId"`
 			Content []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
@@ -918,6 +926,14 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			}
 		}
 		text := strings.Join(parts, "\n")
+		// A draft sent with attachments is shown as the person wrote it,
+		// with each attachment by name.
+		c.mu.Lock()
+		if shown, known := c.drafts[m.Client]; known && m.Client != "" {
+			text = shown
+			delete(c.drafts, m.Client)
+		}
+		c.mu.Unlock()
 		if strings.TrimSpace(text) == "" {
 			return
 		}

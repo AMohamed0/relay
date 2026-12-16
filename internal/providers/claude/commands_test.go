@@ -100,3 +100,43 @@ func TestClaudeCodeShowsCommandsAndLocalReplies(t *testing.T) {
 		t.Fatalf("shown = %q, model = %+v", got, told.menu["model"])
 	}
 }
+
+func TestClaudeStatusUsesAppliedSettingsWithoutStartingATurn(t *testing.T) {
+	told, typed := &menuRecord{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed, Launch: Launch{Mode: "manual", Model: "opus", Effort: "medium"}}
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"relay-commands","subtype":"success","response":{
+	"commands":[{"name":"model","builtin":true},{"name":"effort","builtin":true},{"name":"docx","description":"Edit documents"}],
+	"current_permission_mode":"default","output_style":"Concise","claude_code_version":"2.1.347",
+	"models":[{"value":"default","resolvedModel":"claude-opus-5-5"},{"value":"haiku","resolvedModel":"claude-haiku-5-5"}]}}}`))
+	if told.menu["status"].Name != "status" || told.menu["docx"].Name != "docx" {
+		t.Fatal("missing status or synced docx skill")
+	}
+	if err := c.Slash("status", ""); err != nil {
+		t.Fatal(err)
+	}
+	var request struct {
+		Type    string
+		ID      string `json:"request_id"`
+		Request struct{ Subtype string }
+	}
+	if err := json.Unmarshal(typed.Bytes(), &request); err != nil || request.Type != "control_request" || request.Request.Subtype != "get_settings" {
+		t.Fatalf("expected settings request, got %s", typed)
+	}
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"`+request.ID+`","subtype":"success","response":{"applied":{"model":"claude-haiku-5-5","effort":"high"},"effective":{"env":{"SECRET":"must not appear"}}}}}`))
+	if told.menu["model"].Current != "haiku" || told.menu["effort"].Current != "high" {
+		t.Fatalf("stale pickers: %+v", told.menu)
+	}
+	shown := strings.Join(told.shown(), " ")
+	for _, word := range []string{"claude-haiku-5-5", "high", "Concise", "2.1.347"} {
+		if !strings.Contains(shown, word) {
+			t.Errorf("missing %q in %q", word, shown)
+		}
+	}
+	if len(told.states) != 0 || len(told.reports) != 0 || strings.Contains(shown, "must not appear") {
+		t.Fatal("status exposed settings or started a turn")
+	}
+	typed.Reset()
+	if err := c.Slash("skills", ""); err != nil || typed.Len() != 0 || !strings.Contains(strings.Join(told.shown(), " "), "/docx") {
+		t.Errorf("missing skill list: %v %q", err, told.shown())
+	}
+}

@@ -161,7 +161,7 @@ func TestAMessageIsNeverRunAsACommand(t *testing.T) {
 		}
 	}
 	if typed.Len() != 0 || len(c.queue) != 0 {
-		t.Fatalf("a refused message was sent or kept: %q, %q", typed.String(), c.queue)
+		t.Fatalf("a refused message was sent or kept: %q, %d queued", typed.String(), len(c.queue))
 	}
 	// A slash that names no command of agy's is only text.
 	if err := c.Send("/tmp/build.log has the failure"); err != nil || !strings.Contains(typed.String(), "/tmp/build.log has the failure") {

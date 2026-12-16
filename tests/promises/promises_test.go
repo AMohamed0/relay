@@ -506,6 +506,7 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			case path == "net" && slices.Contains(sockets, name):
 			case path == "net/http" && name == client && spec.Name == nil:
 			case path == "net/url" && name == report && spec.Name == nil: // Escape the scrubbed issue fields locally.
+			case path == "net/url" && name == "internal/providers/antigravity/draft.go" && spec.Name == nil: // Spell a workspace file's path as a file: link for agy. Nothing is fetched.
 			case path == "net" || strings.HasPrefix(path, "net/") || path == "crypto/tls" || strings.HasPrefix(path, "golang.org/x/net"):
 				t.Errorf("%s imports %s. outside the fixed HTTPS client, only local Unix sockets in %q may connect", name, path, sockets)
 			}

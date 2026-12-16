@@ -14,12 +14,28 @@ import (
 // come only from that server, never from the window or a parsed prompt.
 type commandState struct {
 	model, effort, tier, mode string
+	usage                     tokenUsage
 	// The launch override stops applying once the user changes the settings
 	// in Codex. Otherwise each message would undo the change.
 	initialEffort string
 	models        []modelOption
 	skills        []skill
 	skillsReady   bool
+}
+
+type tokenUsage struct {
+	Total, Last        struct{ TotalTokens int64 }
+	ModelContextWindow int64
+}
+
+func (u tokenUsage) summary() string {
+	if u.ModelContextWindow > 0 {
+		return fmt.Sprintf("Last turn used %d of %d context tokens · %d total tokens", u.Last.TotalTokens, u.ModelContextWindow, u.Total.TotalTokens)
+	}
+	if u.Total.TotalTokens > 0 {
+		return fmt.Sprintf("%d total tokens", u.Total.TotalTokens)
+	}
+	return "Codex has not reported token usage yet."
 }
 
 type modelOption struct {
@@ -159,10 +175,16 @@ func (c *Chat) publishCommands() {
 		{Name: "effort", Description: "Set reasoning effort", Current: s.effort, Choices: levels},
 		{Name: "plan", Description: "Switch to plan mode", Argument: "[task]"},
 		{Name: "default", Description: "Leave plan mode"},
-		{Name: "status", Description: "Show the thread’s model, effort and sandbox"},
+		{Name: "status", Description: "Show settings, permissions and token usage"},
+		{Name: "context", Description: "Show context window and token usage"},
+		{Name: "pwd", Description: "Show the working directory"},
+		{Name: "cwd", Description: "Show the working directory"},
+		{Name: "ps", Description: "List background terminals"},
+		{Name: "stop", Description: "Stop all background terminals for this thread"},
+		{Name: "clean", Description: "Stop all background terminals for this thread"},
 		{Name: "compact", Description: "Summarize the conversation to free context"},
-		{Name: "review", Description: "Review uncommitted changes or give instructions", Argument: "[instructions]"},
-		{Name: "goal", Description: "Show or update the task goal", Argument: "[objective, pause, resume or clear]"},
+		{Name: "review", Description: "Review uncommitted changes or give instructions", Argument: "[instructions, --base branch or --commit SHA]"},
+		{Name: "goal", Description: "Show or update the task goal", Argument: "[objective, edit, pause, resume or clear]"},
 		{Name: "mcp", Description: "List MCP servers and their tools"},
 		{Name: "apps", Description: "List installed apps"},
 		{Name: "plugins", Description: "List installed plugins"},
@@ -195,12 +217,12 @@ func (c *Chat) Slash(name, args string) error {
 		return errors.New("wait for Codex to finish opening this thread")
 	}
 	args = strings.TrimSpace(args)
-	if args != "" && slices.Contains([]string{"default", "compact", "status", "mcp", "apps", "plugins", "hooks"}, name) {
+	if args != "" && slices.Contains([]string{"default", "compact", "status", "context", "pwd", "cwd", "ps", "stop", "clean", "apps", "plugins", "hooks"}, name) {
 		return fmt.Errorf("/%s takes no arguments", name)
 	}
 	switch name {
 	case "model", "effort", "fast", "plan", "default":
-		if name == "plan" && args != "" && busy {
+		if name == "plan" && busy {
 			return errors.New("wait for this turn to finish before starting a plan")
 		}
 		return c.updateSetting(name, args, s, thread)
@@ -218,17 +240,48 @@ func (c *Chat) Slash(name, args string) error {
 			return errors.New("wait for this turn to finish before starting a review")
 		}
 		target := map[string]string{"type": "uncommittedChanges"}
-		if args != "" {
+		flag, value, _ := strings.Cut(args, " ")
+		switch flag {
+		case "--base", "--commit":
+			value = strings.TrimSpace(value)
+			if value == "" || strings.ContainsAny(value, " \r\n\t") || strings.HasPrefix(value, "-") {
+				return fmt.Errorf("supply one revision after %s", flag)
+			}
+			if flag == "--base" {
+				target = map[string]string{"type": "baseBranch", "branch": value}
+			} else {
+				target = map[string]string{"type": "commit", "sha": value}
+			}
+		case "":
+		default:
 			target = map[string]string{"type": "custom", "instructions": args}
 		}
 		return c.call("review/start", map[string]any{"threadId": thread, "target": target}, c.taken)
 	case "status":
-		c.note("", fmt.Sprintf("Codex · %s · %s effort · %s mode · %s speed · %s", firstText(s.model, "default model"), firstText(s.effort, "default"), firstText(s.mode, "default"), firstText(s.tier, "standard"), c.Launch.Sandbox), false)
+		status := fmt.Sprintf("Codex · %s · %s effort · %s mode · %s speed · %s", firstText(s.model, "default model"), firstText(s.effort, "default"), firstText(s.mode, "default"), firstText(s.tier, "standard"), c.Launch.Sandbox)
+		c.note("", status+"\n"+c.root+"\n"+s.usage.summary(), false)
 		return nil
+	case "context":
+		c.note("", s.usage.summary(), false)
+		return nil
+	case "pwd", "cwd":
+		c.note("", c.root, false)
+		return nil
+	case "stop", "clean":
+		return c.call("thread/backgroundTerminals/clean", map[string]string{"threadId": thread}, func(_ json.RawMessage, no *refusal) {
+			if no != nil {
+				c.notice("", "Codex could not stop background terminals: "+no.Message)
+				return
+			}
+			c.note("", "Codex stopped background terminals for this thread.", false)
+		})
 	case "goal":
 		return c.goal(thread, args)
-	case "mcp", "apps", "plugins", "hooks":
-		return c.inventory(name, thread)
+	case "mcp", "apps", "plugins", "hooks", "ps":
+		if name == "mcp" && args != "" && args != "verbose" {
+			return errors.New("use /mcp or /mcp verbose")
+		}
+		return c.inventory(name, thread, args == "verbose", "", nil)
 	case "skills":
 		if args == "" {
 			var names []string
@@ -312,7 +365,7 @@ func (c *Chat) goal(thread, args string) error {
 	method := "thread/goal/set"
 	params := map[string]string{"threadId": thread, "origin": "user"}
 	switch args {
-	case "", "status":
+	case "", "status", "edit":
 		method = "thread/goal/get"
 		delete(params, "origin")
 	case "clear":
@@ -322,7 +375,14 @@ func (c *Chat) goal(thread, args string) error {
 	case "resume":
 		params["status"] = "active"
 	default:
-		params["objective"] = args
+		if strings.HasPrefix(args, "edit ") {
+			params["objective"] = strings.TrimSpace(strings.TrimPrefix(args, "edit "))
+		} else {
+			// Do not replace an existing goal with a mistyped command. Read
+			// it first and require explicit editing to change its objective.
+			method = "thread/goal/get"
+			delete(params, "origin")
+		}
 	}
 	return c.call(method, params, func(raw json.RawMessage, no *refusal) {
 		var r struct {
@@ -337,16 +397,29 @@ func (c *Chat) goal(thread, args string) error {
 		case r.Cleared:
 			c.note("", "Goal cleared.", false)
 		case r.Goal == nil:
-			c.note("", "No current goal.", false)
+			if method == "thread/goal/get" && args != "" && args != "status" && args != "edit" {
+				if err := c.goal(thread, "edit "+args); err != nil {
+					c.notice("", err.Error())
+				}
+				return
+			}
+			c.note("", "No current goal. Use /goal <objective> to set one.", false)
 		default:
-			c.note("", "Goal ("+r.Goal.Status+"): "+r.Goal.Objective, false)
+			text := "Goal (" + r.Goal.Status + "): " + r.Goal.Objective
+			if method == "thread/goal/get" {
+				text += "\nUse /goal edit <objective> to replace it."
+			}
+			c.note("", text, false)
 		}
 	})
 }
 
 // Read just names and statuses, avoiding hook commands and server addresses.
-func (c *Chat) inventory(name, thread string) error {
+func (c *Chat) inventory(name, thread string, verbose bool, cursor string, lines []string) error {
 	params := map[string]any{"threadId": thread}
+	if cursor != "" {
+		params["cursor"] = cursor
+	}
 	method := "mcpServerStatus/list"
 	switch name {
 	case "plugins":
@@ -356,7 +429,8 @@ func (c *Chat) inventory(name, thread string) error {
 		method = "app/installed"
 	case "hooks":
 		method = "hooks/list"
-		params["cwds"] = []string{c.root}
+	case "ps":
+		method = "thread/backgroundTerminals/list"
 	}
 	return c.call(method, params, func(raw json.RawMessage, no *refusal) {
 		if no != nil {
@@ -375,9 +449,10 @@ func (c *Chat) inventory(name, thread string) error {
 				}
 			}
 			Data []struct {
-				Name, RuntimeStatus string
-				Tools               map[string]json.RawMessage
-				Hooks               []struct {
+				Name, RuntimeStatus, AuthStatus string
+				ProcessID, Command              string
+				Tools                           map[string]json.RawMessage
+				Hooks                           []struct {
 					EventName, HandlerType string
 					Enabled                bool
 				}
@@ -388,7 +463,6 @@ func (c *Chat) inventory(name, thread string) error {
 			c.notice("", "Codex returned an unreadable list.")
 			return
 		}
-		var lines []string
 		add := func(label string, enabled bool) {
 			if !enabled {
 				label += " (disabled)"
@@ -406,6 +480,9 @@ func (c *Chat) inventory(name, thread string) error {
 			}
 		}
 		for _, d := range r.Data {
+			if d.ProcessID != "" {
+				add(d.ProcessID+" · "+d.Command, true)
+			}
 			for _, h := range d.Hooks {
 				add(h.EventName+" · "+h.HandlerType, h.Enabled)
 			}
@@ -416,15 +493,21 @@ func (c *Chat) inventory(name, thread string) error {
 				}
 				slices.Sort(names)
 				text := firstText(d.RuntimeStatus, "unknown")
+				if verbose && d.AuthStatus != "" {
+					text += " · " + d.AuthStatus
+				}
 				if len(names) > 0 {
 					text += " · " + strings.Join(names, ", ")
 				}
 				add(d.Name+" · "+text, true)
 			}
 		}
-		if r.NextCursor != "" {
-			lines = append(lines, "More servers are available in Codex.")
+		if r.NextCursor != "" && r.NextCursor != cursor {
+			if err := c.inventory(name, thread, verbose, r.NextCursor, lines); err != nil {
+				c.notice("", err.Error())
+			}
+			return
 		}
-		c.note("", firstText(strings.Join(lines, "\n"), "No entries for /"+name+"."), false)
+		c.note("", chat.Clip(firstText(strings.Join(lines, "\n"), "No entries for /"+name+".")), false)
 	})
 }
