@@ -297,6 +297,26 @@ type Around struct {
 	// in the order they will go, under the heading the terminal gives them.
 	Queue      []Queued `json:"queue,omitempty"`
 	QueueTitle string   `json:"queueTitle,omitempty"`
+	// Rewind are the ways the provider can go back to an earlier message
+	// of the person's, in the order its terminal offers them: both, the
+	// conversation alone, or the files alone. Empty means it cannot.
+	Rewind []string `json:"rewind,omitempty"`
+}
+
+// The ways a provider can go back to an earlier message.
+const (
+	RewindBoth         = "both"
+	RewindConversation = "conversation"
+	RewindCode         = "code"
+)
+
+// Cut takes a message of the person's and everything after it out of the
+// conversation, once the provider has gone back to before it. A sink that
+// only records has nothing to take out.
+func Cut(to Sink, id string) {
+	if holder, ok := to.(interface{ Cut(string) }); ok {
+		holder.Cut(id)
+	}
 }
 
 // Queued is a message the person sent that waits for the provider's turn to end.
@@ -362,6 +382,7 @@ const (
 	OpMode      = "mode"
 	OpShell     = "shell"
 	OpUnqueue   = "unqueue"
+	OpRewind    = "rewind"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
 )
@@ -379,7 +400,8 @@ type Command struct {
 	// Text is the message to send, what the person wrote as an answer, or
 	// the shell command they typed after "!".
 	Text string `json:"text,omitempty"`
-	// Ask is the item being answered, and Option the answer chosen.
+	// Ask is the item being answered, or the message to go back to, and
+	// Option the answer chosen, or what to take back with the message.
 	Ask    string `json:"ask,omitempty"`
 	Option string `json:"option,omitempty"`
 	// Answers are the options picked for each question, by question ID.

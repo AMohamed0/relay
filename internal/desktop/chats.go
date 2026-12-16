@@ -220,6 +220,16 @@ func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
 	return c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args})
 }
 
+// Rewind takes the conversation, the files or both back to before a message
+// of the person's, the way the provider's own terminal does. what is one of
+// the ways the provider offers.
+func (c *Chats) Rewind(ctx context.Context, view, item, what string) error {
+	if item == "" {
+		return errors.New("pick the message to go back to")
+	}
+	return c.submit(ctx, view, chat.Command{Op: chat.OpRewind, Ask: item, Option: what})
+}
+
 // Unqueue takes back a message the person sent that still waits for the
 // provider's turn to end, so that it is never sent.
 func (c *Chats) Unqueue(ctx context.Context, view, id string) error {

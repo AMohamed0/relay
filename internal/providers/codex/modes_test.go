@@ -201,3 +201,27 @@ func TestAForkAsksCodexForACopyOfTheThread(t *testing.T) {
 		t.Errorf("wrote %q", line)
 	}
 }
+
+// Going back takes the thread back to before the turn the message began,
+// with Codex's own request, and cuts the conversation once Codex has.
+func TestGoingBackRevertsTheThreadToBeforeTheMessagesTurn(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	say(c, "item/completed", `{"threadId":"`+threadEdit+`","turnId":"turn-7","item":{"type":"userMessage","id":"u7","content":[{"type":"text","text":"Fix the parser"}]}}`)
+	sent(wrote)
+	if err := c.Rewind("user:u7", chat.RewindCode); err == nil || wrote.Len() != 0 {
+		t.Errorf("Codex was asked to restore files: %v", err)
+	}
+	if err := c.Rewind("user:u7", chat.RewindConversation); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"method":"thread/revert","params":{"beforeTurnId":"turn-7","threadId":"`+threadEdit+`"}`) {
+		t.Fatalf("asked %v", got)
+	}
+	if len(rec.Snapshot().Items) != 1 {
+		t.Fatal("the conversation was cut before Codex went back")
+	}
+	c.read([]byte(`{"id":1,"result":{"thread":{"id":"` + threadEdit + `"}}}`))
+	if items := rec.Snapshot().Items; len(items) != 0 {
+		t.Errorf("after going back the conversation is %+v", items)
+	}
+}

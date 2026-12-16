@@ -110,7 +110,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-102 | `/remote-control` (`/rc`) | Makes the session reachable from claude.ai. | `remote_control` control (fields to check). | missing | |
 | CC-CMD-103 | `/restart` (`/update`) | Restarts to apply an update. | Host restarts the process with `--resume`. | partial | No `/restart` command; Relay restarts sessions only on its own. |
 | CC-CMD-104 | `/resume` (`/continue`) | Full-screen session picker with search, preview, rename and scope keys. | List transcripts or SDK `listSessions()`; start with `--resume <id>`. | partial | Lists Claude Code own conversations for the folder, with search, and carries one on in a new session; no preview, rename, pull-request search, or all-projects, worktree and branch scopes. |
-| CC-CMD-105 | `/rewind` (`/checkpoint`, `/undo`) | Pick a past prompt, then **Restore code and conversation**, **Restore conversation**, **Restore code**, **Summarize from here**, **Summarize up to here** or **Never mind**; old prompt goes back in the box. | `rewind_conversation` plus `rewind_files` (needs the checkpointing env var). | missing | Relay's checkpoint is its own git-level feature. |
+| CC-CMD-105 | `/rewind` (`/checkpoint`, `/undo`) | Pick a past prompt, then **Restore code and conversation**, **Restore conversation**, **Restore code**, **Summarize from here**, **Summarize up to here** or **Never mind**; old prompt goes back in the box. | `rewind_conversation` plus `rewind_files` (needs the checkpointing env var). | partial | Restore code and conversation, Restore conversation, Restore code and Never mind work and the old prompt goes back in the box; the two Summarize rows are missing. |
 | CC-CMD-106 | `/sandbox` | Toggles the sandbox. | Setting `sandbox` via `--settings`. | missing | |
 | CC-CMD-107 | `/scroll-speed` | Sets terminal scroll speed. | None. | impossible | Terminal renderer setting with no route; the window scrolls natively. |
 | CC-CMD-108 | `/tui` | Terminal UI options. | None. | impossible | Terminal renderer setting with no route and no meaning in a window. |
@@ -191,7 +191,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-002 | Ctrl+X Enter | Sends marked to wait its turn. | `priority:"later"`. | missing | |
 | CC-KEY-003 | Ctrl+Enter, Ctrl+X Ctrl+S | Sends queued messages and the draft now. | `priority:"now"`, `origin:{kind:"human"}`. | missing | |
 | CC-KEY-004 | Esc | Interrupts the turn, closes a dialog, declines a permission prompt. | `interrupt`; deny answer. | done | |
-| CC-KEY-005 | Esc Esc | Clears a non-empty draft; on empty input opens the rewind menu. | Host-local plus `rewind_conversation`, `rewind_files`. | partial | Clears a non-empty draft; no rewind menu on an empty box. |
+| CC-KEY-005 | Esc Esc | Clears a non-empty draft; on empty input opens the rewind menu. | Host-local plus `rewind_conversation`, `rewind_files`. | done | |
 | CC-KEY-006 | Ctrl+C | Interrupts; else clears input; second press exits. | `interrupt`. | done | |
 | CC-KEY-007 | Ctrl+D | Exits when pressed twice. | None. | impossible | Exits the terminal process; a window closes another way, and Ctrl+D is forward delete. |
 | CC-KEY-008 | Ctrl+L | Redraws the screen. | None. | impossible | Terminal redraw with no meaning in a window. |
@@ -298,8 +298,8 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-SES-001 | Resume | `claude --resume`, `/resume` picker. | `--resume <id>`; list transcripts. | partial | Any of Claude Code conversations for the folder can be carried on from `/resume`; only this folder is listed. |
 | CC-SES-002 | Continue most recent | `claude -c`. | `--continue`. | missing | |
 | CC-SES-003 | Fork or branch | `--fork-session`, `/branch`, `/fork`. | `--resume <id> --fork-session`, `--resume-session-at`. | partial | The whole conversation is copied; not from a chosen message (`--resume-session-at`). |
-| CC-SES-004 | Rewind conversation | Esc Esc, `/rewind`; old prompt back in the box. | `rewind_conversation` (`prefillText`). | missing | |
-| CC-SES-005 | Rewind code | Rewind menu "restore code". | `rewind_files` with the checkpointing env var. | missing | |
+| CC-SES-004 | Rewind conversation | Esc Esc, `/rewind`; old prompt back in the box. | `rewind_conversation` (`prefillText`). | done | |
+| CC-SES-005 | Rewind code | Rewind menu "restore code". | `rewind_files` with the checkpointing env var. | done | |
 | CC-SES-006 | Summarize from here or up to here | Rewind menu rows; "Summarized conversation" marker. | No control request found. | missing | |
 | CC-SES-007 | Compact | `/compact`, automatic. | Message `/compact`; `--autocompact`. | partial | No indicator. |
 | CC-SES-008 | Clear | `/clear` in the same session. | Message `/clear` plus `conversation_reset`, or a new process. | partial | A new Relay session instead. |

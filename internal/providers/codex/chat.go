@@ -66,6 +66,8 @@ type Chat struct {
 	reviews    bool
 	// looked counts the lookups asked of Codex.
 	looked int
+	// began is the turn each message of the person's began, by the message's item.
+	began map[string]string
 	// queued are the messages that wait in Codex's queue for the turn to end.
 	queued []chat.Queued
 	// drafts is how each draft the person sent with attachments reads in the
@@ -981,6 +983,16 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			return
 		}
 		c.to.Put(chat.Item{ID: "user:" + head.ID, Kind: chat.KindUser, Text: text, Done: true, Parent: parent, AtMs: at})
+		if parent == "" && turn != "" {
+			// The turn a message of the person's began is where the thread
+			// is taken back to when they go back to that message.
+			c.mu.Lock()
+			if c.began == nil {
+				c.began = map[string]string{}
+			}
+			c.began["user:"+head.ID] = turn
+			c.mu.Unlock()
+		}
 		if when == finished && parent == "" {
 			c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: session, Turn: turn, Digest: digest(line)})
 			c.resume()

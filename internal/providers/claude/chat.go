@@ -128,7 +128,13 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
+	// Claude Code keeps the files as they were at each message, so that the
+	// person can go back to one.
+	env := c.Env
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, append(slices.Clone(env), checkpoints), os.Stderr
 	// Asked to stop, Claude Code is interrupted first so that it ends its turn.
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second

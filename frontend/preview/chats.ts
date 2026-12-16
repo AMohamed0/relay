@@ -417,7 +417,7 @@ export function conversations(host: Host) {
     ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
     : provider === "antigravity"
       ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", working: "esc to interrupt" }
-      : { items: ["claude-opus-5-5 high"], empty: "? for shortcuts", working: "esc to interrupt" };
+      : { items: ["claude-opus-5-5 high"], empty: "? for shortcuts", working: "esc to interrupt", rewind: ["both", "conversation", "code"] };
 
   // Each session's mode, as its stand-in provider would report it.
   const moded = new Map<string, Modes>();
@@ -428,6 +428,17 @@ export function conversations(host: Host) {
 
   const service = {
     Unqueue: async (_view: string, _id: string) => {},
+    // Going back: the message and everything after it leave the conversation.
+    Rewind: async (view: string, item: string, way: string) => {
+      const session = views.get(view);
+      if (!session) throw new Error("this conversation is no longer open: open the session again");
+      const all = talk(session).items;
+      const at = all.findIndex((one) => one.id === item);
+      if (way !== "code" && at >= 0) {
+        all.splice(at);
+        for (const [open, of] of views) if (of === session) void Events.Emit(RelayChatUpdated, { view: open, updates: [{ snapshot: structuredClone({ commands: offered[host.provider(session)] ?? [], modes: modes(session), around: around(host.provider(session)), items: all, state: talk(session).state }) }], problem: "" });
+      }
+    },
     // The person's own shell command, shown with what it printed.
     Shell: async (view: string, command: string) => {
       const session = views.get(view);

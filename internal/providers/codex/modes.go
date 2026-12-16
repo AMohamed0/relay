@@ -228,7 +228,7 @@ func (c *Chat) publishAround() {
 	around := chat.Around{
 		Placeholder: "Ask Codex to do anything", Meter: s.usage.meter(),
 		Empty: "? for shortcuts", Drafting: "tab to queue message", Working: "esc to interrupt",
-		Queue: queued, QueueTitle: "Queued follow-up inputs",
+		Queue: queued, QueueTitle: "Queued follow-up inputs", Rewind: []string{chat.RewindConversation},
 	}
 	if model := strings.TrimSpace(s.model + " " + s.effort); model != "" {
 		around.Items = append(around.Items, model)
@@ -391,5 +391,29 @@ func (c *Chat) Unqueue(id string) error {
 		if no != nil {
 			c.notice("", "Codex did not take the message back: "+no.Message)
 		}
+	})
+}
+
+// Rewind takes the thread back to before a message of the person's, as Esc
+// twice does in Codex's terminal: the message and everything after it leave
+// the thread. Codex does not take back what it changed in files.
+func (c *Chat) Rewind(item, what string) error {
+	c.mu.Lock()
+	thread, turn, busy := c.thread, c.began[item], c.turn != ""
+	c.mu.Unlock()
+	switch {
+	case what != chat.RewindConversation:
+		return errors.New("Codex goes back in the conversation only, and leaves files as they are")
+	case turn == "":
+		return errors.New("pick one of your own messages to go back to")
+	case busy:
+		return errors.New("wait for this turn to finish, or stop it, before going back")
+	}
+	return c.call("thread/revert", map[string]string{"threadId": thread, "beforeTurnId": turn}, func(_ json.RawMessage, no *refusal) {
+		if no != nil {
+			c.notice("", "Codex did not go back: "+no.Message)
+			return
+		}
+		chat.Cut(c.to, item)
 	})
 }

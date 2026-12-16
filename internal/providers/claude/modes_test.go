@@ -179,3 +179,40 @@ func TestAForkIsACopyUnderANameOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// Going back asks Claude Code for each thing to restore. The conversation is
+// cut only once Claude Code says it went back, and a refusal is told.
+func TestGoingBackAsksClaudeCodeAndCutsOnlyWhenItWentBack(t *testing.T) {
+	told, typed := &chat.Host{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed}
+	message := "10000000-0000-4000-8000-000000000007"
+	told.Put(chat.Item{ID: "user:" + message, Kind: chat.KindUser, Text: "Fix the parser", Done: true})
+	told.Put(chat.Item{ID: "reply", Kind: chat.KindText, Text: "Done.", Done: true})
+	if err := c.Rewind("reply", chat.RewindBoth); err == nil || typed.Len() != 0 {
+		t.Fatalf("went back to a reply: %v", err)
+	}
+	if err := c.Rewind("user:"+message, chat.RewindBoth); err != nil {
+		t.Fatal(err)
+	}
+	sent := typed.String()
+	if !strings.Contains(sent, `"subtype":"rewind_files","user_message_id":"`+message+`"`) || !strings.Contains(sent, `"subtype":"rewind_conversation","target_message_uuid":"`+message+`"`) {
+		t.Fatalf("asked %s", sent)
+	}
+	if len(told.Snapshot().Items) != 2 {
+		t.Fatal("the conversation was cut before Claude Code went back")
+	}
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"relay-rewind-talk:user:`+message+`","subtype":"success","response":{"rewound":true,"prefillText":"Fix the parser"}}}`))
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"relay-rewind-code:user:`+message+`","subtype":"success","response":{"canRewind":true,"filesChanged":["a.go","b.go"],"insertions":3,"deletions":1}}}`))
+	items := told.Snapshot().Items
+	if len(items) != 1 || items[0].Text != "Restored 2 files (+3 -1)." {
+		t.Errorf("after going back the conversation is %+v", items)
+	}
+	typed.Reset()
+	if err := c.Rewind("user:"+message, chat.RewindCode); err != nil || strings.Contains(typed.String(), "rewind_conversation") {
+		t.Errorf("restoring the code alone asked %s, %v", typed.String(), err)
+	}
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"relay-rewind-code:user:`+message+`","subtype":"success","response":{"canRewind":false,"error":"No file checkpoint found for this message."}}}`))
+	if shown := told.Snapshot().Items; !strings.Contains(shown[len(shown)-1].Text, "No file checkpoint found") || !shown[len(shown)-1].Warn {
+		t.Errorf("a refusal is shown as %+v", shown[len(shown)-1])
+	}
+}

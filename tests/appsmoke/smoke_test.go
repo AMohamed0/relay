@@ -1961,6 +1961,35 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		}
 	}
 
+	// Esc twice in the empty box goes back to before a message of the
+	// person's, as in the provider's terminal. The message and what came
+	// after it leave the conversation, and the message goes back into the
+	// box. Claude Code asks what to restore; Codex goes back in the
+	// conversation alone. No model is called for this.
+	if provider != "antigravity" {
+		mine := `[...document.querySelectorAll(".pane .chat .item.user")].length`
+		before := p.read(mine)
+		esc := `(() => { const box = document.querySelector(".pane .composer textarea"); box.focus(); box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); })()`
+		p.do(esc)
+		p.do(esc)
+		p.until("the messages to go back to", `document.querySelectorAll(".pane .slash.rewind li").length > 0`)
+		enter := `(() => { const box = document.querySelector(".pane .composer textarea"); box.dispatchEvent(new KeyboardEvent("keydown", { key: %q, bubbles: true, cancelable: true })); })()`
+		p.do(fmt.Sprintf(enter, "Enter"))
+		if provider == "claude" {
+			p.until("what to restore", `[...document.querySelectorAll(".pane .slash.rewind li")].some((row) => row.textContent === "Restore conversation")`)
+			p.do(fmt.Sprintf(enter, "2"))
+		}
+		back := time.Now().Add(time.Minute)
+		for p.read(mine) == before || !strings.Contains(p.read(`document.querySelector(".pane .composer textarea").value`), "touch relay-proof.txt") {
+			if time.Now().After(back) {
+				t.Fatalf("%s never went back to before the last message (the box says %s); the conversation:\n%s", name, p.read(`document.querySelector(".pane .composer .problem")?.textContent ?? ""`), p.read(`smoke.screen()`))
+			}
+			time.Sleep(300 * time.Millisecond)
+		}
+		t.Logf("%s went back to before the last message: %s of the person's messages left", name, p.read(mine))
+		fill("")
+	}
+
 	store, err := storage.Open(ctx, filepath.Join(support, "relay.db"))
 	if err != nil {
 		t.Fatal(err)
