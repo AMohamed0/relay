@@ -175,6 +175,8 @@ type Option struct {
 	Style string `json:"style,omitempty"`
 	// Default marks the answer Enter gives.
 	Default bool `json:"default,omitempty"`
+	// Key is the letter the provider's terminal gives the answer, when it gives one.
+	Key string `json:"key,omitempty"`
 }
 
 // Question is one thing a provider asks the person to choose or say.

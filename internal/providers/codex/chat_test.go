@@ -448,9 +448,9 @@ func TestApprovalsWaitForThePersonAndCarryTheirAnswer(t *testing.T) {
 			// The prompt reads as in Codex's terminal, with the change itself.
 			want := chat.Ask{Kind: chat.AskPermission, Title: "Asks before changing", Detail: "note.txt", Diff: "+hello",
 				Prompt: "Would you like to make the following edits?", Reason: "Tell Codex what to do differently", Options: []chat.Option{
-					{ID: "allow", Label: "Yes, proceed", Style: chat.StyleAllow, Default: true},
-					{ID: "always", Label: "Yes, and don't ask again for these files", Style: chat.StyleAlways},
-					{ID: "cancel", Label: "No, and tell Codex what to do differently", Style: chat.StyleDeny},
+					{ID: "allow", Label: "Yes, proceed", Style: chat.StyleAllow, Default: true, Key: "y"},
+					{ID: "always", Label: "Yes, and don't ask again for these files", Style: chat.StyleAlways, Key: "a"},
+					{ID: "cancel", Label: "No, and tell Codex what to do differently", Style: chat.StyleDeny, Key: "n"},
 				}}
 			if ask.Kind != chat.KindAsk || ask.Done || fmt.Sprint(*ask.Ask) != fmt.Sprint(want) {
 				t.Errorf("the ask = %+v, want %+v", ask.Ask, want)

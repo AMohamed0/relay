@@ -242,3 +242,27 @@ func TestWarningsAreKeptForTheWarningsCommand(t *testing.T) {
 		t.Errorf("warnings: %+v", card)
 	}
 }
+
+// A form an MCP server asks for through Codex is asked as questions and
+// answered in the form the server takes. A link is shown with its message.
+func TestAnMCPServersFormIsAskedThroughCodex(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":20,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"form","_meta":null,"message":"Which queue?",
+	"requestedSchema":{"type":"object","properties":{"queue":{"type":"string","enum":["triage","backlog"]}},"required":["queue"]}}}`))
+	if ask := rec.item("ask:20").Ask; ask == nil || ask.Title != "Has a question from tickets" || len(ask.Questions) != 1 {
+		t.Fatalf("the form is asked as %+v", ask)
+	}
+	if err := c.Answer(chat.Command{Ask: "ask:20", Answers: map[string][]string{"queue": {"backlog"}}}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "the answer", sent(wrote), []string{`{"id":20,"result":{"_meta":null,"action":"accept","content":{"queue":"backlog"}}}`})
+	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":21,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"url","_meta":null,"message":"Sign in","url":"https://example.com/auth","elicitationId":"e"}}`))
+	if err := c.Answer(chat.Command{Ask: "ask:21", Option: "decline"}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "the answer to the link", sent(wrote), []string{`{"id":21,"result":{"_meta":null,"action":"decline","content":null}}`})
+	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":22,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"openai/userVerification","_meta":null,"title":"x","description":"y","challenge":"z"}}`))
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"id":22,"error"`) {
+		t.Errorf("a request Relay cannot show was answered %v", got)
+	}
+}

@@ -172,12 +172,12 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-056 | Right in backtrack | Next prompt. | `thread/revert`. | missing | |
 | CX-KEY-057 | Enter in backtrack | Confirm edit of that prompt. | `thread/revert`. | done | |
 | CX-KEY-058 | Agents view keys | Groups, o resume, search, n new, w worktree, f fork, r rename, x stop, a archive, Backspace delete, h hide, p pin, g grouping. | `thread/list`, `thread/resume`, `thread/fork`, `thread/name/set`, `turn/interrupt`, `thread/archive`, `thread/delete`. | missing | |
-| CX-KEY-059 | Approval `y` | Approve once. | Reply `accept`. | missing | Buttons only. |
-| CX-KEY-060 | Approval `a` | Approve for the session. | Reply `acceptForSession`. | missing | Buttons only. |
-| CX-KEY-061 | Approval `p` | Approve for the command prefix. | Reply with the exec-policy amendment. | missing | Owner decision 2026-12-16: to be built. |
-| CX-KEY-062 | Approval `d` | Deny and continue. | Reply `decline`. | missing | Buttons only. |
-| CX-KEY-063 | Approval Esc or `n` | Decline and tell Codex what to do differently. | Reply `cancel`. | missing | |
-| CX-KEY-064 | Approval `c` | Cancel. | Reply `cancel`. | missing | |
+| CX-KEY-059 | Approval `y` | Approve once. | Reply `accept`. | done | |
+| CX-KEY-060 | Approval `a` | Approve for the session. | Reply `acceptForSession`. | done | |
+| CX-KEY-061 | Approval `p` | Approve for the command prefix. | Reply with the exec-policy amendment. | done | |
+| CX-KEY-062 | Approval `d` | Deny and continue. | Reply `decline`. | done | |
+| CX-KEY-063 | Approval Esc or `n` | Decline and tell Codex what to do differently. | Reply `cancel`. | partial | n picks the answer that tells Codex what to do differently; Esc picks the last no, which for most prompts is the same. |
+| CX-KEY-064 | Approval `c` | Cancel. | Reply `cancel`. | missing | The cancel key of MCP forms is not given. |
 | CX-KEY-065 | Approval `o` | Open the requesting thread. | Subagent thread view. | missing | |
 | CX-KEY-066 | Approval Ctrl+A | Approval full screen. | Relay does this itself. | missing | |
 
@@ -299,7 +299,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-ASK-004 | Terminal input approval | `Would you like to send input to terminal <id>?` with an `Input:` line. | Same as a command. | missing | Shown as a command with empty detail. |
 | CX-ASK-005 | File change approval | `Would you like to make the following edits?` with the diff; `Yes, proceed`, `Yes, and don't ask again for these files`, `No, and tell Codex what to do differently` (`cancel`). | Reply `{decision}`. Relay lists files with Allow and Deny. | partial | Question, diff and answers match; the Description and Destination lines and letter keys are missing. |
 | CX-ASK-006 | Permissions request | `Would you like to grant these permissions?`: for this turn, for this turn with strict auto review, for this session, `No, continue without permissions`. | Reply with `scope` and `strictAutoReview`. | partial | Question and all four answers match, strict auto review included; the rule line and letter keys are missing. |
-| CX-ASK-007 | MCP elicitation | Form from `requestedSchema`, or a link in URL mode; `Accept without optional fields`, `Decline and continue`, `Cancel this request`. | Reply `{action, content}`. | missing | Relay refuses with an error and a notice. |
+| CX-ASK-007 | MCP elicitation | Form from `requestedSchema`, or a link in URL mode; `Accept without optional fields`, `Decline and continue`, `Cancel this request`. | Reply `{action, content}`. | partial | A flat form is asked as questions and a link with Accept, Decline and continue and Cancel this request; OpenAI form and user-verification modes are turned down with a notice. |
 | CX-ASK-008 | Legacy exec and patch approvals | Same dialogs for `execCommandApproval` and `applyPatchApproval`. | `approved`, `approved_for_session`, `denied`, `abort`. Relay maps them. | partial | Same label and option gaps as the new approvals. |
 | CX-ASK-009 | Dynamic tool call | Not shown unless dynamic tools are registered. | `item/tool/call`. Relay registers none and refuses. | done | |
 | CX-ASK-010 | Auth refresh and attestation | Not user-facing. | Relay refuses; it never uses external tokens. | done | |

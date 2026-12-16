@@ -120,6 +120,10 @@ type request struct {
 	permissions json.RawMessage
 	// questions are the IDs of what a question asked, in its order.
 	questions []string
+	// form is the form an MCP server asked for, when the request is one,
+	// and asked the questions it was laid out as.
+	form  *chat.Form
+	asked *chat.Ask
 }
 
 // call is a request Relay makes, and reply its answer to one of Codex's.
@@ -574,6 +578,20 @@ func (c *Chat) Answer(a chat.Command) error {
 func (r request) answer(a chat.Command) (result any, said string) {
 	said = r.labels[a.Option]
 	switch r.method {
+	case "mcpServer/elicitation/request":
+		switch {
+		case r.form == nil && (a.Option == "accept" || a.Option == "decline" || a.Option == "cancel"):
+			return map[string]any{"action": a.Option, "content": nil, "_meta": nil}, said
+		case r.form != nil && a.Option == optionDeny:
+			return map[string]any{"action": "decline", "content": nil, "_meta": nil}, "Skipped"
+		case r.form != nil:
+			content, err := r.form.Content(r.asked, a)
+			if err != nil {
+				return nil, ""
+			}
+			return map[string]any{"action": "accept", "content": content, "_meta": nil}, "Answered"
+		}
+		return nil, ""
 	case "item/tool/requestUserInput":
 		answers, told := map[string]map[string][]string{}, []string{}
 		for _, question := range r.questions {
@@ -1310,13 +1328,7 @@ func (c *Chat) asked(m message, line []byte) {
 	case "item/tool/requestUserInput":
 		c.question(m, line)
 	case "mcpServer/elicitation/request":
-		var p struct {
-			Server string `json:"serverName"`
-		}
-		_ = json.Unmarshal(m.Params, &p)
-		c.refuse(m)
-		// The tool that asked fails with nothing to say why.
-		c.notice("", "The MCP server "+p.Server+" asked for something Relay cannot show yet, so it was turned down.")
+		c.elicitation(m, line)
 	default:
 		c.refuse(m)
 	}
