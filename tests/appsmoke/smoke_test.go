@@ -695,6 +695,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("Codex chosen", `document.querySelector('[aria-label="What should Codex work on?"]')`)
 	p.do(`smoke.fill("What should Codex work on?", "review the change"); smoke.submit(smoke.field("What should Codex work on?"))`)
 	p.until("two sessions", `smoke.text(".session b").length === 2`)
+	// The split is offered once the second session is known to the open one.
+	p.until("the split offered", `[...document.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "Split view" || b.textContent.trim() === "Split view")`)
 	p.do(`smoke.click("Split view")`)
 	p.until("two panes", `document.querySelectorAll(".pane").length === 2 && !document.querySelector(".inspect")`)
 	// Only the second pane has a Focus button, and the two headings are level all the same.
