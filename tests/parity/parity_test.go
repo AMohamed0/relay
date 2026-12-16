@@ -23,7 +23,7 @@ import (
 // sees that it was meant.
 var remaining = map[string]int{
 	"claude-code.md": 196,
-	"codex.md":       271,
+	"codex.md":       270,
 	"antigravity.md": 162,
 }
 

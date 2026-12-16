@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -264,5 +265,21 @@ func TestAnMCPServersFormIsAskedThroughCodex(t *testing.T) {
 	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":22,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"openai/userVerification","_meta":null,"title":"x","description":"y","challenge":"z"}}`))
 	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"id":22,"error"`) {
 		t.Errorf("a request Relay cannot show was answered %v", got)
+	}
+}
+
+// /init sends the prompt Codex's own terminal sends, word for word.
+func TestInitSendsCodexsOwnPrompt(t *testing.T) {
+	c, _, wrote := midway(threadEdit)
+	if err := c.Slash("init", ""); err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Method string
+		Params struct{ Input []struct{ Text string } }
+	}
+	if json.Unmarshal(wrote.Bytes(), &sent) != nil || sent.Method != "turn/start" || len(sent.Params.Input) != 1 ||
+		!strings.HasPrefix(sent.Params.Input[0].Text, "Generate a file named AGENTS.md that serves as a contributor guide for this repository.") {
+		t.Errorf("wrote %.300s", wrote.String())
 	}
 }

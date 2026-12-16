@@ -31,7 +31,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | partial | `/fork` starts a new session on the copy `thread/fork` makes; no name argument. |
 | CX-CMD-024 | `/worktree` | "start or continue a conversation in a new worktree" (gated). | Local git, then `thread/start {cwd}`. Relay has its own worktree feature. | missing | |
 | CX-CMD-025 | `/app` | "continue this session in the Desktop app". | No app-server route: opens a `codex://` link. | missing | |
-| CX-CMD-026 | `/init` | "create an AGENTS.md file with instructions for Codex": submits a canned prompt. | `turn/start` with the CLI's init prompt text. | missing | Codex sends a canned prompt from its own source (Apache-2.0), which Relay would have to carry with its license notice; held for the owner. |
+| CX-CMD-026 | `/init` | "create an AGENTS.md file with instructions for Codex": submits a canned prompt. | `turn/start` with the CLI's init prompt text. | done | |
 | CX-CMD-027 | `/config` | "configure Codex preferences": config panel, works while disconnected. | `config/read`, `config/value/write`, `config/batchWrite`. Relay `/settings` opens Relay settings. | missing | |
 | CX-CMD-028 | `/compact` | "summarize conversation to prevent hitting the context limit", with a "Compacting" indicator. | `thread/compact/start`; Relay shows a note when it finishes. | partial | No "Compacting" indicator while it runs. |
 | CX-CMD-029 | `/recap` | "summarize the current conversation now": loading row, then a recap cell. | Ephemeral `thread/start` plus `turn/start` with the recap prompt. | missing | |

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,12 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 )
+
+// initPrompt is the prompt Codex's terminal sends for /init, copied from
+// Codex under its Apache 2.0 licence. codexprompts/README.md says where from.
+//
+//go:embed codexprompts/init.md
+var initPrompt string
 
 // The command menu is scoped to a single app-server connection. Skill paths
 // come only from that server, never from the window or a parsed prompt.
@@ -199,6 +206,7 @@ func (c *Chat) publishCommands() {
 		{Name: "hooks", Description: "List configured hooks"},
 		{Name: "skills", Description: "Browse enabled skills", Argument: "[name and task]"},
 		{Name: "warnings", Description: "view retained warnings and diagnostic details"},
+		{Name: "init", Description: "create an AGENTS.md file with instructions for Codex"},
 	}
 	if fast != "" {
 		current := "off"
@@ -227,7 +235,7 @@ func (c *Chat) Slash(name, args string) error {
 		return errors.New("wait for Codex to finish opening this thread")
 	}
 	args = strings.TrimSpace(args)
-	if args != "" && slices.Contains([]string{"default", "compact", "status", "context", "pwd", "cwd", "ps", "stop", "clean", "apps", "plugins", "hooks"}, name) {
+	if args != "" && slices.Contains([]string{"default", "compact", "status", "context", "pwd", "cwd", "ps", "stop", "clean", "apps", "plugins", "hooks", "init", "warnings"}, name) {
 		return fmt.Errorf("/%s takes no arguments", name)
 	}
 	switch name {
@@ -289,6 +297,12 @@ func (c *Chat) Slash(name, args string) error {
 			}
 			c.note("", "Codex stopped background terminals for this thread.", false)
 		})
+	case "init":
+		// The prompt Codex's own terminal sends for /init, word for word.
+		if busy {
+			return errors.New("wait for this turn to finish before running /init")
+		}
+		return c.sendInput([]map[string]string{{"type": "text", "text": initPrompt}})
 	case "goal":
 		return c.goal(thread, args)
 	case "warnings":
