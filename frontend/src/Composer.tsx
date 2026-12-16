@@ -315,6 +315,11 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       void takeBack(last.id, last.text);
       return done();
     }
+    if (around?.suggestion && !text && !attachments.length && bare && (event.key === "Tab" || event.key === "ArrowRight")) {
+      // Tab or Right takes the prompt the provider suggests, as in its terminal.
+      setText(around.suggestion);
+      return done();
+    }
     if (provider === "codex" && event.key === "F2" && bare) {
       // F2 opens Codex's warnings.
       void Chats.Slash(view, "warnings", "").catch((error) => setProblem(message(error)));
@@ -401,7 +406,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         {...draft.input}
         onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
         aria-label={`Message ${name} in ${session.title}`}
-        placeholder={held || around?.placeholder || `Message ${name}`}
+        placeholder={held || around?.suggestion || around?.placeholder || `Message ${name}`}
         disabled={!!held}
         value={text}
         onKeyDown={onKeyDown}

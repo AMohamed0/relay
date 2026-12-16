@@ -66,6 +66,8 @@ func (l Launch) ChatArgv() ([]string, error) {
 	argv := []string{l.Executable, "--print", "--verbose",
 		"--input-format", "stream-json", "--output-format", "stream-json",
 		"--include-partial-messages", "--replay-user-messages",
+		// The lines its terminal shows for hooks, and the prompt it suggests next.
+		"--include-hook-events", "--prompt-suggestions",
 		"--permission-prompt-tool", "stdio",
 		"--settings", l.Settings, "--permission-mode", l.Mode}
 	if l.Model != "" {

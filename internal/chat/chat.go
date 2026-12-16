@@ -302,6 +302,9 @@ type Around struct {
 	// in the order they will go, under the heading the terminal gives them.
 	Queue      []Queued `json:"queue,omitempty"`
 	QueueTitle string   `json:"queueTitle,omitempty"`
+	// Suggestion is the prompt the provider suggests the person send next,
+	// shown dimmed in the empty box until they type.
+	Suggestion string `json:"suggestion,omitempty"`
 	// Rewind are the ways the provider can go back to an earlier message
 	// of the person's, in the order its terminal offers them: both, the
 	// conversation alone, or the files alone. Empty means it cannot.

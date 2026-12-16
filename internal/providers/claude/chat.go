@@ -81,6 +81,10 @@ type Chat struct {
 	exports []string
 	// background are the tasks Claude Code runs in the background.
 	background []backgroundTask
+	// compaction is the notice of a compaction under way, turnName names
+	// the turn under way, meter is the context-left warning shown by the
+	// box, and suggestion the prompt Claude Code suggests next.
+	compaction, turnName, meter, suggestion string
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -235,6 +239,14 @@ func (c *Chat) Send(text string) error {
 // say writes one user message. plain marks it as text that must not be run
 // as a command. Claude Code 2.1.347 takes the mark in its print mode.
 func (c *Chat) say(body any, plain bool) error {
+	// A suggestion is for the empty box. Once something is sent it is gone.
+	c.mu.Lock()
+	dropped := c.suggestion != ""
+	c.suggestion = ""
+	c.mu.Unlock()
+	if dropped {
+		c.publishAround()
+	}
 	message := map[string]any{
 		"type": "user", "parent_tool_use_id": nil,
 		"message": map[string]any{"role": "user", "content": body},
@@ -424,14 +436,24 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.updateCommands(line)
 		case "background_tasks_changed":
 			c.backgrounded(line)
+		case "compact_boundary":
+			c.compacting("", line)
+		case "api_retry":
+			c.retrying(line)
+		case "hook_response":
+			c.hooked(line)
 		case "init", "status":
 			// Claude Code names its permission mode when it starts and
-			// whenever the mode changes.
+			// whenever the mode changes, and says when it is compacting.
 			var said struct {
-				Mode string `json:"permissionMode"`
+				Mode   string  `json:"permissionMode"`
+				Status *string `json:"status"`
 			}
 			if json.Unmarshal(line, &said) == nil {
 				c.moded(said.Mode)
+				if said.Status != nil && *said.Status == "compacting" {
+					c.compacting("compacting", line)
+				}
 			}
 		}
 	case "user":
@@ -461,6 +483,8 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.settle(ask, "No longer needed")
 			c.to.State(chat.State{Status: chat.StatusWorking})
 		}
+	case "prompt_suggestion":
+		c.suggested(line)
 	case "rate_limit_event":
 		c.to.Usage(limits(m.Limits, c.now()))
 	case "result":
@@ -798,7 +822,12 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Lock()
 	stopped := c.stopping
-	c.stopping = false
+	c.stopping, c.turnName = false, ""
+	c.mu.Unlock()
+	// How full the context is after the turn says whether to warn that
+	// Claude Code will compact soon.
+	_ = c.write(map[string]any{"type": "control_request", "request_id": contextRequest, "request": map[string]string{"subtype": "get_context_usage", "detail": "summary"}})
+	c.mu.Lock()
 	// Whatever was still waiting or running when the turn ended is over.
 	waiting, running := c.shown, c.steps
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}

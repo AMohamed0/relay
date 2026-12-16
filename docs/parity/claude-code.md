@@ -173,7 +173,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-021 | Ctrl+J | Newline. | Host-local. | done | |
 | CC-IN-022 | `ultrathink` keyword | Adds an in-context instruction, raises the turn to `xhigh` and draws the word in rainbow colours. | Word in the message; per-turn raise for a host to check. | missing | No rainbow, no raise. |
 | CC-IN-023 | Queue while working | Enter queues; queued entries shown in grey; Up takes them back; Ctrl+Enter sends now. | `uuid` plus `priority` `next`, `later` or `now`; `cancel_async_message`. | partial | Messages can be sent mid-turn, but no queued list, no take-back, and steer is refused. |
-| CC-IN-024 | Prompt suggestions | Grey suggestion after a reply; Tab or Right accepts. | `--prompt-suggestions`, then `prompt_suggestion` lines. | missing | |
+| CC-IN-024 | Prompt suggestions | Grey suggestion after a reply; Tab or Right accepts. | `--prompt-suggestions`, then `prompt_suggestion` lines. | partial | Claude Code is asked for suggestions and one is shown in the empty box, Tab or Right takes it; not seen live yet, since a one-word reply gets none. |
 | CC-IN-025 | First-open example prompt | Grey example from git history. | Host-local. | missing | |
 | CC-IN-026 | Command history | Up and Down per working directory, across sessions, from `~/.claude/history.jsonl`. | Host reads and writes the same file. | done | |
 | CC-IN-027 | Ctrl+R reverse search | Inline search or dialog with session, project and all scopes. | Host-local over the same store. | partial | A search list over the history of this folder; no session, project and all scopes. |
@@ -213,7 +213,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-024 | Option+O | Toggles fast mode. | `/fast`. | missing | |
 | CC-KEY-025 | Ctrl+_, Ctrl+Shift+- | Undo an input edit. | Native undo. | partial | Cmd+Z works; Ctrl+_ does not. |
 | CC-KEY-026 | Tab | Accepts a suggestion; on a permission prompt opens a comment field. | Host-local. | partial | Tab accepts in menus; no comment on approval. |
-| CC-KEY-027 | Right arrow | Accepts the prompt suggestion. | Host-local. | missing | |
+| CC-KEY-027 | Right arrow | Accepts the prompt suggestion. | Host-local. | done | |
 | CC-KEY-028 | Left arrow on empty prompt | Opens the agent view. | None. | impossible | Terminal agent view with no route; Relay's sidebar lists sessions instead. |
 | CC-KEY-029 | `?` on empty prompt | Shortcut help. | Host-local. | done | |
 | CC-KEY-030 | Space hold or tap | Push to talk dictation. | Host-local. | missing | |
@@ -246,7 +246,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-BOX-002 | Custom status line script | Runs the user's `statusLine` command with a JSON payload and prints its output. | Host runs the script itself with the same payload. | impossible | Print mode never runs the script (the spike's script wrote nothing in four runs); Relay could run it itself, not built. |
 | CC-BOX-003 | Permission mode indicator | "Manual", "accept edits on", "plan mode on" or "auto mode" under the prompt with a Shift+Tab hint. | `initialize.current_permission_mode`, `system/status.permissionMode`. | done | |
 | CC-BOX-004 | Model and effort indicator | Model name in the footer and status panel. | `get_settings.applied`, `system/init.model`. | partial | The model and effort are shown by the box as Claude Code reports them; the terminal shows the model by its display name. |
-| CC-BOX-005 | Context-left warning | "Context left until auto-compact: N%" near the limit. | `get_context_usage {detail:"summary"}`. | missing | |
+| CC-BOX-005 | Context-left warning | "Context left until auto-compact: N%" near the limit. | `get_context_usage {detail:"summary"}`. | done | |
 | CC-BOX-006 | Token and cost | Tokens in the spinner; `/usage` and `/cost`. | `result.total_cost_usd`, `result.usage`, `get_usage`, `get_session_cost`. | partial | Plan limits only. |
 | CC-BOX-007 | Spinner | Animated verb, elapsed seconds, tokens, "esc to interrupt", "Cooked for Ns" after a reply. | Host-local; `tool_progress`, `thinking_tokens`, `system/status`. | partial | Working, elapsed time, `esc to interrupt` and Stop; no verbs, tokens or turn duration. |
 | CC-BOX-008 | Tips | Spinner tips (`spinnerTipsEnabled`, `spinnerTipsOverride`). | `spinnerTipsOverride` from settings; built-in tips not exposed. | missing | |
@@ -283,13 +283,13 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-TXT-004 | Diffs | Coloured, line-numbered, syntax-highlighted hunks. | `tool_use_result.structuredPatch`. | partial | No line numbers or syntax colours. |
 | CC-TXT-005 | Subagents | Nested block with agent type, tool count and tokens; panel for background agents. | `parent_tool_use_id`, `task_*` messages, `--forward-subagent-text`. | partial | Helper steps nest under "Delegated"; no type, progress, tokens or the subagent's text. |
 | CC-TXT-006 | Plan rendering | Plan shown as Markdown in a box. | `ExitPlanMode` `input.plan`. | done | |
-| CC-TXT-007 | Auto-compact notice | "Compacting conversation", then a boundary line. | `system/status compacting`, `system/compact_boundary`. | missing | |
-| CC-TXT-008 | API retry | "API error, retrying in Ns (attempt x/y)". | `system/api_retry`. | missing | Only the final failure text. |
+| CC-TXT-007 | Auto-compact notice | "Compacting conversation", then a boundary line. | `system/status compacting`, `system/compact_boundary`. | done | |
+| CC-TXT-008 | API retry | "API error, retrying in Ns (attempt x/y)". | `system/api_retry`. | done | |
 | CC-TXT-009 | Rate limit messages | Limit reached line with reset time. | `rate_limit_event`, `result` error text. | partial | Usage page only; no line in the chat. |
 | CC-TXT-010 | Automatic wait for limit reset | Waits for the limit to reset, then continues. | None. | impossible | The docs say the row "isn't available" for `-p` runs; Relay shows the failure text instead. |
 | CC-TXT-011 | Interrupted marker | "Interrupted by user" under the turn. | `result` after `interrupt`. | partial | Relay says "Stopped." |
 | CC-TXT-012 | Automatic session recap | One-line recap after being away. | None. | impossible | The docs say it "never appears in non-interactive mode"; `/recap` works on demand. |
-| CC-TXT-013 | Hook output | Hook messages in the transcript. | `hook_started`, `hook_response` (`--include-hook-events`). | missing | |
+| CC-TXT-013 | Hook output | Hook messages in the transcript. | `hook_started`, `hook_response` (`--include-hook-events`). | partial | A hook line is shown when the hook printed something or failed; hooks that ran quietly have none. |
 
 ## Sessions
 

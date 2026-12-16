@@ -65,6 +65,19 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 	}
 	// The model Claude Code runs, with its thinking level, is shown by the
 	// box, as its terminal's status line shows it.
-	around := chat.Around{Working: "esc to interrupt", Empty: "? for shortcuts", Items: []string{strings.TrimSpace(s.model + " " + s.effort)}, Rewind: rewinds}
+	c.publishAround()
+}
+
+// publishAround tells the window what Claude Code's terminal shows around
+// its box: the model with its effort, the context-left warning near the
+// limit, the prompt it suggests next, and its key hints.
+func (c *Chat) publishAround() {
+	c.mu.Lock()
+	model := strings.TrimSpace(c.settings.model + " " + c.settings.effort)
+	around := chat.Around{Working: "esc to interrupt", Empty: "? for shortcuts", Meter: c.meter, Suggestion: c.suggestion, Rewind: rewinds}
+	c.mu.Unlock()
+	if model != "" {
+		around.Items = []string{model}
+	}
 	chat.PublishAround(c.to, around)
 }

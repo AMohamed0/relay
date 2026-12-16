@@ -43,6 +43,8 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 		c.modeAnswer(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case reply.ID == commandRequest && reply.Subtype == "success":
 		c.updateCommands(reply.Response)
+	case reply.ID == contextRequest:
+		c.leftAfter(reply.Response, reply.Subtype == "success")
 	case reply.ID == "relay-settings":
 		c.appliedSettings(reply.Response, reply.Subtype == "success")
 	}

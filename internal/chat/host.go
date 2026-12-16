@@ -222,7 +222,7 @@ func (h *Host) Around(around Around) {
 	defer h.mu.Unlock()
 	around.Items, around.Queue = append([]string(nil), around.Items...), append([]Queued(nil), around.Queue...)
 	if h.around != nil && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Empty == around.Empty &&
-		h.around.Drafting == around.Drafting && h.around.Working == around.Working && h.around.QueueTitle == around.QueueTitle &&
+		h.around.Drafting == around.Drafting && h.around.Working == around.Working && h.around.QueueTitle == around.QueueTitle && h.around.Suggestion == around.Suggestion &&
 		slices.Equal(h.around.Items, around.Items) && slices.Equal(h.around.Queue, around.Queue) && slices.Equal(h.around.Rewind, around.Rewind) {
 		return
 	}

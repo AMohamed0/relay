@@ -353,3 +353,37 @@ func TestAnMCPServersFormIsAskedAndAnswered(t *testing.T) {
 		t.Errorf("a link was answered %s, %v", typed.String(), err)
 	}
 }
+
+// What Claude Code's terminal shows while it works is shown too: compacting
+// and its end, a retry of the API, what a hook printed, the warning that
+// little context is left, and the prompt it suggests next.
+func TestClaudeCodesWorkingNoticesAreShown(t *testing.T) {
+	told, typed := &chat.Host{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed, asks: map[string]request{}, shown: map[string]chat.Item{}, steps: map[string]chat.Item{}}
+	c.read("s", []byte(`{"type":"system","subtype":"status","status":"compacting"}`))
+	c.read("s", []byte(`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":180000,"post_tokens":12000}}`))
+	c.read("s", []byte(`{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":2000,"error_status":529,"error":"overloaded"}`))
+	c.read("s", []byte(`{"type":"system","subtype":"api_retry","attempt":2,"max_retries":10,"retry_delay_ms":4000,"error_status":529,"error":"overloaded"}`))
+	c.read("s", []byte(`{"type":"system","subtype":"hook_response","hook_id":"h1","hook_name":"SessionStart:startup","hook_event":"SessionStart","output":"","stdout":"","stderr":"","outcome":"success"}`))
+	c.read("s", []byte(`{"type":"system","subtype":"hook_response","hook_id":"h2","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","output":"","stdout":"","stderr":"lint failed","exit_code":2,"outcome":"error"}`))
+	var shown []string
+	for _, item := range told.Snapshot().Items {
+		shown = append(shown, item.Text)
+	}
+	want := []string{"Conversation compacted automatically (180k → 12k tokens)", "API error (529), retrying in 4s (attempt 2/10)", "PreToolUse:Bash hook failed (exit code 2): lint failed"}
+	if !slices.Equal(shown, want) {
+		t.Errorf("shown %q\nwant %q", shown, want)
+	}
+	c.leftAfter(json.RawMessage(`{"percentage":86,"maxTokens":200000}`), true)
+	c.read("s", []byte(`{"type":"prompt_suggestion","suggestion":"Run the tests"}`))
+	if around := told.Snapshot().Around; around == nil || around.Meter != "Context left until auto-compact: 14%" || around.Suggestion != "Run the tests" {
+		t.Errorf("around the box: %+v", around)
+	}
+	c.leftAfter(json.RawMessage(`{"percentage":40,"maxTokens":200000}`), true)
+	if err := c.Send("go on"); err != nil {
+		t.Fatal(err)
+	}
+	if around := told.Snapshot().Around; around.Meter != "" || around.Suggestion != "" {
+		t.Errorf("with room left and a message sent, around the box: %+v", around)
+	}
+}
