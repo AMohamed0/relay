@@ -318,7 +318,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | CX-TXT-001 | Proposed plan | Plan mode's plan shown as a `Proposed Plan` markdown block. | `plan` item, `item/plan/delta`. Relay shows it as text. | partial | No `Proposed Plan` block. |
-| CX-TXT-002 | Plan updates | `Updated Plan` checklist (✔, □, in progress highlighted) with an explanation. | `turn/plan/updated`. Relay shows an "update_plan" tool row with text marks. | partial | Not a checklist cell; explanation not shown. |
+| CX-TXT-002 | Plan updates | `Updated Plan` checklist (✔, □, in progress highlighted) with an explanation. | `turn/plan/updated`. Relay shows an "update_plan" tool row with text marks. | done | |
 | CX-TXT-003 | User message | `›` block, images as `[Image #N]`, mentions highlighted. | `userMessage` item. Relay shows the text and attachment names. | partial | Images and mentions not shown as the CLI does. |
 | CX-TXT-004 | Agent message | Streamed markdown with highlighting, tables and links. | `item/agentMessage/delta`. Relay renders markdown. | done | |
 | CX-TXT-005 | Reasoning | Not a cell in the main view; drives the status header; full text in the Ctrl+T transcript. | `item/reasoning/summaryTextDelta`. Relay shows a folded Thinking row. | partial | Shown in the main view; no header use. |

@@ -149,7 +149,8 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
   const command = tool.title.trim();
   const long = command.includes("\n") || command.length > 96;
   const body = tool.diff !== "" || tool.output !== "";
-  const folds = body || long || helpers.length > 0;
+  const listed = (item.tasks?.length ?? 0) > 0;
+  const folds = body || long || listed || helpers.length > 0;
   const verb = tool.status === "running" ? (running[tool.verb] ?? tool.verb) : tool.verb;
   const heading = (
     <>
@@ -171,6 +172,17 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
         </div>
       )}
       {open && long && <pre className="code command">{command}</pre>}
+      {open && listed && (
+        <ul className="tasks">
+          {item.tasks!.map((task, i) => (
+            <li key={i + task.text} className={task.state}>
+              <span aria-hidden="true">{task.state === "done" ? "✔" : "□"}</span>
+              <span className="visually">{task.state === "done" ? "Done:" : task.state === "active" ? "In progress:" : "To do:"}</span>
+              <span className="what">{task.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
       {open && body && <Body tool={tool} query={query} />}
       {open && helpers.length > 0 && (
         <div className="under" role="group" aria-label={"What the helper did for " + command.split("\n", 1)[0]}>

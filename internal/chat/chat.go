@@ -76,6 +76,9 @@ type Item struct {
 	Tool *Tool `json:"tool,omitempty"`
 	Ask  *Ask  `json:"ask,omitempty"`
 	Card *Card `json:"card,omitempty"`
+	// Tasks is the provider's list of what it means to do, when a step sets
+	// or updates one: its todos, or the steps of its plan.
+	Tasks []Task `json:"tasks,omitempty"`
 	// AtMs is when the item began, in milliseconds since 1970. TookMs is
 	// how long thinking took, once it is done.
 	AtMs   int64 `json:"atMs"`
@@ -106,6 +109,19 @@ type Tool struct {
 	Added   int    `json:"added"`
 	Removed int    `json:"removed"`
 	Status  string `json:"status"`
+}
+
+// States of a task in a provider's list.
+const (
+	TaskPending = "pending"
+	TaskActive  = "active"
+	TaskDone    = "done"
+)
+
+// Task is one line of a provider's list of what it means to do.
+type Task struct {
+	Text  string `json:"text"`
+	State string `json:"state"`
 }
 
 // Kinds of ask.

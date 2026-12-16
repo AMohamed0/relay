@@ -855,20 +855,19 @@ func (c *Chat) told(m message, line []byte) {
 		if !ours || len(p.Plan) == 0 {
 			return
 		}
-		var lines []string
-		if why := strings.TrimSpace(p.Why); why != "" {
-			lines = append(lines, why)
-		}
+		// The plan is shown as the checklist Codex's terminal titles
+		// "Updated Plan", with what Codex says about the change.
+		var list []chat.Task
 		for _, part := range p.Plan {
-			mark := map[string]string{"completed": "[x] ", "inProgress": "[>] "}[part.Status]
-			if mark == "" {
-				mark = "[ ] "
+			state := map[string]string{"completed": chat.TaskDone, "inProgress": chat.TaskActive}[part.Status]
+			if state == "" {
+				state = chat.TaskPending
 			}
-			lines = append(lines, mark+part.Step)
+			list = append(list, chat.Task{Text: part.Step, State: state})
 		}
 		// One item a turn, which each new form of the plan takes the place of.
-		tool := chat.Tool{Verb: "Used", Title: "update_plan", Output: strings.Join(lines, "\n"), Status: chat.ToolOK}
-		c.to.Put(chat.Item{ID: "plan:" + p.TurnID, Kind: chat.KindTool, Tool: &tool, Done: true, Parent: parent})
+		tool := chat.Tool{Verb: "Updated Plan", Output: strings.TrimSpace(p.Why), Status: chat.ToolOK}
+		c.to.Put(chat.Item{ID: "plan:" + p.TurnID, Kind: chat.KindTool, Tool: &tool, Tasks: list, Done: true, Parent: parent})
 	case "serverRequest/resolved":
 		c.mu.Lock()
 		ask := ""

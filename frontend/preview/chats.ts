@@ -10,7 +10,7 @@ type Option = { id: string; label: string; hint?: string; style?: string; defaul
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
 type Tool = { verb: string; title: string; output: string; diff: string; added: number; removed: number; status: string };
 type Ask = { kind: string; title: string; detail: string; heading?: string; note?: string; prompt?: string; reason?: string; diff?: string; options: Option[]; questions: Question[]; answer: string };
-type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; card?: { title: string; lead?: string; sections: { title?: string; rows: { label: string; value?: string; note?: string; warn?: boolean }[] }[] }; atMs: number; tookMs?: number };
+type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; tasks?: { text: string; state: string }[]; card?: { title: string; lead?: string; sections: { title?: string; rows: { label: string; value?: string; note?: string; warn?: boolean }[] }[] }; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
 type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
 type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: Modes; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
@@ -221,6 +221,7 @@ function opening(): Record<string, Talk> {
         thought("The quota call already returns a weekly block that the reader drops. Reading it is a small change, and the reset needs its own type because it is a date.", 3100),
         step("Read", "internal/usage/antigravity.go"),
         step("Edited", "internal/usage/antigravity.go", { diff: weeklyDiff }),
+        step("Updated Plan", "", { output: "The readers are done, so the page is next." }, { tasks: [{ text: "Read each provider's reset time", state: "done" }, { text: "Format it on the Usage page", state: "active" }, { text: "Cover both in a test", state: "pending" }] }),
         step("Ran", "go test ./internal/usage/", { output: "ok  \trelay/internal/usage\t0.412s" }),
         reply("The weekly limit is read and stored beside the 5-hour window. All tests pass.\n\nThe usage page picks it up with no change: it draws every reading a provider returns."),
       ],

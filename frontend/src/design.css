@@ -384,3 +384,4 @@ dialog::backdrop{background:#07080ea6}
  table.rows th:nth-child(4),table.rows td:nth-child(4){display:none}
  h1{font-size:27px}
 }
+.visually{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

@@ -151,3 +151,13 @@ func TestAShellCommandIsRunAndHandedOverInTheTerminalsForm(t *testing.T) {
 		t.Error("the handed-over output would be shown as a message the person wrote")
 	}
 }
+
+// Claude Code's list of what it means to do is shown as a checklist, from
+// the tool call that sets it.
+func TestClaudeCodesTodosAreAChecklist(t *testing.T) {
+	list := todos("TodoWrite", json.RawMessage(`{"todos":[{"content":"Read the parser","status":"completed","activeForm":"Reading the parser"},{"content":"Fix the dates","status":"in_progress","activeForm":"Fixing the dates"},{"content":"Run the tests","status":"pending","activeForm":"Running the tests"}]}`))
+	want := []chat.Task{{Text: "Read the parser", State: chat.TaskDone}, {Text: "Fix the dates", State: chat.TaskActive}, {Text: "Run the tests", State: chat.TaskPending}}
+	if !slices.Equal(list, want) || step("TodoWrite", nil, "").Verb != "Update Todos" || todos("Bash", json.RawMessage(`{"todos":[{"content":"x"}]}`)) != nil {
+		t.Errorf("todos = %+v", list)
+	}
+}

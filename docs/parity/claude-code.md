@@ -278,7 +278,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | CC-TXT-001 | Thinking | "Thinking..." then "Thought for Ns"; Ctrl+O shows the text; token estimate. | `stream_event` thinking deltas; `system/thinking_tokens`. | partial | Folded with duration; no token estimate. |
-| CC-TXT-002 | Task checklist | Up to five items with pending, in progress and done marks; Ctrl+T. | Task or TodoWrite tool calls. | missing | Shown as generic "Used" steps. |
+| CC-TXT-002 | Task checklist | Up to five items with pending, in progress and done marks; Ctrl+T. | Task or TodoWrite tool calls. | partial | Each update of the todo list is shown as a checklist with done, in progress and pending marks; not held to five items, and Ctrl+T does not hide it. |
 | CC-TXT-003 | Tool calls | One-line header, result preview, "+N lines (ctrl+o to expand)"; runs of reads, searches and MCP calls collapse ("Called slack 3 times"). | From `assistant` tool_use and `user` tool_result blocks, `tool_use_summary`. | partial | Verb and title, 14 lines with "Show all N lines"; no collapsing of runs. |
 | CC-TXT-004 | Diffs | Coloured, line-numbered, syntax-highlighted hunks. | `tool_use_result.structuredPatch`. | partial | No line numbers or syntax colours. |
 | CC-TXT-005 | Subagents | Nested block with agent type, tool count and tokens; panel for background agents. | `parent_tool_use_id`, `task_*` messages, `--forward-subagent-text`. | partial | Helper steps nest under "Delegated"; no type, progress, tokens or the subagent's text. |

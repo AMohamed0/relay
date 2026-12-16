@@ -368,8 +368,8 @@ func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 	play(t, c, told, recording(t, "command.ndjson"), func(ask chat.Item) {
 		// The answers are agy's own, in its order.
 		same(t, "the answers offered", ask.Ask.Options, []chat.Option{
-			{ID: "allow", Label: "Allow once", Style: chat.StyleAllow},
-			{ID: "deny", Label: "Deny", Style: chat.StyleDeny},
+			{ID: "allow", Label: "Yes", Style: chat.StyleAllow, Default: true},
+			{ID: "deny", Label: "No", Style: chat.StyleDeny},
 		})
 		if ask.Ask.Kind != chat.AskPermission || ask.Ask.Title != "Asks before running" || ask.Ask.Detail != "touch probe.txt" {
 			t.Errorf("the ask is %+v", *ask.Ask)
@@ -600,15 +600,21 @@ func TestAPlanIsOneItemThatIsReplacedAsItChanges(t *testing.T) {
 	}
 	lines := recording(t, "plan.ndjson")
 	play(t, c, told, lines[:1], nil)
-	same(t, "conversation", told.shown(), []string{
-		"user: Check this code.",
-		"text: **Plan**\n\n- [ ] Check for syntax errors\n- [ ] Identify potential type issues\n- [ ] Review error handling patterns\n- [ ] Suggest improvements",
-	})
+	// The plan is one checklist, which each new form of it takes the place of.
+	listed := func() []string {
+		var lines []string
+		for _, id := range told.order {
+			for _, task := range told.items[id].Tasks {
+				lines = append(lines, task.State+": "+task.Text)
+			}
+		}
+		return lines
+	}
+	same(t, "conversation", told.shown(), []string{"user: Check this code.", "tool: Tasks  [ok]"})
+	same(t, "the list", listed(), []string{"pending: Check for syntax errors", "pending: Identify potential type issues", "pending: Review error handling patterns", "pending: Suggest improvements"})
 	play(t, c, told, lines[1:], nil)
-	same(t, "conversation", told.shown(), []string{
-		"user: Check this code.",
-		"text: **Plan**\n\n- [x] Check for syntax errors\n- [ ] **Identify potential type issues**\n- [ ] Review error handling patterns\n- [ ] Suggest improvements",
-	})
+	same(t, "conversation", told.shown(), []string{"user: Check this code.", "tool: Tasks  [ok]"})
+	same(t, "the list one step on", listed(), []string{"done: Check for syntax errors", "active: Identify potential type issues", "pending: Review error handling patterns", "pending: Suggest improvements"})
 	c.read([]byte(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":5}`))
 	if ended := told.reports[len(told.reports)-1]; ended.Kind != events.TurnEnded || ended.Result != "" {
 		t.Errorf("the plan was taken for what agy said: %+v", ended)
@@ -681,9 +687,9 @@ func TestAnswersOfAKindAgyOffersTwiceKeepItsOwnWords(t *testing.T) {
 		t.Fatalf("the ask is %+v", ask)
 	}
 	same(t, "the answers offered", ask.Ask.Options, []chat.Option{
-		{ID: "code", Label: "Yes, and auto-accept all actions", Style: chat.StyleAlways},
-		{ID: "ask", Label: "Allow once", Style: chat.StyleAllow},
-		{ID: "reject", Label: "Deny", Style: chat.StyleDeny},
+		{ID: "code", Label: "Yes, and auto-accept all actions", Style: chat.StyleAlways, Default: true},
+		{ID: "ask", Label: "Yes, and manually accept actions", Style: chat.StyleAllow},
+		{ID: "reject", Label: "No, stay in architect", Style: chat.StyleDeny},
 	})
 	if err := c.Answer(chat.Command{Ask: "ask:4", Option: "ask"}); err != nil {
 		t.Fatal(err)
