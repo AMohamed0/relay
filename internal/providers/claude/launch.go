@@ -16,9 +16,10 @@ import (
 // Provider is the name Relay stores for Claude Code.
 const Provider = "claude"
 
-// Permission modes Relay may start Claude Code in. Bypassing permissions is
-// deliberately absent: Relay never removes a provider's own checks.
-var modes = []string{"manual", "acceptEdits", "plan", "auto"}
+// Permission modes Relay may start Claude Code in by itself: each of them
+// leaves Claude Code's own checks in place. The mode that skips them is in
+// modes.go, and only the person picks it.
+var modes = []string{"manual", "acceptEdits", "plan", "auto", "dontAsk"}
 
 // Launch describes how to start Claude Code for one Relay session.
 type Launch struct {
@@ -56,7 +57,7 @@ func (l Launch) ChatArgv() ([]string, error) {
 	if !filepath.IsAbs(l.Executable) || !filepath.IsAbs(l.Settings) {
 		return nil, errors.New("claude: launch needs absolute executable and settings paths")
 	}
-	if !slices.Contains(modes, l.Mode) {
+	if !slices.Contains(modes, l.Mode) && !Open(l.Mode) {
 		return nil, errors.New("claude: launch needs a permission mode Relay supports")
 	}
 	argv := []string{l.Executable, "--print", "--verbose",

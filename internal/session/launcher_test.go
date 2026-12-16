@@ -149,13 +149,21 @@ func TestStartRefusesWhatItCannotRun(t *testing.T) {
 	defer cancel()
 	b := newBench(t, ctx)
 	for name, r := range map[string]Request{
-		"no such workspace":                         {Workspace: "w-9", Provider: "claude", Mode: "manual"},
-		"no such provider":                          {Workspace: "w-1", Provider: "copilot", Mode: "manual"},
-		"a mode that removes the provider's checks": {Workspace: "w-1", Provider: "claude", Mode: "bypassPermissions"},
-		"full access for Codex":                     {Workspace: "w-1", Provider: "codex", Mode: "danger-full-access"},
+		"no such workspace":                {Workspace: "w-9", Provider: "claude", Mode: "manual"},
+		"no such provider":                 {Workspace: "w-1", Provider: "copilot", Mode: "manual"},
+		"a mode Claude Code does not have": {Workspace: "w-1", Provider: "claude", Mode: "yes"},
+		// A mode in which the provider asks for nothing is started only
+		// for the person's own pick, which these requests do not carry.
+		"bypass permissions nobody picked":  {Workspace: "w-1", Provider: "claude", Mode: "bypassPermissions"},
+		"full access nobody picked":         {Workspace: "w-1", Provider: "codex", Mode: "danger-full-access"},
+		"skipped permissions nobody picked": {Workspace: "w-1", Provider: "antigravity", Mode: "always-proceed"},
 	} {
-		if _, err := b.launcher.Start(ctx, r); err == nil {
+		_, err := b.launcher.Start(ctx, r)
+		if err == nil {
 			t.Errorf("%s: the session was started", name)
+		}
+		if strings.HasSuffix(name, "nobody picked") && !errors.Is(err, ErrOpen) {
+			t.Errorf("%s: refused with %v, want ErrOpen", name, err)
 		}
 	}
 	sessions, err := b.launcher.Store.Sessions(ctx)
@@ -164,6 +172,21 @@ func TestStartRefusesWhatItCannotRun(t *testing.T) {
 	}
 	if terminals, _ := b.client.List(ctx, nil); len(terminals) != 0 {
 		t.Errorf("refused sessions left %d terminals behind", len(terminals))
+	}
+}
+
+// The person's own pick of a mode that skips the provider's checks starts
+// the session in it, and the session is kept as one.
+func TestThePersonsOwnPickStartsASessionThatSkipsChecks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	n, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: "codex", Title: "Rebuild the cache", Mode: "danger-full-access", Open: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running := b.terminalOf(t, ctx, n.ID); !slices.Contains(running.Argv, "danger-full-access") {
+		t.Errorf("started %q, want the sandbox the person picked", running.Argv)
 	}
 }
 

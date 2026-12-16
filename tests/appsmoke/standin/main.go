@@ -67,6 +67,7 @@ func (b *bridge) Run(ctx context.Context, to chat.Sink) error {
 	b.to = to
 	// A command of the stand-in's own, as a real provider offers its commands.
 	chat.Publish(to, []chat.SlashCommand{{Name: "echo", Description: "Say the words back", Argument: "[words]"}})
+	chat.PublishModes(to, modes("careful"))
 	cmd := exec.CommandContext(ctx, b.script, os.Args[2:]...)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -201,6 +202,27 @@ func (b *bridge) SendDraft(d chat.Draft) error {
 		line += " +" + a.Kind + ":" + a.Name
 	}
 	return b.write(line)
+}
+
+// modes are the stand-in's own: one that asks, one that edits, and one that
+// asks for nothing and comes with a warning, as a real provider's does.
+func modes(current string) chat.Modes {
+	return chat.Modes{Current: current, Key: "(shift+tab to cycle)", Cycle: []string{"careful", "edits"}, Options: []chat.Mode{
+		{ID: "careful", Label: "Careful", Hint: "careful mode on", Description: "Ask before everything"},
+		{ID: "edits", Label: "Edits", Hint: "edits mode on", Description: "Edit without asking"},
+		{ID: "open", Label: "Wide open", Hint: "wide open", Description: "Ask for nothing", Open: true,
+			Confirm: &chat.Confirm{Title: "Run wide open?", Body: "The stand-in will ask for nothing.", Accept: "Yes, wide open", Cancel: "Cancel"}},
+	}}
+}
+
+// SetMode takes the person's pick of a mode, tells the script, and says
+// which mode it is in now.
+func (b *bridge) SetMode(id string) error {
+	if id != "careful" && id != "edits" && id != "open" {
+		return errors.New("the stand-in has no mode named " + id)
+	}
+	chat.PublishModes(b.to, modes(id))
+	return b.write("mode " + id)
 }
 
 // Slash runs the stand-in's one command: the script is given a line that

@@ -206,6 +206,12 @@ func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
 	return c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args})
 }
 
+// Mode changes how much the provider may do without asking, to a mode the
+// person picked in the window. Nothing else in Relay changes a mode.
+func (c *Chats) Mode(ctx context.Context, view, mode string) error {
+	return c.submit(ctx, view, chat.Command{Op: chat.OpMode, Name: mode})
+}
+
 func (c *Chats) writable(ctx context.Context, view string) (*conversation, error) {
 	c.mu.Lock()
 	one := c.views[view]

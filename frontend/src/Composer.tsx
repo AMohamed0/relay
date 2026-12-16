@@ -13,6 +13,7 @@ import { useCommands, useDoing } from "./conversation";
 import type { Conversation } from "./conversation";
 import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
+import { useModes } from "./Modes";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
@@ -70,8 +71,13 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     for (const alias of ["quit", "exit"]) local.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
   }
 
+  const mode = useModes({ conversation, view, provider: name, field, disabled: !!held || busy || !view, problem: setProblem });
+
   async function run(name: string, args: string) {
     onSent();
+    // A permissions command that names a mode goes the way a pick from the
+    // mode list goes, so the provider's own warning comes first.
+    if (name === "permissions" && mode.modes?.options.some((m) => m.id === args)) return mode.pick(args);
     await Chats.Slash(view, name, args);
   }
 
@@ -165,7 +171,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
-    if (slash.key(event) || draft.key(event)) return;
+    if (slash.key(event) || draft.key(event) || mode.key(event)) return;
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void send(event.altKey && canSteer);
@@ -184,7 +190,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         void send();
       }}
     >
-      {draft.menu || slash.menu}
+      {mode.menu || draft.menu || slash.menu}
       <textarea
         ref={field}
         className="field"
@@ -212,6 +218,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           <Agent provider={session.provider} />
           {name}
         </span>
+        {mode.line}
         <span className="gap" />
         {draft.picker}
         {canSteer && <button type="button" className="line steer" title="Steer current turn (Option+Return)" disabled={cannotSend} onClick={() => void send(true)}>Steer</button>}

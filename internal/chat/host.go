@@ -42,6 +42,7 @@ type Host struct {
 	mu        sync.Mutex
 	items     []Item
 	commands  []SlashCommand
+	modes     *Modes
 	index     map[string]int
 	state     State
 	said      string
@@ -196,6 +197,15 @@ func (h *Host) tell(u Update) {
 	}
 }
 
+// Modes updates the provider's mode for current listeners and anyone reconnecting.
+func (h *Host) Modes(modes Modes) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	modes.Options, modes.Cycle = append([]Mode(nil), modes.Options...), append([]string(nil), modes.Cycle...)
+	h.modes = &modes
+	h.tell(Update{Modes: h.modes})
+}
+
 // Commands updates the menu for current listeners and anyone reconnecting.
 func (h *Host) Commands(commands []SlashCommand) {
 	h.mu.Lock()
@@ -209,7 +219,7 @@ func (h *Host) Commands(commands []SlashCommand) {
 
 // snapshot is the whole conversation as it is now. The lock is held.
 func (h *Host) snapshot() *Snapshot {
-	return &Snapshot{Commands: h.commands, Items: append([]Item{}, h.items...), State: h.state}
+	return &Snapshot{Commands: h.commands, Modes: h.modes, Items: append([]Item{}, h.items...), State: h.state}
 }
 
 // Snapshot returns the whole conversation as it is now.
@@ -357,6 +367,12 @@ func (h *Host) Do(c Command) error {
 			return errors.New("this session does not support provider commands")
 		}
 		return driver.Slash(c.Name, c.Text)
+	case OpMode:
+		driver, ok := h.Driver.(interface{ SetMode(id string) error })
+		if !ok {
+			return errors.New("this provider's mode cannot be changed while it runs")
+		}
+		return driver.SetMode(c.Name)
 	case OpAnswer:
 		return h.Driver.Answer(c)
 	case OpInterrupt:

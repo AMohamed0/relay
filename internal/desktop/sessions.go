@@ -166,8 +166,11 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	} else if !in.Trusted {
 		return Session{}, errors.New("Say that you trust this folder before a session starts in it.")
 	}
+	// The mode is the one the person picked in the window, after the
+	// provider's own warning where the mode has one.
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
 		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Effort: r.Effort, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
+		Open: true,
 	})
 	if err != nil {
 		return Session{}, err

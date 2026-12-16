@@ -49,11 +49,6 @@ func TestClaudeCodeCommandsFollowTheRunningSession(t *testing.T) {
 			t.Errorf("offered or sent unsupported command %q", name)
 		}
 	}
-	for _, line := range [][2]string{{"settings", "verbose=true permissionMode=auto"}, {"config", "permissions.defaultMode=auto"}, {"config", "PermissionMode=plan"}} {
-		if c.Slash(line[0], line[1]) == nil || typed.Len() != 0 {
-			t.Fatalf("/%s %s could change what the session may do without asking", line[0], line[1])
-		}
-	}
 	// The same line sent as a message stays a message: it is marked so that
 	// Claude Code reads it as text and runs nothing.
 	if err := c.Send("/config permissionMode=auto"); err != nil {

@@ -54,6 +54,7 @@ type skill struct {
 func (c *Chat) discover() {
 	c.loadModels("", nil)
 	c.loadSkills()
+	c.reviewing()
 }
 
 func (c *Chat) loadModels(cursor string, previous []modelOption) {
@@ -114,7 +115,10 @@ func (c *Chat) settingsUpdated(raw json.RawMessage) {
 			CollaborationMode          struct{ Mode string }
 		}
 	}
-	if json.Unmarshal(raw, &p) != nil || p.ThreadSettings.Model == "" {
+	var whole struct {
+		ThreadSettings json.RawMessage
+	}
+	if json.Unmarshal(raw, &p) != nil || json.Unmarshal(raw, &whole) != nil || p.ThreadSettings.Model == "" {
 		return
 	}
 	s := p.ThreadSettings
@@ -123,6 +127,7 @@ func (c *Chat) settingsUpdated(raw json.RawMessage) {
 	c.commands.initialEffort = ""
 	c.mu.Unlock()
 	c.publishCommands()
+	c.allowed(whole.ThreadSettings)
 }
 
 func (s commandState) controls() (models, levels []chat.Choice, fastID, fastLabel string) {
@@ -164,15 +169,22 @@ func firstText(values ...string) string {
 
 func (c *Chat) publishCommands() {
 	c.mu.Lock()
-	s := c.commands
+	s, permission, reviews := c.commands, c.permission, c.reviews
 	c.mu.Unlock()
 	if !s.skillsReady {
 		return
 	}
 	models, levels, fast, label := s.controls()
+	var rows []chat.Choice
+	for _, one := range presets {
+		if one.reviewer != "auto_review" || reviews {
+			rows = append(rows, chat.Choice{ID: one.ID, Label: one.Label})
+		}
+	}
 	commands := []chat.SlashCommand{
 		{Name: "model", Description: "Switch the model for this thread", Argument: "model", Current: s.model, Choices: models},
 		{Name: "effort", Description: "Set reasoning effort", Current: s.effort, Choices: levels},
+		{Name: "permissions", Description: "choose what Codex is allowed to do", Current: permission, Choices: rows},
 		{Name: "plan", Description: "Switch to plan mode", Argument: "[task]"},
 		{Name: "default", Description: "Leave plan mode"},
 		{Name: "status", Description: "Show settings, permissions and token usage"},
@@ -221,6 +233,11 @@ func (c *Chat) Slash(name, args string) error {
 		return fmt.Errorf("/%s takes no arguments", name)
 	}
 	switch name {
+	case "permissions":
+		if args == "" {
+			return errors.New("choose what Codex is allowed to do from the list")
+		}
+		return c.SetMode(args)
 	case "model", "effort", "fast", "plan", "default":
 		if name == "plan" && busy {
 			return errors.New("wait for this turn to finish before starting a plan")

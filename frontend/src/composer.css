@@ -43,3 +43,21 @@ body.light .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
 /* What a command takes after its name, shown once the name is typed. */
 .composer .argument{display:block;margin-top:6px;font:12px var(--code);color:var(--dim)}
 .slash .slashhint i{font-style:normal}
+.composer .between .modeline{display:inline-flex;align-items:center;gap:8px;height:22px;padding:0 7px;margin:-2px -7px;border:0;border-radius:6px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer}
+.composer .between .modeline:hover:not(:disabled),.composer .between .modeline[aria-expanded="true"]{background:var(--soft);color:var(--text)}
+.composer .between .modeline:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+.composer .between .modeline.open{color:var(--orange)}
+.composer .between .modeline i{font-style:normal;padding-left:8px;border-left:1px solid var(--line);color:var(--muted)}
+.composer .between .modeline i.flag{color:var(--orange)}
+.composer .between .modeline small{font-size:inherit;color:var(--dim)}
+.slash.modes li{align-items:baseline}
+.slash.modes li span{white-space:normal;line-height:1.4}
+.slash.modes li b{font-family:inherit;max-width:38%}
+.slash.modes li.open b{color:var(--orange)}
+.slash .modetitle{margin:0;padding:6px 9px 5px;font-size:12px;font-weight:600;color:var(--muted)}
+.slash.modewarn{padding:14px 16px 13px}
+.slash.modewarn h3{margin:0 0 8px;font-size:13.5px;font-weight:650;color:var(--orange)}
+.slash.modewarn p{margin:0 0 8px;font-size:13px;line-height:1.5;color:var(--fg)}
+.slash.modewarn .row{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.slash.modewarn .row button{height:28px;padding-inline:11px;font-size:12.5px}
+.slash.modewarn .row .danger{color:var(--orange);border-color:color-mix(in srgb,var(--orange) 45%,var(--card-line))}

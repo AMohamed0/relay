@@ -173,10 +173,68 @@ func Publish(to Sink, commands []SlashCommand) {
 	}
 }
 
+// Modes is how much the provider may do without asking, in the words of its
+// own terminal, and what the person can change that to.
+type Modes struct {
+	// Current is the ID of the mode the provider is in.
+	Current string `json:"current"`
+	// Options are the modes the person can pick, in the order the provider's
+	// terminal lists them.
+	Options []Mode `json:"options"`
+	// Cycle are the modes Shift+Tab steps through, in order. Empty means the
+	// provider's terminal has no such key.
+	Cycle []string `json:"cycle,omitempty"`
+	// Key is how the terminal names the key beside what it steps through,
+	// such as "(shift+tab to cycle)". Empty where the hints say it themselves.
+	Key string `json:"key,omitempty"`
+	// At is where in the cycle the provider is, when the cycle steps
+	// through something other than the options. AtLabel is what the
+	// terminal shows by the message box there.
+	At      string `json:"at,omitempty"`
+	AtLabel string `json:"atLabel,omitempty"`
+	// Flag is what the session was started with that makes the provider ask
+	// for nothing whatever its mode, in the provider's own words.
+	Flag string `json:"flag,omitempty"`
+	// Title heads the list where the terminal gives it one.
+	Title string `json:"title,omitempty"`
+}
+
+// Mode is one of a provider's modes.
+type Mode struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Description is what the provider's terminal says the mode does.
+	Description string `json:"description,omitempty"`
+	// Hint is the line the terminal shows by the message box in this mode.
+	Hint string `json:"hint,omitempty"`
+	// Open means the provider asks for nothing in this mode. Only the
+	// person's own pick puts a session in one.
+	Open bool `json:"open,omitempty"`
+	// Confirm is what the terminal asks before it enters the mode.
+	Confirm *Confirm `json:"confirm,omitempty"`
+}
+
+// Confirm is a provider's own question before a mode is entered.
+type Confirm struct {
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Accept string `json:"accept"`
+	Cancel string `json:"cancel"`
+}
+
+// PublishModes tells the window the provider's mode and the modes on offer.
+// A sink that only records the conversation has no need for them.
+func PublishModes(to Sink, modes Modes) {
+	if listener, ok := to.(interface{ Modes(Modes) }); ok {
+		listener.Modes(modes)
+	}
+}
+
 // Update is one change to a conversation, as a Host tells it. Exactly one
 // field is set.
 type Update struct {
 	Commands []SlashCommand `json:"commands,omitempty"`
+	Modes    *Modes         `json:"modes,omitempty"`
 	// Snapshot is the whole conversation. It is the first thing a listener
 	// is told, and it is told again in place of changes the listener was too
 	// slow to take.
@@ -191,6 +249,7 @@ type Update struct {
 // Snapshot is a whole conversation.
 type Snapshot struct {
 	Commands []SlashCommand `json:"commands,omitempty"`
+	Modes    *Modes         `json:"modes,omitempty"`
 	Items    []Item         `json:"items"`
 	State    State          `json:"state"`
 }
@@ -207,6 +266,7 @@ const (
 	OpSend      = "send"
 	OpDraft     = "draft"
 	OpSlash     = "slash"
+	OpMode      = "mode"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
 )
@@ -217,7 +277,8 @@ type Command struct {
 	Op      string `json:"op"`
 	Draft   *Draft `json:"draft,omitempty"`
 	Request string `json:"request,omitempty"`
-	// Name is the provider command. Text holds its arguments.
+	// Name is the provider command, or the mode to change to. Text holds a
+	// command's arguments.
 	Name string `json:"name,omitempty"`
 	// Text is the message to send, or what the person wrote as an answer.
 	Text string `json:"text,omitempty"`

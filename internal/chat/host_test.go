@@ -319,8 +319,34 @@ func TestPeerProgramOnLocalSocket(t *testing.T) {
 	}
 }
 
+func (d *driver) SetMode(id string) error {
+	return d.note(Command{Op: OpMode, Name: id})
+}
+
 func (d *driver) Slash(name, args string) error {
 	return d.note(Command{Op: OpSlash, Name: name, Text: args})
+}
+
+// The provider's mode is told to whoever follows, and again to whoever
+// follows later. The person's pick of another reaches the provider as it is.
+func TestTheModeFollowsTheSessionAndAPickReachesTheProvider(t *testing.T) {
+	d := &driver{}
+	h := &Host{Driver: d, Allow: func(net.Conn) bool { return true }}
+	path := serve(t, h)
+	PublishModes(h, Modes{Current: "plan", Options: []Mode{{ID: "plan", Label: "Plan"}, {ID: "auto", Label: "Auto"}}, Cycle: []string{"plan", "auto"}})
+	first := follow(t, path)
+	if start, _ := first.next(t); start.Snapshot.Modes == nil || start.Snapshot.Modes.Current != "plan" || len(start.Snapshot.Modes.Options) != 2 {
+		t.Fatalf("snapshot modes: %+v", start.Snapshot.Modes)
+	}
+	PublishModes(h, Modes{Current: "auto"})
+	if change, _ := first.next(t); change.Modes == nil || change.Modes.Current != "auto" {
+		t.Fatalf("update: %+v", change)
+	}
+	first.do(t, Command{Op: OpMode, Name: "plan"})
+	follow(t, path).next(t)
+	if got := d.seen(); len(got) != 1 || got[0].Op != OpMode || got[0].Name != "plan" {
+		t.Fatalf("driver received %v", got)
+	}
 }
 
 func TestSlashCommandsFollowTheSession(t *testing.T) {

@@ -27,8 +27,11 @@ type menu struct {
 	commands      []chat.SlashCommand
 	models        []chat.Choice
 	model, effort string
-	changing      bool
-	context       struct {
+	// mode is the mode agy last said it is in, and modes what it offers.
+	mode     string
+	modes    []chat.Mode
+	changing bool
+	context  struct {
 		Used int64 `json:"used"`
 		Size int64 `json:"size"`
 	}

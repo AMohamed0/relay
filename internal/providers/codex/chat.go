@@ -58,6 +58,12 @@ type Chat struct {
 	ready    bool
 	held     []string
 	commands commandState
+	// permission is the row of Codex's permissions list the thread runs
+	// with, and reviews whether Codex can review approvals itself.
+	permission string
+	reviews    bool
+	// looked counts the lookups asked of Codex.
+	looked int
 	// drafts is how each draft the person sent with attachments reads in the
 	// conversation, by the ID Codex echoes it back under.
 	drafts map[string]string
@@ -131,7 +137,6 @@ func (c *Chat) now() time.Time {
 
 // Run starts Codex and returns when it has gone.
 func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
-	// Full access is not among the sandboxes a launch may name.
 	if err := c.Launch.Check(); err != nil {
 		return err
 	}
@@ -233,6 +238,28 @@ func (c *Chat) call(method string, params any, then func(json.RawMessage, *refus
 	c.mu.Lock()
 	c.last++
 	id := c.last
+	c.mu.Unlock()
+	return c.ask(id, method, params, then)
+}
+
+// asides is where the numbers of lookups begin.
+const asides = 1 << 20
+
+// lookup asks Codex something that is no part of the conversation, such as
+// what this account can do. Lookups are numbered apart from the thread's own
+// requests, so that one more or one fewer never moves the numbers the
+// thread's requests are known by in Relay's recordings of Codex.
+func (c *Chat) lookup(method string, params any, then func(json.RawMessage, *refusal)) error {
+	c.mu.Lock()
+	c.looked++
+	id := asides + c.looked
+	c.mu.Unlock()
+	return c.ask(id, method, params, then)
+}
+
+// ask writes one request under an ID and keeps what to do with its answer.
+func (c *Chat) ask(id int, method string, params any, then func(json.RawMessage, *refusal)) error {
+	c.mu.Lock()
 	c.calls[id] = then
 	c.mu.Unlock()
 	err := c.write(call{ID: id, Method: method, Params: params})
@@ -270,12 +297,12 @@ func (c *Chat) begin() {
 	})
 }
 
-// open starts a thread, or takes up the one to carry on. Approval is always
-// on-request. The other policy, never, would stop Codex from asking the
-// person at all.
+// open starts a thread, or takes up the one to carry on. Codex asks on
+// request in every sandbox but full access, which the person picks knowing
+// that Codex asks for nothing there.
 func (c *Chat) open() {
 	method, source := "thread/start", "startup"
-	params := map[string]any{"approvalPolicy": "on-request", "sandbox": c.Launch.Sandbox}
+	params := map[string]any{"approvalPolicy": approval(c.Launch.Sandbox), "sandbox": c.Launch.Sandbox}
 	if c.Dir != "" {
 		params["cwd"] = c.Dir
 	}
@@ -312,7 +339,7 @@ func (c *Chat) open() {
 		}
 		thread := opened.Thread.ID
 		c.mu.Lock()
-		c.thread, c.root = thread, opened.Cwd
+		c.thread, c.root, c.permission = thread, opened.Cwd, c.Launch.Sandbox
 		c.commands.model, c.commands.effort, c.commands.tier = opened.Model, opened.Effort, opened.Tier
 		if c.commands.initialEffort != "" {
 			c.commands.effort = c.commands.initialEffort
@@ -321,6 +348,7 @@ func (c *Chat) open() {
 			c.root = c.Dir
 		}
 		c.mu.Unlock()
+		c.allowed(result)
 		c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: thread, Detail: source, Digest: digest([]byte("start " + thread + c.now().String()))})
 		if c.Launch.Resume == "" {
 			c.admit()

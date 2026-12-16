@@ -41,7 +41,7 @@ func TestLaunchAlwaysNamesItsPermissionMode(t *testing.T) {
 		"bare command":      {Executable: "claude", Settings: base.Settings, Mode: "manual"},
 		"relative settings": {Executable: base.Executable, Settings: "claude.json", Mode: "manual"},
 		"no mode":           {Executable: base.Executable, Settings: base.Settings},
-		"bypass":            {Executable: base.Executable, Settings: base.Settings, Mode: "bypassPermissions"},
+		"unknown mode":      {Executable: base.Executable, Settings: base.Settings, Mode: "yes"},
 	} {
 		if _, err := launch.ChatArgv(); err == nil {
 			t.Errorf("%s: launch was accepted", name)

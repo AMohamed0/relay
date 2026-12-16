@@ -5,6 +5,8 @@ import type { FormEvent } from "react";
 import { Providers } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Dialog } from "./App";
 import { combined, generalCommands, useSlash } from "./Slash";
+import { accept, accepted, Warning } from "./Modes";
+import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
 import { maxDraftText, useDraft } from "./Draft";
 import type { FirstCommand } from "./state";
@@ -46,7 +48,23 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     }
     setTrusting(false);
   }
-  const mode = provider?.modes.find((m) => m.id === s.modes[provider.id]) ?? provider?.modes[0];
+  // A mode in which the provider asks for nothing is picked for one session
+  // at a time, after the provider's own warning. It is never remembered as
+  // the mode the next session starts in.
+  const [open1, setOnce] = useState<{ provider: string; mode: string }>();
+  const [warning, setWarning] = useState<Mode>();
+  const usual = provider?.modes.find((m) => m.id === s.modes[provider.id] && !m.open) ?? provider?.modes[0];
+  const mode = (open1 && provider && open1.provider === provider.id && provider.modes.find((m) => m.id === open1.mode)) || usual;
+  function chooseMode(id: string) {
+    if (!provider) return;
+    const wanted = provider.modes.find((m) => m.id === id);
+    if (!wanted) return;
+    if (!wanted.open) {
+      setOnce(undefined);
+      actions.mode(provider.id, id);
+    } else if (accepted(provider.id, wanted)) setOnce({ provider: provider.id, mode: id });
+    else setWarning(wanted);
+  }
 
   const tool = provider?.id;
   useEffect(() => {
@@ -75,6 +93,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
       await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text.trim() || attachments[0].name },
         command, rich ? { ...sent, steer: false } : undefined);
       draft.sent(sent);
+      setOnce(undefined);
     } catch (error) {
       setBusy(false);
       throw error;
@@ -90,7 +109,6 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   const commands: Action[] = generalCommands(open);
   if (provider && mode) {
     const modes = provider.modes.map((m) => ({ id: m.id, label: m.label }));
-    const chooseMode = (id: string) => actions.mode(provider.id, id);
     commands.unshift(
       { name: "model", description: "Choose the model", current: model, choices: [{ id: "", label: "Default model" }, ...provider.models.map((m) => ({ id: m.id, label: m.name }))], run: setModel },
       { name: "effort", description: "Set thinking effort", current: effort, choices: [{ id: "", label: "Default effort" }, ...provider.efforts.map((id) => ({ id, label: id }))], run: setEffort },
@@ -177,7 +195,10 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
               id="firstMessage" className="field" name="message" rows={1} maxLength={maxDraftText}
               autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
           </div>
-          {draft.menu || slash.menu}
+          {warning && provider ? (
+            <Warning mode={warning} onCancel={() => { setWarning(undefined); field.current?.focus(); }}
+              onAccept={() => { accept(provider.id, warning); setOnce({ provider: provider.id, mode: warning.id }); setWarning(undefined); field.current?.focus(); }} />
+          ) : draft.menu || slash.menu}
           {draft.chips}
           <div className="between">
             {provider && mode && (
@@ -186,7 +207,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                   <Agent provider={provider.id} />
                   {provider.name}
                 </span>
-                <select className="modepick" aria-label={"What " + provider.name + " may do without asking"} value={mode.id} onChange={(event) => actions.mode(provider.id, event.target.value)}>
+                <select className={"modepick" + (mode.open ? " open" : "")} aria-label={"What " + provider.name + " may do without asking"} value={mode.id} title={mode.description} onChange={(event) => chooseMode(event.target.value)}>
                   {provider.modes.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}

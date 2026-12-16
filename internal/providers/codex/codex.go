@@ -15,15 +15,17 @@ import (
 // Provider is the name Relay stores for Codex.
 const Provider = "codex"
 
-// Sandboxes Relay may start Codex in. Full access is not offered: Relay never
-// removes a provider's own limits.
+// Sandboxes Relay may start Codex in by itself: each of them leaves Codex's
+// own limits in place. The one that removes them is in modes.go, and only
+// the person picks it.
 var sandboxes = []string{"read-only", "workspace-write"}
 
 // Launch describes how to start Codex for one Relay session.
 type Launch struct {
 	// Executable is the absolute path to codex.
 	Executable string
-	// Sandbox is read-only or workspace-write.
+	// Sandbox is read-only, workspace-write or, when the person picked it,
+	// danger-full-access.
 	Sandbox string
 	// Model is a model name such as gpt-6.2-sol. Empty leaves the person's
 	// own default in place.
@@ -46,7 +48,7 @@ func (l Launch) Check() error {
 	if !filepath.IsAbs(l.Executable) {
 		return errors.New("codex: launch needs an absolute executable path")
 	}
-	if !slices.Contains(sandboxes, l.Sandbox) {
+	if !slices.Contains(sandboxes, l.Sandbox) && !Open(l.Sandbox) {
 		return errors.New("codex: launch needs a sandbox Relay supports")
 	}
 	if l.Resume != "" && !events.SafeID(l.Resume) {

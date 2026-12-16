@@ -1,0 +1,104 @@
+package claude
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+type modeRecord struct {
+	record
+	modes []chat.Modes
+}
+
+func (r *modeRecord) Modes(m chat.Modes) { r.modes = append(r.modes, m) }
+
+func ids(modes []chat.Mode) []string {
+	var out []string
+	for _, m := range modes {
+		out = append(out, m.ID)
+	}
+	return out
+}
+
+// Shift+Tab in Claude Code's terminal steps through Manual, accept edits,
+// plan and auto. The person's pick is sent as Claude Code's own request to
+// change the mode, and the window shows the mode Claude Code then reports.
+func TestThePermissionModeFollowsWhatThePersonPicksAndClaudeCodeReports(t *testing.T) {
+	told, typed := &modeRecord{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed, Launch: Launch{Mode: "manual"}}
+	c.moded(named(c.Launch.Mode))
+	if len(told.modes) != 1 || told.modes[0].Current != "default" || !slices.Equal(told.modes[0].Cycle, []string{"default", "acceptEdits", "plan", "auto"}) {
+		t.Fatalf("at the start the window was told %+v, want Manual and the terminal's cycle", told.modes)
+	}
+	if err := c.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Type    string
+		ID      string `json:"request_id"`
+		Request struct{ Subtype, Mode string }
+	}
+	if json.Unmarshal(typed.Bytes(), &sent) != nil || sent.Type != "control_request" || sent.Request.Subtype != "set_permission_mode" || sent.Request.Mode != "plan" {
+		t.Fatalf("wrote %s, want Claude Code's own request to change the mode", typed.String())
+	}
+	if len(told.modes) != 1 {
+		t.Fatal("the window was told of a mode before Claude Code confirmed it")
+	}
+	c.read("s", []byte(`{"type":"system","subtype":"status","status":null,"permissionMode":"plan"}`))
+	if len(told.modes) != 2 || told.modes[1].Current != "plan" {
+		t.Fatalf("after Claude Code's report the window was told %+v, want plan", told.modes)
+	}
+	// A refusal is told in Claude Code's words, and the mode shown stays.
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"`+sent.ID+`","subtype":"error","error":"auto mode is not available"}}`))
+	notices := told.shown()
+	if len(told.modes) != 2 || len(notices) != 1 || !strings.Contains(notices[0], "auto mode is not available") {
+		t.Errorf("after a refusal: modes %+v, shown %q", told.modes, notices)
+	}
+}
+
+// Claude Code enters bypass permissions only in a session started with it.
+// A session started in another mode is not offered it, and a request for it
+// is turned down before anything is written.
+func TestBypassPermissionsIsOfferedOnlyInASessionStartedWithIt(t *testing.T) {
+	told, typed := &modeRecord{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed, Launch: Launch{Mode: "acceptEdits"}}
+	c.moded("acceptEdits")
+	if slices.Contains(ids(told.modes[0].Options), skipping) || slices.Contains(told.modes[0].Cycle, skipping) {
+		t.Errorf("a session started in accept edits offers %q", ids(told.modes[0].Options))
+	}
+	if err := c.SetMode(skipping); err == nil || typed.Len() != 0 {
+		t.Errorf("bypass permissions was asked of a session not started with it: %v, wrote %q", err, typed.String())
+	}
+
+	told, typed = &modeRecord{}, &bytes.Buffer{}
+	c = &Chat{to: told, stdin: typed, Launch: Launch{Mode: skipping}}
+	c.moded(skipping)
+	offered := told.modes[0]
+	at := slices.Index(ids(offered.Options), skipping)
+	if at < 0 || !offered.Options[at].Open || offered.Options[at].Confirm == nil || !slices.Equal(offered.Cycle, []string{"default", "acceptEdits", "plan", skipping, "auto"}) {
+		t.Fatalf("a session started with bypass permissions offers %+v", offered)
+	}
+	if warning := offered.Options[at].Confirm; warning.Accept != "Yes, I accept" || !strings.Contains(warning.Body, "you accept all responsibility") {
+		t.Errorf("the warning is %+v, want Claude Code's own", warning)
+	}
+	if err := c.SetMode("default"); err != nil || !strings.Contains(typed.String(), `"mode":"default"`) {
+		t.Errorf("leaving bypass permissions: %v, wrote %q", err, typed.String())
+	}
+}
+
+func TestALaunchAcceptsTheModesClaudeCodesCommandLineTakes(t *testing.T) {
+	for _, m := range LaunchModes() {
+		argv, err := Launch{Executable: "/opt/homebrew/bin/claude", Settings: "/tmp/relay/claude.json", Mode: m.ID}.ChatArgv()
+		if err != nil || !slices.Contains(argv, m.ID) {
+			t.Errorf("%s: %v, %q", m.ID, err, argv)
+		}
+		if Open(m.ID) != m.Open {
+			t.Errorf("%s: listed open = %v, and Open says %v", m.ID, m.Open, Open(m.ID))
+		}
+	}
+}

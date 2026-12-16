@@ -1,6 +1,7 @@
 package desktop
 
 import (
+	"github.com/AMohamed0/relay/internal/chat"
 	"path/filepath"
 
 	"github.com/AMohamed0/relay/internal/autopilot"
@@ -15,9 +16,11 @@ type Provider struct {
 	Name string `json:"name"`
 	// Installed says whether its program was found on this Mac.
 	Installed bool `json:"installed"`
-	// Modes are how much it may do without asking, in its own terms, mildest
-	// first. Relay never lists a mode that removes the provider's own checks.
-	Modes []Mode `json:"modes"`
+	// Modes are how much it may do without asking, in the words of its own
+	// terminal. A mode in which it asks for nothing is marked open and
+	// carries the provider's own warning, which the window shows before the
+	// person can pick it.
+	Modes []chat.Mode `json:"modes"`
 	// Models are the models Relay names for the provider. The window adds a
 	// "Default" entry of its own: an empty model is the provider's default.
 	Models []ModelOption `json:"models"`
@@ -27,12 +30,6 @@ type Provider struct {
 	// own hooks file for the provider. Relay no longer needs it, and the
 	// window offers to take it out. Only Antigravity ever had one.
 	Hooked bool `json:"hooked"`
-}
-
-// Mode is one of a provider's own permission settings.
-type Mode struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
 }
 
 // ModelOption is one model of a provider, by the provider's own ID for it.
@@ -52,15 +49,9 @@ var catalogue = []struct {
 	Provider
 	program string
 }{
-	{Provider{ID: claude.Provider, Name: "Claude Code", Modes: []Mode{
-		{"manual", "Ask before edits"}, {"acceptEdits", "Accept edits"}, {"plan", "Plan only"}, {"auto", "Auto"},
-	}, Models: modelsOf(claude.Provider), Efforts: claude.Efforts()}, "claude"},
-	{Provider{ID: codex.Provider, Name: "Codex", Modes: []Mode{
-		{"read-only", "Read only"}, {"workspace-write", "Write in workspace"},
-	}, Models: modelsOf(codex.Provider), Efforts: codex.Efforts()}, "codex"},
-	{Provider{ID: antigravity.Provider, Name: "Antigravity", Modes: []Mode{
-		{"plan", "Plan only"}, {"accept-edits", "Accept edits"}, {"auto", "Auto"},
-	}, Models: modelsOf(antigravity.Provider), Efforts: antigravity.Efforts()}, "agy"},
+	{Provider{ID: claude.Provider, Name: "Claude Code", Modes: claude.LaunchModes(), Models: modelsOf(claude.Provider), Efforts: claude.Efforts()}, "claude"},
+	{Provider{ID: codex.Provider, Name: "Codex", Modes: codex.LaunchModes(), Models: modelsOf(codex.Provider), Efforts: codex.Efforts()}, "codex"},
+	{Provider{ID: antigravity.Provider, Name: "Antigravity", Modes: antigravity.LaunchModes(), Models: modelsOf(antigravity.Provider), Efforts: antigravity.Efforts()}, "agy"},
 }
 
 // modelsOf lists the models the routing names for a provider, in the order

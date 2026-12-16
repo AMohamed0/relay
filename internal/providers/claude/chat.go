@@ -67,6 +67,8 @@ type Chat struct {
 	steps map[string]chat.Item
 	// stopping means the person asked for the turn to stop.
 	stopping bool
+	// mode is the permission mode Claude Code last said it is in.
+	mode string
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -142,6 +144,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: conversation, Detail: source, Digest: digest([]byte("start " + conversation + c.now().String()))})
 	// It reads its first message as soon as it runs, so it is at rest now.
 	to.State(chat.State{Status: chat.StatusIdle})
+	c.moded(named(launch.Mode))
 
 	lines := bufio.NewReader(stdout)
 	for {
@@ -365,8 +368,18 @@ func (c *Chat) read(conversation string, line []byte) {
 	case "control_response":
 		c.controlResponse(m.Response)
 	case "system":
-		if m.Subtype == "commands_changed" {
+		switch m.Subtype {
+		case "commands_changed":
 			c.updateCommands(line)
+		case "init", "status":
+			// Claude Code names its permission mode when it starts and
+			// whenever the mode changes.
+			var said struct {
+				Mode string `json:"permissionMode"`
+			}
+			if json.Unmarshal(line, &said) == nil {
+				c.moded(said.Mode)
+			}
 		}
 	case "user":
 		c.user(conversation, m, line, true)
