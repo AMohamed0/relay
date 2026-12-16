@@ -297,8 +297,18 @@ func launch(t *testing.T, ctx context.Context, program string, env []string, fre
 	}
 	offer()
 	if fresh {
-		p.run(`location.replace("/__smoke/reset")`, time.Second)
-		time.Sleep(500 * time.Millisecond)
+		// The page the reset leaves behind is marked, and the helpers are
+		// offered again only to the page that takes its place. Offered to
+		// the old page on a slow machine, they would be gone a moment later.
+		p.run(`window.relaySmokeOld = true; location.replace("/__smoke/reset")`, time.Second)
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			if value, ok := p.run(`return typeof window.relaySmokeOld === "undefined" && document.readyState !== "loading"`, 2*time.Second); ok && string(value) == "true" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the window's page never came back from the reset")
+			}
+		}
 		offer()
 	}
 	return p, quit
