@@ -2,10 +2,11 @@
 // one button for each answer, or a question with its choices. Relay sends back
 // only what the person picks here, and never an answer of its own.
 import { useContext, useEffect, useId, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, KeyboardEvent } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Icon } from "./icons";
 import { Markdown } from "./Markdown";
+import { Diff } from "./ChatItems";
 import { message } from "./state";
 import { Finding, Viewing } from "./conversation";
 import type { Ask, Item, Option } from "./conversation";
@@ -44,22 +45,54 @@ function Problem({ text }: { text: string }) {
   );
 }
 
+// An approval reads as the provider's own terminal words it: what is asked
+// about, the question, and the answers in the provider's order. The answers
+// are numbered where the terminal numbers them, and a number key picks one,
+// Enter the one the terminal would, and Esc the no. What the person writes
+// goes with their answer: with a no, it is the reason.
 function Permission({ item, ask }: { item: Item; ask: Ask }) {
   const { name } = useContext(Viewing);
   const { send, problem, off } = useAnswer(item);
+  const [text, setText] = useState("");
   const title = heading(name, ask.title);
   const plan = /\bplan\b/i.test(ask.title);
+  const listed = !!ask.prompt;
+  const no = [...ask.options].reverse().find((option: Option) => option.style === "deny");
+  const usual = ask.options.find((option: Option) => option.default);
+  const answer = (option: Option) => void send(option.id, {}, text.trim());
+
+  function onKeyDown(event: KeyboardEvent<HTMLElement>) {
+    if (off || !listed || event.metaKey || event.ctrlKey || event.altKey) return;
+    const writing = event.target instanceof HTMLInputElement;
+    const picked = !writing && /^[1-9]$/.test(event.key) ? ask.options[Number(event.key) - 1] : undefined;
+    if (picked) answer(picked);
+    else if (event.key === "Escape" && no) void send(no.id, {}, "");
+    else if (event.key === "Enter" && writing && no && text.trim()) answer(no);
+    else if (event.key === "Enter" && !writing && !(event.target instanceof HTMLButtonElement) && usual) answer(usual);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   return (
-    <section className="callout approval" aria-label={title}>
+    <section className={listed ? "callout approval listed" : "callout approval"} aria-label={title} tabIndex={listed ? -1 : undefined} onKeyDown={onKeyDown}>
       <h4>{title}</h4>
+      {ask.heading && <p className="askhead">{ask.heading}</p>}
       {ask.detail && (plan ? <Markdown text={ask.detail} /> : <code>{ask.detail}</code>)}
-      <div className="buttons">
+      {ask.diff && <div className="askdiff"><Diff text={ask.diff} /></div>}
+      {ask.note && <p className="asknote">{ask.note}</p>}
+      {ask.prompt && <p className="askprompt">{ask.prompt}</p>}
+      <div className={listed ? "answers" : "buttons"} role={listed ? "group" : undefined} aria-label={listed ? ask.prompt : undefined}>
         {ask.options.map((option: Option) => (
-          <button type="button" key={option.id} data-option={option.id} className={option.style === "allow" ? "solid" : "line"} title={option.hint || undefined} disabled={off} onClick={() => void send(option.id, {}, "")}>
-            {option.label}
+          <button type="button" key={option.id} data-option={option.id} className={listed ? (option.default ? "line usual" : "line") : option.style === "allow" ? "solid" : "line"} title={listed ? undefined : option.hint || undefined} disabled={off} onClick={() => answer(option)}>
+            <span>{option.label}</span>
+            {listed && option.hint && <small>{option.hint}</small>}
           </button>
         ))}
       </div>
+      {ask.reason && (
+        <input className="askreason" value={text} placeholder={ask.reason} aria-label={ask.reason} disabled={off} autoComplete="off" onChange={(event) => setText(event.target.value)} />
+      )}
       <Problem text={problem} />
     </section>
   );

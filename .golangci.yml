@@ -56,7 +56,7 @@ linters:
           - staticcheck
       # And for why a provider could not take a message or an answer: the
       # conversation shows it as it is.
-      - path: internal/providers/.*/(chat|commands|draft|form|modes|settings|slash)\.go
+      - path: internal/providers/.*/(chat|commands|draft|form|modes|settings|shell|slash)\.go
         text: "ST1005"
         linters:
           - staticcheck

@@ -215,6 +215,16 @@ func modes(current string) chat.Modes {
 	}}
 }
 
+// Shell takes a command the person typed after "!". The stand-in runs
+// nothing: it shows the command as a step and tells the script.
+func (b *bridge) Shell(command string) error {
+	b.mu.Lock()
+	id := b.id("shell")
+	b.mu.Unlock()
+	b.to.Put(chat.Item{ID: id, Kind: chat.KindTool, Done: true, Tool: &chat.Tool{Verb: "!", Title: command, Output: "ran " + command, Status: chat.ToolOK}})
+	return b.write("shell " + command)
+}
+
 // SetMode takes the person's pick of a mode, tells the script, and says
 // which mode it is in now.
 func (b *bridge) SetMode(id string) error {

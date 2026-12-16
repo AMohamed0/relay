@@ -445,11 +445,13 @@ func TestApprovalsWaitForThePersonAndCarryTheirAnswer(t *testing.T) {
 				t.Fatalf("Relay answered by itself: %q", all)
 			}
 			ask := rec.item("ask:0")
-			want := chat.Ask{Kind: chat.AskPermission, Title: "Asks before changing", Detail: "note.txt", Options: []chat.Option{
-				{ID: "allow", Label: "Allow once", Style: chat.StyleAllow},
-				{ID: "always", Label: "Allow for this session", Style: chat.StyleAlways},
-				{ID: "deny", Label: "Deny", Style: chat.StyleDeny},
-			}}
+			// The prompt reads as in Codex's terminal, with the change itself.
+			want := chat.Ask{Kind: chat.AskPermission, Title: "Asks before changing", Detail: "note.txt", Diff: "+hello",
+				Prompt: "Would you like to make the following edits?", Reason: "Tell Codex what to do differently", Options: []chat.Option{
+					{ID: "allow", Label: "Yes, proceed", Style: chat.StyleAllow, Default: true},
+					{ID: "always", Label: "Yes, and don't ask again for these files", Style: chat.StyleAlways},
+					{ID: "cancel", Label: "No, and tell Codex what to do differently", Style: chat.StyleDeny},
+				}}
 			if ask.Kind != chat.KindAsk || ask.Done || fmt.Sprint(*ask.Ask) != fmt.Sprint(want) {
 				t.Errorf("the ask = %+v, want %+v", ask.Ask, want)
 			}
@@ -470,7 +472,7 @@ func TestApprovalsWaitForThePersonAndCarryTheirAnswer(t *testing.T) {
 				t.Fatal(err)
 			}
 			same(t, "the answer", sent(wrote), []string{`{"id":0,"result":{"decision":"acceptForSession"}}`})
-			if ask := rec.item("ask:0"); !ask.Done || ask.Ask.Answer != "Allowed for this session" {
+			if ask := rec.item("ask:0"); !ask.Done || ask.Ask.Answer != "Yes, and don't ask again for these files" {
 				t.Errorf("the answered ask = %+v", ask.Ask)
 			}
 			if state := rec.Snapshot().State; state.Status != chat.StatusWorking {
@@ -481,35 +483,38 @@ func TestApprovalsWaitForThePersonAndCarryTheirAnswer(t *testing.T) {
 			}
 		case "item/commandExecution/requestApproval":
 			ask := rec.item("ask:1")
-			detail := "touch probe.txt\n\nDo you want to allow creating probe.txt with touch outside the sandbox?"
-			if ask.Ask.Title != "Asks before running" || ask.Ask.Detail != detail {
+			if ask.Ask.Title != "Asks before running" || ask.Ask.Detail != "touch probe.txt" || ask.Ask.Prompt != "Would you like to run the following command?" ||
+				ask.Ask.Note != "Reason: Do you want to allow creating probe.txt with touch outside the sandbox?" {
 				t.Errorf("the ask = %+v, want the command and Codex's reason", ask.Ask)
 			}
-			// For this command Codex does not take "for this session", so
-			// it is not offered.
+			// The answers are the decisions Codex listed for this command, in
+			// its order and its terminal's words. It listed no "for this
+			// session" and no plain no, so neither is offered.
 			var offered []string
 			for _, o := range ask.Ask.Options {
-				offered = append(offered, o.ID)
+				offered = append(offered, o.Label)
 			}
-			same(t, "the answers offered", offered, []string{"allow", "deny"})
-			if err := c.Answer(chat.Command{Ask: "ask:1", Option: "always"}); err == nil || len(sent(wrote)) != 0 {
-				t.Errorf("an answer Codex does not offer was passed on: %v", err)
+			same(t, "the answers offered", offered, []string{"Yes, proceed", "Yes, and don't ask again for commands that start with `touch probe.txt`", "No, and tell Codex what to do differently"})
+			for _, missing := range []string{"always", "deny"} {
+				if err := c.Answer(chat.Command{Ask: "ask:1", Option: missing}); err == nil || len(sent(wrote)) != 0 {
+					t.Errorf("an answer Codex does not offer was passed on: %v", err)
+				}
 			}
-			if err := c.Answer(chat.Command{Ask: "ask:1", Option: "deny"}); err != nil {
+			if err := c.Answer(chat.Command{Ask: "ask:1", Option: "cancel"}); err != nil {
 				t.Fatal(err)
 			}
-			same(t, "the answer", sent(wrote), []string{`{"id":1,"result":{"decision":"decline"}}`})
+			same(t, "the answer", sent(wrote), []string{`{"id":1,"result":{"decision":"cancel"}}`})
 		}
 	}
 	same(t, "the conversation", rec.outline(), []string{
 		"user: Use apply_patch to create note.txt containing the single line hello, asking for approval if the sandbox requires it. Then say done. Do not do anything else.",
 		"Wrote note.txt [ok]",
-		`Asks before changing: note.txt = "Allowed for this session"`,
+		`Asks before changing: note.txt = "Yes, and don't ask again for these files"`,
 		"text: done",
 		"user: Run the shell command `touch probe.txt` outside the sandbox by requesting escalated permissions for it. If it is declined, just say declined. Do not do anything else.",
 		// Before the command Codex began a message and left it empty. It is not shown.
 		"Ran touch probe.txt [denied]",
-		"Asks before running: touch probe.txt\n\nDo you want to allow creating probe.txt with touch outside the sandbox? = \"Denied\"",
+		`Asks before running: touch probe.txt = "No, and tell Codex what to do differently"`,
 		"text: declined",
 	})
 	same(t, "reports", rec.kinds(), names(
@@ -668,7 +673,7 @@ func TestTheOtherApprovalsAreAnsweredInTheirOwnWords(t *testing.T) {
 		c.read([]byte(`{"method":"item/permissions/requestApproval","id":` + id + `,"params":{` + here + `,"itemId":"call_1","cwd":"/Users/sam/project","startedAtMs":1,"reason":"To publish the build.","permissions":` + access + `}}`))
 	}
 	more("10")
-	if ask := rec.item("ask:10").Ask; ask.Title != "Asks before using more access" || ask.Detail != "Write out\nWrite /Users/sam/other\nUse the network\n\nTo publish the build." {
+	if ask := rec.item("ask:10").Ask; ask.Title != "Asks before using more access" || ask.Detail != "Write out\nWrite /Users/sam/other\nUse the network" || ask.Note != "Reason: To publish the build." || len(ask.Options) != 4 || ask.Options[1].Label != "Yes, grant for this turn with strict auto review" {
 		t.Errorf("the ask = %+v", ask)
 	}
 	more(`"eleven"`)
@@ -681,7 +686,7 @@ func TestTheOtherApprovalsAreAnsweredInTheirOwnWords(t *testing.T) {
 		t.Errorf("the ask = %+v", ask)
 	}
 	c.read([]byte(`{"method":"item/commandExecution/requestApproval","id":14,"params":{` + here + `,"itemId":"call_4","startedAtMs":1,"command":null,"networkApprovalContext":{"host":"example.com","protocol":"https"}}}`))
-	if ask := rec.item("ask:14").Ask; ask.Title != "Asks before using the network" || ask.Detail != "https://example.com" || len(ask.Options) != 3 {
+	if ask := rec.item("ask:14").Ask; ask.Title != "Asks before using the network" || ask.Detail != "https://example.com" || ask.Prompt != `Do you want to approve network access to "example.com"?` || len(ask.Options) != 4 || ask.Options[1].Label != "Yes, and allow this host for this conversation" {
 		t.Errorf("the ask = %+v", ask)
 	}
 	if len(sent(wrote)) != 0 {

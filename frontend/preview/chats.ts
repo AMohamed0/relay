@@ -6,10 +6,10 @@ import { RelayChatEnded, RelayChatUpdated } from "./events";
 import { running } from "./modes";
 import type { Modes } from "./modes";
 
-type Option = { id: string; label: string; hint?: string; style?: string };
+type Option = { id: string; label: string; hint?: string; style?: string; default?: boolean };
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
 type Tool = { verb: string; title: string; output: string; diff: string; added: number; removed: number; status: string };
-type Ask = { kind: string; title: string; detail: string; options: Option[]; questions: Question[]; answer: string };
+type Ask = { kind: string; title: string; detail: string; heading?: string; note?: string; prompt?: string; reason?: string; diff?: string; options: Option[]; questions: Question[]; answer: string };
 type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
 type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
@@ -70,13 +70,15 @@ const step = (verb: string, title: string, tool: Partial<Tool> = {}, more: Parti
     ...more,
   };
 };
+// Claude Code's own answers to a command, as its terminal words them.
 const allow: Option[] = [
-  { id: "allow", label: "Allow once", style: "allow" },
-  { id: "always", label: "Allow for this session", style: "always" },
-  { id: "deny", label: "Deny", style: "deny" },
+  { id: "allow", label: "Yes", style: "allow", default: true },
+  { id: "always:0", label: "Yes, and don't ask again for: `git stash drop`", hint: "Saved for this project in .claude/settings.local.json", style: "always" },
+  { id: "deny", label: "No", style: "deny" },
 ];
 const permission = (title: string, detail: string, options = allow): Item => ({
-  id: fresh("ask"), kind: "ask", text: "", done: false, atMs: now, ask: { kind: "permission", title, detail, options, questions: [], answer: "" },
+  id: fresh("ask"), kind: "ask", text: "", done: false, atMs: now,
+  ask: { kind: "permission", title, detail, heading: "Bash command", note: "Drop the stash of the earlier attempt", prompt: "Do you want to proceed?", reason: "Tell Claude Code what to do differently", options, questions: [], answer: "" },
 });
 const question = (questions: Question[]): Item => ({
   id: fresh("ask"), kind: "ask", text: "", done: false, atMs: now,
@@ -406,7 +408,7 @@ export function conversations(host: Host) {
   // answered says how an ask reads once the person has dealt with it.
   function answered(ask: Ask, option: string, answers: Record<string, string[]>, text: string): string {
     if (ask.kind === "question") return option === "deny" ? "Skipped" : [...Object.values(answers).flat(), text].filter(Boolean).join(", ");
-    return option === "deny" ? "Denied" : option === "always" ? "Allowed for this session" : "Allowed";
+    return option === "deny" ? (text ? "No: " + text : "No") : ask.options.find((one) => one.id === option)?.label ?? "Yes";
   }
 
   // Each session's mode, as its stand-in provider would report it.
@@ -417,6 +419,12 @@ export function conversations(host: Host) {
   };
 
   const service = {
+    // The person's own shell command, shown with what it printed.
+    Shell: async (view: string, command: string) => {
+      const session = views.get(view);
+      if (!session) throw new Error("this conversation is no longer open: open the session again");
+      put(session, { id: fresh("shell"), kind: "tool", text: "", done: true, atMs: Date.now(), tool: { verb: "!", title: command, output: command.startsWith("git status") ? "On branch feat/session-recovery\nnothing to commit, working tree clean" : "ok", diff: "", added: 0, removed: 0, status: "ok" } });
+    },
     // The person's pick of a mode. The stand-in takes it and says so, as a provider does.
     Mode: async (view: string, mode: string) => {
       const session = views.get(view);

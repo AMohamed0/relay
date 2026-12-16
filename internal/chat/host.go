@@ -367,6 +367,12 @@ func (h *Host) Do(c Command) error {
 			return errors.New("this session does not support provider commands")
 		}
 		return driver.Slash(c.Name, c.Text)
+	case OpShell:
+		driver, ok := h.Driver.(interface{ Shell(command string) error })
+		if !ok {
+			return errors.New("this session does not run shell commands")
+		}
+		return driver.Shell(c.Text)
 	case OpMode:
 		driver, ok := h.Driver.(interface{ SetMode(id string) error })
 		if !ok {

@@ -127,13 +127,22 @@ func play(t *testing.T, name string, answer func(c *Chat, ask chat.Item)) (*reco
 
 func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 	told, typed := play(t, "approved.ndjson", func(c *Chat, ask chat.Item) {
-		// What the person is offered: once, for this session, or not at all.
+		// What the person is offered reads as in Claude Code's terminal:
+		// yes, a yes for each thing Claude Code offers to remember, and no.
 		var options []string
 		for _, o := range ask.Ask.Options {
-			options = append(options, o.ID+"="+o.Style)
+			options = append(options, o.Label)
 		}
-		if want := []string{"allow=allow", "always=always", "deny=deny"}; !slices.Equal(options, want) {
+		want := []string{"Yes", "Yes, and don't ask again for: `touch probe.txt`", "Yes, and always allow access to /Users/sam/Developer/relay from this project", "Yes, allow all edits during this session", "No"}
+		if !slices.Equal(options, want) {
 			t.Errorf("the ask offers %q, want %q", options, want)
+		}
+		if ask.Ask.Prompt != "Do you want to proceed?" || ask.Ask.Note != "Create empty probe.txt in current directory" || !ask.Ask.Options[0].Default {
+			t.Errorf("the ask reads %+v", ask.Ask)
+		}
+		// The person sees where a yes would be kept before they pick it.
+		if hint := ask.Ask.Options[1].Hint; hint != "Saved for this project in .claude/settings.local.json" {
+			t.Errorf("the rule's hint is %q", hint)
 		}
 		if err := c.Answer(chat.Command{Ask: ask.ID, Option: "allow"}); err != nil {
 			t.Fatal(err)
@@ -145,7 +154,7 @@ func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 	want := []string{
 		"user: Run the shell command `touch probe.txt` and then say done. Do not do anything else.",
 		"tool: Ran touch probe.txt [ok]",
-		`ask: Asks before running touch probe.txt -> "Allowed"`,
+		`ask: Asks before running touch probe.txt -> "Yes"`,
 		"text: Done.",
 	}
 	if got := told.shown(); !slices.Equal(got, want) {
@@ -200,9 +209,15 @@ func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 	}
 }
 
-func TestAllowingForTheSessionPassesOnTheRuleAndNothingWider(t *testing.T) {
+// A yes that has Claude Code remember something passes on the one thing the
+// person picked, as Claude Code offered it: Claude Code keeps it where it
+// said it would, as it does for an answer in its own terminal.
+func TestAYesThatRemembersPassesOnTheOneOfferThePersonPicked(t *testing.T) {
 	_, typed := play(t, "approved.ndjson", func(c *Chat, ask chat.Item) {
-		if err := c.Answer(chat.Command{Ask: ask.ID, Option: "always"}); err != nil {
+		if err := c.Answer(chat.Command{Ask: ask.ID, Option: "always:9"}); err == nil {
+			t.Error("an offer Claude Code never made was accepted")
+		}
+		if err := c.Answer(chat.Command{Ask: ask.ID, Option: "always:0"}); err != nil {
 			t.Fatal(err)
 		}
 	})
@@ -217,10 +232,10 @@ func TestAllowingForTheSessionPassesOnTheRuleAndNothingWider(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Claude Code also offered to add the folder and to change its mode.
-	// Neither is passed on, and the rule is kept out of its settings files.
+	// Neither was picked, so neither is passed on.
 	rules := reply.Response.Response.Rules
-	if len(rules) != 1 || rules[0]["type"] != "addRules" || rules[0]["destination"] != "session" || rules[0]["behavior"] != "allow" {
-		t.Errorf("allowing for the session sent %s", typed.String())
+	if len(rules) != 1 || rules[0]["type"] != "addRules" || rules[0]["destination"] != "localSettings" || rules[0]["behavior"] != "allow" {
+		t.Errorf("the yes that remembers the rule sent %s", typed.String())
 	}
 }
 
@@ -233,8 +248,40 @@ func TestADeniedCommandSaysSoAndTheTurnGoesOn(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if sent := typed.String(); !strings.Contains(sent, `"behavior":"deny"`) || strings.Contains(sent, "allow") {
+	// A bare no in the main conversation stops the turn, as in the terminal.
+	if sent := typed.String(); !strings.Contains(sent, `"behavior":"deny"`) || !strings.Contains(sent, `"interrupt":true`) || strings.Contains(sent, "allow") {
 		t.Errorf("denying sent %s", sent)
+	}
+	// A no with a reason gives Claude Code the reason, and the turn goes on.
+	_, typed = play(t, "approved.ndjson", func(c *Chat, ask chat.Item) {
+		if err := c.Answer(chat.Command{Ask: ask.ID, Option: "deny", Text: " use mkdir instead "}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if sent := typed.String(); !strings.Contains(sent, `"message":"use mkdir instead"`) || strings.Contains(sent, "interrupt") {
+		t.Errorf("a no with a reason sent %s", sent)
+	}
+}
+
+// A plan is answered as in Claude Code's terminal: go on with edits
+// accepted, go on asking before each edit, or keep planning.
+func TestAPlanIsAnsweredInTheTerminalsWords(t *testing.T) {
+	told, typed := &record{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed, asks: map[string]request{}, shown: map[string]chat.Item{}}
+	c.read("s", []byte(`{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"ExitPlanMode","input":{"plan":"1. Do it"},"tool_use_id":"toolu_01Example1"}}`))
+	ask := told.items["ask:r1"].Ask
+	var labels []string
+	for _, o := range ask.Options {
+		labels = append(labels, o.Label)
+	}
+	if want := []string{"Yes, auto-accept edits", "Yes, manually approve edits", "No, keep planning"}; !slices.Equal(labels, want) || ask.Reason == "" {
+		t.Fatalf("the plan offers %q with %q, want %q", labels, ask.Reason, want)
+	}
+	if err := c.Answer(chat.Command{Ask: "ask:r1", Option: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := typed.String(); !strings.Contains(sent, `"behavior":"allow"`) || !strings.Contains(sent, `"mode":"default"`) {
+		t.Errorf("approving with manual edits sent %s", sent)
 	}
 }
 

@@ -607,12 +607,27 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Errorf("after sending, the draft still holds %s", left)
 	}
 
+	// A line that starts with "!" is a shell command of the person's own. It
+	// goes to the provider as a command, never as a message.
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "!")`)
+	p.until("shell mode", `document.querySelector(".pane .composer .shellmode")?.textContent === "Shell mode" && document.querySelector(".pane .composer .send").disabled`)
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "!git status"); smoke.submit(` + box + `)`)
+	p.until("the command carried out and shown", `smoke.screen().includes("heard shell git status") && smoke.screen().includes("ran git status")`)
+	if strings.Contains(p.read(`smoke.screen()`), "heard !git status") {
+		t.Error("a shell command reached the provider as a message")
+	}
+	p.until("the box empty again", box+`.value === "" && !document.querySelector(".pane .composer .shellmode")`)
+
 	// Up in the empty box recalls what was sent before, and Ctrl+R searches it.
 	press := func(key string, more string) {
 		p.do(fmt.Sprintf(`(() => { const at = document.activeElement?.matches(".pane .slash.recall input") ? document.activeElement : %s; at.focus(); at.dispatchEvent(new KeyboardEvent("keydown", { key: %q, bubbles: true, cancelable: true%s })); })()`, box, key, more))
 	}
 	press("ArrowUp", "")
-	p.until("the last message recalled, with what was attached to it", box+`.value.trim() === "read" && smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png"`)
+	p.until("the shell command recalled", box+`.value === "!git status"`)
+	press("ArrowUp", "")
+	// The file it mentioned comes back with it. A pasted picture is kept for the newest message only.
+	p.until("the message before it recalled, with the file it mentioned", box+`.value.trim() === "read" && smoke.text(".pane .draftfiles li span").join() === "notes.txt"`)
+	press("ArrowDown", "")
 	press("ArrowDown", "")
 	p.until("the empty draft again", box+`.value === "" && !document.querySelector(".pane .draftfiles li")`)
 	press("r", ", ctrlKey: true")
@@ -1801,6 +1816,35 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	}
 	t.Logf("%s started in %s and changed mode as picked", name, before)
 
+	// A command typed after "!" runs in the session's folder, as in the
+	// provider's own terminal, and what it prints is shown.
+	p.do(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  box.focus();
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, "!echo relay-shell-$((20+3)) && ls");
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+})()`)
+	p.until("shell mode", `!!document.querySelector(".pane .composer .shellmode")`)
+	p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+	ran := time.Now().Add(time.Minute)
+	for !strings.Contains(p.read(`[...document.querySelectorAll(".pane .chat .item")].map((item) => item.innerText).join(" ")`), "relay-shell-23") {
+		if time.Now().After(ran) {
+			t.Fatalf("%s never showed what the command printed; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if shown := p.read(`[...document.querySelectorAll(".pane .chat .item")].map((item) => item.innerText).join(" ")`); !strings.Contains(shown, "README.md") {
+		t.Errorf("%s ran the command somewhere other than the session's folder: %s", name, shown)
+	}
+	// Claude Code answers what the command printed. The turn is let finish.
+	settled := time.Now().Add(2 * time.Minute)
+	for !strings.Contains(p.read(`smoke.text(".session .mark em").join()`), "Done") && provider == "claude" {
+		if time.Now().After(settled) {
+			t.Fatalf("Claude Code never finished answering the command; the conversation:\n%s", p.read(`smoke.screen()`))
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+
 	// A file of the workspace mentioned in a message reaches the provider:
 	// it can say what the file holds. The proof folder's README.md starts "# proof".
 	fill := func(text string) {
@@ -1820,7 +1864,7 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	waited := time.Now().Add(2 * time.Minute)
 	for !strings.Contains(strings.ToLower(p.read(`[...document.querySelectorAll(".pane .chat .item.text")].map((reply) => reply.innerText).join(" ")`)), "proof") {
 		if mark := p.read(`smoke.text(".session .mark em").join()`); strings.Contains(mark, "Approval") || strings.Contains(mark, "Reply") || time.Now().After(waited) {
-			t.Fatalf("%s never said what the mentioned file holds (the session shows %s); the conversation:\n%s", name, mark, p.read(`smoke.screen()`))
+			t.Fatalf("%s never said what the mentioned file holds (the session shows %s, the message box says %s); the conversation:\n%s", name, mark, p.read(`document.querySelector(".pane .composer .problem")?.textContent ?? ""`), p.read(`smoke.screen()`))
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

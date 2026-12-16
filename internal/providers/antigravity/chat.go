@@ -67,6 +67,9 @@ type Chat struct {
 	inputs promptCapabilities
 	// turn is the prompt agy is working on. Nil means it is at rest.
 	turn *turn
+	// running is the context agy runs in. A command the person typed is
+	// stopped with it.
+	running context.Context
 	// turns and items count what was shown, to name each item.
 	turns, items int
 	// writing is the message or the thinking that is still arriving.
@@ -195,6 +198,9 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("antigravity: %w", err)
 	}
+	c.mu.Lock()
+	c.running = ctx
+	c.mu.Unlock()
 	c.mu.Lock()
 	c.broken = c.start(to, stdin)
 	c.mu.Unlock()

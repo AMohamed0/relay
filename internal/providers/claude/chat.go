@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +70,9 @@ type Chat struct {
 	stopping bool
 	// mode is the permission mode Claude Code last said it is in.
 	mode string
+	// running is the context Claude Code runs in. A command the person
+	// typed is stopped with it.
+	running context.Context
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -76,6 +80,10 @@ type request struct {
 	id    string
 	tool  string
 	input json.RawMessage
+	// main says the request came from the main conversation, and labels how
+	// each remembering answer reads.
+	main   bool
+	labels map[string]string
 	// rules are what Claude Code offered to remember, already limited to
 	// this session.
 	rules []json.RawMessage
@@ -91,6 +99,9 @@ func (c *Chat) now() time.Time {
 // Run starts Claude Code and returns when it has gone.
 func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.to = to
+	c.mu.Lock()
+	c.running = ctx
+	c.mu.Unlock()
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
 	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
 	launch := c.Launch
@@ -225,13 +236,6 @@ func (c *Chat) Interrupt() error {
 	return c.write(map[string]any{"type": "control_request", "request_id": id, "request": map[string]string{"subtype": "interrupt"}})
 }
 
-// Option IDs of an approval.
-const (
-	optionAllow  = "allow"
-	optionAlways = "always"
-	optionDeny   = "deny"
-)
-
 // Answer gives Claude Code the person's answer to something it asked.
 func (c *Chat) Answer(a chat.Command) error {
 	c.mu.Lock()
@@ -267,20 +271,31 @@ func (c *Chat) Answer(a chat.Command) error {
 		}
 		updated["answers"] = answers
 		response, said = map[string]any{"behavior": "allow", "updatedInput": updated}, strings.Join(told, " · ")
-	case a.Option == optionAllow || a.Option == optionAlways:
-		response = map[string]any{"behavior": "allow", "updatedInput": asked.input}
-		said = "Allowed"
-		if a.Option == optionAlways && len(asked.rules) > 0 {
-			response["updatedPermissions"] = asked.rules
-			said = "Allowed for this session"
-		}
+	case a.Option == optionAllow:
+		response, said = map[string]any{"behavior": "allow", "updatedInput": asked.input}, "Yes"
+	case a.Option == optionManual && asked.tool == "ExitPlanMode":
+		// The plan is approved and Claude Code goes back to asking before each edit.
+		response = map[string]any{"behavior": "allow", "updatedInput": asked.input,
+			"updatedPermissions": []map[string]string{{"type": "setMode", "mode": "default", "destination": "session"}}}
+		said = "Yes, manually approve edits"
 	case a.Option == optionDeny:
-		message := "The person said no to this."
+		// A no with a reason gives Claude Code the reason, and it goes on.
+		// A bare no in the main conversation stops the turn, as in the terminal.
+		response, said = map[string]any{"behavior": "deny", "message": "The person said no to this."}, "No"
 		if text := strings.TrimSpace(a.Text); text != "" {
-			message = text
+			response["message"], said = text, "No: "+text
+		} else if asked.main {
+			response["interrupt"] = true
 		}
-		response, said = map[string]any{"behavior": "deny", "message": message}, "Denied"
 	default:
+		// A yes that also has Claude Code remember what it offered, as it
+		// offered it: Claude Code keeps it where it said it would.
+		offer, found := asked.remembered(a.Option)
+		if found {
+			response = map[string]any{"behavior": "allow", "updatedInput": asked.input, "updatedPermissions": []json.RawMessage{offer}}
+			said = asked.labels[a.Option]
+			break
+		}
 		c.mu.Lock()
 		c.asks[a.Ask] = asked
 		c.mu.Unlock()
@@ -636,12 +651,17 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
 		ToolUse     string            `json:"tool_use_id"`
+		Title       string            `json:"title"`
+		Description string            `json:"description"`
+		Why         string            `json:"decision_reason"`
+		NoRule      bool              `json:"suppress_always_allow_rule"`
+		DefaultNo   bool              `json:"default_to_no"`
 	}
 	if json.Unmarshal(m.Request, &r) != nil || r.Subtype != "can_use_tool" {
 		return
 	}
 	id := "ask:" + m.RequestID
-	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input}
+	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input, main: m.Parent == "", labels: map[string]string{}}
 	ask := chat.Ask{Kind: chat.AskPermission}
 	state := chat.State{Status: chat.StatusBlocked, Kind: "permission"}
 	var input struct {
@@ -677,10 +697,8 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		}(), "\n")
 	case "ExitPlanMode":
 		ask.Title, ask.Detail = "Has a plan to approve", input.Plan
-		ask.Options = []chat.Option{
-			{ID: optionAllow, Label: "Approve plan", Style: chat.StyleAllow},
-			{ID: optionDeny, Label: "Keep planning", Style: chat.StyleDeny},
-		}
+		ask.Prompt, ask.Reason = "Would you like to proceed?", "Tell Claude Code what to change"
+		ask.Options, waiting.rules = planAnswers(r.Suggestions)
 	default:
 		step := step(r.Tool, r.Input, c.Dir)
 		ask.Detail = step.Title
@@ -698,24 +716,29 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 			}
 			ask.Title = "Asks before using " + name
 		}
-		ask.Options = []chat.Option{{ID: optionAllow, Label: "Allow once", Style: chat.StyleAllow}}
-		// Claude Code offers rules that would stop it asking again. Relay
-		// passes on only the rules, and only for this session: it never has
-		// Claude Code write to a settings file, or change its mode.
-		for _, suggestion := range r.Suggestions {
-			var rule map[string]any
-			if json.Unmarshal(suggestion, &rule) != nil || rule["type"] != "addRules" || rule["behavior"] != "allow" {
-				continue
-			}
-			rule["destination"] = "session"
-			if limited, err := json.Marshal(rule); err == nil {
-				waiting.rules = append(waiting.rules, limited)
-			}
+		// The prompt reads as it does in Claude Code's terminal: its own
+		// title and what it says about the request, the question, and the
+		// answers in its order. What a yes would have it remember is what
+		// Claude Code offered, kept where Claude Code said it would keep it.
+		ask.Heading, ask.Prompt, ask.Reason = r.Title, "Do you want to proceed?", "Tell Claude Code what to do differently"
+		ask.Note = strings.TrimSpace(strings.Join([]string{r.Description, r.Why}, "\n"))
+		if step.Diff != "" {
+			ask.Diff = step.Diff
 		}
-		if len(waiting.rules) > 0 {
-			ask.Options = append(ask.Options, chat.Option{ID: optionAlways, Label: "Allow for this session", Style: chat.StyleAlways})
+		offers := r.Suggestions
+		if r.NoRule {
+			offers = nil
 		}
-		ask.Options = append(ask.Options, chat.Option{ID: optionDeny, Label: "Deny", Style: chat.StyleDeny})
+		ask.Options, waiting.rules = answers(offers)
+		if r.DefaultNo {
+			ask.Options[len(ask.Options)-1].Default = true
+		}
+	}
+	if len(ask.Options) > 0 && !slices.ContainsFunc(ask.Options, func(o chat.Option) bool { return o.Default }) {
+		ask.Options[0].Default = true
+	}
+	for _, o := range ask.Options {
+		waiting.labels[o.ID] = o.Label
 	}
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
 	c.mu.Lock()
