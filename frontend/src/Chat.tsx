@@ -9,7 +9,7 @@ import type { ChatEvent } from "../bindings/github.com/AMohamed0/relay/internal/
 import { Icon } from "./icons";
 import { message } from "./state";
 import type { Session } from "./state";
-import { Conversation, Finding, Viewing, useDoing, useKnown, useList, useNews } from "./conversation";
+import { Conversation, Finding, Viewing, useAround, useDoing, useKnown, useList, useNews } from "./conversation";
 import { Entry, span } from "./ChatItems";
 import { useFind } from "./ChatFind";
 import { useStick } from "./ChatScroll";
@@ -59,6 +59,7 @@ function Elapsed({ since }: { since: number }) {
 
 // Status is the line under the last item: what the provider is doing now, and the way to stop it.
 function Status({ conversation, name, view }: { conversation: Conversation; name: string; view: string }) {
+  const around = useAround(conversation);
   const doing = useDoing(conversation);
   const known = useKnown(conversation);
   const { refusals } = useContext(Viewing);
@@ -98,6 +99,7 @@ function Status({ conversation, name, view }: { conversation: Conversation; name
         </span>
         <span>Working</span>
         {doing.sinceMs > 0 && <Elapsed key={doing.sinceMs} since={doing.sinceMs} />}
+        {around?.working && <span className="hint">{around.working}</span>}
         <button type="button" className="line stop" disabled={stopping || !view} onClick={() => void stop()}>
           {stopping ? "Stopping" : "Stop"}
         </button>

@@ -170,11 +170,11 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| AG-BOX-001 | Mode indicator | Bottom right shows `accept-edits`, `auto` or `plan`; nothing in default. | `current_mode_update`, `config_option_update` (`mode`). | partial | Only the launch mode, in `/status`; `current_mode_update` is ignored. |
-| AG-BOX-002 | Placeholder per mode | e.g. `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`. | Host text keyed on the mode. | partial | The hint is shown on the mode line under the box, not as the placeholder. |
-| AG-BOX-003 | Model and effort | Shown in the built-in status line. | `config_option_update` (`model`, `thought_level`). | partial | Only in `/status` and the pickers. |
+| AG-BOX-001 | Mode indicator | Bottom right shows `accept-edits`, `auto` or `plan`; nothing in default. | `current_mode_update`, `config_option_update` (`mode`). | done | |
+| AG-BOX-002 | Placeholder per mode | e.g. `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)`. | Host text keyed on the mode. | done | |
+| AG-BOX-003 | Model and effort | Shown in the built-in status line. | `config_option_update` (`model`, `thought_level`). | done | |
 | AG-BOX-004 | Quota bar | `▇ 82%` and reset `(3h)` (opt-in `usageIndicators`). | `agy usage --json`; `/usage` reply. | partial | Relay's limits view is global, not by the box. |
-| AG-BOX-005 | Context on the divider | `ctx 42%` (opt-in). | `usage_update {used, size}`. | partial | Only the `/context` notice. |
+| AG-BOX-005 | Context on the divider | `ctx 42%` (opt-in). | `usage_update {used, size}`. | partial | Shown by the box whenever agy reports it, not only when `usageIndicators` is on. |
 | AG-BOX-006 | Custom `statusLine` script | Runs a script with a JSON payload (cwd, title, model, context, quota, mode, sub-agents, pending input and more). | Host assembles most fields from ACP updates and `agy usage --json`, then runs the script. | missing | Cost, email, sandbox state, task count and transcript path have no ACP source, so those fields are impossible. |
 | AG-BOX-007 | Running light, tips, progress | `runningLightSpeed`, `showTips`, OSC 9;4 progress while working. | Host. | partial | Relay shows "Working" and elapsed time; no tips. |
 | AG-BOX-008 | Active sub-agents and background tasks | Listed below the prompt (`hideActiveItems`). | Sub-agent and background tool calls (shape unverified). | missing | |

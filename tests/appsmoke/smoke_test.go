@@ -561,6 +561,10 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("one of Relay's commands reached the provider")
 	}
 
+	// Around the box is what the provider's own terminal shows there: its
+	// placeholder, its status line, its context meter and its hint.
+	p.until("what the provider shows around its box", box+`.placeholder === "Ask the stand-in" && smoke.text(".pane .composer .between .around").join("|") === "stand-in 1|? for shortcuts|90% context left"`)
+
 	// The provider's mode is shown under the message box in the provider's
 	// own words. Shift+Tab steps through the provider's cycle.
 	line := `document.querySelector(".pane .composer .modeline")`

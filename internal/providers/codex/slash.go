@@ -128,6 +128,7 @@ func (c *Chat) settingsUpdated(raw json.RawMessage) {
 	c.mu.Unlock()
 	c.publishCommands()
 	c.allowed(whole.ThreadSettings)
+	c.publishAround()
 }
 
 func (s commandState) controls() (models, levels []chat.Choice, fastID, fastLabel string) {

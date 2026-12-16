@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,7 @@ type Host struct {
 	items     []Item
 	commands  []SlashCommand
 	modes     *Modes
+	around    *Around
 	index     map[string]int
 	state     State
 	said      string
@@ -197,6 +199,20 @@ func (h *Host) tell(u Update) {
 	}
 }
 
+// Around updates what is shown around the message box, for current
+// listeners and anyone reconnecting. Telling the same thing twice tells nobody.
+func (h *Host) Around(around Around) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	around.Items = append([]string(nil), around.Items...)
+	if h.around != nil && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Empty == around.Empty &&
+		h.around.Drafting == around.Drafting && h.around.Working == around.Working && slices.Equal(h.around.Items, around.Items) {
+		return
+	}
+	h.around = &around
+	h.tell(Update{Around: h.around})
+}
+
 // Modes updates the provider's mode for current listeners and anyone reconnecting.
 func (h *Host) Modes(modes Modes) {
 	h.mu.Lock()
@@ -219,7 +235,7 @@ func (h *Host) Commands(commands []SlashCommand) {
 
 // snapshot is the whole conversation as it is now. The lock is held.
 func (h *Host) snapshot() *Snapshot {
-	return &Snapshot{Commands: h.commands, Modes: h.modes, Items: append([]Item{}, h.items...), State: h.state}
+	return &Snapshot{Commands: h.commands, Modes: h.modes, Around: h.around, Items: append([]Item{}, h.items...), State: h.state}
 }
 
 // Snapshot returns the whole conversation as it is now.

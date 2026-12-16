@@ -185,11 +185,11 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| CX-BOX-001 | Placeholder | Dim `Ask Codex to do anything` after `›` when empty. | Relay placeholder text. | partial | Says `Message Codex`. |
-| CX-BOX-002 | Shortcut hint | `? for shortcuts` when the box is empty and focused. | Relay does this itself. | missing | |
-| CX-BOX-003 | Interrupt hint | `esc to interrupt` while a turn streams. | `turn/interrupt`. Relay shows a Stop button. | partial | No key hint and no Esc. |
-| CX-BOX-004 | Context meter | Right side: `72% context left`, or `{n} used` when the window is unknown. | `thread/tokenUsage/updated`. | missing | Relay keeps usage for `/status` and `/context` only. |
-| CX-BOX-005 | Queue hint | `tab to queue message` with a draft while a turn runs. | Relay does this itself. | missing | |
+| CX-BOX-001 | Placeholder | Dim `Ask Codex to do anything` after `›` when empty. | Relay placeholder text. | done | |
+| CX-BOX-002 | Shortcut hint | `? for shortcuts` when the box is empty and focused. | Relay does this itself. | done | |
+| CX-BOX-003 | Interrupt hint | `esc to interrupt` while a turn streams. | `turn/interrupt`. Relay shows a Stop button. | done | |
+| CX-BOX-004 | Context meter | Right side: `72% context left`, or `{n} used` when the window is unknown. | `thread/tokenUsage/updated`. | done | |
+| CX-BOX-005 | Queue hint | `tab to queue message` with a draft while a turn runs. | Relay does this itself. | done | |
 | CX-BOX-006 | Plan mode indicator | `Plan mode (⇧tab to cycle)` in magenta, or `Plan mode`. | `thread/settings/updated`. | partial | `Plan mode (⇧tab to cycle)` is shown under the box, not in magenta. |
 | CX-BOX-007 | Goal indicator | `Pursuing goal`, `Goal paused (/goal resume)`, `Goal achieved` and other states with usage. | `thread/goal/updated`, `thread/goal/cleared`. | missing | |
 | CX-BOX-008 | IDE context indicator | Cyan `IDE context`. | Local IDE bridge. | missing | |
@@ -200,8 +200,8 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-013 | Shell mode indicator | Prompt glyph `!` and `Shell mode`. | Relay does this itself. | partial | `Shell mode` is shown; the prompt glyph does not become `!`. |
 | CX-BOX-014 | Paste pending | Dim `Paste pending.` while an image attaches. | Relay does this itself. | missing | |
 | CX-BOX-015 | Active agent label | Subagent label like `Robie [explorer]` and `← for agents`. | `thread/started`, `collabAgentToolCall`. | missing | Helpers are nested, never named by the box. |
-| CX-BOX-016 | Status line row | One dim row, items joined by ` · `; defaults model with reasoning, current dir, thread name. | Relay does this itself from thread data. | missing | |
-| CX-BOX-017 | Working indicator | `Working (1s • esc to interrupt)` with a spinner. | `turn/started`, `turn/completed`. Relay shows Working, elapsed, Stop. | partial | No interrupt hint. |
+| CX-BOX-016 | Status line row | One dim row, items joined by ` · `; defaults model with reasoning, current dir, thread name. | Relay does this itself from thread data. | partial | Model with reasoning and the folder are shown; no thread name, and the items cannot be configured. |
+| CX-BOX-017 | Working indicator | `Working (1s • esc to interrupt)` with a spinner. | `turn/started`, `turn/completed`. Relay shows Working, elapsed, Stop. | partial | `Working`, elapsed time and `esc to interrupt`; not in the terminal form `Working (1s • esc to interrupt)`. |
 | CX-BOX-018 | Elapsed time format | `59s`, `1m 00s`, `1h 00m 00s`; pauses while an approval is open. | Relay clock. | partial | Hours drop seconds; does not pause while waiting. |
 | CX-BOX-019 | Header from reasoning | Header becomes the last bold heading of the reasoning summary. | `item/reasoning/summaryTextDelta`. | missing | Always says Working. |
 | CX-BOX-020 | Other headers | `Waiting for background terminal`, `Compacting context`, `Reviewing approval request`, `Booting MCP server: {name}`, `Waiting for startup`, `Reconnecting to server…`. | Terminal interaction, compaction, auto-review, MCP startup and `error` notifications. | missing | |

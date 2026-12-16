@@ -9,7 +9,7 @@ import type { Session, State } from "./state";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
 import { maxDraftText, useDraft } from "./Draft";
-import { useCommands, useDoing } from "./conversation";
+import { useAround, useCommands, useDoing } from "./conversation";
 import type { Conversation } from "./conversation";
 import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
@@ -75,6 +75,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
 
   const remote = useCommands(conversation);
   const doing = useDoing(conversation);
+  const around = useAround(conversation);
   const draft = useDraft({ id: "session:" + session.id, field, workspace: session.workspace, session: session.id, provider: session.provider, disabled: !!held || busy || !view, problem: setProblem,
     skills: useMemo(() => remote.filter((cmd) => cmd.category === "skill").map((cmd) => cmd.name), [remote]),
   });
@@ -110,7 +111,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     for (const alias of ["quit", "exit"]) local.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
   }
 
-  const mode = useModes({ conversation, view, provider: name, field, disabled: !!held || busy || !view, problem: setProblem });
+  const mode = useModes({ conversation, view, provider: name, field, disabled: !!held || busy || !view, problem: setProblem, placed: around?.placeholder });
 
   async function run(name: string, args: string) {
     onSent();
@@ -312,6 +313,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     caret.current = null;
   }, [text]);
 
+  // The terminal's own hint for the moment: beside a draft while a turn
+  // runs, or under an empty box.
+  const drafting = text.trim() !== "" || attachments.length > 0;
+  const hint = held || shell ? "" : drafting ? (doing.status === "working" ? around?.drafting : "") : around?.empty;
   const cannotSend = !!held || busy || !view || draft.loading || (!text.trim() && !attachments.length) || (shell && text.trim() === "!");
   return (
     <form
@@ -336,7 +341,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         {...draft.input}
         onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
         aria-label={`Message ${name} in ${session.title}`}
-        placeholder={held || `Message ${name}`}
+        placeholder={held || around?.placeholder || `Message ${name}`}
         disabled={!!held}
         value={text}
         onKeyDown={onKeyDown}
@@ -352,13 +357,16 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           {name}
         </span>
         {mode.line}
-        <span className="gap" />
-        {shell && <span className="shellmode">Shell mode</span>}
+        {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
+        <div className="right">
+        {hint && <span className="around hint">{hint}</span>}
+        {shell ? <span className="shellmode">Shell mode</span> : around?.meter && <span className="around left">{around.meter}</span>}
         {draft.picker}
         {canSteer && <button type="button" className="line steer" title={session.provider === "codex" ? "Steer the running turn (Return). Tab queues the message behind it" : "Steer the running turn (Option+M)"} disabled={cannotSend} onClick={() => void send("steer")}>Steer</button>}
         <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>
           <Icon name="up" width={2.2} />
         </button>
+        </div>
       </div>
       {slash.hint && <small className="argument">{slash.hint}</small>}
       {problem && (

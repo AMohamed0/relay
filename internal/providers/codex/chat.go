@@ -39,6 +39,8 @@ type Chat struct {
 	Launch Launch
 	// Dir is the folder Codex runs in.
 	Dir string
+	// Home is the person's home folder, which Codex's status line writes as ~.
+	Home string
 	// Env is the environment it runs with. Nil means Relay's own.
 	Env []string
 	// Now is the clock. Nil means time.Now.
@@ -788,6 +790,9 @@ func (c *Chat) told(m message, line []byte) {
 		c.commands.usage = p.TokenUsage
 	}
 	c.mu.Unlock()
+	if main && m.Method == "thread/tokenUsage/updated" {
+		c.publishAround()
+	}
 	switch m.Method {
 	case "skills/changed":
 		if c.thread != "" {

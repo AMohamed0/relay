@@ -54,9 +54,12 @@ type Box = {
   field: React.RefObject<HTMLTextAreaElement | null>;
   disabled: boolean;
   problem: (text: string) => void;
+  // placed is the text of the empty message box. A mode whose own line is
+  // shown there is named by its label here, not said twice.
+  placed?: string;
 };
 
-export function useModes({ conversation, view, provider, field, disabled, problem }: Box) {
+export function useModes({ conversation, view, provider, field, disabled, problem, placed }: Box) {
   const modes = useOffered(conversation);
   const [listed, setListed] = useState(false);
   const [asking, setAsking] = useState<Mode>();
@@ -140,7 +143,7 @@ export function useModes({ conversation, view, provider, field, disabled, proble
     <button type="button" className={"modeline" + (current.open || modes.flag ? " open" : "")} disabled={disabled} aria-haspopup="listbox" aria-expanded={listed}
       title={cycles ? "Shift+Tab to cycle" : "Change what " + provider + " may do without asking"}
       onClick={() => (listed ? setListed(false) : open())} onBlur={() => setListed(false)}>
-      <span className="now">{current.hint || current.label}</span>
+      <span className="now">{(current.hint !== placed && current.hint) || current.label}</span>
       {modes.flag && <i className="flag">{modes.flag}</i>}
       {modes.atLabel && <i>{modes.atLabel}</i>}
       {named && <small>{modes.key}</small>}

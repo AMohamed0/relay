@@ -72,3 +72,7 @@ body.light .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
 .slash.keys dl div{display:flex;gap:10px;align-items:baseline;font-size:12.5px}
 .slash.keys dt{flex:none;min-width:122px;font-family:var(--code);font-size:12px;color:var(--text)}
 .slash.keys dd{margin:0;color:var(--muted)}
+.composer .between .around{display:block;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%;line-height:22px}
+.composer .between .right{display:flex;align-items:center;gap:12px;margin-left:auto;flex:none;max-width:100%}
+.composer .between .right .around{color:var(--dim)}
+.chat .status .hint{color:var(--dim);font-size:12.5px}
