@@ -45,6 +45,7 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 	if !ok || json.Unmarshal(raw, &answer) != nil || answer.Applied.Model == "" {
 		return
 	}
+	c.mu.Lock()
 	s := &c.settings
 	s.model, s.effort = answer.Applied.Model, answer.Applied.Effort
 	current := map[string]string{}
@@ -53,6 +54,7 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 	}
 	s.update(current)
 	commands := slices.Clone(c.commands)
+	c.mu.Unlock()
 	changed := false
 	for i, cmd := range commands {
 		if cmd.Current != current[cmd.Name] {

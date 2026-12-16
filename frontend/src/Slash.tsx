@@ -57,11 +57,13 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
   const [active, setActive] = useState(0);
   const [dismissed, dismiss] = useState(false);
   const [focused, focus] = useState(false);
+  const [openedPicker, setOpenedPicker] = useState<string>();
   const running = useRef(false);
   const match = /^\/([^\s/]*)(?:\s+([\s\S]*))?$/.exec(text);
   const query = match?.[1].toLowerCase();
   const args = match?.[2];
   const change = (value: string) => {
+    setOpenedPicker(undefined);
     setText(value);
     setActive(0);
     dismiss(false);
@@ -69,15 +71,16 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
   };
   const all: Action[] = [...commands, { name: "help", description: "Show available commands", run: () => change("/") }];
   const exact = all.find((cmd) => cmd.name.toLowerCase() === query);
-  const picker = args !== undefined && exact?.choices?.length ? exact : undefined;
-  const filter = args?.trim().toLowerCase() || "";
+  const shortcutPicker = openedPicker ? all.find((cmd) => cmd.name === openedPicker && cmd.choices?.length) : undefined;
+  const picker = shortcutPicker ?? (args !== undefined && exact?.choices?.length ? exact : undefined);
+  const filter = (shortcutPicker ? "" : args)?.trim().toLowerCase() || "";
   const choices = picker?.choices?.filter((c) => (c.label + " " + c.id).toLowerCase().includes(filter)) ?? [];
   const matches = query === undefined || args !== undefined ? [] : all.filter((cmd) => cmd.name.toLowerCase().startsWith(query));
   if (exact && matches.length && matches[0] !== exact) matches.unshift(...matches.splice(matches.indexOf(exact), 1));
   const rows = picker ? choices.map((c) => ({ title: c.label, hint: c.label === c.id ? "" : c.id, tag: c.id === picker.current ? "Selected" : "" }))
     : matches.map((c) => ({ title: "/" + c.name, hint: c.description || c.argument || "", tag: c.provider ? provider : "Relay" }));
   const index = Math.min(active, Math.max(0, rows.length - 1));
-  const shown = focused && !disabled && !!match && !dismissed && (args === undefined || !!picker);
+  const shown = focused && !disabled && (!dismissed && !!match && (args === undefined || !!picker) || !!shortcutPicker);
   const expanded = shown && rows.length > 0;
   const selected = id + "-" + index;
 
@@ -94,7 +97,8 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
       return;
     }
     running.current = true;
-    change("");
+    if (shortcutPicker) setOpenedPicker(undefined);
+    else change("");
     const original = text;
     Promise.resolve().then(() => cmd.run(arg)).catch((error) => {
       if (field.current && !field.current.value) setText(original);
@@ -113,6 +117,10 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
   }
 
   function submit() {
+    if (shortcutPicker) {
+      if (expanded) choose(index);
+      return true;
+    }
     if (!match) return false;
     if (disabled) return true;
     if (expanded && !filter) choose(index);
@@ -130,7 +138,10 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
   function key(event: KeyboardEvent<Field>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return true;
     if (!shown) return false;
-    if (event.key === "Escape") dismiss(true);
+    if (event.key === "Escape") {
+      setOpenedPicker(undefined);
+      dismiss(true);
+    }
     else if (expanded && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       setActive((index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length);
     } else if (expanded && event.key === "Tab" && !event.shiftKey) choose(index, !picker);
@@ -169,8 +180,16 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
     "aria-controls": expanded ? id : undefined,
     "aria-activedescendant": expanded ? selected : undefined,
     onFocus: () => focus(true),
-    onBlur: () => focus(false),
+    onBlur: () => { focus(false); setOpenedPicker(undefined); },
     onChange: (e: React.ChangeEvent<Field>) => change(e.target.value),
   };
-  return { menu, input, key, submit, hint: !shown && args !== undefined && exact?.argument ? exact.argument : "" };
+  function openPicker(name: string) {
+    const command = all.find((cmd) => cmd.name === name && cmd.choices?.length);
+    if (disabled || !command) return false;
+    setActive(Math.max(0, command.choices!.findIndex((choice) => choice.id === command.current)));
+    setOpenedPicker(name);
+    field.current?.focus();
+    return true;
+  }
+  return { menu, input, key, submit, openPicker, picking: !!shortcutPicker, hint: !shown && args !== undefined && exact?.argument ? exact.argument : "" };
 }

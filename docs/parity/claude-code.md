@@ -19,7 +19,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-011 | `/design-revoke` | Revokes design consent; prints text. | Message `/design-revoke`. | done | |
 | CC-CMD-012 | `/effort` | Slider for `low`, `medium`, `high`, `xhigh`, `max`, `auto`; Left/Right move, Tab toggles ultracode, `s` for this session only. | Message `/effort <level>`; or `apply_flag_settings {effortLevel}`. | partial | Flat picker with the current value; no slider keys, no session-only choice. |
 | CC-CMD-013 | `/extra-usage` | Renamed to `/usage-credits`. | Message. | done | |
-| CC-CMD-014 | `/fast` | Fast mode on or off dialog (Tab toggles). | Host opts in with `fastMode: true`, then `/fast on` or `/fast off`. | missing | Relay never opts in, so the command is always hidden. |
+| CC-CMD-014 | `/fast` | Fast mode on or off dialog | Applies `fastMode` to the current session through `apply_flag_settings`. | partial | Relay offers the On and Off choices when the provider allows the control. The picker does not copy the terminal’s Tab toggle. |
 | CC-CMD-015 | `/focus` | Focus view that collapses turns (needs fullscreen). | Message; `system/init.view_mode`. | missing | Hidden by Relay; no collapsed view. |
 | CC-CMD-016 | `/goal` | Sets or clears a goal with a goal indicator. | Message `/goal ...`; active goal message on stdout. | partial | Passed through; no goal indicator. |
 | CC-CMD-017 | `/heapdump` | Writes heap files; hidden from the menu until typed in full. | Message. | partial | Relay lists it in the menu; the CLI hides it until typed. |
@@ -198,7 +198,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-009 | Cmd+K | Clears the screen. | None. | impossible | Terminal screen clear with no meaning in a window. |
 | CC-KEY-010 | Ctrl+O | Transcript viewer: full tool detail, timestamps, model per message. | Host-local. | partial | Steps fold open one by one; no verbose view, timestamps or model per message. |
 | CC-KEY-011 | Ctrl+T | Shows or hides the task checklist. | Host-local from task tool calls. | missing | |
-| CC-KEY-012 | Ctrl+B, Ctrl+X Ctrl+B | Backgrounds the running command or subagent. | `background_tasks {tool_use_id}`. | missing | |
+| CC-KEY-012 | Ctrl+B, Ctrl+X Ctrl+B | Backgrounds the running command or subagent. | `background_tasks {tool_use_id}`. | partial | Ctrl+B backgrounds active foreground tasks. Ctrl+X Ctrl+B remains open. |
 | CC-KEY-013 | Ctrl+X Ctrl+K | Stops all background subagents (press twice). | `stop_task` per task. | missing | |
 | CC-KEY-014 | Ctrl+R | Reverse history search. | Host-local. | done | |
 | CC-KEY-015 | Up, Down, Ctrl+P, Ctrl+N | Move in a multi-line draft first, then history; Up takes back queued messages. | Host-local; `cancel_async_message`. | partial | Up, Down, Ctrl+P and Ctrl+N move in the draft first, then recall history; no queued take-back. |
@@ -208,9 +208,9 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-019 | Ctrl+J | Newline. | Host-local. | done | |
 | CC-KEY-020 | Shift+Enter, Option+Enter, `\` Enter | Newline. | Host-local. | done | |
 | CC-KEY-021 | Shift+Tab | Cycles Manual, accept edits, plan, then bypass permissions and auto where available. | `set_permission_mode`; `system/status.permissionMode` confirms. | done | |
-| CC-KEY-022 | Option+P | Model picker without clearing the prompt. | `set_model`. | missing | The `/model` picker exists. |
-| CC-KEY-023 | Option+T | Toggles extended thinking. | `set_max_thinking_tokens`. | missing | |
-| CC-KEY-024 | Option+O | Toggles fast mode. | `/fast`. | missing | |
+| CC-KEY-022 | Option+P | Model picker without clearing the prompt. | `set_model`. | done | The picker preserves the prompt and attachments. |
+| CC-KEY-023 | Option+T | Toggles extended thinking. | `set_max_thinking_tokens`. | partial | Switches between disabled and the session’s default budget. Always-thinking models report that constraint. |
+| CC-KEY-024 | Option+O | Toggles fast mode. | `/fast`. | done | Uses the session-only Fast setting where available. |
 | CC-KEY-025 | Ctrl+_, Ctrl+Shift+- | Undo an input edit. | Native undo. | partial | Cmd+Z works; Ctrl+_ does not. |
 | CC-KEY-026 | Tab | Accepts a suggestion; on a permission prompt opens a comment field. | Host-local. | partial | Tab accepts in menus; no comment on approval. |
 | CC-KEY-027 | Right arrow | Accepts the prompt suggestion. | Host-local. | done | |
@@ -311,8 +311,8 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-SES-014 | Output styles | `/output-style`. | Message; `update_settings`. | done | |
 | CC-SES-015 | Model switch mid-session | `/model`, Option+P. | `/model x` or `set_model`. | done | The Option+P key is CC-KEY-022. |
 | CC-SES-016 | Effort switch mid-session | `/effort`. | Message or `apply_flag_settings`. | done | |
-| CC-SES-017 | Fast mode | `/fast`, Option+O. | Opt in with `fastMode: true`, then `/fast on` or `off`. | missing | Blocked until Relay opts in. |
-| CC-SES-018 | Thinking on or off | Option+T. | `set_max_thinking_tokens`. | missing | |
+| CC-SES-017 | Fast mode | `/fast`, Option+O. | `apply_flag_settings` updates `fastMode`. | done | Changes apply to the live session. |
+| CC-SES-018 | Thinking on or off | Option+T. | `set_max_thinking_tokens`. | partial | Switches between disabled and the session’s default budget. Always-thinking models report that constraint. |
 | CC-SES-019 | Permission mode switch | Shift+Tab, `/plan`. | `set_permission_mode`. | partial | Shift+Tab and the mode list change the mode, bypass permissions included in a session started with it; `/plan` is still passed through as text. |
 | CC-SES-020 | Hooks | Settings `hooks`, `/hooks`. | Hooks run headless; `get_hooks_listing`. | partial | Hooks run; no view. |
 | CC-SES-021 | MCP server management | `/mcp`, `claude mcp`. | `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `mcp_authenticate`. | missing | |

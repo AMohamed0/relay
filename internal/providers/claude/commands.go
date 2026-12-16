@@ -33,6 +33,8 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(reply.ID, controlsRequest):
+		c.controlApplied(reply.ID, reply.Subtype == "success", reply.Error)
 	case strings.HasPrefix(reply.ID, extraRequest):
 		c.extraAnswer(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case strings.HasPrefix(reply.ID, rewindRequest):
@@ -58,14 +60,20 @@ func choices(values ...string) []chat.Choice {
 	return out
 }
 
+type commandModel struct {
+	Value, DisplayName, ResolvedModel string
+	SupportsFastMode                  bool
+}
+
 func (c *Chat) updateCommands(raw json.RawMessage) {
 	var info struct {
 		Commands     []commandInfo
-		Models       []struct{ Value, DisplayName, ResolvedModel string }
+		Models       []commandModel
 		Version      string   `json:"claude_code_version"`
 		Mode         string   `json:"current_permission_mode"`
 		Style        string   `json:"output_style"`
 		Styles       []string `json:"available_output_styles"`
+		FastState    string   `json:"fast_mode_state"`
 		FastDisabled string   `json:"fast_mode_disabled_reason"`
 	}
 	if json.Unmarshal(raw, &info) != nil || info.Commands == nil {
@@ -80,7 +88,7 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 			"effort":       choices(append(Efforts(), "auto", "ultracode on", "ultracode off")...),
 			"output-style": choices(info.Styles...),
 		}
-		if info.FastDisabled == "" {
+		if info.FastDisabled == "" || (info.FastDisabled == "sdk_opt_in_required" && slices.ContainsFunc(info.Models, func(m commandModel) bool { return m.SupportsFastMode })) {
 			c.pickers["fast"] = choices("on", "off")
 		}
 		for _, m := range info.Models {
@@ -91,7 +99,7 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		}
 	}
 	current := map[string]string{
-		"model": cmp.Or(c.Launch.Model, "default"), "effort": cmp.Or(c.Launch.Effort, "auto"), "output-style": c.settings.style,
+		"model": cmp.Or(c.Launch.Model, "default"), "effort": cmp.Or(c.Launch.Effort, "auto"), "output-style": c.settings.style, "fast": cmp.Or(info.FastState, "off"), "thinking": "on",
 	}
 	for _, cmd := range c.commands {
 		current[cmd.Name] = cmd.Current
@@ -103,6 +111,12 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 	commands := []chat.SlashCommand{
 		{Name: "status", Description: "Show Claude Code’s model, effort and permissions"},
 		{Name: "skills", Description: "List available custom skills and commands"},
+	}
+	commands = append(commands, chat.SlashCommand{Name: "thinking", Description: "Set extended thinking for this session", Choices: choices("on", "off"), Current: current["thinking"]})
+	seen["thinking"] = true
+	if len(c.pickers["fast"]) > 0 {
+		commands = append(commands, chat.SlashCommand{Name: "fast", Description: "Set Fast mode for this session. Fast mode uses more allowance.", Choices: choices("on", "off"), Current: current["fast"]})
+		seen["fast"] = true
 	}
 	for _, one := range drawn {
 		seen[one.Name] = true
@@ -165,6 +179,9 @@ func (c *Chat) Slash(name, args string) error {
 	// from the facts Claude Code hands out for it.
 	if _, drawn := panels[name]; drawn && strings.TrimSpace(args) == "" {
 		return c.panel(name)
+	}
+	if name == "fast" || name == "thinking" {
+		return c.changeControl(name, strings.TrimSpace(args))
 	}
 	if name == "skills" {
 		if strings.TrimSpace(args) != "" {

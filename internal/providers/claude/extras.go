@@ -17,6 +17,7 @@ import (
 // run as it runs a message, and that Relay carries out from what Claude
 // Code hands out for them. Their descriptions are the terminal's own.
 var drawn = []chat.SlashCommand{
+	{Name: "background", Description: "Move running tasks to the background"},
 	{Name: "plan", Description: "Enter plan mode", Argument: "[description]"},
 	{Name: "btw", Description: "Ask a quick side question without interrupting the main conversation", Argument: "<question>"},
 	{Name: "export", Description: "Export the current conversation to a file", Argument: "[filename]"},
@@ -35,6 +36,11 @@ func (c *Chat) extra(name, args string) (bool, error) {
 		return c.write(map[string]any{"type": "control_request", "request_id": extraRequest + what + ":" + rand.Text(), "request": request})
 	}
 	switch name {
+	case "background":
+		if strings.TrimSpace(args) != "" {
+			return true, errors.New("/background takes no arguments")
+		}
+		return true, ask("background", map[string]any{"subtype": "background_tasks"})
 	case "plan":
 		// Plan mode first, then the task, as the terminal's /plan does.
 		if err := c.SetMode("plan"); err != nil {
@@ -123,6 +129,10 @@ func (c *Chat) extraAnswer(id string, ok bool, raw json.RawMessage, problem stri
 		c.to.Put(chat.Item{ID: "notice:" + id, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 	}
 	switch what {
+	case "background":
+		if !ok {
+			failed("Claude Code could not background the running tasks")
+		}
 	case "btw":
 		key := "btw:" + rest
 		c.mu.Lock()

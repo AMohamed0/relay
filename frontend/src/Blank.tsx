@@ -188,6 +188,10 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
               onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
               onKeyDown={(event) => {
                 if (slash.key(event) || draft.key(event)) return;
+                if (provider?.id === "claude" && event.altKey && !event.metaKey && !event.ctrlKey && event.code === "KeyP" && slash.openPicker("model")) {
+                  event.preventDefault();
+                  return;
+                }
                 if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
@@ -199,7 +203,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
           {warning && provider ? (
             <Warning mode={warning} onCancel={() => { setWarning(undefined); field.current?.focus(); }}
               onAccept={() => { accept(provider.id, warning); setOnce({ provider: provider.id, mode: warning.id }); setWarning(undefined); field.current?.focus(); }} />
-          ) : draft.menu || slash.menu}
+          ) : (slash.picking && slash.menu) || draft.menu || slash.menu}
           {draft.chips}
           <div className="between">
             {provider && mode && (

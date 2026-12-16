@@ -143,3 +143,40 @@ func TestClaudeStatusUsesAppliedSettingsWithoutStartingATurn(t *testing.T) {
 		t.Errorf("missing skill list: %v %q", err, told.shown())
 	}
 }
+
+func TestComposerControlsUseClaudeCodeRequests(t *testing.T) {
+	told, typed := &menuRecord{}, &bytes.Buffer{}
+	agent := &Chat{to: told, stdin: typed}
+	agent.read("s", []byte(strings.Replace(initialized, `"value":"default"`, `"value":"default","supportsFastMode":true`, 1)))
+	for _, test := range []struct {
+		name, value, wire string
+	}{
+		{"background", "", `"subtype":"background_tasks"`},
+		{"fast", "on", `"settings":{"fastMode":true}`},
+		{"thinking", "off", `"max_thinking_tokens":0`},
+		{"thinking", "on", `"max_thinking_tokens":null`},
+	} {
+		typed.Reset()
+		if err := agent.Slash(test.name, test.value); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(typed.String(), test.wire) {
+			t.Fatalf("/%s sent %s", test.name, typed.String())
+		}
+		var request struct {
+			ID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(typed.Bytes(), &request); err != nil {
+			t.Fatal(err)
+		}
+		agent.controlApplied(request.ID, true, "")
+		if test.value != "" && told.menu[test.name].Current != test.value {
+			t.Fatalf("/%s current = %q, want %q", test.name, told.menu[test.name].Current, test.value)
+		}
+	}
+	agent.settings.model = "claude-opus-5-5"
+	typed.Reset()
+	if err := agent.Slash("thinking", "off"); err == nil || typed.Len() != 0 {
+		t.Fatal("Relay tried to disable an always-thinking model")
+	}
+}

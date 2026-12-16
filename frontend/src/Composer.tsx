@@ -30,6 +30,7 @@ function hold(session: Session): string {
 const shortcuts: Record<string, [string, string][]> = {
   claude: [
     ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle permission modes"],
+    ["option + p", "choose the model"], ["option + t", "toggle extended thinking"], ["option + o", "toggle Fast mode"], ["ctrl + b", "move active tasks to the background"],
     ["esc", "stop the turn"], ["esc esc", "clear the draft"], ["ctrl + c", "stop the turn, or clear the draft"],
     ["shift + enter", "new line"], ["option + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"], ["ctrl + s", "stash the draft"],
@@ -296,6 +297,20 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       edit(Math.min(start, from), to, "");
       return done();
     }
+    if (provider === "claude" && event.altKey && !event.ctrlKey && !event.metaKey && event.code === "KeyP" && slash.openPicker("model")) {
+      return done();
+    }
+    if (provider === "claude" && event.altKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyT" || event.code === "KeyO") && view) {
+      const name = event.code === "KeyT" ? "thinking" : "fast";
+      const command = remote.find((cmd) => cmd.name === name);
+      if (!command) setProblem(name === "fast" ? "Fast mode is unavailable for this Claude Code session." : "This Claude Code session did not offer a thinking control.");
+      else void run(name, command.current === "on" || command.current === "cooldown" ? "off" : "on").catch((error) => setProblem(message(error)));
+      return done();
+    }
+    if (provider === "claude" && control && event.code === "KeyB" && working && view && remote.some((cmd) => cmd.name === "background")) {
+      void run("background", "").catch((error) => setProblem(message(error)));
+      return done();
+    }
     if (provider === "codex" && event.altKey && !event.metaKey && !event.ctrlKey && (event.code === "Comma" || event.code === "Period")) {
       // Alt+, and Alt+. step Codex's reasoning effort down and up.
       const effort = remote.find((cmd) => cmd.name === "effort");
@@ -377,7 +392,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         void send();
       }}
     >
-      {rewind.menu || mode.menu || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {rewind.menu || mode.menu || (slash.picking && slash.menu) || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
       {!!around?.queue?.length && (
         <div className="queued" role="group" aria-label={around.queueTitle || "Queued messages"}>
           <p>{around.queueTitle || "Queued messages"}</p>
