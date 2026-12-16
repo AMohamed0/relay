@@ -392,7 +392,7 @@ func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 	same(t, "conversation", told.shown(), []string{
 		"user: Run the shell command `touch probe.txt` and then say done.",
 		"tool: Ran touch probe.txt [ok]",
-		`ask: Asks before running touch probe.txt -> "Allowed"`,
+		`ask: Asks before running touch probe.txt -> "Yes"`,
 		"text: done",
 	})
 	same(t, "reports", told.kinds(), []events.Kind{
@@ -419,7 +419,7 @@ func TestADeniedCommandIsShownAsDeniedAndNotAsItsError(t *testing.T) {
 	same(t, "conversation", told.shown(), []string{
 		"user: Plan how to add a README.md to this folder.",
 		"tool: Ran ls -la [denied]",
-		`ask: Asks before running ls -la -> "Denied"`,
+		`ask: Asks before running ls -la -> "No"`,
 	})
 	same(t, "reports", told.kinds(), []events.Kind{
 		events.PromptSubmitted, events.ToolStarted, events.ApprovalRequested, events.ToolFailed, events.TurnEnded,
@@ -475,7 +475,7 @@ func TestStoppingARunningCommandEndsTheTurnAsStopped(t *testing.T) {
 	same(t, "conversation", told.shown(), []string{
 		"user: Run the shell command `sleep 20` and then say done.",
 		"tool: Ran sleep 20 [failed] Command was terminated by signal or canceled.\n\nNo output from the command.",
-		`ask: Asks before running sleep 20 -> "Allowed"`,
+		`ask: Asks before running sleep 20 -> "Yes"`,
 		"notice: Stopped.",
 	})
 	if last := told.reports[len(told.reports)-1]; last.Kind != events.Interrupted || last.Detail != "stopped by the person" {
@@ -518,7 +518,7 @@ func TestAMessageSentDuringATurnIsSentWhenTheTurnEnds(t *testing.T) {
 	same(t, "conversation", told.shown(), []string{
 		"user: first",
 		"tool: Ran touch probe.txt [ok]",
-		`ask: Asks before running touch probe.txt -> "Allowed"`,
+		`ask: Asks before running touch probe.txt -> "Yes"`,
 		"text: done",
 		"user: second",
 	})
