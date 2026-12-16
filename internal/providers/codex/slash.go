@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
@@ -15,6 +16,10 @@ import (
 type commandState struct {
 	model, effort, tier, mode string
 	usage                     tokenUsage
+	// provider is who serves the model, and sources the instruction files
+	// Codex read for the thread, as it said when the thread opened.
+	provider string
+	sources  []string
 	// The launch override stops applying once the user changes the settings
 	// in Codex. Otherwise each message would undo the change.
 	initialEffort string
@@ -26,16 +31,6 @@ type commandState struct {
 type tokenUsage struct {
 	Total, Last        struct{ TotalTokens int64 }
 	ModelContextWindow int64
-}
-
-func (u tokenUsage) summary() string {
-	if u.ModelContextWindow > 0 {
-		return fmt.Sprintf("Last turn used %d of %d context tokens · %d total tokens", u.Last.TotalTokens, u.ModelContextWindow, u.Total.TotalTokens)
-	}
-	if u.Total.TotalTokens > 0 {
-		return fmt.Sprintf("%d total tokens", u.Total.TotalTokens)
-	}
-	return "Codex has not reported token usage yet."
 }
 
 type modelOption struct {
@@ -276,11 +271,10 @@ func (c *Chat) Slash(name, args string) error {
 		}
 		return c.call("review/start", map[string]any{"threadId": thread, "target": target}, c.taken)
 	case "status":
-		status := fmt.Sprintf("Codex · %s · %s effort · %s mode · %s speed · %s", firstText(s.model, "default model"), firstText(s.effort, "default"), firstText(s.mode, "default"), firstText(s.tier, "standard"), c.Launch.Sandbox)
-		c.note("", status+"\n"+c.root+"\n"+s.usage.summary(), false)
-		return nil
+		return c.status(s, thread)
 	case "context":
-		c.note("", s.usage.summary(), false)
+		c.to.Put(chat.Item{ID: "card:context:" + strconv.Itoa(c.next()), Kind: chat.KindCard, Done: true, AtMs: c.now().UnixMilli(),
+			Card: &chat.Card{Title: "Context window", Sections: []chat.Section{{Rows: []chat.Row{{Label: "Context window", Value: s.usage.window()}}}}}})
 		return nil
 	case "pwd", "cwd":
 		c.note("", c.root, false)

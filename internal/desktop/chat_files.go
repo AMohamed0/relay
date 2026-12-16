@@ -12,6 +12,9 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/prompts"
+	"github.com/AMohamed0/relay/internal/providers/antigravity"
+	"github.com/AMohamed0/relay/internal/providers/claude"
+	"github.com/AMohamed0/relay/internal/providers/codex"
 )
 
 const maxFileMatches = 18
@@ -91,6 +94,38 @@ func (p *Providers) History(ctx context.Context, workspace, session, provider st
 		return nil, err
 	}
 	return p.Backend.book().Read(provider, dir, 300)
+}
+
+// Conversations lists what the person had with a provider before in a
+// workspace's folder, newest first, from the provider's own records: the
+// conversations its own /resume would list, whether they were had in its
+// terminal or in Relay. One of them is carried on by starting a session
+// with its ID.
+func (p *Providers) Conversations(ctx context.Context, workspace, provider string) ([]chat.Earlier, error) {
+	dir, err := p.Backend.composerRoot(ctx, workspace, "")
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	const most = 40
+	switch provider {
+	case claude.Provider:
+		return claude.Earlier(p.Backend.Home, dir, most)
+	case codex.Provider:
+		executable, err := p.Backend.Launcher.Executable("codex")
+		if err != nil {
+			return nil, err
+		}
+		return codex.Earlier(ctx, executable, dir, most)
+	case antigravity.Provider:
+		executable, err := p.Backend.Launcher.Executable("agy")
+		if err != nil {
+			return nil, err
+		}
+		return antigravity.Earlier(ctx, executable, dir, most)
+	}
+	return nil, errors.New("no provider named " + provider)
 }
 
 // remember adds a message the person sent to the provider's own history, so

@@ -29,28 +29,38 @@ import (
 // "codex app-server generate-json-schema". The answer captured from that
 // version is in tests/fixtures.
 func Usage(ctx context.Context, executable string) ([]usage.Reading, error) {
+	result, err := query(ctx, executable, rateLimits)
+	if err != nil {
+		return nil, fmt.Errorf("codex: usage: %w", err)
+	}
+	return ParseRateLimits(result, time.Now())
+}
+
+// query starts Codex's app server for one question and returns its answer.
+// No thread is started and no prompt is sent.
+func query(ctx context.Context, executable string, question func(input io.Writer, output io.Reader) (json.RawMessage, error)) (json.RawMessage, error) {
 	if !filepath.IsAbs(executable) {
-		return nil, errors.New("codex: usage needs an absolute executable path")
+		return nil, errors.New("needs an absolute executable path")
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	server := exec.CommandContext(ctx, executable, "app-server")
 	input, err := server.StdinPipe()
 	if err != nil {
-		return nil, fmt.Errorf("codex: usage: %w", err)
+		return nil, err
 	}
 	output, err := server.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("codex: usage: %w", err)
+		return nil, err
 	}
 	// The server leaves by itself once its input closes. It is only killed
 	// when it has not done so two seconds later.
 	server.Cancel = input.Close
 	server.WaitDelay = 2 * time.Second
 	if err := server.Start(); err != nil {
-		return nil, fmt.Errorf("codex: usage: %w", err)
+		return nil, err
 	}
-	result, err := rateLimits(input, output)
+	result, err := question(input, output)
 	// Set only when the caller stopped waiting, which is then the reason
 	// worth reporting.
 	ended := ctx.Err()
@@ -58,14 +68,20 @@ func Usage(ctx context.Context, executable string) ([]usage.Reading, error) {
 	// It was told to stop, so how it ended says nothing.
 	_ = server.Wait()
 	if err != nil {
-		return nil, fmt.Errorf("codex: usage: %w", errors.Join(ended, err))
+		return nil, errors.Join(ended, err)
 	}
-	return ParseRateLimits(result, time.Now())
+	return result, nil
 }
 
-// rateLimits holds the conversation with the app server: the handshake every
-// client owes it, then the question.
+// rateLimits asks the app server for the account's limits. Relay has no
+// use for the reset credits, so it spares Codex that lookup.
 func rateLimits(input io.Writer, output io.Reader) (json.RawMessage, error) {
+	return asked(input, output, nil, "account/rateLimits/read", map[string]bool{"excludeResetCreditDetails": true})
+}
+
+// asked holds the conversation with the app server: the handshake every
+// client owes it, with what the client says it can do, then the question.
+func asked(input io.Writer, output io.Reader, capabilities map[string]bool, method string, params any) (json.RawMessage, error) {
 	type request struct {
 		ID     int    `json:"id,omitempty"`
 		Method string `json:"method"`
@@ -110,14 +126,16 @@ func rateLimits(input io.Writer, output io.Reader) (json.RawMessage, error) {
 	// Codex asks every client for a name and version. They only label Relay
 	// in Codex's own records.
 	client := map[string]any{"clientInfo": map[string]string{"name": "relay", "title": "Relay", "version": "0.1.0"}}
+	if capabilities != nil {
+		client["capabilities"] = capabilities
+	}
 	if _, err := ask(request{ID: 1, Method: "initialize", Params: client}); err != nil {
 		return nil, err
 	}
 	if err := json.NewEncoder(input).Encode(request{Method: "initialized"}); err != nil {
 		return nil, err
 	}
-	// Relay has no use for the reset credits, so it spares Codex that lookup.
-	return ask(request{ID: 2, Method: "account/rateLimits/read", Params: map[string]bool{"excludeResetCreditDetails": true}})
+	return ask(request{ID: 2, Method: method, Params: params})
 }
 
 // ParseRateLimits reads the answer to account/rateLimits/read, taken at the

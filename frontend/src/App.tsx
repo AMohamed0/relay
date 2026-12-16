@@ -13,7 +13,7 @@ import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
 import { Inspector } from "./Inspector";
-import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
+import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, ResumeDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
 import { pages } from "./pages";
 import { CheckpointDialog, HandoffDialog, HistoryDialog } from "./Checkpoint";
 import { DelegateDialog } from "./Delegate";
@@ -24,6 +24,7 @@ export type Dialog =
   | { kind: "workspace" }
   | { kind: "forget"; workspace: Folder }
   | { kind: "search" }
+  | { kind: "resume"; workspace: string; provider: string }
   | { kind: "settings" }
   | { kind: "status" }
   | { kind: "rename"; session: Session }
@@ -340,6 +341,7 @@ export function App() {
       </div>
       {dialog?.kind === "workspace" && <WorkspaceDialog close={close} />}
       {dialog?.kind === "search" && <SearchDialog s={s} close={close} />}
+      {dialog?.kind === "resume" && <ResumeDialog s={s} workspace={dialog.workspace} provider={dialog.provider} close={close} />}
       {dialog?.kind === "settings" && <SettingsDialog close={close} />}
       {dialog?.kind === "status" && <StatusDialog s={s} close={close} />}
       {dialog?.kind === "rename" && <RenameDialog session={dialog.session} close={close} />}

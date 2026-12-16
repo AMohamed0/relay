@@ -78,3 +78,16 @@ func TestASessionThatSkipsPermissionsSaysSo(t *testing.T) {
 		t.Errorf("the launch list ends with %+v, want the switch with its warning", last)
 	}
 }
+
+// agy answers with the conversations of every folder. Only those of the
+// folder asked about are listed, newest first.
+func TestAgysOwnConversationsForAFolderAreListed(t *testing.T) {
+	got, err := parseSessions([]byte(`{"sessions":[
+	{"sessionId":"10000000-0000-4000-8000-000000000001","cwd":"/Users/sam/project","title":"Map the columns","updatedAt":"2026-12-14T10:00:00Z"},
+	{"sessionId":"10000000-0000-4000-8000-000000000002","cwd":"/Users/sam/other","title":"Elsewhere","updatedAt":"2026-12-16T10:00:00Z"},
+	{"sessionId":"10000000-0000-4000-8000-000000000003","cwd":"/Users/sam/project","title":"Port the tests","updatedAt":"2026-12-15T10:00:00Z"},
+	{"sessionId":"--help","cwd":"/Users/sam/project","title":"Not a name agy would take","updatedAt":"2026-12-16T11:00:00Z"}]}`), "/Users/sam/project", 5)
+	if err != nil || len(got) != 2 || got[0].Title != "Port the tests" || got[1].ID != "10000000-0000-4000-8000-000000000001" {
+		t.Errorf("listed %+v, %v", got, err)
+	}
+}

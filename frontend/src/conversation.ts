@@ -24,7 +24,7 @@ const ANY = "\u0000any";
 const under = (id: string) => "\u0000under:" + id;
 
 function same(a: Item, b: Item): boolean {
-  return a.kind === b.kind && a.text === b.text && a.done === b.done && a.parent === b.parent && a.atMs === b.atMs && a.tookMs === b.tookMs && JSON.stringify(a.tool) === JSON.stringify(b.tool) && JSON.stringify(a.ask) === JSON.stringify(b.ask);
+  return a.kind === b.kind && a.text === b.text && a.done === b.done && a.parent === b.parent && a.atMs === b.atMs && a.tookMs === b.tookMs && JSON.stringify(a.tool) === JSON.stringify(b.tool) && JSON.stringify(a.ask) === JSON.stringify(b.ask) && JSON.stringify(a.card) === JSON.stringify(b.card);
 }
 
 // A reply that has just been finished, a new ask and a new notice are worth reading out. Text that is

@@ -86,6 +86,10 @@ type Request struct {
 	// a permission mode for Claude Code, a sandbox for Codex, an agent mode
 	// for Antigravity. Relay always states one.
 	Mode string
+	// Resume is a conversation the person had with the provider before, by
+	// the provider's own name for it. The session carries it on in place of
+	// starting a new one. Empty starts a new conversation.
+	Resume string
 	// Open says the person picked this session's mode themselves, in the
 	// window. A mode in which the provider asks for nothing is started for
 	// no other request: Relay never puts a session in one by itself.
@@ -119,7 +123,7 @@ func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error
 	if err := l.Store.CreateSession(ctx, n); err != nil {
 		return storage.Session{}, err
 	}
-	if err := l.Launch(ctx, n); err != nil {
+	if err := l.launch(ctx, n, r.Resume); err != nil {
 		// A session that never started is over. If that cannot be stored
 		// either, both failures are told.
 		return storage.Session{}, errors.Join(err, l.Store.EndSession(ctx, n.ID, l.now()))
@@ -146,7 +150,7 @@ func (l *Launcher) Prepare(ctx context.Context, r Request) (storage.Session, err
 		ID: id, Workspace: workspace.ID, Provider: r.Provider, Title: r.Title, Model: r.Model, Mode: r.Mode,
 		Prompt: r.Prompt, Effort: r.Effort, Created: time.UnixMilli(l.now().UnixMilli()),
 	}
-	if _, err := l.argv(n, ""); err != nil {
+	if _, err := l.argv(n, r.Resume); err != nil {
 		return storage.Session{}, err
 	}
 	return n, nil
@@ -154,11 +158,17 @@ func (l *Launcher) Prepare(ctx context.Context, r Request) (storage.Session, err
 
 // Launch starts the provider for a stored session on a new conversation.
 func (l *Launcher) Launch(ctx context.Context, n storage.Session) error {
+	return l.launch(ctx, n, "")
+}
+
+// launch starts the provider for a stored session, on a new conversation
+// or on the earlier one it is to carry on.
+func (l *Launcher) launch(ctx context.Context, n storage.Session, resume string) error {
 	workspace, err := l.Store.Workspace(ctx, n.Workspace)
 	if err != nil {
 		return err
 	}
-	argv, err := l.argv(n, "")
+	argv, err := l.argv(n, resume)
 	if err != nil {
 		return err
 	}

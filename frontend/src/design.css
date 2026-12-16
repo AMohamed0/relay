@@ -313,6 +313,9 @@ dialog::backdrop{background:#07080ea6}
 .modal input:not([type=checkbox]):not([type=radio]),.modal textarea,.modal select{padding:9px 12px;border:1px solid var(--line2);background:var(--tab);width:100%;border-radius:9px;margin-top:6px}
 .modal textarea{resize:vertical;min-height:83px}
 .modal .searchResult{width:100%;justify-content:start;padding:10px}
+.modal .resumelist{max-height:min(420px,56vh);overflow-y:auto}
+.modal .resumelist .searchResult span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.modal .resumelist .searchResult small{flex:none}
 .modal .searchResult:first-child{margin-top:10px}
 .modal .searchResult small{margin-left:auto}
 .modal fieldset{display:flex;gap:2px;padding:3px;border:1px solid var(--line2);margin:18px 0;border-radius:999px}

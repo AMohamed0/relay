@@ -103,7 +103,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       await navigator.clipboard.writeText(last.text);
     } },
     { name: "end", description: "End this session", run: () => open({ kind: "end", session }) },
-    ...generalCommands(open).filter((cmd) => cmd.name !== "usage" || !remote.some((c) => c.name === "usage")),
+    { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
+    ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !remote.some((c) => c.name === "usage"))),
   ];
   if (session.provider === "claude") local.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
   if (session.status === "working") local.push({ name: session.provider === "codex" ? "interrupt" : "stop", description: "Stop the current turn", run: () => Chats.Stop(view) });

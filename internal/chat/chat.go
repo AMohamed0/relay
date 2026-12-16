@@ -30,7 +30,33 @@ const (
 	// KindNotice is something the person should know that nobody said: an
 	// error, a turn that was stopped.
 	KindNotice = "notice"
+	// KindCard is what one of the provider's own commands reports, laid out
+	// as the panel its terminal shows: a status, the context in use, a list.
+	KindCard = "card"
 )
+
+// Card is a provider's report in labelled rows, in the provider's own words.
+type Card struct {
+	Title string `json:"title"`
+	// Lead is the line under the title, when the panel has one.
+	Lead     string    `json:"lead,omitempty"`
+	Sections []Section `json:"sections"`
+}
+
+// Section is one group of a card's rows. Its title may be empty.
+type Section struct {
+	Title string `json:"title,omitempty"`
+	Rows  []Row  `json:"rows"`
+}
+
+// Row is one line of a card: what it is, its value, and anything said beside it.
+type Row struct {
+	Label string `json:"label"`
+	Value string `json:"value,omitempty"`
+	Note  string `json:"note,omitempty"`
+	// Warn marks a row that tells of something wrong, such as a server that failed.
+	Warn bool `json:"warn,omitempty"`
+}
 
 // Item is one entry of a conversation. Items keep the order they first
 // appeared in, and a later Item with the same ID takes the earlier one's place.
@@ -49,6 +75,7 @@ type Item struct {
 	Warn bool  `json:"warn,omitempty"`
 	Tool *Tool `json:"tool,omitempty"`
 	Ask  *Ask  `json:"ask,omitempty"`
+	Card *Card `json:"card,omitempty"`
 	// AtMs is when the item began, in milliseconds since 1970. TookMs is
 	// how long thinking took, once it is done.
 	AtMs   int64 `json:"atMs"`

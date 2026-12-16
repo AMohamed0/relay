@@ -297,8 +297,18 @@ func launch(t *testing.T, ctx context.Context, program string, env []string, fre
 	}
 	offer()
 	if fresh {
-		p.run(`location.replace("/__smoke/reset")`, time.Second)
-		time.Sleep(500 * time.Millisecond)
+		// The page the reset leaves behind is marked, and the helpers are
+		// offered again only to the page that takes its place. Offered to
+		// the old page on a slow machine, they would be gone a moment later.
+		p.run(`window.relaySmokeOld = true; location.replace("/__smoke/reset")`, time.Second)
+		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+			if value, ok := p.run(`return typeof window.relaySmokeOld === "undefined" && document.readyState !== "loading"`, 2*time.Second); ok && string(value) == "true" {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("the window's page never came back from the reset")
+			}
+		}
 		offer()
 	}
 	return p, quit
@@ -1799,6 +1809,21 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	p.until("the provider's own commands in the menu", fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li small")].filter((tag) => tag.textContent === %q).length > 1`, name))
 	t.Logf("%s offers: %s", name, p.read(fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li")].filter((row) => row.querySelector("small").textContent === %q).map((row) => row.querySelector("b").textContent).join(" ")`, name)))
 
+	// A command whose answer is a panel in the provider's terminal is laid
+	// out as a card from the provider's own facts. It starts no turn.
+	if provider != "antigravity" {
+		p.do(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  box.focus();
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, "/status");
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+})()`)
+		p.until("the status command in the menu", `[...document.querySelectorAll(".pane .slash li b")].some((row) => row.textContent === "/status")`)
+		p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+		p.until("the provider's status as a card", `[...document.querySelectorAll(".pane .chat .report dt")].some((label) => label.textContent.startsWith("Model"))`)
+		t.Logf("%s reports: %s", name, p.read(`[...document.querySelectorAll(".pane .chat .report dt:not(.group)")].map((label) => label.textContent).join(", ")`))
+	}
+
 	// The provider's own mode is shown under the box, and the person's pick
 	// of another is the mode the provider then says it is in. No message is
 	// sent for this, so it costs nothing.
@@ -1838,7 +1863,8 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		p.until("read only again", now+`.textContent === "Read Only"`)
 	case "antigravity":
 		pickMode("Plan")
-		p.until("plan mode, as agy reports it", now+`.textContent.startsWith("Plan mode")`)
+		// agy's own line for the mode is shown in the empty box, as in its terminal.
+		p.until("plan mode, as agy reports it", now+`.textContent === "Plan" && document.querySelector(".pane .composer textarea").placeholder.startsWith("Plan mode")`)
 		pickMode("Default")
 		p.until("default mode, as agy reports it", now+`.textContent === "Default"`)
 	}
@@ -1979,9 +2005,40 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		t.Errorf("%s's limits never arrived from its session's host", name)
 	}
 	t.Logf("%s's limits: %s", name, strings.Join(limits, ", "))
-	p.do(`smoke.click("End session")`)
-	p.until("the question", `document.querySelector("dialog[open] h2")?.textContent === "End this session?"`)
-	p.do(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "End session").click()`)
+	// The conversation just had is in the provider's own records, as its
+	// /resume would list it. Picked there, it is carried on in a session of
+	// its own, which shows what was said before. Nothing is sent for this.
+	fill("/resume")
+	p.until("the resume command in the menu", `[...document.querySelectorAll(".pane .slash li b")].some((row) => row.textContent === "/resume")`)
+	p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+	p.until("the provider's own conversations", `document.querySelectorAll("dialog[open] .resumelist .searchResult").length > 0`)
+	t.Logf("%s keeps %s earlier conversations for the folder, the newest named %s", name, p.read(`document.querySelectorAll("dialog[open] .resumelist .searchResult").length`), p.read(`document.querySelector("dialog[open] .resumelist .searchResult span").textContent`))
+	// Codex lets one program at a time write to a thread, and the session
+	// above still holds the newest, so the one before it is carried on.
+	pick := 0
+	if provider == "codex" {
+		pick = 1
+	}
+	p.do(fmt.Sprintf(`document.querySelectorAll("dialog[open] .resumelist .searchResult")[%d].click()`, pick))
+	p.until("a second session, carrying the conversation on", `smoke.text(".session b").length === 2 && !document.querySelector("dialog[open]")`)
+	carried := time.Now().Add(time.Minute)
+	for !strings.Contains(p.read(`[...document.querySelectorAll(".pane .chat .item")].map((item) => item.innerText).join(" ")`), "Reply with the single word ok") {
+		if time.Now().After(carried) {
+			t.Fatalf("the session carrying on %s's conversation never showed what was said before; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	for range 2 {
+		p.do(`smoke.click("End session")`)
+		p.until("the question", `document.querySelector("dialog[open] h2")?.textContent === "End this session?"`)
+		left := p.read(`smoke.text(".session b").length`)
+		p.do(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "End session").click()`)
+		p.until("one session fewer", `String(smoke.text(".session b").length) !== "`+left+`"`)
+		if p.read(`smoke.text(".session b").length`) != "0" {
+			p.do(`document.querySelector(".session").click()`)
+			p.until("the other session open", `!!document.querySelector(".pane .composer textarea")`)
+		}
+	}
 	p.until("no sessions left", `smoke.text(".session b").length === 0`)
 	quit()
 	t.Logf("from a bare environment, %s answered %q through Relay", name, results[0])

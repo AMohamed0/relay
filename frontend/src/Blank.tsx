@@ -106,7 +106,8 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     void start(prompt).catch((error) => setProblem(message(error)));
   }
 
-  const commands: Action[] = generalCommands(open);
+  const commands: Action[] = generalCommands(open).filter((cmd) => cmd.name !== "resume" || !provider);
+  if (provider) commands.push({ name: "resume", description: "Carry on an earlier " + provider.name + " conversation", run: () => open({ kind: "resume", workspace: workspace.id, provider: provider.id }) });
   if (provider && mode) {
     const modes = provider.modes.map((m) => ({ id: m.id, label: m.label }));
     commands.unshift(
