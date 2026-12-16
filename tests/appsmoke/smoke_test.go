@@ -446,6 +446,16 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Claude Code keeps what was typed into its own terminal in a file of its
+	// own. One line of it is there already, typed in this folder's terminal.
+	typed := filepath.Join(home, ".claude", "history.jsonl")
+	if err := os.MkdirAll(filepath.Dir(typed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	earlier := fmt.Sprintf(`{"display":"typed in the terminal","pastedContents":{},"timestamp":1,"project":%q,"sessionId":"t"}`+"\n", filepath.Join(home, "Developer", "Atlas"))
+	if err := os.WriteFile(typed, []byte(earlier), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+filepath.Join(dir, "support"), "RELAY_SMOKE_SOCKET="+core.Socket,
 		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
@@ -595,6 +605,28 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("the message sent with both", `smoke.screen().includes("heard draft read +mention:notes.txt +image:shot.png")`)
 	if left := p.read(`document.querySelectorAll(".pane .draftfiles li").length + "|" + ` + box + `.value`); left != `"0|"` {
 		t.Errorf("after sending, the draft still holds %s", left)
+	}
+
+	// Up in the empty box recalls what was sent before, and Ctrl+R searches it.
+	press := func(key string, more string) {
+		p.do(fmt.Sprintf(`(() => { const at = document.activeElement?.matches(".pane .slash.recall input") ? document.activeElement : %s; at.focus(); at.dispatchEvent(new KeyboardEvent("keydown", { key: %q, bubbles: true, cancelable: true%s })); })()`, box, key, more))
+	}
+	press("ArrowUp", "")
+	p.until("the last message recalled, with what was attached to it", box+`.value.trim() === "read" && smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png"`)
+	press("ArrowDown", "")
+	p.until("the empty draft again", box+`.value === "" && !document.querySelector(".pane .draftfiles li")`)
+	press("r", ", ctrlKey: true")
+	p.until("the search of earlier prompts", `document.activeElement?.matches(".pane .slash.recall input") && document.querySelectorAll(".pane .slash.recall li").length > 1`)
+	// What was typed in Claude Code's own terminal is among them.
+	p.do(`smoke.fill("Search earlier prompts", "terminal")`)
+	p.until("the one prompt that holds the word", `smoke.text(".pane .slash.recall li span").join("|") === "typed in the terminal"`)
+	press("Enter", "")
+	p.until("the prompt put in the box", box+`.value === "typed in the terminal" && !document.querySelector(".pane .slash.recall")`)
+	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "")`)
+
+	// What was sent from Relay is in Claude Code's own history, for its terminal to recall.
+	if kept, err := os.ReadFile(typed); err != nil || !strings.Contains(string(kept), `"display":"check the reconnect test"`) || !strings.Contains(string(kept), `"display":"edit the notes"`) {
+		t.Errorf("Claude Code's history holds %s, %v, want the messages sent from Relay", kept, err)
 	}
 
 	// The provider changed a file. The folder is not a repository, and the inspector says so.

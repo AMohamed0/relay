@@ -37,6 +37,22 @@ function encoded(file: File) {
   });
 }
 
+// older reads a key as a step through the history: 1 for Up or Ctrl+P, -1
+// for Down or Ctrl+N, and 0 for any other key.
+function older(event: KeyboardEvent<HTMLTextAreaElement>): number {
+  if (event.shiftKey || event.altKey || event.metaKey) return 0;
+  if (event.ctrlKey) return event.key === "p" ? 1 : event.key === "n" ? -1 : 0;
+  return event.key === "ArrowUp" ? 1 : event.key === "ArrowDown" ? -1 : 0;
+}
+
+// edge says whether the caret is on the draft's first line, for a step back,
+// or its last, for a step forward. Anywhere else the key moves the caret, as
+// it does in the terminals.
+function edge(box: HTMLTextAreaElement, step: number): boolean {
+  if (box.selectionStart !== box.selectionEnd) return false;
+  return step > 0 ? !box.value.slice(0, box.selectionStart).includes("\n") : !box.value.slice(box.selectionEnd).includes("\n");
+}
+
 export function useDraft({ id, field, workspace, session = "", provider, disabled, problem, skills = noSkills }: {
   id: string;
   field: RefObject<HTMLTextAreaElement | null>;
@@ -55,6 +71,24 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
   const [active, setActive] = useState(0);
   const [historyAt, setHistoryAt] = useState(-1);
   const historyDraft = useRef<Content>(empty);
+  // What was typed into the provider before, in its own terminal or here,
+  // read from the provider's own history. This session's own messages come
+  // first, with what was attached to them.
+  const [recalled, setRecalled] = useState<string[]>([]);
+  const [search, setSearch] = useState<{ query: string; at: number }>();
+  const seeker = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    let closed = false;
+    if (!provider) return;
+    Providers.History(workspace, session, provider).then((list) => {
+      if (!closed) setRecalled(list ?? []);
+    }, () => {
+      if (!closed) setRecalled([]);
+    });
+    return () => { closed = true; };
+  }, [workspace, session, provider]);
+  const past: Content[] = [...stored.history, ...recalled.filter((text) => !stored.history.some((own) => own.text === text)).map((text) => ({ text, attachments: [] }))];
+  const found = search ? past.filter((one) => one.text.toLowerCase().includes(search.query.toLowerCase())).slice(0, 50) : [];
   const filePicker = useRef<HTMLInputElement>(null);
   const menuId = useId();
   const { text, attachments } = current;
@@ -180,12 +214,16 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
         store(stored.stash);
         stored.stash = undefined;
       }
-    } else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
-      (historyAt >= 0 || (event.key === "ArrowUp" && event.currentTarget.selectionStart === 0 && event.currentTarget.selectionEnd === 0)) && stored.history.length) {
+    } else if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "r" && past.length) {
+      // Ctrl+R searches back through the history, as in the terminals.
+      historyDraft.current = current;
+      setToken(undefined);
+      setSearch({ query: "", at: 0 });
+    } else if (older(event) !== 0 && past.length && (historyAt >= 0 || older(event) > 0) && edge(event.currentTarget, older(event))) {
       if (historyAt === -1) historyDraft.current = current;
-      const next = Math.max(-1, Math.min(stored.history.length - 1, historyAt + (event.key === "ArrowUp" ? 1 : -1)));
+      const next = Math.max(-1, Math.min(past.length - 1, historyAt + older(event)));
       setHistoryAt(next);
-      store(next === -1 ? historyDraft.current : stored.history[next]);
+      store(next === -1 ? historyDraft.current : past[next]);
     } else {
       return false;
     }
@@ -203,7 +241,55 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
     setToken(undefined);
   }
 
-  const menu = token && !disabled && !!matches.length && (
+  // leave closes the search. A prompt that was picked takes the place of the draft.
+  function leave(picked?: Content) {
+    setSearch(undefined);
+    if (picked) store(picked);
+    field.current?.focus();
+  }
+  function seek(event: KeyboardEvent<HTMLInputElement>) {
+    if (!search || event.nativeEvent.isComposing) return;
+    const step = (by: number) => setSearch({ ...search, at: Math.max(0, Math.min(found.length - 1, search.at + by)) });
+    if (event.key === "Escape" || (event.ctrlKey && event.key === "c")) leave();
+    else if (event.key === "Enter" || event.key === "Tab") leave(found[search.at]);
+    else if (event.key === "ArrowUp" || (event.ctrlKey && event.key === "r")) step(1);
+    else if (event.key === "ArrowDown" || (event.ctrlKey && event.key === "s")) step(-1);
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  const seekId = menuId + "-seek";
+  useEffect(() => {
+    if (search) seeker.current?.focus();
+  }, [!!search]);
+  useEffect(() => {
+    if (search) document.getElementById(seekId + "-" + search.at)?.scrollIntoView({ block: "nearest" });
+  }, [search, seekId]);
+  const seeking = search && !disabled && (
+    <div className="slash recall" onMouseDown={(event) => { if (event.target !== seeker.current) event.preventDefault(); }}>
+      {found.length ? (
+        <ul id={seekId} role="listbox" aria-label="Earlier prompts">
+          {found.map((one, i) => (
+            <li key={i + one.text} id={seekId + "-" + i} role="option" aria-selected={i === search.at} className={i === search.at ? "on" : undefined}
+              onMouseMove={() => setSearch({ ...search, at: i })} onClick={() => leave(one)}>
+              <span>{one.text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : <p className="noresults">No earlier prompt holds that.</p>}
+      <p className="slashhint">
+        <label>
+          reverse-i-search:
+          <input ref={seeker} value={search.query} spellCheck={false} autoComplete="off" aria-label="Search earlier prompts" aria-controls={seekId}
+            aria-activedescendant={found.length ? seekId + "-" + search.at : undefined}
+            onChange={(event) => setSearch({ query: event.target.value, at: 0 })} onKeyDown={seek} onBlur={() => setSearch(undefined)} />
+        </label>
+        <span><i>enter accept</i><i>esc cancel</i></span>
+      </p>
+    </div>
+  );
+
+  const menu = seeking || (token && !disabled && !!matches.length && (
     <div className="slash references" onMouseDown={(event) => event.preventDefault()}>
       <ul id={menuId} aria-label={token.kind === "$" ? "Skills" : "Workspace files"} role="listbox">
         {matches.map((name, i) => (
@@ -214,7 +300,7 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
         ))}
       </ul>
     </div>
-  );
+  ));
   const chips = !!attachments.length && (
     <ul className="draftfiles" aria-label="Attachments">
       {attachments.map((file, i) => (

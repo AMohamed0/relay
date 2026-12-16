@@ -175,6 +175,8 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
+	// The first message is the person's too, and is recalled like the rest.
+	s.Backend.remember(ctx, n.ID, strings.TrimSpace(r.Prompt))
 	started, err := s.current(ctx, n.ID)
 	if err == nil && strings.TrimSpace(r.Prompt) != "" && s.Backend.Preferences.Current().AutoTitle {
 		go s.suggestTitle(context.WithoutCancel(ctx), n.ID, title, r.Prompt)
