@@ -2,9 +2,12 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -86,7 +89,16 @@ func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
-	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Fix the parser", Mode: "manual"})
+	// Claude Code keeps what was typed into its own terminal in this file.
+	typed := filepath.Join(b.home, ".claude", "history.jsonl")
+	earlier, _ := json.Marshal(map[string]any{"display": "typed in the terminal", "pastedContents": map[string]any{}, "timestamp": 1, "project": b.workspace.Path, "sessionId": "t"})
+	if err := os.MkdirAll(filepath.Dir(typed), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(typed, append(earlier, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Fix the parser", Mode: "manual", Prompt: "Fix the parser"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +158,12 @@ func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing
 	}
 	if err := chats.Send(ctx, view, "and add a test"); err != nil {
 		t.Fatal(err)
+	}
+	// What the person sent is recalled with what they typed in Claude
+	// Code's own terminal, newest first, from Claude Code's own history.
+	recalled, err := (&Providers{Backend: b.backend}).History(ctx, "", started.ID, "")
+	if want := []string{"and add a test", "Fix the parser", "typed in the terminal"}; err != nil || !slices.Equal(recalled, want) {
+		t.Errorf("recalled %q, %v, want %q", recalled, err, want)
 	}
 	if err := chats.Answer(view, "ask:1", "allow", map[string][]string{"0": {"Yes"}}, "go on"); err != nil {
 		t.Fatal(err)

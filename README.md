@@ -58,7 +58,7 @@ Run `make` on its own to list every target.
 | ⌘F | Find in the session |
 | ⌘[ / ⌘] | Previous / next session |
 
-In the message box, type `/` to pick a command: Relay's own, such as `/checkpoint` and `/handoff`, or the provider's, such as `/model`, `/review` and its skills. A provider's command runs only when you pick it there. Type `@` to mention a file or folder of the workspace, and paste or drop images and files to send them along. While Codex or Antigravity works, Option+Return sends a message into the running turn.
+In the message box, type `/` to pick a command: Relay's own, such as `/checkpoint` and `/handoff`, or the provider's, such as `/model`, `/review` and its skills. A provider's command runs only when you pick it there. Up and Down recall what you sent before, and Ctrl+R searches it: the history is the provider's own, so what you typed in its terminal is there, and what you send from Relay is there for its terminal. Type `@` to mention a file or folder of the workspace, and paste or drop images and files to send them along. While Codex or Antigravity works, Option+Return sends a message into the running turn.
 
 ### Uninstall
 

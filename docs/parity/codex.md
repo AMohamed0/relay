@@ -93,8 +93,8 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-009 | Multi-line | Newline with Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M; blockquote `>` continues on paste. | Relay does this itself. | partial | Shift+Enter only; Option+Enter steers. |
 | CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | No Tab key, no visible queue, no edit or take back; plain text is not queued. |
 | CX-IN-011 | Steer a running turn | Enter while a turn runs steers with `turn/steer` and `expectedTurnId`, falls back to the queue when not steerable; preview row. | `turn/steer`. Relay Steer button and Option+Enter use it; plain Enter uses `turn/start`. | partial | Enter does not steer; no preview; no fallback to the queue. |
-| CX-IN-012 | History recall | Up and Down at the first or last line recall prompts from `~/.codex/history.jsonl` plus this session. | Relay keeps 10 prompts per session in memory. | partial | Owner decision 2026-12-16: share the CLI's history file. Lost on restart today. |
-| CX-IN-013 | History search | Ctrl+R reverse search, Ctrl+S forward; footer `reverse-i-search`; Enter accepts, Esc restores. | Relay does this itself. | missing | |
+| CX-IN-012 | History recall | Up and Down at the first or last line recall prompts from `~/.codex/history.jsonl` plus this session. | Relay keeps 10 prompts per session in memory. | done | |
+| CX-IN-013 | History search | Ctrl+R reverse search, Ctrl+S forward; footer `reverse-i-search`; Enter accepts, Esc restores. | Relay does this itself. | done | |
 | CX-IN-014 | Esc Esc edit previous | Empty box: Esc primes, second Esc browses past prompts; Enter reverts the thread before that turn and puts the prompt back (files untouched). | `thread/revert {threadId, beforeTurnId}`. | missing | |
 | CX-IN-015 | Fork from a point | `/fork` the whole thread or fork at a turn. | `thread/fork {lastTurnId or beforeTurnId}`. | missing | |
 | CX-IN-016 | External editor | Ctrl+G opens `$VISUAL` or `$EDITOR` on the draft. | Relay does this itself. | missing | |
@@ -145,15 +145,15 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-029 | Enter | Submit; steers while running. | `turn/start`, `turn/steer`. | partial | Enter during a turn uses `turn/start`, not `turn/steer`. |
 | CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | partial | No queue or submit on Tab. |
 | CX-KEY-031 | `?` on empty box | Toggles the shortcut overlay. | Relay does this itself. | missing | |
-| CX-KEY-032 | Ctrl+R | History search back. | Relay does this itself. | missing | |
-| CX-KEY-033 | Ctrl+S | History search forward. | Relay does this itself. | missing | |
+| CX-KEY-032 | Ctrl+R | History search back. | Relay does this itself. | done | |
+| CX-KEY-033 | Ctrl+S | History search forward. | Relay does this itself. | done | |
 | CX-KEY-034 | Alt+Z (Cmd+Z, F7) | Undo. | Native undo. | partial | Cmd+Z only. |
 | CX-KEY-035 | Shift+Alt+Z (Shift+Cmd+Z, Shift+F7) | Redo. | Native redo. | partial | Cmd+Shift+Z only. |
 | CX-KEY-036 | Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M | Insert newline. | Text field. | partial | Shift+Enter only; Option+Enter steers. |
 | CX-KEY-037 | Left or Ctrl+B | Cursor left. | Native. | partial | Ctrl+B depends on the native field. |
 | CX-KEY-038 | Right or Ctrl+F | Cursor right. | Native. | partial | Ctrl+F depends on the native field. |
-| CX-KEY-039 | Up or Ctrl+P | Cursor up, history at the top line. | Native; Up at caret 0 recalls history. | partial | History only at caret position 0; no Ctrl+P history. |
-| CX-KEY-040 | Down or Ctrl+N | Cursor down, history at the last line. | Native. | partial | No Ctrl+N history. |
+| CX-KEY-039 | Up or Ctrl+P | Cursor up, history at the top line. | Native; Up at caret 0 recalls history. | done | |
+| CX-KEY-040 | Down or Ctrl+N | Cursor down, history at the last line. | Native. | done | |
 | CX-KEY-041 | Alt+B, Alt+Left, Ctrl+Left | Word left. | Native Option+Left. | partial | Option+Left only. |
 | CX-KEY-042 | Alt+F, Alt+Right, Ctrl+Right | Word right. | Native Option+Right. | partial | Option+Right only. |
 | CX-KEY-043 | Home, Ctrl+A, Cmd+Left | Line start. | Native. | done | |
@@ -196,7 +196,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-009 | Quit reminder | `⌃c again to quit` after a first Ctrl+C. | No route. | impossible | Terminal quit flow; a window closes instead. Relay offers `/end`. |
 | CX-BOX-010 | Esc backtrack hint | `esc esc to edit previous message`, then `esc again to edit previous message`. | Relay does this itself. | missing | |
 | CX-BOX-011 | Shortcut overlay | `Keyboard shortcuts  ·  Tab: Keyboard` with Compose, Session and Transcript columns. | Relay does this itself. | missing | |
-| CX-BOX-012 | History search footer | `reverse-i-search: <query>  enter accept · esc cancel`. | Relay does this itself. | missing | |
+| CX-BOX-012 | History search footer | `reverse-i-search: <query>  enter accept · esc cancel`. | Relay does this itself. | done | |
 | CX-BOX-013 | Shell mode indicator | Prompt glyph `!` and `Shell mode`. | Relay does this itself. | missing | Owner decision 2026-12-16: to be built with `!`. |
 | CX-BOX-014 | Paste pending | Dim `Paste pending.` while an image attaches. | Relay does this itself. | missing | |
 | CX-BOX-015 | Active agent label | Subagent label like `Robie [explorer]` and `← for agents`. | `thread/started`, `collabAgentToolCall`. | missing | Helpers are nested, never named by the box. |

@@ -197,7 +197,21 @@ func (c *Chats) Send(ctx context.Context, view, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	return c.submit(ctx, view, chat.Command{Op: chat.OpSend, Text: text})
+	if err := c.submit(ctx, view, chat.Command{Op: chat.OpSend, Text: text}); err != nil {
+		return err
+	}
+	c.remember(ctx, view, text)
+	return nil
+}
+
+// remember adds what the person sent through a view to the provider's history.
+func (c *Chats) remember(ctx context.Context, view, text string) {
+	c.mu.Lock()
+	one := c.views[view]
+	c.mu.Unlock()
+	if one != nil {
+		c.Backend.remember(ctx, one.session, text)
+	}
 }
 
 // Slash invokes a provider command explicitly. Typed messages from the core
@@ -262,6 +276,7 @@ func (c *Chats) SendDraft(ctx context.Context, view string, draft chat.Draft) er
 		if problem != "" {
 			return errors.New(problem)
 		}
+		c.Backend.remember(ctx, one.session, draft.Text)
 		return nil
 	case <-one.done:
 		return errors.New("the conversation closed before Relay could confirm delivery")

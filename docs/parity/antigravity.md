@@ -90,7 +90,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-013 | Queue while working | Default `queuedMessages: "queue"` holds a message until the turn ends; queued messages are visible. | Relay holds the message and sends it after `end_turn`. | partial | Queued messages are not shown and cannot be edited before they go. |
 | AG-IN-014 | Send into the running turn (steer) | `queuedMessages: "send-immediately"` or Alt+M; agy reads it after its current step. | A second `session/prompt` during the turn; Relay's Steer button or Option+Return. | partial | No setting to make steering the default; key differs (see AG-KEY-012). |
 | AG-IN-015 | `/btw` side question | Read-only fork; answer in a side panel; no history entry. | Emulate with `session/fork`, a `plan` mode prompt and `session/close`. | missing | The exact read-only form is impossible over ACP; the emulation costs a model call. |
-| AG-IN-016 | Prompt history recall | Up/Down over `historySize` (2000) entries on disk, shared across sessions. | Host-side; agy's history file is not served over ACP, so the host must read it. | partial | Relay keeps 10 entries per session in memory; not shared with agy, lost on restart. |
+| AG-IN-016 | Prompt history recall | Up/Down over `historySize` (2000) entries on disk, shared across sessions. | Host-side; agy's history file is not served over ACP, so the host must read it. | done | |
 | AG-IN-017 | History search | Not documented for the prompt. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-018 | External editor | Ctrl+G opens `$EDITOR` for the prompt. | Host-side. | missing | |
 | AG-IN-019 | Edit and resend an earlier prompt (rewind) | Esc Esc on an empty idle prompt opens a chat-only rewind picker; the chosen prompt goes back in the box. | `session/fork` at the `messageId` before the chosen prompt; put the text back in the box. | missing | File revert with `/rewind` is impossible: no rewind or checkpoint method. |
@@ -131,7 +131,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-019 | Ctrl+Shift+Z | Redo. | Host. | partial | Native Cmd+Shift+Z only. |
 | AG-KEY-020 | Ctrl+Y | Yanks from the kill ring. | Host. | partial | Depends on the text field's own Ctrl+K and Ctrl+Y. |
 | AG-KEY-021 | Ctrl+A, Ctrl+E | Line start and end. | Native macOS editing. | done | |
-| AG-KEY-022 | Up, Down | Prompt history. | Host. | partial | 10 entries per session in memory, only from caret position 0; not agy's history. |
+| AG-KEY-022 | Up, Down | Prompt history. | Host. | done | |
 | AG-KEY-023 | `?` on an empty prompt | Keyboard Shortcuts list. | Host. | missing | |
 | AG-KEY-024 | `!` on an empty prompt | Bash mode. | Host shell. | missing | |
 | AG-KEY-025 | Alt+J | Focuses the next sub-agent waiting for approval. | Sub-agent asks arrive as ordinary `session/request_permission`. | missing | The ask shows inline; no jump. |

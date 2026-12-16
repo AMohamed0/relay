@@ -26,7 +26,7 @@ const source = `(?:cmd/relay-desktop/main|internal/(?:` +
 	`chat/(?:chat|draft|host|peer_darwin|run|typed)|crash/(?:monitor|report)|` +
 	`desktop/(?:autopilot|chat_files|chats|crashes|desktop|handoffs|providers|pull|repositories|reveal|sessions|settings|skills|tasks|usage|workspaces)|` +
 	`events/events|handoff/(?:checkpoint|handoff|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
-	`notify/notify|providers/(?:antigravity/(?:antigravity|chat|commands|draft|form|modes|usage)|claude/(?:chat|commands|draft|launch|modes|settings)|codex/(?:chat|codex|draft|modes|slash|usage))|` +
+	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|form|modes|usage)|claude/(?:chat|commands|draft|launch|modes|settings)|codex/(?:chat|codex|draft|modes|slash|usage))|` +
 	`repo/repo|session/(?:deliver|environment|launcher)|storage/(?:autopilot|checkpoints|handoffs|proposals|store|tasks|usage|workspaces)|` +
 	`task/(?:proposal|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|workspace/workspace` +
 	`))\.go:[1-9][0-9]{0,5}`

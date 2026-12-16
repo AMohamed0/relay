@@ -173,6 +173,10 @@ export const Chats = chats.service;
 export const Providers = {
   List: () => later(providers),
   // The names of the skills kept in the workspace and the home folder, as Go reads them.
+  // What was typed into the provider's own terminal before, newest first.
+  History: (_workspace: string, _session: string, provider: string) => later(provider === "codex"
+    ? ["Check whether the reconnect test covers two windows", "Show reset times in local time"]
+    : ["Run the race detector on internal/session", "Why does Detach lock twice?", "Add a test for a second window attaching"]),
   ComposerFiles: (_workspace: string, _session: string, query: string) => later(
     ["README.md", "internal/session/session.go", "internal/session/session_test.go", "docs/recovery.md"].filter((path) => path.toLowerCase().includes(query.toLowerCase())),
   ),

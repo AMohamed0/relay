@@ -16,7 +16,7 @@ Relay is not a sandbox. Every session it starts runs under your account with wha
 - A session in a mode that skips its provider's checks without the person having picked that mode for that session in Relay's own window: started in one, or changed to one, by a worker, a handoff, Autopilot, a message or anything else.
 - Relay merging, pushing or deleting without the person.
 - Anything but a click in Relay's own window answering what a provider asks, or a message being taken as an answer.
-- What Relay writes for the providers: the settings file it passes to Claude Code, and its removal of an entry an earlier version left in Antigravity's hooks file.
+- What Relay writes for the providers: the settings file it passes to Claude Code, the messages you send, added to each provider's own prompt history, and its removal of an entry an earlier version left in Antigravity's hooks file.
 - The host that runs a session's provider (`relay host`) and its socket, the commands sessions call (`relay task`, `relay checkpoint`, `relay inbox`), and what a report can make Relay store, send or start.
 - How Relay runs Git in a folder it is pointed at, and the files and sockets it keeps in `~/Library/Application Support/Relay`.
 - Release downloads and verification, Keychain credentials, GitHub lookups, opt-in provider calls and anything that could leak through crash reports or issue links.

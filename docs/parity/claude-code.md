@@ -175,8 +175,8 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-023 | Queue while working | Enter queues; queued entries shown in grey; Up takes them back; Ctrl+Enter sends now. | `uuid` plus `priority` `next`, `later` or `now`; `cancel_async_message`. | partial | Messages can be sent mid-turn, but no queued list, no take-back, and steer is refused. |
 | CC-IN-024 | Prompt suggestions | Grey suggestion after a reply; Tab or Right accepts. | `--prompt-suggestions`, then `prompt_suggestion` lines. | missing | |
 | CC-IN-025 | First-open example prompt | Grey example from git history. | Host-local. | missing | |
-| CC-IN-026 | Command history | Up and Down per working directory, across sessions, from `~/.claude/history.jsonl`. | Host reads and writes the same file. | partial | In memory, 10 per session, lost on restart. Owner decision 2026-12-16: share the CLI's file. |
-| CC-IN-027 | Ctrl+R reverse search | Inline search or dialog with session, project and all scopes. | Host-local over the same store. | missing | |
+| CC-IN-026 | Command history | Up and Down per working directory, across sessions, from `~/.claude/history.jsonl`. | Host reads and writes the same file. | done | |
+| CC-IN-027 | Ctrl+R reverse search | Inline search or dialog with session, project and all scopes. | Host-local over the same store. | partial | A search list over the history of this folder; no session, project and all scopes. |
 | CC-IN-028 | Stash | Ctrl+S stashes and restores the draft. | Host-local. | done | |
 | CC-IN-029 | External editor | Ctrl+G edits the prompt in `$EDITOR`. | Host-local. | missing | |
 | CC-IN-030 | Spell check | Optional underline. | Native text box spell check. | done | |
@@ -200,8 +200,8 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-011 | Ctrl+T | Shows or hides the task checklist. | Host-local from task tool calls. | missing | |
 | CC-KEY-012 | Ctrl+B, Ctrl+X Ctrl+B | Backgrounds the running command or subagent. | `background_tasks {tool_use_id}`. | missing | |
 | CC-KEY-013 | Ctrl+X Ctrl+K | Stops all background subagents (press twice). | `stop_task` per task. | missing | |
-| CC-KEY-014 | Ctrl+R | Reverse history search. | Host-local. | missing | |
-| CC-KEY-015 | Up, Down, Ctrl+P, Ctrl+N | Move in a multi-line draft first, then history; Up takes back queued messages. | Host-local; `cancel_async_message`. | partial | History only from caret position 0; no Ctrl+P or Ctrl+N; no queued take-back. |
+| CC-KEY-014 | Ctrl+R | Reverse history search. | Host-local. | done | |
+| CC-KEY-015 | Up, Down, Ctrl+P, Ctrl+N | Move in a multi-line draft first, then history; Up takes back queued messages. | Host-local; `cancel_async_message`. | partial | Up, Down, Ctrl+P and Ctrl+N move in the draft first, then recall history; no queued take-back. |
 | CC-KEY-016 | Ctrl+S | Stash and restore the draft. | Host-local. | done | |
 | CC-KEY-017 | Ctrl+G, Ctrl+X Ctrl+E | Open the prompt in an editor. | Host-local. | missing | |
 | CC-KEY-018 | Ctrl+V | Pastes an image. | Image block. | partial | Cmd+V works; Ctrl+V does not. |
