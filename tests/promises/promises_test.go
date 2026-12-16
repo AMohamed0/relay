@@ -313,8 +313,9 @@ func TestOnlyThePersonPutsASessionInAModeThatSkipsAProvidersChecks(t *testing.T)
 		// says the person picked the mode.
 		{"starts a session with the person's own pick of mode", started, map[string]int{"internal/desktop/sessions.go": 1}},
 		// The host hands a provider the mode the window sent. Codex's own
-		// /permissions command, which only the window can run, is the other.
-		{"hands a provider a new mode", set, map[string]int{"internal/chat/host.go": 1, "internal/providers/codex/slash.go": 1}},
+		// /permissions command and Claude Code's /plan, which only the window
+		// can run, are the others. /plan asks only for plan mode.
+		{"hands a provider a new mode", set, map[string]int{"internal/chat/host.go": 1, "internal/providers/codex/slash.go": 1, "internal/providers/claude/extras.go": 1}},
 		{"builds a change of mode", built, map[string]int{"internal/desktop/chats.go": 1}},
 	} {
 		for name, count := range check.found {

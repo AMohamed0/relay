@@ -22,7 +22,7 @@ import (
 // change, and a new row that is not finished raises it, where a reviewer
 // sees that it was meant.
 var remaining = map[string]int{
-	"claude-code.md": 201,
+	"claude-code.md": 196,
 	"codex.md":       278,
 	"antigravity.md": 164,
 }

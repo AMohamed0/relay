@@ -39,7 +39,10 @@ const (
 type Card struct {
 	Title string `json:"title"`
 	// Lead is the line under the title, when the panel has one.
-	Lead     string    `json:"lead,omitempty"`
+	Lead string `json:"lead,omitempty"`
+	// Body is text the panel shows in full, written in Markdown, such as
+	// the answer to a side question.
+	Body     string    `json:"body,omitempty"`
 	Sections []Section `json:"sections"`
 }
 

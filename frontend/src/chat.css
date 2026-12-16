@@ -197,3 +197,4 @@ body.light ::highlight(relay-find-current){background-color:#a55112;color:#fff}
 .chat .tool .tasks li.done .what{text-decoration:line-through;text-decoration-color:var(--dim)}
 .chat .tool .tasks li.done>span[aria-hidden]{color:var(--green)}
 .chat .tool .tasks li.active{color:var(--text);font-weight:600}
+.chat .report .cardbody{margin-top:8px}

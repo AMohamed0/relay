@@ -1824,6 +1824,38 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		t.Logf("%s reports: %s", name, p.read(`[...document.querySelectorAll(".pane .chat .report dt:not(.group)")].map((label) => label.textContent).join(", ")`))
 	}
 
+	// Claude Code's terminal commands that print mode does not run as a
+	// message are carried out from what Claude Code hands out for them.
+	if provider == "claude" {
+		run := func(line string) {
+			p.do(fmt.Sprintf(`(() => {
+  const box = document.querySelector(".pane .composer textarea");
+  box.focus();
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), "value").set.call(box, %q);
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+})()`, line))
+			// With its words typed, the menu gives way to the command's hint.
+			p.until("the command in the menu or its hint", fmt.Sprintf(`[...document.querySelectorAll(".pane .slash li b")].some((row) => %q.startsWith(row.textContent)) || !!document.querySelector(".pane .composer .argument")`, line))
+			p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+		}
+		run("/memory")
+		p.until("the memory files as a card", `[...document.querySelectorAll(".pane .chat .report h4")].some((title) => title.textContent === "Memory")`)
+		run("/export relay-proof-export.txt")
+		exported := filepath.Join(work, "relay-proof-export.txt")
+		for written := time.Now().Add(30 * time.Second); ; time.Sleep(300 * time.Millisecond) {
+			if data, err := os.ReadFile(exported); err == nil && len(data) > 0 {
+				break
+			}
+			if time.Now().After(written) {
+				t.Fatalf("Claude Code's conversation was never exported; the conversation:\n%s", p.read(`smoke.screen()`))
+			}
+		}
+		_ = os.Remove(exported)
+		run("/btw Reply with the single word ok and nothing else.")
+		p.until("the side answer", `[...document.querySelectorAll(".pane .chat .report")].some((card) => card.querySelector("h4").textContent.startsWith("/btw") && /ok/i.test(card.querySelector(".cardbody")?.textContent ?? ""))`)
+		t.Logf("Claude Code listed its memory files, exported the conversation and answered a side question")
+	}
+
 	// The provider's own mode is shown under the box, and the person's pick
 	// of another is the mode the provider then says it is in. No message is
 	// sent for this, so it costs nothing.

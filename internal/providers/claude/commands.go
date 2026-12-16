@@ -33,6 +33,8 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 		return
 	}
 	switch {
+	case strings.HasPrefix(reply.ID, extraRequest):
+		c.extraAnswer(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case strings.HasPrefix(reply.ID, rewindRequest):
 		c.rewound(reply.ID, reply.Subtype == "success", reply.Response, reply.Error)
 	case strings.HasPrefix(reply.ID, cardRequest):
@@ -100,6 +102,10 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		{Name: "status", Description: "Show Claude Code’s model, effort and permissions"},
 		{Name: "skills", Description: "List available custom skills and commands"},
 	}
+	for _, one := range drawn {
+		seen[one.Name] = true
+		commands = append(commands, one)
+	}
 	var skills []string
 	for _, cmd := range info.Commands {
 		// Relay starts a new session for /clear. The others require the
@@ -146,6 +152,10 @@ func (c *Chat) Slash(name, args string) error {
 	known := slices.ContainsFunc(c.commands, func(cmd chat.SlashCommand) bool { return cmd.Name == name })
 	skills := c.skills
 	c.mu.Unlock()
+	// The commands Relay carries out itself are always on offer.
+	if handled, err := c.extra(name, args); handled {
+		return err
+	}
 	if !known {
 		return fmt.Errorf("/%s is unavailable in this Claude Code session", name)
 	}
