@@ -34,7 +34,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-026 | `/context` | Context usage visualization panel. | Relay's own `/context` from `usage_update {used, size}`. | partial | Prints "Using X of Y context tokens." only; no breakdown. |
 | AG-CMD-027 | `/usage` (`/quota`) | Model quota panel with weekly and 5-hour remaining and reset times. | Advertised on 1.5.31; forwarded, and agy answers in Markdown without a model call. | done | Relay's own `/usage` is hidden while agy offers it. |
 | AG-CMD-028 | `/credits` | AI credit balance and purchase links. | Not over ACP; `agy -p /credits` prints a report. | missing | |
-| AG-CMD-029 | `/resume` (`/switch`, `/conversation`) | Conversation picker grouped by workspace, with rename (F2) and delete (F4). | `session/list`, then `session/load` or `session/resume`. | partial | Relay's `/resume` lists Relay sessions only; conversations started elsewhere are absent. |
+| AG-CMD-029 | `/resume` (`/switch`, `/conversation`) | Conversation picker grouped by workspace, with rename (F2) and delete (F4). | `session/list`, then `session/load` or `session/resume`. | partial | Lists agy conversations for the folder, with search, and carries one on in a new session; no rename, delete or grouping by workspace. |
 | AG-CMD-030 | `/clear` (`/new`) | Resets to a new conversation. | Relay's `/new` and `/clear` start a new Relay session. | done | Relay starts a new process instead of `session/close` plus `session/new`. |
 | AG-CMD-031 | `/fork` (`/branch`) `[project_id]` | Branches into a new parallel conversation. | `session/fork`, or after a given turn with `_meta.jetbrains.air.fork.messageId`. | missing | |
 | AG-CMD-032 | `/rewind` (`/undo`) | Rolls the conversation back to an earlier message; picker asks "Yes, run command again to rewind". | No `session/rewind`; nearest is `session/fork` at the `messageId` before the chosen turn. | missing | Reverting files with it is impossible: `session/rewind` answers `-32601` and no file-checkpoint method exists. |
@@ -239,8 +239,8 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 |---|---|---|---|---|---|
 | AG-SES-001 | New conversation | At start, `/clear`, `/new`. | `session/new {cwd, mcpServers}`. | done | |
 | AG-SES-002 | Continue most recent (`-c`) | Opens the latest conversation. | `session/list` by `updatedAt`, then `session/load`. | missing | |
-| AG-SES-003 | Resume by id | `--conversation`, `-r`, `/resume <id-or-prefix>`. | `session/load` (replays history) or `session/resume`. | partial | Relay-known ids only; no prefix match. |
-| AG-SES-004 | List conversations | `/resume` picker. | `session/list` gives `sessionId, cwd, title, updatedAt`; `agy conversations list` adds size and status. | missing | |
+| AG-SES-003 | Resume by id | `--conversation`, `-r`, `/resume <id-or-prefix>`. | `session/load` (replays history) or `session/resume`. | done | |
+| AG-SES-004 | List conversations | `/resume` picker. | `session/list` gives `sessionId, cwd, title, updatedAt`; `agy conversations list` adds size and status. | partial | Listed for the workspace folder in `/resume`; not across workspaces. |
 | AG-SES-005 | Rename | `/rename`, F2. | None (`session/set_title` is `-32601`). | impossible | Evidence: `session/set_title` answers `-32601`. Stand-in: Relay's session label. |
 | AG-SES-006 | Delete | F4 in the picker. | `agy conversations clean`; `session/delete` is `-32601`. | missing | |
 | AG-SES-007 | Auto title | Updates as the session goes on. | `session_info_update.title`. | missing | Ignored. |

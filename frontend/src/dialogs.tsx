@@ -2,12 +2,13 @@
 // and focus stays inside while it is open.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Repositories, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Providers, Repositories, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Earlier } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 import type { DiffLine } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State, Workspace } from "./state";
-import { StatusMark, states } from "./status";
+import { StatusMark, since, states } from "./status";
 import type { StateKey } from "./status";
 import { Mini, providerName } from "./App";
 
@@ -175,6 +176,71 @@ export function SearchDialog({ s, close }: { s: State; close: () => void }) {
         ))}
         {matches.length === 0 && <p>{s.sessions.some((one) => !one.ended) ? "No matching sessions." : "No sessions yet."}</p>}
       </div>
+    </Modal>
+  );
+}
+
+// The conversations the person had with a provider before in a workspace's
+// folder, from the provider's own records: the ones its own /resume lists,
+// had in its terminal or in Relay. Picking one starts a session that carries it on.
+export function ResumeDialog({ s, workspace, provider, close }: { s: State; workspace: string; provider: string; close: () => void }) {
+  const [earlier, setEarlier] = useState<Earlier[] | null>(null);
+  const [query, setQuery] = useState("");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+  const name = providerName(s, provider);
+  useEffect(() => {
+    let closed = false;
+    Providers.Conversations(workspace, provider).then((list) => {
+      if (!closed) setEarlier(list ?? []);
+    }, (error) => {
+      if (!closed) { setEarlier([]); setProblem(message(error)); }
+    });
+    return () => { closed = true; };
+  }, [workspace, provider]);
+  const wanted = query.trim().toLowerCase();
+  const matches = (earlier ?? []).filter((one) => one.title.toLowerCase().includes(wanted));
+  async function pick(one: Earlier) {
+    if (busy) return;
+    setBusy(true);
+    setProblem("");
+    // The session starts in the mode new sessions start in. A mode that skips the provider's checks is never that mode.
+    const modes = s.providers.find((p) => p.id === provider)?.modes.filter((m) => !m.open) ?? [];
+    const mode = modes.find((m) => m.id === s.modes[provider]) ?? modes[0];
+    try {
+      await actions.start({ workspace, provider, mode: mode?.id ?? "", model: "", effort: "", prompt: "", conversation: one.id, title: one.title });
+      close();
+    } catch (error) {
+      setProblem(message(error));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title={"Resume a " + name + " conversation"} close={close}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (matches[0]) void pick(matches[0]);
+        }}
+      >
+        <input aria-label="Search conversations" placeholder="Search by how it began or what it was named" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </form>
+      <div className="resumelist">
+        {matches.map((one) => (
+          <button type="button" className="searchResult" key={one.id} disabled={busy} onClick={() => void pick(one)}>
+            <Agent provider={provider} />
+            <span>{one.title}</span>
+            <small>{since(one.updatedMs, Date.now())} ago</small>
+          </button>
+        ))}
+        {earlier === null && <p>Reading {name}'s conversations…</p>}
+        {earlier !== null && matches.length === 0 && !problem && <p>{earlier.length ? "No matching conversations." : name + " has no earlier conversations in this folder."}</p>}
+      </div>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
     </Modal>
   );
 }

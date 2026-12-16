@@ -159,6 +159,25 @@ func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing
 	if err := chats.Send(ctx, view, "and add a test"); err != nil {
 		t.Fatal(err)
 	}
+	// The conversations Claude Code keeps for the folder are listed from
+	// its own records, for the person to carry one on.
+	kept := filepath.Join(b.home, ".claude", "projects", strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return '-'
+	}, b.workspace.Path), "10000000-0000-4000-8000-000000000042.jsonl")
+	if err := os.MkdirAll(filepath.Dir(kept), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(kept, []byte(`{"type":"user","message":{"role":"user","content":"Port the tests"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := (&Providers{Backend: b.backend}).Conversations(ctx, b.workspace.ID, "claude")
+	if err != nil || len(before) != 1 || before[0].ID != "10000000-0000-4000-8000-000000000042" || before[0].Title != "Port the tests" {
+		t.Errorf("earlier conversations: %+v, %v", before, err)
+	}
+
 	// What the person sent is recalled with what they typed in Claude
 	// Code's own terminal, newest first, from Claude Code's own history.
 	recalled, err := (&Providers{Backend: b.backend}).History(ctx, "", started.ID, "")

@@ -281,10 +281,12 @@ export const actions = {
     set({ workspaces, workspace: next, closed: state.closed.filter((id) => id !== workspace) });
   },
   // An empty model or effort means the provider's default.
-  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, command?: FirstCommand, draft?: import("../bindings/github.com/AMohamed0/relay/internal/chat").Draft) {
+  // A conversation is one the person had with the provider before, which the session carries on.
+  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string; conversation?: string; title?: string }, command?: FirstCommand, draft?: import("../bindings/github.com/AMohamed0/relay/internal/chat").Draft) {
     const prompt = request.prompt.trim();
-    const title = prompt.length > 48 ? prompt.slice(0, 47).trimEnd() + "…" : prompt;
-    const started = await Sessions.Start({ ...request, prompt: command || draft ? "" : prompt, title });
+    const named = (request.title ?? prompt).trim();
+    const title = named.length > 48 ? named.slice(0, 47).trimEnd() + "…" : named;
+    const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", prompt: command || draft ? "" : prompt, title });
     if (command) firstCommands.set(started.id, command);
     if (draft) firstDrafts.set(started.id, draft);
     merge(started);

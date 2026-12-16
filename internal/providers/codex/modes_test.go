@@ -156,3 +156,15 @@ func TestWhatCodexShowsAroundItsBox(t *testing.T) {
 		t.Errorf("around the box: %+v", around)
 	}
 }
+
+// Codex's own threads for a folder are listed by the name they were given,
+// or else by how they began.
+func TestCodexsOwnThreadsForAFolderAreListed(t *testing.T) {
+	got, err := parseThreads([]byte(`{"data":[
+	{"id":"01900000-0000-7000-8000-000000000001","name":"Implement the brief","preview":"Read the brief and","cwd":"/Users/sam/project","updatedAt":1797334388},
+	{"id":"01900000-0000-7000-8000-000000000002","name":null,"preview":"Check whether the reconnect\ntest covers two windows","cwd":"/Users/sam/project","updatedAt":1797255554},
+	{"id":"01900000-0000-7000-8000-000000000003","name":"Elsewhere","preview":"x","cwd":"/Users/sam/other","updatedAt":1797334999}],"nextCursor":null}`), "/Users/sam/project")
+	if err != nil || len(got) != 2 || got[0] != (chat.Earlier{ID: "01900000-0000-7000-8000-000000000001", Title: "Implement the brief", UpdatedMs: 1797334388000}) || got[1].Title != "Check whether the reconnect test covers two windows" {
+		t.Errorf("listed %+v, %v", got, err)
+	}
+}

@@ -173,6 +173,10 @@ export const Chats = chats.service;
 export const Providers = {
   List: () => later(providers),
   // The names of the skills kept in the workspace and the home folder, as Go reads them.
+  // The conversations the provider keeps for the folder, as its own /resume lists them.
+  Conversations: (_workspace: string, provider: string) => later(provider === "codex"
+    ? [{ id: "01900000-0000-7000-8000-000000000011", title: "Implement the brief items", updatedMs: Date.now() - 3 * 3600_000 }, { id: "01900000-0000-7000-8000-000000000012", title: "Check whether the reconnect test covers two windows", updatedMs: Date.now() - 2 * 86400_000 }]
+    : [{ id: "10000000-0000-4000-8000-000000000011", title: "Port the session tests to the new host", updatedMs: Date.now() - 40 * 60_000 }, { id: "10000000-0000-4000-8000-000000000012", title: "Why does Detach lock twice?", updatedMs: Date.now() - 26 * 3600_000 }, { id: "10000000-0000-4000-8000-000000000013", title: "Add a test for a second window attaching", updatedMs: Date.now() - 6 * 86400_000 }]),
   // What was typed into the provider's own terminal before, newest first.
   History: (_workspace: string, _session: string, provider: string) => later(provider === "codex"
     ? ["Check whether the reconnect test covers two windows", "Show reset times in local time"]

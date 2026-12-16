@@ -1995,9 +1995,40 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 		t.Errorf("%s's limits never arrived from its session's host", name)
 	}
 	t.Logf("%s's limits: %s", name, strings.Join(limits, ", "))
-	p.do(`smoke.click("End session")`)
-	p.until("the question", `document.querySelector("dialog[open] h2")?.textContent === "End this session?"`)
-	p.do(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "End session").click()`)
+	// The conversation just had is in the provider's own records, as its
+	// /resume would list it. Picked there, it is carried on in a session of
+	// its own, which shows what was said before. Nothing is sent for this.
+	fill("/resume")
+	p.until("the resume command in the menu", `[...document.querySelectorAll(".pane .slash li b")].some((row) => row.textContent === "/resume")`)
+	p.do(`document.querySelector(".pane .composer").requestSubmit()`)
+	p.until("the provider's own conversations", `document.querySelectorAll("dialog[open] .resumelist .searchResult").length > 0`)
+	t.Logf("%s keeps %s earlier conversations for the folder, the newest named %s", name, p.read(`document.querySelectorAll("dialog[open] .resumelist .searchResult").length`), p.read(`document.querySelector("dialog[open] .resumelist .searchResult span").textContent`))
+	// Codex lets one program at a time write to a thread, and the session
+	// above still holds the newest, so the one before it is carried on.
+	pick := 0
+	if provider == "codex" {
+		pick = 1
+	}
+	p.do(fmt.Sprintf(`document.querySelectorAll("dialog[open] .resumelist .searchResult")[%d].click()`, pick))
+	p.until("a second session, carrying the conversation on", `smoke.text(".session b").length === 2 && !document.querySelector("dialog[open]")`)
+	carried := time.Now().Add(time.Minute)
+	for !strings.Contains(p.read(`[...document.querySelectorAll(".pane .chat .item")].map((item) => item.innerText).join(" ")`), "Reply with the single word ok") {
+		if time.Now().After(carried) {
+			t.Fatalf("the session carrying on %s's conversation never showed what was said before; the conversation:\n%s", name, p.read(`smoke.screen()`))
+		}
+		time.Sleep(400 * time.Millisecond)
+	}
+	for range 2 {
+		p.do(`smoke.click("End session")`)
+		p.until("the question", `document.querySelector("dialog[open] h2")?.textContent === "End this session?"`)
+		left := p.read(`smoke.text(".session b").length`)
+		p.do(`[...document.querySelectorAll("dialog[open] button")].find((b) => b.textContent.trim() === "End session").click()`)
+		p.until("one session fewer", `String(smoke.text(".session b").length) !== "`+left+`"`)
+		if p.read(`smoke.text(".session b").length`) != "0" {
+			p.do(`document.querySelector(".session").click()`)
+			p.until("the other session open", `!!document.querySelector(".pane .composer textarea")`)
+		}
+	}
 	p.until("no sessions left", `smoke.text(".session b").length === 0`)
 	quit()
 	t.Logf("from a bare environment, %s answered %q through Relay", name, results[0])

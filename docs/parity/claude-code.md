@@ -109,7 +109,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-101 | `/rate-limit-options` | Menu when a limit is hit. | None; host reads `rate_limit_event` and `result` errors. | missing | The automatic wait for the reset is impossible in print mode (CC-TXT-010). |
 | CC-CMD-102 | `/remote-control` (`/rc`) | Makes the session reachable from claude.ai. | `remote_control` control (fields to check). | missing | |
 | CC-CMD-103 | `/restart` (`/update`) | Restarts to apply an update. | Host restarts the process with `--resume`. | partial | No `/restart` command; Relay restarts sessions only on its own. |
-| CC-CMD-104 | `/resume` (`/continue`) | Full-screen session picker with search, preview, rename and scope keys. | List transcripts or SDK `listSessions()`; start with `--resume <id>`. | partial | Relay `/resume` searches Relay sessions only, not Claude Code's own history. |
+| CC-CMD-104 | `/resume` (`/continue`) | Full-screen session picker with search, preview, rename and scope keys. | List transcripts or SDK `listSessions()`; start with `--resume <id>`. | partial | Lists Claude Code own conversations for the folder, with search, and carries one on in a new session; no preview, rename, pull-request search, or all-projects, worktree and branch scopes. |
 | CC-CMD-105 | `/rewind` (`/checkpoint`, `/undo`) | Pick a past prompt, then **Restore code and conversation**, **Restore conversation**, **Restore code**, **Summarize from here**, **Summarize up to here** or **Never mind**; old prompt goes back in the box. | `rewind_conversation` plus `rewind_files` (needs the checkpointing env var). | missing | Relay's checkpoint is its own git-level feature. |
 | CC-CMD-106 | `/sandbox` | Toggles the sandbox. | Setting `sandbox` via `--settings`. | missing | |
 | CC-CMD-107 | `/scroll-speed` | Sets terminal scroll speed. | None. | impossible | Terminal renderer setting with no route; the window scrolls natively. |
@@ -295,7 +295,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| CC-SES-001 | Resume | `claude --resume`, `/resume` picker. | `--resume <id>`; list transcripts. | partial | Only sessions Relay started; cannot open one started in the CLI. |
+| CC-SES-001 | Resume | `claude --resume`, `/resume` picker. | `--resume <id>`; list transcripts. | partial | Any of Claude Code conversations for the folder can be carried on from `/resume`; only this folder is listed. |
 | CC-SES-002 | Continue most recent | `claude -c`. | `--continue`. | missing | |
 | CC-SES-003 | Fork or branch | `--fork-session`, `/branch`, `/fork`. | `--resume <id> --fork-session`, `--resume-session-at`. | missing | |
 | CC-SES-004 | Rewind conversation | Esc Esc, `/rewind`; old prompt back in the box. | `rewind_conversation` (`prefillText`). | missing | |

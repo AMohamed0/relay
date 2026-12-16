@@ -150,6 +150,9 @@ type StartRequest struct {
 	Mode   string `json:"mode"`
 	// Prompt is the first message. It is typed to the provider once it is ready.
 	Prompt string `json:"prompt"`
+	// Conversation is one the person had with the provider before, from
+	// Providers.Conversations, for the session to carry on. Empty starts anew.
+	Conversation string `json:"conversation"`
 }
 
 // Start begins a new session in a workspace and returns it.
@@ -170,7 +173,7 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	// provider's own warning where the mode has one.
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
 		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Effort: r.Effort, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
-		Open: true,
+		Open: true, Resume: r.Conversation,
 	})
 	if err != nil {
 		return Session{}, err

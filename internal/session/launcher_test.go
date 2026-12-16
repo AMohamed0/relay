@@ -190,6 +190,26 @@ func TestThePersonsOwnPickStartsASessionThatSkipsChecks(t *testing.T) {
 	}
 }
 
+// A session can carry on a conversation the person had with the provider
+// before, by the provider's own name for it. A name that could be taken for
+// anything but a name is refused before anything starts.
+func TestASessionCarriesOnAnEarlierConversation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	earlier := "10000000-0000-4000-8000-000000000042"
+	n, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: "claude", Title: "Port the tests", Mode: "manual", Resume: earlier})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv := b.terminalOf(t, ctx, n.ID).Argv; !slices.Equal(argv[len(argv)-2:], []string{"--resume", earlier}) {
+		t.Errorf("started %q, want the earlier conversation resumed", argv)
+	}
+	if _, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: "codex", Title: "x", Mode: "read-only", Resume: "--help"}); err == nil {
+		t.Error("a conversation name that is no name was taken")
+	}
+}
+
 func TestEndStopsTheProgramAndResumeCarriesOn(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

@@ -78,19 +78,20 @@ func selector(call *ast.CallExpr, pkg string, names ...string) bool {
 // the moment to ask what it runs and on whose word.
 func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	allowed := map[string]int{
-		"internal/chat/shell.go":                  1, // The person's own command, typed after "!" in the message box, with a deadline and bounded output.
-		"internal/crash/monitor.go":               1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
-		"internal/desktop/pull.go":                1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
-		"internal/integration/cli.go":             1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
-		"internal/providers/claude/chat.go":       1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
-		"internal/providers/antigravity/chat.go":  1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
-		"internal/providers/codex/chat.go":        1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
-		"internal/providers/antigravity/usage.go": 1, // agy usage --json
-		"internal/providers/codex/usage.go":       1, // codex app-server, for its limits
-		"internal/repo/repo.go":                   1, // git, to look
-		"internal/session/environment.go":         1, // the login shell, for its PATH
-		"internal/task/task.go":                   1, // git, to make a worktree
-		"internal/terminal/core.go":               2, // Herdr Core: its version, and its own commands
+		"internal/chat/shell.go":                    1, // The person's own command, typed after "!" in the message box, with a deadline and bounded output.
+		"internal/crash/monitor.go":                 1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
+		"internal/desktop/pull.go":                  1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
+		"internal/integration/cli.go":               1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
+		"internal/providers/claude/chat.go":         1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/antigravity/chat.go":    1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/codex/chat.go":          1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
+		"internal/providers/antigravity/earlier.go": 1, // agy acp, asked only for the list of earlier conversations
+		"internal/providers/antigravity/usage.go":   1, // agy usage --json
+		"internal/providers/codex/usage.go":         1, // codex app-server, for its limits
+		"internal/repo/repo.go":                     1, // git, to look
+		"internal/session/environment.go":           1, // the login shell, for its PATH
+		"internal/task/task.go":                     1, // git, to make a worktree
+		"internal/terminal/core.go":                 2, // Herdr Core: its version, and its own commands
 	}
 	_, files := source(t)
 	found := map[string]int{}
