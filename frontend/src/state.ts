@@ -301,6 +301,9 @@ export const actions = {
     merge(copy);
     actions.pick(copy);
   },
+  async recoverLegacy(session: Session) {
+    merge(await Sessions.RecoverLegacy(session.id, session.terminal));
+  },
   async restart(id: string) {
     merge(await Sessions.Restart(id));
   },

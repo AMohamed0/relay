@@ -20,6 +20,7 @@ import { useRewind } from "./Rewind";
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
 // a message too: a message is never an answer.
 function hold(session: Session): string {
+  if (session.legacy) return "Resume in Relay chat to send messages";
   if (!session.live) return "Not running";
   if (session.parked) return "Parked: its work was handed to another session";
   return "";

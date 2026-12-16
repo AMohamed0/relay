@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -600,5 +602,43 @@ func TestNothingStartsInAFolderThePersonHasNotTrusted(t *testing.T) {
 	}
 	if started, err := b.sessions.Start(ctx, request); err != nil || !started.Live {
 		t.Errorf("starting once the folder is trusted: %+v, %v", started, err)
+	}
+}
+
+func TestAStoredConversationCanMoveFromTheOldTerminalToChat(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	b := newBench(t, ctx)
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Title: "Older conversation", Provider: "claude", Mode: "manual"})
+	if err != nil || !started.Legacy || !started.Live {
+		t.Fatalf("legacy session was not identified: %+v, %v", started, err)
+	}
+	if _, err := b.sessions.RecoverLegacy(ctx, started.ID, started.Terminal); !errors.Is(err, session.ErrNoConversation) {
+		t.Fatalf("recovery without a conversation: %v", err)
+	}
+	const conversation = "0fda5d61-890e-4f1a-b6b2-c2c3db935c46"
+	if _, err := b.backend.Store.Record(ctx, started.ID, events.Event{Kind: events.SessionStarted, Provider: "claude", Session: conversation, Digest: "stored-conversation"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.sessions.RecoverLegacy(ctx, started.ID, "wrong-terminal"); err == nil {
+		t.Fatal("recovery accepted a different terminal")
+	}
+	if current, err := b.sessions.current(ctx, started.ID); err != nil || !current.Live || !current.Legacy || !current.Resumable {
+		t.Fatalf("a refused recovery stopped the session: %+v, %v", current, err)
+	}
+	var argv []string
+	b.backend.Launcher.Host = func(_ string, flags []string) []string {
+		argv = flags
+		return []string{"/bin/sleep", "600"}
+	}
+	resumed, err := b.sessions.RecoverLegacy(ctx, started.ID, started.Terminal)
+	if err != nil || !resumed.Live || resumed.Legacy || resumed.Ended || resumed.ID != started.ID || resumed.Terminal == started.Terminal {
+		t.Fatalf("recovered session = %+v, %v", resumed, err)
+	}
+	if !slices.Contains(argv, conversation) {
+		t.Fatalf("recovery did not use the saved conversation: %v", argv)
+	}
+	if _, err := b.sessions.RecoverLegacy(ctx, resumed.ID, resumed.Terminal); err == nil {
+		t.Fatal("recovery tried to replace a current host")
 	}
 }

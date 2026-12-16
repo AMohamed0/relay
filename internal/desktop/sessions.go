@@ -35,6 +35,7 @@ type Session struct {
 	// when the core has no record of one.
 	Terminal string `json:"terminal"`
 	Live     bool   `json:"live"`
+	Legacy   bool   `json:"legacy"`
 	// Status is the provider's own report: idle, working, done, blocked or
 	// error. Empty means it has not said, which is not the same as idle.
 	Status string `json:"status"`
@@ -81,6 +82,7 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 	}
 	s.ChangedMs = max(s.ChangedMs, t.CreatedMS, t.StatusMS, t.FinishedMS)
 	s.Terminal, s.Live, s.Reason, s.ExitCode, s.Signal = t.Address, t.Live(), t.Reason, t.ExitCode, t.Signal
+	s.Legacy = session.LegacyTerminal(n.Provider, *t)
 	if t.Status != nil {
 		s.Status, s.Kind, s.Message = t.Status.State, t.Status.Kind, t.Status.Msg
 	}
@@ -243,6 +245,14 @@ func (s *Sessions) Resume(ctx context.Context, id string) (Session, error) {
 		return Session{}, err
 	}
 	return s.current(ctx, id)
+}
+
+// RecoverLegacy resumes a saved conversation using Relay's chat host.
+func (s *Sessions) RecoverLegacy(ctx context.Context, id, address string) (Session, error) {
+	if err := s.Backend.Launcher.RecoverLegacy(ctx, id, address); err != nil {
+		return Session{}, err
+	}
+	return s.tell(ctx, id)
 }
 
 // Restart starts the provider afresh, in a new conversation, for a session

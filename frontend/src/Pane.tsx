@@ -66,6 +66,40 @@ function Gone({ s, session }: { s: State; session: Session }) {
   );
 }
 
+function LegacyChat({ s, session }: { s: State; session: Session }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const workspace = s.workspaces.find((w) => w.id === session.workspace);
+  const active = session.status === "working" || session.status === "blocked";
+  async function recover() {
+    setBusy(true);
+    setProblem("");
+    try {
+      if (!workspace?.trusted) await actions.trustWorkspace(session.workspace);
+      else await actions.recoverLegacy(session);
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="callout" aria-label="Older Relay session">
+      <h4>Running in an older Relay terminal</h4>
+      <p>{session.resumable
+        ? "Resume in chat stops the old terminal and reopens the saved conversation in this window."
+        : "This session has no saved conversation ID. Its terminal is still running."}</p>
+      {active && <p>Finish the current turn or answer the pending prompt in the old terminal first.</p>}
+      {!workspace?.trusted && <p>Trust this folder before reopening the session in chat.</p>}
+      {session.resumable && <div className="buttons">
+        <button type="button" className="solid" disabled={busy || active || session.parked}
+          onClick={() => void recover()}>{workspace?.trusted ? "Resume in chat" : "Trust this folder"}</button>
+      </div>}
+      {problem && <p className="problem" role="alert">{problem}</p>}
+    </section>
+  );
+}
+
 // LimitNotice says when a session's provider is at the end of its allowance,
 // and offers the handoff. Nothing moves until the person has read and
 // approved it, unless they switched Autopilot on for the workspace.
@@ -116,7 +150,7 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
           </button>
         )}
       </div>
-      <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} gone={session.live ? null : <Gone s={s} session={session} />} />
+      <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
       <LimitNotice s={s} session={session} open={open} />
       <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} />
     </section>
