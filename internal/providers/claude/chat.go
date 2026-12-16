@@ -73,6 +73,14 @@ type Chat struct {
 	// running is the context Claude Code runs in. A command the person
 	// typed is stopped with it.
 	running context.Context
+	// asides are the side questions asked and answered so far, which each
+	// new one is asked with; questions are those still being answered.
+	asides    []map[string]string
+	questions map[string]string
+	// exports are the file names asked for, in the order /export was given.
+	exports []string
+	// background are the tasks Claude Code runs in the background.
+	background []backgroundTask
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -103,6 +111,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.running = ctx
 	c.mu.Unlock()
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
+	c.questions = map[string]string{}
 	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
 	launch := c.Launch
 	conversation := launch.Resume
@@ -400,6 +409,8 @@ func (c *Chat) read(conversation string, line []byte) {
 		switch m.Subtype {
 		case "commands_changed":
 			c.updateCommands(line)
+		case "background_tasks_changed":
+			c.backgrounded(line)
 		case "init", "status":
 			// Claude Code names its permission mode when it starts and
 			// whenever the mode changes.

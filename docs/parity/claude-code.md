@@ -72,7 +72,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-064 | `/autofix-pr` | Cloud session that watches the PR. | None known in print mode. | missing | |
 | CC-CMD-065 | `/background` (`/bg`) | Detaches the session as a background agent. | Not for a host that owns the process; `claude --bg`. | missing | Relay sessions already outlive the window. |
 | CC-CMD-066 | `/branch` | Branches the conversation and switches into it. | Restart with `--resume <id> --fork-session`. | partial | `/branch` and `/fork` start a new session on a copy made with `--fork-session` and show it; the first session is kept beside it and not switched away from. |
-| CC-CMD-067 | `/btw` | Side question overlay with no tools, kept out of history. | `side_question {question, history}`. | missing | |
+| CC-CMD-067 | `/btw` | Side question overlay with no tools, kept out of history. | `side_question {question, history}`. | partial | The question and its answer from `side_question` are shown as a card, asked with the earlier side answers; no overlay keys (copy, fork, clear, scroll). |
 | CC-CMD-068 | `/bug` (`/share`) | Feedback dialog with consent. | `submit_feedback`. | missing | |
 | CC-CMD-069 | `/feedback` | Feedback dialog with consent. | `submit_feedback`. | missing | |
 | CC-CMD-070 | `/cd` | Moves the session to another directory with path completion. | `set_cwd {path}` (asks for trust on a new folder), or restart with `--resume`. | missing | |
@@ -83,7 +83,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-075 | `/design-login` | Design sign-in in the browser. | None known. | missing | |
 | CC-CMD-076 | `/diff` | Diff panel with per-turn views and an `ask` button for a file. | Host-local: `git diff` plus each turn's `structuredPatch`. | partial | Relay `/diff` shows changed files in the inspector; no per-turn view or "ask about this file". |
 | CC-CMD-077 | `/exit` (`/quit`) | Exits. | Host ends the process. | partial | Relay uses `/end`; `/exit` and `/quit` are offered for Codex only. |
-| CC-CMD-078 | `/export` | Plain-text export with a copy or save dialog. | `export_conversation` gives `{text, default_filename}`. | missing | |
+| CC-CMD-078 | `/export` | Plain-text export with a copy or save dialog. | `export_conversation` gives `{text, default_filename}`. | partial | Saves the export from `export_conversation` to a file in the session folder, never over an existing one; no copy-to-clipboard choice. |
 | CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | partial | The copy opens as a session of its own, not in the background. |
 | CC-CMD-080 | `/help` | Help dialog and command list. | Host-local. | partial | `/help` only reopens the command menu. |
 | CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | partial | A card lists each hook under its event from `get_hooks_listing`; not a browser. |
@@ -102,9 +102,9 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-094 | `/keybindings` | Opens `~/.claude/keybindings.json`. | Host opens the file. | missing | The file drives only the terminal UI. |
 | CC-CMD-095 | `/login` | Browser sign-in with code entry. | `claude_authenticate`, `claude_oauth_callback`, `claude_oauth_wait_for_completion`; or `claude auth login`. | missing | Relay tells the person to sign in from Terminal. |
 | CC-CMD-096 | `/logout` | Signs out. | `claude auth logout`. | missing | |
-| CC-CMD-097 | `/memory` | Edits CLAUDE.md files, toggles auto memory, views entries. | `get_context_usage.memoryFiles`, `system/init.memory_paths`; host opens files; `autoMemoryEnabled` setting. | missing | |
+| CC-CMD-097 | `/memory` | Edits CLAUDE.md files, toggles auto memory, views entries. | `get_context_usage.memoryFiles`, `system/init.memory_paths`; host opens files; `autoMemoryEnabled` setting. | partial | Lists the memory files Claude Code reads with their size; they cannot be opened or edited from it, and auto memory cannot be turned off. |
 | CC-CMD-098 | `/permissions` (`/allowed-tools`) | Rule manager with Allow, Ask, Deny, Workspace and Auto mode tabs. | Read `list_permission_rules`; write settings files, `apply_flag_settings {permissions}` or `updatedPermissions`. | partial | A card lists the allow, ask and deny rules with where each is kept; rules cannot be added, edited or removed, and there are no tabs. |
-| CC-CMD-099 | `/plan` | Enters plan mode, optionally starting the task. | `set_permission_mode {mode:"plan"}`, then send the description. | missing | Owner decision 2026-12-16: mode changes during a session are to be built. |
+| CC-CMD-099 | `/plan` | Enters plan mode, optionally starting the task. | `set_permission_mode {mode:"plan"}`, then send the description. | done | |
 | CC-CMD-100 | `/plugin` | Plugin manager with Discover, Installed, Marketplaces and Built-in tabs. | `claude plugin ...` subcommands, then `reload_plugins`. | missing | |
 | CC-CMD-101 | `/rate-limit-options` | Menu when a limit is hit. | None; host reads `rate_limit_event` and `result` errors. | missing | The automatic wait for the reset is impossible in print mode (CC-TXT-010). |
 | CC-CMD-102 | `/remote-control` (`/rc`) | Makes the session reachable from claude.ai. | `remote_control` control (fields to check). | missing | |
@@ -133,7 +133,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-125 | `/subtask` | Starts a subtask. | Task messages. | missing | |
 | CC-CMD-126 | `/workflows` | Workflow view. | Task messages. | missing | |
 | CC-CMD-127 | `/tags` | Tag view for background sessions. | Task messages. | missing | |
-| CC-CMD-128 | `/tasks` (`/bashes`) | Background shells and subagents; open one, see output tail, stop it. | `background_tasks_changed`, `task_*`, `get_task_output`, `stop_task`. | missing | |
+| CC-CMD-128 | `/tasks` (`/bashes`) | Background shells and subagents; open one, see output tail, stop it. | `background_tasks_changed`, `task_*`, `get_task_output`, `stop_task`. | partial | Lists the background tasks Claude Code reports; a task output cannot be opened and a task cannot be stopped from it. |
 | CC-CMD-129 | `/teleport` (`/tp`) | Pulls a cloud session. | `claude --teleport`. | missing | |
 | CC-CMD-130 | `/pr-comments` | Removed in 2.1.91. | Not applicable. | done | Not in 2.1.347; Relay refuses it as unavailable. |
 | CC-CMD-131 | `/vim` (removed) | Removed in 2.1.92. | Not applicable. | done | Not in 2.1.347; Relay refuses it as unavailable. |
@@ -162,15 +162,15 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-010 | `#` memory shortcut | Gone in 2.1.347. | Not applicable. | done | Not in 2.1.347; nothing to match. |
 | CC-IN-011 | `&` background prefix | Not a prompt prefix in 2.1.347. | Not applicable. | done | Not in 2.1.347; nothing to match. |
 | CC-IN-012 | `:` emoji shortcode | `:heart:` replaced on the closing colon; `:hea` suggests. | Host-local. | missing | |
-| CC-IN-013 | `?` on empty input | Toggles the shortcut help panel. | Host-local. | missing | |
+| CC-IN-013 | `?` on empty input | Toggles the shortcut help panel. | Host-local. | done | |
 | CC-IN-014 | Paste image | Ctrl+V inserts an `[Image #N]` chip that can be referred to by position. | Image blocks before the text. | partial | Paste, drop and attach button work; chips are not positional `[Image #N]` references. |
 | CC-IN-015 | Drag and drop files | Dropping an image adds it like a paste; a typed image path also works. | Image or document blocks, or `@path`. | done | Images, PDF and plain text, up to 12 items and 6 MB. |
 | CC-IN-016 | Paste long text | Over 800 characters or three lines collapses to `[Pasted text #1 +120 lines]`; marked as pasted. | `pasted_content` or `inline_pastes` on the user message. | missing | |
 | CC-IN-017 | Invisible characters | Removed on Enter with a notice. | Host-local. | missing | |
-| CC-IN-018 | `\` then Enter | Newline. | Host-local. | missing | Enter sends. |
-| CC-IN-019 | Option+Enter | Newline. | Host-local. | missing | Option+Enter sends for Claude Code. |
+| CC-IN-018 | `\` then Enter | Newline. | Host-local. | done | |
+| CC-IN-019 | Option+Enter | Newline. | Host-local. | done | |
 | CC-IN-020 | Shift+Enter | Newline. | Host-local. | done | |
-| CC-IN-021 | Ctrl+J | Newline. | Host-local. | missing | |
+| CC-IN-021 | Ctrl+J | Newline. | Host-local. | done | |
 | CC-IN-022 | `ultrathink` keyword | Adds an in-context instruction, raises the turn to `xhigh` and draws the word in rainbow colours. | Word in the message; per-turn raise for a host to check. | missing | No rainbow, no raise. |
 | CC-IN-023 | Queue while working | Enter queues; queued entries shown in grey; Up takes them back; Ctrl+Enter sends now. | `uuid` plus `priority` `next`, `later` or `now`; `cancel_async_message`. | partial | Messages can be sent mid-turn, but no queued list, no take-back, and steer is refused. |
 | CC-IN-024 | Prompt suggestions | Grey suggestion after a reply; Tab or Right accepts. | `--prompt-suggestions`, then `prompt_suggestion` lines. | missing | |

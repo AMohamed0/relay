@@ -38,6 +38,8 @@ type Chat struct {
 	Dir string
 	// Env is the environment it runs with. Nil means Relay's own.
 	Env []string
+	// Home is the person's home folder, where agy keeps its settings.
+	Home string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
@@ -108,6 +110,8 @@ type approval struct {
 	id   json.RawMessage
 	tool string
 	item chat.Item
+	// kept are the answers Relay added, as agy's terminal offers them.
+	kept map[string]remembered
 }
 
 func (c *Chat) now() time.Time {
@@ -575,23 +579,43 @@ func (c *Chat) Answer(a chat.Command) error {
 	if at < 0 {
 		return errors.New("that is not one of the answers")
 	}
+	option := asked.item.Ask.Options[at]
+	answer, extra := a.Option, asked.kept[a.Option]
+	if extra.answer != "" {
+		answer = extra.answer
+	}
+	// A rule is saved before agy is answered, so that agy finds it for the
+	// next step like it. Not saved, nothing is answered.
+	if extra.rule != "" {
+		if err := persist(settingsPath(c.Home), extra.list, extra.rule); err != nil {
+			return err
+		}
+	}
 	var chosen decision
-	chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", a.Option
+	chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", answer
 	if err := c.write(frame{ID: asked.id, Result: chosen}); err != nil {
 		return err
 	}
-	option := asked.item.Ask.Options[at]
 	said := option.Label
-	switch option.Style {
-	case chat.StyleAllow:
-		said = "Allowed"
-	case chat.StyleAlways:
-		said = "Always allowed"
-	case chat.StyleDeny:
-		said = "Denied"
+	refused := slices.ContainsFunc(asked.item.Ask.Options, func(o chat.Option) bool { return o.ID == answer && o.Style == chat.StyleDeny })
+	if refused {
 		c.denied[asked.tool] = true
 	}
+	if text := strings.TrimSpace(a.Text); refused && text != "" {
+		said += ": " + text
+	}
 	c.settle(a.Ask, said)
+	if extra.auto {
+		if err := c.setMode("auto"); err != nil {
+			c.notice("Antigravity could not change to Auto mode. "+err.Error(), true)
+		}
+	}
+	// A no with a reason tells agy what to do differently, in the running turn.
+	if text := strings.TrimSpace(a.Text); refused && text != "" && c.turn != nil {
+		if err := c.dispatch(chat.Draft{Text: text, Steer: true}); err != nil {
+			c.notice("Antigravity did not receive what to do differently. "+err.Error(), true)
+		}
+	}
 	if len(c.asks) == 0 {
 		c.to.State(chat.State{Status: chat.StatusWorking})
 	}
@@ -1098,6 +1122,20 @@ func (c *Chat) asked(m message, line []byte) {
 	// terminal words them for the kind of step. Any other name it gives is
 	// its own wording, and is kept.
 	plain := func(name string) bool { return name == "" || name == "Allow" || name == "Deny" || name == "Reject" }
+	allow, deny := "", ""
+	for _, o := range r.Options {
+		switch {
+		case o.Kind == "allow_once" && allow == "":
+			allow = o.ID
+		case o.Kind == "reject_once" && deny == "":
+			deny = o.ID
+		}
+	}
+	path := ""
+	if len(step.Locations) > 0 {
+		path = step.Locations[0].Path
+	}
+	extraYes, extraNo, kept := c.rememberings(tool, path, allow, deny)
 	for _, o := range r.Options {
 		option := chat.Option{ID: o.ID, Label: o.Name}
 		switch o.Kind {
@@ -1123,12 +1161,22 @@ func (c *Chat) asked(m message, line []byte) {
 			}
 		}
 		ask.Options = append(ask.Options, option)
+		// The answers agy's terminal adds go beside agy's own yes and no.
+		switch o.ID {
+		case allow:
+			ask.Options = append(ask.Options, extraYes...)
+		case deny:
+			ask.Options = append(ask.Options, extraNo...)
+		}
+	}
+	if deny != "" {
+		ask.Reason = "Tell agy what to do differently"
 	}
 	if len(ask.Options) > 0 {
 		ask.Options[0].Default = true
 	}
 	item := chat.Item{ID: "ask:" + strings.Trim(string(m.ID), `"`), Kind: chat.KindAsk, Ask: &ask}
-	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, item: item}
+	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, item: item, kept: kept}
 	c.to.Put(item)
 	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: c.session, Tool: step.Name, ToolUse: r.Tool.ID, Detail: ask.Detail, Digest: digest(line)})
 	c.to.State(chat.State{Status: chat.StatusBlocked, Kind: "permission"})

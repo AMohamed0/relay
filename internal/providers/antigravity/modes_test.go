@@ -1,6 +1,9 @@
 package antigravity
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -115,5 +118,85 @@ func TestAMessageThatWaitsIsShownAndCanBeTakenBack(t *testing.T) {
 	}
 	if err := c.Unqueue("q0"); err != nil || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: "third"}}) {
 		t.Errorf("after taking one back: %+v, %v", told.around.Queue, err)
+	}
+}
+
+// agy's protocol offers only a plain yes and no. Its terminal also offers to
+// always allow or always deny a command, saved to its settings, and to go
+// on in Auto mode. Relay offers the same, saves the rule where agy's
+// terminal does, and then gives agy its own yes or no.
+func TestAlwaysAnswersAreSavedToAgysSettingsAndAgyIsAnsweredInItsOwnWords(t *testing.T) {
+	c, told, typed := resting(t, 0)
+	c.Home = t.TempDir()
+	settings := settingsPath(c.Home)
+	if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(settings, []byte(`{"model":"gemini-4-neon","permissions":{"allow":["command(git)"],"ask":["command(*)"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c.menu.mode, c.menu.modes = "default", []chat.Mode{{ID: "default"}, {ID: "auto"}}
+	ask := func(id string) chat.Item {
+		c.read([]byte(`{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"` + conversation + `","toolCall":{"toolCallId":"call_` + id + `","name":"run_command","kind":"execute","title":"npm test","rawInput":{"CommandLine":"npm test"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":"` + id + `"}`))
+		return told.items["ask:"+id]
+	}
+	item := ask("1")
+	var labels []string
+	for _, o := range item.Ask.Options {
+		labels = append(labels, o.Label)
+	}
+	same(t, "the answers offered", labels, []string{"Yes", "Yes, and always allow for commands that start with 'npm test' (Persist to settings.json)", "Yes, and use Auto mode until you exit",
+		"No", "No, and always deny for commands that start with 'npm test' (Persist to settings.json)"})
+	if item.Ask.Prompt != "Run this command?" || item.Ask.Reason == "" {
+		t.Errorf("the prompt reads %+v", item.Ask)
+	}
+	typed.Reset()
+	if err := c.Answer(chat.Command{Ask: "ask:1", Option: "relay:allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(typed.String(), `"optionId":"allow"`) {
+		t.Errorf("agy was answered %s", typed.String())
+	}
+	var saved struct {
+		Model       string
+		Permissions struct{ Allow, Ask, Deny []string }
+	}
+	raw, _ := os.ReadFile(settings)
+	if json.Unmarshal(raw, &saved) != nil || saved.Model != "gemini-4-neon" || !slices.Equal(saved.Permissions.Allow, []string{"command(git)", "command(npm test)"}) || !slices.Equal(saved.Permissions.Ask, []string{"command(*)"}) {
+		t.Errorf("agy's settings are now %s", raw)
+	}
+	if info, err := os.Stat(settings); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("agy's settings are kept as %v, %v", info.Mode(), err)
+	}
+	// The same rule is not saved twice.
+	ask("2")
+	if err := c.Answer(chat.Command{Ask: "ask:2", Option: "relay:allow"}); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ = os.ReadFile(settings); strings.Count(string(raw), "command(npm test)") != 1 {
+		t.Errorf("the rule was saved twice: %s", raw)
+	}
+	// A no with a reason tells agy what to do differently.
+	c.turn = &turn{}
+	ask("3")
+	typed.Reset()
+	if err := c.Answer(chat.Command{Ask: "ask:3", Option: "relay:deny", Text: "run the unit tests only"}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := typed.String(); !strings.Contains(sent, `"optionId":"deny"`) || !strings.Contains(sent, "run the unit tests only") {
+		t.Errorf("a no with a reason sent %s", sent)
+	}
+	raw, _ = os.ReadFile(settings)
+	if json.Unmarshal(raw, &saved) != nil || !slices.Equal(saved.Permissions.Deny, []string{"command(npm test)"}) {
+		t.Errorf("the deny rule was not saved: %s", raw)
+	}
+	// Go on in Auto mode: agy is answered yes, then asked for Auto mode.
+	ask("4")
+	typed.Reset()
+	if err := c.Answer(chat.Command{Ask: "ask:4", Option: "relay:auto"}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := typed.String(); !strings.Contains(sent, `"optionId":"allow"`) || !strings.Contains(sent, `"configId":"mode","value":"auto"`) {
+		t.Errorf("going on in Auto mode sent %s", sent)
 	}
 }

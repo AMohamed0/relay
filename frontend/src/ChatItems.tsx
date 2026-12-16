@@ -216,6 +216,7 @@ export const Entry = memo(function Entry({ conversation, id }: { conversation: C
         <section className="callout report" aria-label={card.title}>
           <h4>{card.title}</h4>
           {card.lead && <p className="lead">{card.lead}</p>}
+          {card.body && <div className="cardbody"><Markdown text={card.body} /></div>}
           {card.sections.map((section, i) => (
             <dl key={i + (section.title ?? "")}>
               {section.title && <dt className="group">{section.title}</dt>}

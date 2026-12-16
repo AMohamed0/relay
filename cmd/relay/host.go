@@ -61,7 +61,7 @@ func host(ctx context.Context, args []string) error {
 			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
 		}}
 	case antigravity.Provider:
-		driver = &antigravity.Chat{Dir: dir, Launch: antigravity.Launch{
+		driver = &antigravity.Chat{Dir: dir, Home: home, Launch: antigravity.Launch{
 			Executable: *executable, Mode: *mode, Model: *model, Effort: *effort, Conversation: *resume, Fork: *fork,
 		}}
 	default:

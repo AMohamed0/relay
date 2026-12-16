@@ -97,6 +97,11 @@ func (c *Chat) publishModes() {
 func (c *Chat) SetMode(id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.setMode(id)
+}
+
+// setMode asks agy for a mode. The caller holds the lock.
+func (c *Chat) setMode(id string) error {
 	switch {
 	case c.stdin == nil:
 		return errGone
