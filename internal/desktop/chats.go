@@ -220,6 +220,12 @@ func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
 	return c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args})
 }
 
+// Unqueue takes back a message the person sent that still waits for the
+// provider's turn to end, so that it is never sent.
+func (c *Chats) Unqueue(ctx context.Context, view, id string) error {
+	return c.submit(ctx, view, chat.Command{Op: chat.OpUnqueue, Name: id})
+}
+
 // Shell runs a command the person typed after "!" in the message box, the
 // way the provider's own terminal runs one. Nothing else in Relay does.
 func (c *Chats) Shell(ctx context.Context, view, command string) error {

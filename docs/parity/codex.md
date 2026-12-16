@@ -91,7 +91,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-007 | Drag and drop | Dropping a file pastes its path; image paths attach as images. | Same as image paste. Relay attaches dropped files. | partial | Non-image files are attached or refused instead of becoming path text. |
 | CX-IN-008 | Large paste placeholder | Over 1000 characters becomes `[Pasted Content N chars]`, expanded on submit, removed by one Backspace. | Relay does this itself; full text goes in the text item. | missing | Long text stays inline; it does send through `SendDraft`. |
 | CX-IN-009 | Multi-line | Newline with Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M; blockquote `>` continues on paste. | Relay does this itself. | partial | Shift+Enter, Alt+Enter and Ctrl+J; not Ctrl+M, and a pasted blockquote does not continue. |
-| CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | Tab queues through `thread/queue/add` and Codex sends it after the turn; no visible queue, no edit or take back. |
+| CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | Tab queues through `thread/queue/add`, the queue is shown as `Queued follow-up inputs` and a message can be taken back; slash commands do not queue and a queued message is not edited in place. |
 | CX-IN-011 | Steer a running turn | Enter while a turn runs steers with `turn/steer` and `expectedTurnId`, falls back to the queue when not steerable; preview row. | `turn/steer`. Relay Steer button and Option+Enter use it; plain Enter uses `turn/start`. | partial | Enter steers with `turn/steer` and falls back to the queue; no preview row. |
 | CX-IN-012 | History recall | Up and Down at the first or last line recall prompts from `~/.codex/history.jsonl` plus this session. | Relay keeps 10 prompts per session in memory. | done | |
 | CX-IN-013 | History search | Ctrl+R reverse search, Ctrl+S forward; footer `reverse-i-search`; Enter accepts, Esc restores. | Relay does this itself. | done | |
@@ -139,11 +139,11 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-023 | F9 | Mute voice. | Realtime methods. | missing | |
 | CX-KEY-024 | Alt+, or Shift+Down | Less reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+, works; Shift+Down does not. |
 | CX-KEY-025 | Alt+. or Shift+Up | More reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+. works; Shift+Up does not. |
-| CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | missing | |
+| CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | partial | Alt+Up takes the last queued message back into an empty box; Shift+Left does not. |
 | CX-KEY-027 | Shift+Right or Alt+Down | Prompt stack back. | Relay does this itself. | missing | |
 | CX-KEY-028 | Ctrl+] | Skip a question. | Answer with empty answers. | missing | Skip is a button only. |
 | CX-KEY-029 | Enter | Submit; steers while running. | `turn/start`, `turn/steer`. | done | |
-| CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | partial | Queues while a turn runs and submits when idle; the queue is not shown. |
+| CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | done | |
 | CX-KEY-031 | `?` on empty box | Toggles the shortcut overlay. | Relay does this itself. | done | |
 | CX-KEY-032 | Ctrl+R | History search back. | Relay does this itself. | done | |
 | CX-KEY-033 | Ctrl+S | History search forward. | Relay does this itself. | done | |
@@ -210,7 +210,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-023 | Background terminals footer | `{n} background terminal(s) running · /ps to view · /stop to close`. | Running `commandExecution` items; `thread/backgroundTerminals/*`. | missing | |
 | CX-BOX-024 | Hook status | `• {Status message}` while a hook runs. | `hook/started`, `hook/completed`. | missing | Hook notifications ignored. |
 | CX-BOX-025 | Pending approvals elsewhere | `! Approval needed in {thread label}` and `/subagents to review requests`. | Requests for other threads. Relay shows the ask inline under the helper. | partial | No summary line. |
-| CX-BOX-026 | Queued messages preview | `Messages to be submitted after next tool call`, `Queued follow-up inputs`, `↳` rows, `... edit last queued message`. | Client queue, `thread/queue/changed`. | missing | |
+| CX-BOX-026 | Queued messages preview | `Messages to be submitted after next tool call`, `Queued follow-up inputs`, `↳` rows, `... edit last queued message`. | Client queue, `thread/queue/changed`. | partial | `Queued follow-up inputs` with `↳` rows from `thread/queue/list`; no steer preview section and no edit hint. |
 | CX-BOX-027 | Warning count | Warning label in the hint row, opens the warnings view. | `warning`, `configWarning`. | missing | |
 | CX-BOX-028 | Actionable banner | Numbered banner, `Press a number to choose · esc to dismiss · type to continue`. | Backend banners. | missing | |
 | CX-BOX-029 | Terminal title | Spinner, thread name, project; `[ ! ] Action Required` when input is needed. | Relay window and session list. | partial | Relay's own status glyphs and names. |

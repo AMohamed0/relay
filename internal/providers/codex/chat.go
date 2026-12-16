@@ -66,6 +66,8 @@ type Chat struct {
 	reviews    bool
 	// looked counts the lookups asked of Codex.
 	looked int
+	// queued are the messages that wait in Codex's queue for the turn to end.
+	queued []chat.Queued
 	// drafts is how each draft the person sent with attachments reads in the
 	// conversation, by the ID Codex echoes it back under.
 	drafts map[string]string
@@ -804,6 +806,10 @@ func (c *Chat) told(m message, line []byte) {
 	case "thread/settings/updated":
 		if main {
 			c.settingsUpdated(m.Params)
+		}
+	case "thread/queue/changed":
+		if main {
+			c.queueChanged()
 		}
 	case "turn/started":
 		// A helper's turns are its own. Only the thread's turn is the

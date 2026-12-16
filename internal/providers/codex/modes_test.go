@@ -168,3 +168,27 @@ func TestCodexsOwnThreadsForAFolderAreListed(t *testing.T) {
 		t.Errorf("listed %+v, %v", got, err)
 	}
 }
+
+// What waits in Codex's queue is read from Codex whenever it says the queue
+// changed, and shown under the heading its terminal gives it. A message
+// taken back is deleted from Codex's own queue.
+func TestTheQueueIsShownAndAMessageCanBeTakenBack(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	say(c, "thread/queue/changed", `{"threadId":"`+threadEdit+`"}`)
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"id":1048577,"method":"thread/queue/list","params":{"threadId":"`+threadEdit+`"}`) {
+		t.Fatalf("asked %v", got)
+	}
+	c.read([]byte(`{"id":1048577,"result":{"data":[
+	{"id":"q-1","clientUserMessageId":"m1","input":[{"type":"text","text":"Then show the day\nfor far limits","text_elements":[]},{"type":"mention","name":"README.md","path":"/Users/sam/project/README.md"}]},
+	{"id":"q-2","clientUserMessageId":"m2","input":[{"type":"image","url":"data:image/png;base64,AAAA"}]}],"nextCursor":null}}`))
+	around := rec.Snapshot().Around
+	if around == nil || around.QueueTitle != "Queued follow-up inputs" || !slices.Equal(around.Queue, []chat.Queued{{ID: "q-1", Text: "Then show the day for far limits [README.md]"}, {ID: "q-2", Text: "[image]"}}) {
+		t.Fatalf("the queue shown: %+v", around)
+	}
+	if err := c.Unqueue("q-9"); err == nil || wrote.Len() != 0 {
+		t.Errorf("a message that is not waiting was taken back: %v", err)
+	}
+	if err := c.Unqueue("q-1"); err != nil || !strings.Contains(wrote.String(), `"method":"thread/queue/delete","params":{"queuedSubmissionId":"q-1","threadId":"`+threadEdit+`"}`) {
+		t.Errorf("taking back: %v, wrote %q", err, wrote.String())
+	}
+}

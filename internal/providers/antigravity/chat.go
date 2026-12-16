@@ -480,6 +480,7 @@ func (c *Chat) unsent() {
 		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Warn: true, Done: true})
 	}
 	c.queue = nil
+	c.publishAround()
 	c.to.State(signedOut)
 }
 

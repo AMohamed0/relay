@@ -293,6 +293,16 @@ type Around struct {
 	Empty    string `json:"empty,omitempty"`
 	Drafting string `json:"drafting,omitempty"`
 	Working  string `json:"working,omitempty"`
+	// Queue are the messages the person sent that wait for the turn to end,
+	// in the order they will go, under the heading the terminal gives them.
+	Queue      []Queued `json:"queue,omitempty"`
+	QueueTitle string   `json:"queueTitle,omitempty"`
+}
+
+// Queued is a message the person sent that waits for the provider's turn to end.
+type Queued struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // PublishAround tells the window what to show around the message box. A
@@ -351,6 +361,7 @@ const (
 	OpSlash     = "slash"
 	OpMode      = "mode"
 	OpShell     = "shell"
+	OpUnqueue   = "unqueue"
 	OpAnswer    = "answer"
 	OpInterrupt = "interrupt"
 )
@@ -361,7 +372,8 @@ type Command struct {
 	Op      string `json:"op"`
 	Draft   *Draft `json:"draft,omitempty"`
 	Request string `json:"request,omitempty"`
-	// Name is the provider command, or the mode to change to. Text holds a
+	// Name is the provider command, the mode to change to, or the queued
+	// message to take back. Text holds a
 	// command's arguments.
 	Name string `json:"name,omitempty"`
 	// Text is the message to send, what the person wrote as an answer, or

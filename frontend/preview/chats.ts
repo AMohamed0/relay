@@ -427,6 +427,7 @@ export function conversations(host: Host) {
   };
 
   const service = {
+    Unqueue: async (_view: string, _id: string) => {},
     // The person's own shell command, shown with what it printed.
     Shell: async (view: string, command: string) => {
       const session = views.get(view);

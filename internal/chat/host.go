@@ -204,9 +204,10 @@ func (h *Host) tell(u Update) {
 func (h *Host) Around(around Around) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	around.Items = append([]string(nil), around.Items...)
+	around.Items, around.Queue = append([]string(nil), around.Items...), append([]Queued(nil), around.Queue...)
 	if h.around != nil && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Empty == around.Empty &&
-		h.around.Drafting == around.Drafting && h.around.Working == around.Working && slices.Equal(h.around.Items, around.Items) {
+		h.around.Drafting == around.Drafting && h.around.Working == around.Working && h.around.QueueTitle == around.QueueTitle &&
+		slices.Equal(h.around.Items, around.Items) && slices.Equal(h.around.Queue, around.Queue) {
 		return
 	}
 	h.around = &around
@@ -383,6 +384,12 @@ func (h *Host) Do(c Command) error {
 			return errors.New("this session does not support provider commands")
 		}
 		return driver.Slash(c.Name, c.Text)
+	case OpUnqueue:
+		driver, ok := h.Driver.(interface{ Unqueue(id string) error })
+		if !ok {
+			return errors.New("this session keeps no queue of messages")
+		}
+		return driver.Unqueue(c.Name)
 	case OpShell:
 		driver, ok := h.Driver.(interface{ Shell(command string) error })
 		if !ok {

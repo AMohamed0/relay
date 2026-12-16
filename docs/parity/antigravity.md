@@ -87,7 +87,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-010 | Audio | Dictation gives text; audio files attach. | `audio` block. | done | |
 | AG-IN-011 | PDF and other files | Drag or attach any file. | `resource` with a blob, or `resource_link`. | partial | PDF and UTF-8 text only; other types refused; 12 items and 6 MB per message. |
 | AG-IN-012 | Screenshots | Paste from the clipboard. | `image` block from paste or drop. | done | |
-| AG-IN-013 | Queue while working | Default `queuedMessages: "queue"` holds a message until the turn ends; queued messages are visible. | Relay holds the message and sends it after `end_turn`. | partial | Queued messages are not shown and cannot be edited before they go. |
+| AG-IN-013 | Queue while working | Default `queuedMessages: "queue"` holds a message until the turn ends; queued messages are visible. | Relay holds the message and sends it after `end_turn`. | partial | Queued messages are shown and can be taken back; not edited in place. |
 | AG-IN-014 | Send into the running turn (steer) | `queuedMessages: "send-immediately"` or Alt+M; agy reads it after its current step. | A second `session/prompt` during the turn; Relay's Steer button or Option+Return. | partial | No setting to make steering the default; key differs (see AG-KEY-012). |
 | AG-IN-015 | `/btw` side question | Read-only fork; answer in a side panel; no history entry. | Emulate with `session/fork`, a `plan` mode prompt and `session/close`. | missing | The exact read-only form is impossible over ACP; the emulation costs a model call. |
 | AG-IN-016 | Prompt history recall | Up/Down over `historySize` (2000) entries on disk, shared across sessions. | Host-side; agy's history file is not served over ACP, so the host must read it. | done | |
@@ -179,7 +179,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-BOX-007 | Running light, tips, progress | `runningLightSpeed`, `showTips`, OSC 9;4 progress while working. | Host. | partial | Relay shows "Working" and elapsed time; no tips. |
 | AG-BOX-008 | Active sub-agents and background tasks | Listed below the prompt (`hideActiveItems`). | Sub-agent and background tool calls (shape unverified). | missing | |
 | AG-BOX-009 | Swarm status row | Title, latest post, count, `alt+s board`. | Inferred from swarm tool calls. | missing | |
-| AG-BOX-010 | Queued message indicator | Count of queued messages below the prompt. | Host. | missing | |
+| AG-BOX-010 | Queued message indicator | Count of queued messages below the prompt. | Host. | partial | The queued messages are listed above the box, not counted below it. |
 | AG-BOX-011 | Window title (`/title`) | Live conversation title in the title bar. | `session_info_update.title`. | missing | Ignored by Relay. |
 | AG-BOX-012 | Notifications | Desktop notification and bell on approval, question or finish (`notifications`). | Host on `request_permission`, `elicitation/create`, `end_turn`. | done | Relay's own session alerts. |
 

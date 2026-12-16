@@ -223,11 +223,12 @@ func compact(n int64) string {
 // folder, its context meter and its key hints.
 func (c *Chat) publishAround() {
 	c.mu.Lock()
-	s, root, home := c.commands, c.root, c.Home
+	s, root, home, queued := c.commands, c.root, c.Home, slices.Clone(c.queued)
 	c.mu.Unlock()
 	around := chat.Around{
 		Placeholder: "Ask Codex to do anything", Meter: s.usage.meter(),
 		Empty: "? for shortcuts", Drafting: "tab to queue message", Working: "esc to interrupt",
+		Queue: queued, QueueTitle: "Queued follow-up inputs",
 	}
 	if model := strings.TrimSpace(s.model + " " + s.effort); model != "" {
 		around.Items = append(around.Items, model)
@@ -338,4 +339,57 @@ func (c *Chat) next() int {
 	defer c.mu.Unlock()
 	c.notes++
 	return c.notes
+}
+
+// queueChanged reads Codex's queue of messages for the thread again, and
+// tells the window what waits in it.
+func (c *Chat) queueChanged() {
+	c.mu.Lock()
+	thread := c.thread
+	c.mu.Unlock()
+	_ = c.lookup("thread/queue/list", map[string]string{"threadId": thread}, func(raw json.RawMessage, no *refusal) {
+		var list struct {
+			Data []struct {
+				ID    string
+				Input []struct{ Type, Text, Name string }
+			}
+		}
+		if no != nil || json.Unmarshal(raw, &list) != nil {
+			return
+		}
+		var queued []chat.Queued
+		for _, one := range list.Data {
+			var parts []string
+			for _, piece := range one.Input {
+				switch {
+				case piece.Type == "text" && strings.TrimSpace(piece.Text) != "":
+					parts = append(parts, piece.Text)
+				case piece.Type != "text" && piece.Name != "":
+					parts = append(parts, "["+piece.Name+"]")
+				case piece.Type != "text":
+					parts = append(parts, "["+piece.Type+"]")
+				}
+			}
+			queued = append(queued, chat.Queued{ID: one.ID, Text: chat.Brief(strings.Join(parts, " "))})
+		}
+		c.mu.Lock()
+		c.queued = queued
+		c.mu.Unlock()
+		c.publishAround()
+	})
+}
+
+// Unqueue takes a message back out of Codex's queue, so that it is never sent.
+func (c *Chat) Unqueue(id string) error {
+	c.mu.Lock()
+	thread, known := c.thread, slices.ContainsFunc(c.queued, func(q chat.Queued) bool { return q.ID == id })
+	c.mu.Unlock()
+	if !known {
+		return errors.New("that message is no longer waiting: Codex has taken it")
+	}
+	return c.call("thread/queue/delete", map[string]string{"threadId": thread, "queuedSubmissionId": id}, func(_ json.RawMessage, no *refusal) {
+		if no != nil {
+			c.notice("", "Codex did not take the message back: "+no.Message)
+		}
+	})
 }

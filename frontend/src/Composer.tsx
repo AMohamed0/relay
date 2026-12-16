@@ -290,6 +290,12 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       void send("steer");
       return done();
     }
+    if (event.key === "ArrowUp" && event.altKey && !event.metaKey && !event.ctrlKey && around?.queue?.length) {
+      // Alt+Up takes the last queued message back into the box.
+      const last = around.queue[around.queue.length - 1];
+      void takeBack(last.id, last.text);
+      return done();
+    }
     if (provider === "codex" && event.key === "Tab" && bare && (text.trim() || attachments.length)) {
       // Tab queues the message behind the running turn, and sends it when nothing runs.
       void send(working ? "queue" : "send");
@@ -298,6 +304,19 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       void send(provider === "codex" && working && !shell ? "steer" : "send");
+    }
+  }
+
+  // takeBack takes a queued message out of the provider's queue, so that it
+  // is never sent, and puts it in an empty box to be changed.
+  async function takeBack(id: string, queued: string) {
+    setProblem("");
+    try {
+      await Chats.Unqueue(view, id);
+      if (!text && !attachments.length) setText(queued);
+      field.current?.focus();
+    } catch (error) {
+      setProblem(message(error));
     }
   }
 
@@ -330,6 +349,22 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       }}
     >
       {mode.menu || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {!!around?.queue?.length && (
+        <div className="queued" role="group" aria-label={around.queueTitle || "Queued messages"}>
+          <p>{around.queueTitle || "Queued messages"}</p>
+          <ul>
+            {around.queue.map((waiting) => (
+              <li key={waiting.id}>
+                <span aria-hidden="true">↳</span>
+                <span className="what">{waiting.text}</span>
+                <button type="button" className="mini" title="Take this message back" aria-label={"Take back: " + waiting.text} disabled={!view} onClick={() => void takeBack(waiting.id, waiting.text)}>
+                  <Icon name="x" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <textarea
         ref={field}
         className={shell ? "field shell" : "field"}
