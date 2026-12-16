@@ -81,7 +81,7 @@ function Outcome({ tool }: { tool: Tool }) {
 }
 
 // Diff draws a change line by line. A line that is only "⋯" stands for the lines left out between two places.
-const Diff = memo(function Diff({ text }: { text: string }) {
+export const Diff = memo(function Diff({ text }: { text: string }) {
   return (
     <div className="code change">
       {text.split("\n").map((line, i) => {

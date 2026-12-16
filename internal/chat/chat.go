@@ -94,6 +94,17 @@ type Ask struct {
 	// file, the plan.
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
+	// Heading is the provider's own title for the prompt, such as "Bash
+	// command", and Note what it says about the request and why it asks.
+	Heading string `json:"heading,omitempty"`
+	Note    string `json:"note,omitempty"`
+	// Diff is the change asked about, when the prompt is about an edit.
+	Diff string `json:"diff,omitempty"`
+	// Prompt is the question itself, as the provider's terminal words it.
+	Prompt string `json:"prompt,omitempty"`
+	// Reason invites what the person may write with their answer, in the
+	// terminal's words. Empty means the prompt takes no writing.
+	Reason string `json:"reason,omitempty"`
 	// Options are the answers to an approval, in the provider's own order.
 	Options []Option `json:"options"`
 	// Questions are what a question asks. An approval has none.
@@ -116,6 +127,8 @@ type Option struct {
 	Label string `json:"label"`
 	Hint  string `json:"hint,omitempty"`
 	Style string `json:"style,omitempty"`
+	// Default marks the answer Enter gives.
+	Default bool `json:"default,omitempty"`
 }
 
 // Question is one thing a provider asks the person to choose or say.

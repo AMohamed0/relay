@@ -104,8 +104,10 @@ type request struct {
 	// id is the ID Codex gave its request, as it wrote it.
 	id     json.RawMessage
 	method string
-	// always means "for this session" is an answer Codex takes.
-	always bool
+	// wire is the decision each answer stands for, as Codex listed it, and
+	// labels how each answer reads.
+	wire   map[string]json.RawMessage
+	labels map[string]string
 	// permissions are what a request for more access asked for.
 	permissions json.RawMessage
 	// questions are the IDs of what a question asked, in its order.
@@ -523,13 +525,6 @@ func (c *Chat) Interrupt() error {
 	})
 }
 
-// Option IDs of an approval.
-const (
-	optionAllow  = "allow"
-	optionAlways = "always"
-	optionDeny   = "deny"
-)
-
 // Answer gives Codex the person's answer to something it asked.
 func (c *Chat) Answer(a chat.Command) error {
 	c.mu.Lock()
@@ -562,18 +557,7 @@ func (c *Chat) Answer(a chat.Command) error {
 // asked, and says how the conversation words it. Nil means the answer is
 // not one Codex offered.
 func (r request) answer(a chat.Command) (result any, said string) {
-	said = map[string]string{optionAllow: "Allowed", optionAlways: "Allowed for this session", optionDeny: "Denied"}[a.Option]
-	decision := func(allow, always, deny any) (any, string) {
-		switch {
-		case a.Option == optionAllow:
-			return map[string]any{"decision": allow}, said
-		case a.Option == optionAlways && r.always:
-			return map[string]any{"decision": always}, said
-		case a.Option == optionDeny:
-			return map[string]any{"decision": deny}, said
-		}
-		return nil, ""
-	}
+	said = r.labels[a.Option]
 	switch r.method {
 	case "item/tool/requestUserInput":
 		answers, told := map[string]map[string][]string{}, []string{}
@@ -597,9 +581,12 @@ func (r request) answer(a chat.Command) (result any, said string) {
 		granted := struct {
 			Permissions json.RawMessage `json:"permissions"`
 			Scope       string          `json:"scope"`
-		}{r.permissions, "turn"}
+			Strict      bool            `json:"strictAutoReview,omitempty"`
+		}{r.permissions, "turn", false}
 		switch a.Option {
 		case optionAllow:
+		case optionStrict:
+			granted.Strict = true
 		case optionAlways:
 			granted.Scope = "session"
 		case optionDeny:
@@ -617,11 +604,22 @@ func (r request) answer(a chat.Command) (result any, said string) {
 		if text := strings.TrimSpace(a.Text); text != "" {
 			why = text
 		}
-		return decision("approved", "approved_for_session", map[string]any{"denied": map[string]string{"rejection": why}})
+		decision, known := map[string]any{
+			optionAllow: "approved", optionAlways: "approved_for_session", optionCancel: "abort",
+			optionDeny: map[string]any{"denied": map[string]string{"rejection": why}},
+		}[a.Option]
+		if !known {
+			return nil, ""
+		}
+		return map[string]any{"decision": decision}, said
 	}
-	// decline lets the turn go on without the step. The other refusal,
-	// cancel, would end the turn as well.
-	return decision("accept", "acceptForSession", "decline")
+	// The decision goes back as Codex listed it. One that also changes what
+	// Codex asks about in future is Codex's own to keep.
+	decision, offered := r.wire[a.Option]
+	if !offered {
+		return nil, ""
+	}
+	return map[string]any{"decision": decision}, said
 }
 
 // settle marks an ask as answered. An ask Codex no longer waits on stays in
@@ -1292,6 +1290,7 @@ func (c *Chat) approval(m message, line []byte) {
 		} `json:"networkApprovalContext"`
 		Offered     []json.RawMessage `json:"availableDecisions"`
 		Permissions json.RawMessage   `json:"permissions"`
+		More        json.RawMessage   `json:"additionalPermissions"`
 		// The older requests name the thread and the step differently,
 		// and carry the changes themselves.
 		Conversation string                     `json:"conversationId"`
@@ -1308,22 +1307,33 @@ func (c *Chat) approval(m message, line []byte) {
 	c.mu.Lock()
 	root, changing := c.root, c.steps[p.Item]
 	c.mu.Unlock()
-	ask := chat.Ask{Kind: chat.AskPermission}
-	waiting := request{id: m.ID, method: m.Method, always: true}
+	// The prompt reads as in Codex's terminal: its question, what it is
+	// about, and the answers Codex listed, in its order and its words.
+	ask := chat.Ask{Kind: chat.AskPermission, Reason: "Tell Codex what to do differently"}
+	waiting := request{id: m.ID, method: m.Method, labels: map[string]string{}}
 	tool := "Bash"
 	switch m.Method {
 	case "item/commandExecution/requestApproval", "execCommandApproval":
-		ask.Title, ask.Detail = "Asks before running", command(p.Command)
+		kind := "command"
+		ask.Title, ask.Detail, ask.Prompt = "Asks before running", command(p.Command), "Would you like to run the following command?"
 		if ask.Detail == "" && p.Network != nil {
+			kind = "network"
 			ask.Title, ask.Detail = "Asks before using the network", p.Network.Protocol+"://"+p.Network.Host
+			ask.Prompt = `Do you want to approve network access to "` + p.Network.Host + `"?`
 		}
-		// Codex says which answers it takes for this command. Relay offers
-		// "for this session" only when that is one of them.
-		if len(p.Offered) > 0 {
-			waiting.always = slices.ContainsFunc(p.Offered, func(o json.RawMessage) bool { return string(o) == `"acceptForSession"` })
+		ask.Options, waiting.wire = choices(kind, len(p.More) > 0 && string(p.More) != "null", p.Offered)
+		if m.Method == "execCommandApproval" {
+			ask.Options, waiting.wire = older, nil
 		}
 	case "item/fileChange/requestApproval", "applyPatchApproval":
-		tool, ask.Title = "apply_patch", "Asks before changing"
+		tool, ask.Title, ask.Prompt = "apply_patch", "Asks before changing", "Would you like to make the following edits?"
+		ask.Options, waiting.wire = choices("file", false, nil)
+		if m.Method == "applyPatchApproval" {
+			ask.Options, waiting.wire = older, nil
+		}
+		if changing.Tool != nil {
+			ask.Diff = changing.Tool.Diff
+		}
 		// The request names the step, and the step said which files.
 		if changing.Tool != nil {
 			ask.Detail = strings.ReplaceAll(changing.Tool.Title, ", ", "\n")
@@ -1337,16 +1347,19 @@ func (c *Chat) approval(m message, line []byte) {
 		}
 	case "item/permissions/requestApproval":
 		tool, ask.Title, ask.Detail = "request_permissions", "Asks before using more access", access(p.Permissions, root)
+		ask.Prompt, ask.Options, ask.Reason = "Would you like to grant these permissions?", granting, ""
 		waiting.permissions = p.Permissions
 	}
 	if why := strings.TrimSpace(p.Reason); why != "" {
-		ask.Detail = strings.TrimSpace(ask.Detail + "\n\n" + why)
+		ask.Note = "Reason: " + why
 	}
-	ask.Options = []chat.Option{{ID: optionAllow, Label: "Allow once", Style: chat.StyleAllow}}
-	if waiting.always {
-		ask.Options = append(ask.Options, chat.Option{ID: optionAlways, Label: "Allow for this session", Style: chat.StyleAlways})
+	ask.Options = slices.Clone(ask.Options)
+	if len(ask.Options) > 0 {
+		ask.Options[0].Default = true
 	}
-	ask.Options = append(ask.Options, chat.Option{ID: optionDeny, Label: "Deny", Style: chat.StyleDeny})
+	for _, o := range ask.Options {
+		waiting.labels[o.ID] = o.Label
+	}
 	c.put(m, waiting, ask, p.Thread, p.Turn, tool, p.Item, line)
 }
 
