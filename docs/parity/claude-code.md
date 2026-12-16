@@ -269,7 +269,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-ASK-006 | Answer semantics | Yes plus comment: comment reaches Claude after the result. No plus comment: the reason. Bare No or Esc stops the turn. | Deny `{message, interrupt:true}` for a bare No; comment on allow to check. | partial | A no with a reason and a bare no behave as in the terminal; a comment on a yes is not sent. |
 | CC-ASK-007 | Blocked by auto mode | Prompt to allow once or always allow. | `can_use_tool` with `decision_reason_type:"classifier"`. | missing | Shown as an ordinary ask. |
 | CC-ASK-008 | AskUserQuestion | Tabs per question, options with descriptions, multi-select, "Other" free text per question, Esc cancels. | Answer `updatedInput.answers`. | partial | One card for all questions with one shared "Something else" field and Skip. |
-| CC-ASK-009 | MCP elicitation | Form or URL prompt from an MCP server. | `control_request elicitation`. | missing | The request is never answered. |
+| CC-ASK-009 | MCP elicitation | Form or URL prompt from an MCP server. | `control_request elicitation`. | partial | A flat form is asked as questions and answered with accept and its content, a link with Accept, Decline and Cancel; a form with fields Relay cannot lay out is declined at once and the person is told. |
 | CC-ASK-010 | Trust dialog | "Do you trust the files in this folder?" at first start. | Skipped in print mode; the host gates itself. | done | Relay's own "Trust this folder" step. |
 | CC-ASK-011 | Login flow | Browser sign-in and code paste. | `claude_authenticate` family or `claude auth login`. | partial | Detects the signed-out error and says to sign in from Terminal. |
 

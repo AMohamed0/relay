@@ -320,3 +320,36 @@ func TestPlanEntersPlanModeThenSendsTheTask(t *testing.T) {
 		t.Errorf("wrote %q", lines)
 	}
 }
+
+// A form an MCP server asks for through Claude Code is asked as questions,
+// and answered in the form the server takes. A form Relay cannot show is
+// declined at once, so that nothing waits on it.
+func TestAnMCPServersFormIsAskedAndAnswered(t *testing.T) {
+	told, typed := &chat.Host{}, &bytes.Buffer{}
+	c := &Chat{to: told, stdin: typed, asks: map[string]request{}, shown: map[string]chat.Item{}}
+	c.read("s", []byte(`{"type":"control_request","request_id":"e1","request":{"subtype":"elicitation","mcp_server_name":"tickets","message":"Which queue?","mode":"form",
+	"requested_schema":{"type":"object","properties":{"queue":{"type":"string","enum":["triage","backlog"]},"urgent":{"type":"boolean","title":"Urgent"}},"required":["queue"]}}}`))
+	ask := told.Snapshot().Items[0].Ask
+	if ask == nil || ask.Title != "Has a question from tickets" || len(ask.Questions) != 2 {
+		t.Fatalf("the form is asked as %+v", ask)
+	}
+	if err := c.Answer(chat.Command{Ask: "ask:e1", Answers: map[string][]string{"urgent": {"Yes"}}}); err == nil {
+		t.Error("a form without its required answer was sent")
+	}
+	if err := c.Answer(chat.Command{Ask: "ask:e1", Answers: map[string][]string{"queue": {"backlog"}, "urgent": {"Yes"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if sent := typed.String(); !strings.Contains(sent, `"request_id":"e1"`) || !strings.Contains(sent, `"action":"accept"`) || !strings.Contains(sent, `"queue":"backlog"`) || !strings.Contains(sent, `"urgent":true`) {
+		t.Errorf("answered %s", sent)
+	}
+	typed.Reset()
+	c.read("s", []byte(`{"type":"control_request","request_id":"e2","request":{"subtype":"elicitation","mcp_server_name":"tickets","message":"Nested","mode":"form","requested_schema":{"type":"object","properties":{"a":{"type":"object"}}}}}`))
+	if sent := typed.String(); !strings.Contains(sent, `"request_id":"e2"`) || !strings.Contains(sent, `"action":"decline"`) {
+		t.Errorf("a form Relay cannot show was answered %s", sent)
+	}
+	typed.Reset()
+	c.read("s", []byte(`{"type":"control_request","request_id":"e3","request":{"subtype":"elicitation","mcp_server_name":"tickets","message":"Sign in to continue","mode":"url","url":"https://example.com/auth"}}`))
+	if err := c.Answer(chat.Command{Ask: "ask:e3", Option: "accept"}); err != nil || !strings.Contains(typed.String(), `"action":"accept"`) {
+		t.Errorf("a link was answered %s, %v", typed.String(), err)
+	}
+}

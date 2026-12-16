@@ -88,6 +88,8 @@ type request struct {
 	id    string
 	tool  string
 	input json.RawMessage
+	// form is the form an MCP server asked for, when the request is one.
+	form *chat.Form
 	// main says the request came from the main conversation, and labels how
 	// each remembering answer reads.
 	main   bool
@@ -271,6 +273,17 @@ func (c *Chat) Answer(a chat.Command) error {
 	var response map[string]any
 	said := ""
 	switch {
+	case asked.tool == "elicitation":
+		c.mu.Lock()
+		shown := c.shown[a.Ask]
+		c.mu.Unlock()
+		var err error
+		if response, said, err = elicitAnswer(asked, shown.Ask, a); err != nil {
+			c.mu.Lock()
+			c.asks[a.Ask] = asked
+			c.mu.Unlock()
+			return err
+		}
 	case asked.tool == "AskUserQuestion" && a.Option != optionDeny:
 		var input struct {
 			Questions []struct {
@@ -682,7 +695,14 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		NoRule      bool              `json:"suppress_always_allow_rule"`
 		DefaultNo   bool              `json:"default_to_no"`
 	}
-	if json.Unmarshal(m.Request, &r) != nil || r.Subtype != "can_use_tool" {
+	if json.Unmarshal(m.Request, &r) != nil {
+		return
+	}
+	if r.Subtype == "elicitation" {
+		c.elicited(conversation, m, line)
+		return
+	}
+	if r.Subtype != "can_use_tool" {
 		return
 	}
 	id := "ask:" + m.RequestID

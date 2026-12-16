@@ -106,7 +106,7 @@ type stream struct {
 
 // approval is one request for permission, kept until it is answered.
 type approval struct {
-	form *formSchema
+	form *chat.Form
 	id   json.RawMessage
 	tool string
 	item chat.Item
