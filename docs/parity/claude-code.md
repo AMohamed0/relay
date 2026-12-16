@@ -190,9 +190,9 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-001 | Enter | Sends, or queues while working. | User message. | done | |
 | CC-KEY-002 | Ctrl+X Enter | Sends marked to wait its turn. | `priority:"later"`. | missing | |
 | CC-KEY-003 | Ctrl+Enter, Ctrl+X Ctrl+S | Sends queued messages and the draft now. | `priority:"now"`, `origin:{kind:"human"}`. | missing | |
-| CC-KEY-004 | Esc | Interrupts the turn, closes a dialog, declines a permission prompt. | `interrupt`; deny answer. | partial | Stop button and `/stop` interrupt; Esc only closes menus. |
-| CC-KEY-005 | Esc Esc | Clears a non-empty draft; on empty input opens the rewind menu. | Host-local plus `rewind_conversation`, `rewind_files`. | missing | |
-| CC-KEY-006 | Ctrl+C | Interrupts; else clears input; second press exits. | `interrupt`. | missing | |
+| CC-KEY-004 | Esc | Interrupts the turn, closes a dialog, declines a permission prompt. | `interrupt`; deny answer. | done | |
+| CC-KEY-005 | Esc Esc | Clears a non-empty draft; on empty input opens the rewind menu. | Host-local plus `rewind_conversation`, `rewind_files`. | partial | Clears a non-empty draft; no rewind menu on an empty box. |
+| CC-KEY-006 | Ctrl+C | Interrupts; else clears input; second press exits. | `interrupt`. | done | |
 | CC-KEY-007 | Ctrl+D | Exits when pressed twice. | None. | impossible | Exits the terminal process; a window closes another way, and Ctrl+D is forward delete. |
 | CC-KEY-008 | Ctrl+L | Redraws the screen. | None. | impossible | Terminal redraw with no meaning in a window. |
 | CC-KEY-009 | Cmd+K | Clears the screen. | None. | impossible | Terminal screen clear with no meaning in a window. |
@@ -205,8 +205,8 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-016 | Ctrl+S | Stash and restore the draft. | Host-local. | done | |
 | CC-KEY-017 | Ctrl+G, Ctrl+X Ctrl+E | Open the prompt in an editor. | Host-local. | missing | |
 | CC-KEY-018 | Ctrl+V | Pastes an image. | Image block. | partial | Cmd+V works; Ctrl+V does not. |
-| CC-KEY-019 | Ctrl+J | Newline. | Host-local. | missing | |
-| CC-KEY-020 | Shift+Enter, Option+Enter, `\` Enter | Newline. | Host-local. | partial | Shift+Enter only. |
+| CC-KEY-019 | Ctrl+J | Newline. | Host-local. | done | |
+| CC-KEY-020 | Shift+Enter, Option+Enter, `\` Enter | Newline. | Host-local. | done | |
 | CC-KEY-021 | Shift+Tab | Cycles Manual, accept edits, plan, then bypass permissions and auto where available. | `set_permission_mode`; `system/status.permissionMode` confirms. | done | |
 | CC-KEY-022 | Option+P | Model picker without clearing the prompt. | `set_model`. | missing | The `/model` picker exists. |
 | CC-KEY-023 | Option+T | Toggles extended thinking. | `set_max_thinking_tokens`. | missing | |
@@ -215,10 +215,10 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-026 | Tab | Accepts a suggestion; on a permission prompt opens a comment field. | Host-local. | partial | Tab accepts in menus; no comment on approval. |
 | CC-KEY-027 | Right arrow | Accepts the prompt suggestion. | Host-local. | missing | |
 | CC-KEY-028 | Left arrow on empty prompt | Opens the agent view. | None. | impossible | Terminal agent view with no route; Relay's sidebar lists sessions instead. |
-| CC-KEY-029 | `?` on empty prompt | Shortcut help. | Host-local. | missing | |
+| CC-KEY-029 | `?` on empty prompt | Shortcut help. | Host-local. | done | |
 | CC-KEY-030 | Space hold or tap | Push to talk dictation. | Host-local. | missing | |
 | CC-KEY-031 | Ctrl+Z | Suspends the CLI. | None. | impossible | Terminal job control with no meaning in a window. |
-| CC-KEY-032 | Readline keys | Ctrl+A, E, K, U, W, Y and Alt+B, F, D, Y with a kill ring. | Native text editing. | partial | macOS covers Ctrl+A, E, K, Y and Option+arrows; Ctrl+U, Ctrl+W and Alt kill ring differ. |
+| CC-KEY-032 | Readline keys | Ctrl+A, E, K, U, W, Y and Alt+B, F, D, Y with a kill ring. | Native text editing. | partial | Ctrl+A, E, K, U, W and Option+arrows work; Ctrl+Y and the Alt keys use the system kill buffer, not a kill ring. |
 | CC-KEY-033 | `command:<name>` binding | Binds any key to a command. | Host-local. | missing | |
 | CC-KEY-034 | Autocomplete keys | Tab accepts, Esc dismisses, Up and Down move. | Host-local. | done | |
 | CC-KEY-035 | Select list keys | Up, Down, j, k, Ctrl+N, Ctrl+P, PageUp, PageDown, Home, End, Enter, Esc. | Host-local. | partial | Arrows, Enter and Esc only. |
@@ -262,7 +262,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
 | CC-ASK-001 | Plan approval | **Yes, and use auto mode** (or **Yes, auto-accept edits**, or **Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session**), **Yes, manually approve edits**, **No, keep planning** with what to change; Shift+Tab approves; Ctrl+G edits the plan. | Answer `can_use_tool` allow with `updatedPermissions` `setMode`, or deny with the feedback as `message`. | partial | The answers and the feedback text match; Shift+Tab to approve, Ctrl+G to edit the plan and the row that clears the planning context are missing. |
-| CC-ASK-002 | Bash permission | "Bash command", the command, "Do you want to proceed?": **Yes**, **Yes, and don't ask again for: `npm test *`** (saved to `.claude/settings.local.json`), **Yes, and switch to auto mode**, **No**; Tab to amend, Esc to cancel. | `can_use_tool`; allow, allow with the suggestion's `updatedPermissions`, or deny with `message`. | partial | Title, description, question and answers match, and Claude Code saves the rule where it says; no comment on a yes. |
+| CC-ASK-002 | Bash permission | "Bash command", the command, "Do you want to proceed?": **Yes**, **Yes, and don't ask again for: `npm test *`** (saved to `.claude/settings.local.json`), **Yes, and switch to auto mode**, **No**; Tab to amend, Esc to cancel. | `can_use_tool`; allow, allow with the suggestion's `updatedPermissions`, or deny with `message`. | partial | Title, description, question and answers match, and Claude Code saves the rule where it says; every remember-answer Claude Code offers is listed, which may be more than its terminal shows, and there is no comment on a yes. |
 | CC-ASK-003 | Edit and Write permission | Diff preview; Yes, allow for the rest of the session ("Until session end", Shift+Tab), No. | Same; suggestion is `setMode acceptEdits`. | partial | The diff and the answers are shown; Shift+Tab does not pick the session answer. |
 | CC-ASK-004 | WebFetch permission | Yes, **Yes, and don't ask again for `<domain>`**, No; no comment field. | Same; suggestion `addRules WebFetch(domain:...)`. | done | |
 | CC-ASK-005 | MCP tool permission | Yes, Yes, don't ask again for `server - tool`, No. | Same; `mcp_server {name, source}`. | partial | Offered and saved as Claude Code offers it; the wording of the answer is not checked against the terminal. |

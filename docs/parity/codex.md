@@ -90,9 +90,9 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-006 | Image paste | Ctrl+V reads a clipboard image into an `[Image #N]` placeholder; a pasted image path attaches too; "Paste pending." while staging. | `turn/start` input `localImage` or `image` data URL. Relay pastes, drops and attaches PNG, JPEG, GIF, WebP as data URLs. | partial | Chips instead of positional `[Image #N]`; Cmd+V not Ctrl+V; pasted image paths stay text. |
 | CX-IN-007 | Drag and drop | Dropping a file pastes its path; image paths attach as images. | Same as image paste. Relay attaches dropped files. | partial | Non-image files are attached or refused instead of becoming path text. |
 | CX-IN-008 | Large paste placeholder | Over 1000 characters becomes `[Pasted Content N chars]`, expanded on submit, removed by one Backspace. | Relay does this itself; full text goes in the text item. | missing | Long text stays inline; it does send through `SendDraft`. |
-| CX-IN-009 | Multi-line | Newline with Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M; blockquote `>` continues on paste. | Relay does this itself. | partial | Shift+Enter only; Option+Enter steers. |
-| CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | No Tab key, no visible queue, no edit or take back; plain text is not queued. |
-| CX-IN-011 | Steer a running turn | Enter while a turn runs steers with `turn/steer` and `expectedTurnId`, falls back to the queue when not steerable; preview row. | `turn/steer`. Relay Steer button and Option+Enter use it; plain Enter uses `turn/start`. | partial | Enter does not steer; no preview; no fallback to the queue. |
+| CX-IN-009 | Multi-line | Newline with Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M; blockquote `>` continues on paste. | Relay does this itself. | partial | Shift+Enter, Alt+Enter and Ctrl+J; not Ctrl+M, and a pasted blockquote does not continue. |
+| CX-IN-010 | Queue while a turn runs | Tab queues; shown under "Queued follow-up inputs"; sent in order after the turn; Alt+Up pulls the last one back; slash commands queue too. | Client queue or `thread/queue/add`. Relay drafts go to `thread/queue/add`; plain text goes to `turn/start`. | partial | Tab queues through `thread/queue/add` and Codex sends it after the turn; no visible queue, no edit or take back. |
+| CX-IN-011 | Steer a running turn | Enter while a turn runs steers with `turn/steer` and `expectedTurnId`, falls back to the queue when not steerable; preview row. | `turn/steer`. Relay Steer button and Option+Enter use it; plain Enter uses `turn/start`. | partial | Enter steers with `turn/steer` and falls back to the queue; no preview row. |
 | CX-IN-012 | History recall | Up and Down at the first or last line recall prompts from `~/.codex/history.jsonl` plus this session. | Relay keeps 10 prompts per session in memory. | done | |
 | CX-IN-013 | History search | Ctrl+R reverse search, Ctrl+S forward; footer `reverse-i-search`; Enter accepts, Esc restores. | Relay does this itself. | done | |
 | CX-IN-014 | Esc Esc edit previous | Empty box: Esc primes, second Esc browses past prompts; Enter reverts the thread before that turn and puts the prompt back (files untouched). | `thread/revert {threadId, beforeTurnId}`. | missing | |
@@ -114,11 +114,11 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| CX-KEY-001 | Ctrl+C | Interrupts a turn; idle, first press shows "⌃c again to quit", second quits; cancels popups. | `turn/interrupt`. Relay has a Stop button and `/interrupt`. | missing | No key. |
+| CX-KEY-001 | Ctrl+C | Interrupts a turn; idle, first press shows "⌃c again to quit", second quits; cancels popups. | `turn/interrupt`. Relay has a Stop button and `/interrupt`. | done | |
 | CX-KEY-002 | Ctrl+D | Quits on an empty box. | Close stdin. | impossible | Terminal exit key; a window closes instead. Relay offers `/end`. |
 | CX-KEY-003 | Ctrl+V, Ctrl+Alt+V | Paste an image from the clipboard. | Image input. Relay takes Cmd+V. | partial | Cmd+V only. |
 | CX-KEY-004 | Shift+Tab | Cycles collaboration mode Default and Plan. | `thread/settings/update {collaborationMode}`. | done | |
-| CX-KEY-005 | Esc while working | Interrupts the running turn. | `turn/interrupt`. | missing | Esc only closes Relay menus. |
+| CX-KEY-005 | Esc while working | Interrupts the running turn. | `turn/interrupt`. | done | |
 | CX-KEY-006 | Esc Esc on empty box | Edit previous message (backtrack). | `thread/revert`. | missing | |
 | CX-KEY-007 | Alt+Left, Alt+Right | Previous or next agent thread on an empty prompt. | `thread/read` of subagent threads. | missing | |
 | CX-KEY-008 | `/` at token start | Opens the slash popup. | Relay does this itself. | done | |
@@ -137,19 +137,19 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-021 | Ctrl+Space | Start transcript selection. | No route. | impossible | Terminal selection workaround; the window selects with the mouse natively. |
 | CX-KEY-022 | F8 | Toggle voice. | Realtime methods. | missing | |
 | CX-KEY-023 | F9 | Mute voice. | Realtime methods. | missing | |
-| CX-KEY-024 | Alt+, or Shift+Down | Less reasoning effort. | `thread/settings/update {effort}`. | missing | Only `/effort`. |
-| CX-KEY-025 | Alt+. or Shift+Up | More reasoning effort. | `thread/settings/update {effort}`. | missing | Only `/effort`. |
+| CX-KEY-024 | Alt+, or Shift+Down | Less reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+, works; Shift+Down does not. |
+| CX-KEY-025 | Alt+. or Shift+Up | More reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+. works; Shift+Up does not. |
 | CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | missing | |
 | CX-KEY-027 | Shift+Right or Alt+Down | Prompt stack back. | Relay does this itself. | missing | |
 | CX-KEY-028 | Ctrl+] | Skip a question. | Answer with empty answers. | missing | Skip is a button only. |
-| CX-KEY-029 | Enter | Submit; steers while running. | `turn/start`, `turn/steer`. | partial | Enter during a turn uses `turn/start`, not `turn/steer`. |
-| CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | partial | No queue or submit on Tab. |
-| CX-KEY-031 | `?` on empty box | Toggles the shortcut overlay. | Relay does this itself. | missing | |
+| CX-KEY-029 | Enter | Submit; steers while running. | `turn/start`, `turn/steer`. | done | |
+| CX-KEY-030 | Tab | Queues while running; submits when idle; completes in popups. | Client queue. Relay Tab completes in menus. | partial | Queues while a turn runs and submits when idle; the queue is not shown. |
+| CX-KEY-031 | `?` on empty box | Toggles the shortcut overlay. | Relay does this itself. | done | |
 | CX-KEY-032 | Ctrl+R | History search back. | Relay does this itself. | done | |
 | CX-KEY-033 | Ctrl+S | History search forward. | Relay does this itself. | done | |
 | CX-KEY-034 | Alt+Z (Cmd+Z, F7) | Undo. | Native undo. | partial | Cmd+Z only. |
 | CX-KEY-035 | Shift+Alt+Z (Shift+Cmd+Z, Shift+F7) | Redo. | Native redo. | partial | Cmd+Shift+Z only. |
-| CX-KEY-036 | Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M | Insert newline. | Text field. | partial | Shift+Enter only; Option+Enter steers. |
+| CX-KEY-036 | Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M | Insert newline. | Text field. | partial | Shift+Enter, Alt+Enter and Ctrl+J; not Ctrl+M. |
 | CX-KEY-037 | Left or Ctrl+B | Cursor left. | Native. | partial | Ctrl+B depends on the native field. |
 | CX-KEY-038 | Right or Ctrl+F | Cursor right. | Native. | partial | Ctrl+F depends on the native field. |
 | CX-KEY-039 | Up or Ctrl+P | Cursor up, history at the top line. | Native; Up at caret 0 recalls history. | done | |

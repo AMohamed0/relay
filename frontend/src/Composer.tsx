@@ -24,10 +24,49 @@ function hold(session: Session): string {
   return "";
 }
 
+// The keys of the message box, as the shortcut list of each provider's own
+// terminal names them. Only keys that work in Relay are listed.
+const shortcuts: Record<string, [string, string][]> = {
+  claude: [
+    ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle permission modes"],
+    ["esc", "stop the turn"], ["esc esc", "clear the draft"], ["ctrl + c", "stop the turn, or clear the draft"],
+    ["shift + enter", "new line"], ["option + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
+    ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"], ["ctrl + s", "stash the draft"],
+    ["ctrl + u", "delete to the start of the line"], ["ctrl + w", "delete the word before"],
+  ],
+  codex: [
+    ["/", "commands"], ["@", "file paths"], ["$", "skills"], ["!", "shell command"], ["shift + tab", "plan mode"],
+    ["enter", "send, or steer the running turn"], ["tab", "queue behind the running turn"],
+    ["esc", "interrupt"], ["ctrl + c", "interrupt, or clear the draft"],
+    ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"],
+    ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"],
+    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"],
+  ],
+};
+
+function Shortcuts({ provider }: { provider: string }) {
+  return (
+    <div className="slash keys" role="note" aria-label="Keyboard shortcuts">
+      <dl>
+        {(shortcuts[provider] ?? []).map(([key, does]) => (
+          <div key={key}>
+            <dt>{key}</dt>
+            <dd>{does}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 // view is the open conversation the message goes through. It is empty for the moment it takes to open.
 export function Composer({ conversation, s, session, view, focused, open, onSent }: { conversation: Conversation; s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  const [keys, setKeys] = useState(false);
+  // escaped is when Esc was last pressed over a draft: a second press soon after clears it.
+  const escaped = useRef(0);
+  const caret = useRef<number | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const name = providerName(s, session.provider);
   const held = hold(session);
@@ -152,10 +191,14 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const shell = text.startsWith("!") && !attachments.length;
   const canSteer = !shell && doing.status === "working" && (session.provider === "codex" || session.provider === "antigravity");
 
-  async function send(steer = false) {
+  // send passes the draft on. While Codex works, a message is steered into
+  // the running turn or queued behind it, as its terminal does with Enter
+  // and Tab: a message Codex cannot steer in is queued.
+  async function send(how: "send" | "steer" | "queue" = "send") {
     if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading) return;
     if (slash.submit()) return;
     const sent = draft.current;
+    const waits = session.provider === "codex" && doing.status === "working";
     setBusy(true);
     setProblem("");
     onSent();
@@ -164,8 +207,13 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         // A line that starts with "!" is the person's own shell command,
         // run the way the provider's terminal runs one. It is no message.
         await Chats.Shell(view, text.slice(1).trim());
-      } else if (steer || attachments.length || new TextEncoder().encode(text).length > 4000) {
-        await Chats.SendDraft(view, { ...sent, steer });
+      } else if (how === "steer") {
+        await Chats.SendDraft(view, { ...sent, steer: true }).catch((error) => {
+          if (!waits) throw error;
+          return Chats.SendDraft(view, { ...sent, steer: false });
+        });
+      } else if (how === "queue" || waits || attachments.length || new TextEncoder().encode(text).length > 4000) {
+        await Chats.SendDraft(view, { ...sent, steer: false });
       } else {
         await Chats.Send(view, text);
       }
@@ -186,11 +234,83 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       setText("");
       return;
     }
+    const provider = session.provider;
+    const working = doing.status === "working";
+    const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+    const control = event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    const box = event.currentTarget;
+    const [from, to] = [box.selectionStart, box.selectionEnd];
+    const done = () => event.preventDefault();
+    if (keys) {
+      setKeys(false);
+      if (event.key === "Escape" || event.key === "?") return done();
+    }
+    if (event.key === "?" && !text && !attachments.length && provider !== "antigravity" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      // A question mark in an empty box lists the keys, as in the terminals.
+      setKeys(true);
+      return done();
+    }
+    if ((event.key === "Escape" && bare) || (control && event.key === "c" && from === to)) {
+      // Esc and Ctrl+C stop the turn. With nothing running, Ctrl+C clears
+      // the draft, and so does a second Esc in Claude Code and Antigravity.
+      if (working) void Chats.Stop(view).catch((error) => setProblem(message(error)));
+      else if (!text) return;
+      else if (event.key === "c" || (provider !== "codex" && Date.now() - escaped.current < 700)) setText("");
+      else escaped.current = Date.now();
+      return done();
+    }
+    if ((event.key === "Enter" && event.altKey && !event.metaKey) || (control && event.key === "j")) {
+      edit(from, to, "\n");
+      return done();
+    }
+    if (event.key === "Enter" && bare && provider !== "codex" && from === to && text[from - 1] === "\\") {
+      // A backslash before Enter makes a new line.
+      edit(from - 1, to, "\n");
+      return done();
+    }
+    if (control && (event.key === "u" || event.key === "w")) {
+      // Ctrl+U deletes back to the start of the line, and Ctrl+W the word before the caret.
+      const before = text.slice(0, from);
+      const start = event.key === "u" ? before.lastIndexOf("\n") + 1 : before.length - (/\S+\s*$/.exec(before)?.[0].length ?? 0);
+      edit(Math.min(start, from), to, "");
+      return done();
+    }
+    if (provider === "codex" && event.altKey && !event.metaKey && !event.ctrlKey && (event.code === "Comma" || event.code === "Period")) {
+      // Alt+, and Alt+. step Codex's reasoning effort down and up.
+      const effort = remote.find((cmd) => cmd.name === "effort");
+      const levels = effort?.choices ?? [];
+      const next = levels[levels.findIndex((level) => level.id === effort?.current) + (event.code === "Period" ? 1 : -1)];
+      if (effort && next) void Chats.Slash(view, "effort", next.id).catch((error) => setProblem(message(error)));
+      return done();
+    }
+    if (provider === "antigravity" && event.altKey && event.code === "KeyM" && canSteer) {
+      // Alt+M sends into the running turn in place of waiting for it.
+      void send("steer");
+      return done();
+    }
+    if (provider === "codex" && event.key === "Tab" && bare && (text.trim() || attachments.length)) {
+      // Tab queues the message behind the running turn, and sends it when nothing runs.
+      void send(working ? "queue" : "send");
+      return done();
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
-      void send(event.altKey && canSteer);
+      void send(provider === "codex" && working && !shell ? "steer" : "send");
     }
   }
+
+  // edit replaces part of the draft and leaves the caret after what was put
+  // in. The caret is placed as the new text is drawn, before the next key.
+  function edit(from: number, to: number, insert: string) {
+    caret.current = from + insert.length;
+    setText(text.slice(0, from) + insert + text.slice(to));
+  }
+
+  useLayoutEffect(() => {
+    if (caret.current === null) return;
+    field.current?.setSelectionRange(caret.current, caret.current);
+    caret.current = null;
+  }, [text]);
 
   const cannotSend = !!held || busy || !view || draft.loading || (!text.trim() && !attachments.length) || (shell && text.trim() === "!");
   return (
@@ -203,7 +323,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         void send();
       }}
     >
-      {mode.menu || draft.menu || slash.menu}
+      {mode.menu || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
       <textarea
         ref={field}
         className={shell ? "field shell" : "field"}
@@ -235,7 +355,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         <span className="gap" />
         {shell && <span className="shellmode">Shell mode</span>}
         {draft.picker}
-        {canSteer && <button type="button" className="line steer" title="Steer current turn (Option+Return)" disabled={cannotSend} onClick={() => void send(true)}>Steer</button>}
+        {canSteer && <button type="button" className="line steer" title={session.provider === "codex" ? "Steer the running turn (Return). Tab queues the message behind it" : "Steer the running turn (Option+M)"} disabled={cannotSend} onClick={() => void send("steer")}>Steer</button>}
         <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>
           <Icon name="up" width={2.2} />
         </button>

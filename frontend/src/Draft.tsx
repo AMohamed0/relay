@@ -214,7 +214,7 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
         store(stored.stash);
         stored.stash = undefined;
       }
-    } else if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "r" && past.length) {
+    } else if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "r" && past.length && provider !== "antigravity") {
       // Ctrl+R searches back through the history, as in the terminals.
       historyDraft.current = current;
       setToken(undefined);
