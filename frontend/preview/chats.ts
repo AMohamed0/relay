@@ -10,7 +10,7 @@ type Option = { id: string; label: string; hint?: string; style?: string; defaul
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
 type Tool = { verb: string; title: string; output: string; diff: string; added: number; removed: number; status: string };
 type Ask = { kind: string; title: string; detail: string; heading?: string; note?: string; prompt?: string; reason?: string; diff?: string; options: Option[]; questions: Question[]; answer: string };
-type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; tasks?: { text: string; state: string }[]; card?: { title: string; lead?: string; sections: { title?: string; rows: { label: string; value?: string; note?: string; warn?: boolean }[] }[] }; atMs: number; tookMs?: number };
+type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; tasks?: { text: string; state: string }[]; card?: { title: string; lead?: string; sections: { title?: string; rows: { label: string; value?: string; note?: string; warn?: boolean; taskId?: string; taskOutput?: boolean }[] }[] }; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
 type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
 type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: Modes; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
@@ -20,6 +20,9 @@ type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: M
 const pick = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
 const offered: Record<string, SlashCommand[]> = {
   claude: [
+    { name: "fast", description: "Set Fast mode for this session", argument: "", current: "off", choices: pick("on", "off") },
+    { name: "thinking", description: "Set extended thinking", argument: "", current: "on", choices: pick("on", "off") },
+    { name: "tasks", description: "List background tasks", argument: "" },
     { name: "model", description: "Switch the model", argument: "", current: "opus", choices: [{ id: "fable", label: "Fable" }, { id: "opus", label: "Opus" }, { id: "haiku", label: "Haiku" }] },
     { name: "effort", description: "Set thinking effort", argument: "", current: "high", choices: pick("low", "medium", "high", "xhigh", "max") },
     { name: "compact", description: "Summarise the conversation to free context", argument: "[instructions]" },
@@ -417,7 +420,7 @@ export function conversations(host: Host) {
     ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
     : provider === "antigravity"
       ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", working: "esc to interrupt" }
-      : { items: ["claude-opus-5-5 high"], empty: "? for shortcuts", working: "esc to interrupt", rewind: ["both", "conversation", "code"] };
+      : { agents: ["Explore", "Plan", "reviewer"], items: ["claude-opus-5-5 high"], empty: "? for shortcuts", working: "esc to interrupt", rewind: ["both", "conversation", "code"] };
 
   // Each session's mode, as its stand-in provider would report it.
   const moded = new Map<string, Modes>();
@@ -486,6 +489,12 @@ export function conversations(host: Host) {
       const command = (offered[host.provider(session)] ?? []).find((one) => one.name === name);
       if (!command) throw new Error("/" + name + " is unavailable in this session");
       const line = ("/" + name + " " + args).trim();
+      if (name === "tasks") {
+        if (args) return put(session, { ...note(args.startsWith("stop ") ? "Claude Code stopped the task." : "Server ready on port 4173."), warn: false });
+        return put(session, { id: fresh("card"), kind: "card", text: "", done: true, atMs: Date.now(), card: {
+          title: "Background tasks", lead: "1 running", sections: [{ rows: [{ label: "Run the frontend preview", value: "local_bash", taskId: "preview", taskOutput: true }] }],
+        } });
+      }
       if (command.choices?.length || name === "status") {
         if (command.choices?.length) command.current = args;
         if (name === "status") {

@@ -7,10 +7,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 // drawn are the commands of Claude Code's terminal that print mode does not
@@ -22,8 +25,8 @@ var drawn = []chat.SlashCommand{
 	{Name: "btw", Description: "Ask a quick side question without interrupting the main conversation", Argument: "<question>"},
 	{Name: "export", Description: "Export the current conversation to a file", Argument: "[filename]"},
 	{Name: "memory", Description: "List the memory files Claude Code reads"},
-	{Name: "tasks", Description: "List background tasks"},
-	{Name: "bashes", Description: "List background tasks"},
+	{Name: "tasks", Description: "List background tasks", Argument: "[output or stop followed by a task ID]"},
+	{Name: "bashes", Description: "List background tasks", Argument: "[output or stop followed by a task ID]"},
 }
 
 // extraRequest starts the ID of each request made for one of the drawn
@@ -79,14 +82,29 @@ func (c *Chat) extra(name, args string) (bool, error) {
 		return true, ask("memory", map[string]any{"subtype": "get_context_usage", "detail": "summary"})
 	case "tasks", "bashes":
 		c.mu.Lock()
-		running := append([]backgroundTask(nil), c.background...)
+		running := slices.Clone(c.background)
 		c.mu.Unlock()
+		if args = strings.TrimSpace(args); args != "" {
+			fields := strings.Fields(args)
+			if len(fields) != 2 || (fields[0] != "output" && fields[0] != "stop") || !events.SafeID(fields[1]) {
+				return true, errors.New("use /tasks output <id> or /tasks stop <id>")
+			}
+			if !slices.ContainsFunc(running, func(task backgroundTask) bool { return task.ID == fields[1] }) {
+				return true, errors.New("that Claude Code task is no longer running")
+			}
+			method := "get_task_output"
+			if fields[0] == "stop" {
+				method = "stop_task"
+			}
+			return true, ask(method, map[string]any{"subtype": method, "task_id": fields[1]})
+		}
 		card := &chat.Card{Title: "Background tasks", Lead: "No tasks currently running"}
 		if len(running) > 0 {
 			card.Lead = strconv.Itoa(len(running)) + " running"
 			section := chat.Section{}
 			for _, task := range running {
-				section.Rows = append(section.Rows, chat.Row{Label: cmp.Or(task.Description, task.ID), Value: cmp.Or(task.Subagent, task.Type)})
+				section.Rows = append(section.Rows, chat.Row{Label: cmp.Or(task.Description, task.ID), Value: cmp.Or(task.Subagent, task.Type),
+					TaskID: task.ID, TaskOutput: task.Type == "local_bash" || task.Type == "local_monitor"})
 			}
 			card.Sections = []chat.Section{section}
 		}
@@ -129,6 +147,36 @@ func (c *Chat) extraAnswer(id string, ok bool, raw json.RawMessage, problem stri
 		c.to.Put(chat.Item{ID: "notice:" + id, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 	}
 	switch what {
+	case "get_task_output":
+		var output struct {
+			Output    string
+			Truncated bool
+		}
+		if !ok || json.Unmarshal(raw, &output) != nil {
+			failed("Claude Code could not read the task output")
+			return
+		}
+		card := &chat.Card{Title: "Background task output", Lead: "No output yet"}
+		if output.Output != "" {
+			card.Lead = ""
+			if output.Truncated {
+				card.Lead = "Last 8 KiB"
+			}
+			text := strings.Map(func(r rune) rune {
+				if unicode.IsControl(r) && r != '\n' && r != '\t' {
+					return -1
+				}
+				return r
+			}, output.Output)
+			card.Body = "    " + strings.ReplaceAll(text, "\n", "\n    ")
+		}
+		c.to.Put(chat.Item{ID: "card:" + id, Kind: chat.KindCard, Card: card, Done: true})
+	case "stop_task":
+		if !ok {
+			failed("Claude Code could not stop the task")
+			return
+		}
+		c.to.Put(chat.Item{ID: "notice:" + id, Kind: chat.KindNotice, Text: "Claude Code stopped the task.", Done: true})
 	case "background":
 		if !ok {
 			failed("Claude Code could not background the running tasks")

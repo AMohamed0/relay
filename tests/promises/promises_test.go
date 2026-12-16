@@ -546,7 +546,7 @@ func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 		})
 	}
 
-	// In the window, a provider's command is sent from the message box alone.
+	// Only the composer and explicit background task buttons invoke commands.
 	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
 	if err != nil || len(window) < 10 {
 		t.Fatalf("the window's source: %d files, %v", len(window), err)
@@ -556,8 +556,18 @@ func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(data), "Chats.Slash(") && filepath.Base(path) != "Composer.tsx" {
-			t.Errorf("%s sends a provider a command. Only the message box may, when the person picks one", filepath.Base(path))
+		src := string(data)
+		count := strings.Count(src, "Chats.Slash(")
+		switch filepath.Base(path) {
+		case "Composer.tsx":
+		case "ChatItems.tsx":
+			if count != 1 || !strings.Contains(src, `Chats.Slash(view, "tasks", action + " " + id)`) {
+				t.Error("a chat item may only send the task command from its output and stop controls")
+			}
+		default:
+			if count != 0 {
+				t.Errorf("%s sends a provider a command outside the composer or task controls", filepath.Base(path))
+			}
 		}
 	}
 }

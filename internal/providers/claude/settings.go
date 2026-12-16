@@ -76,7 +76,10 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 func (c *Chat) publishAround() {
 	c.mu.Lock()
 	model := strings.TrimSpace(c.settings.model + " " + c.settings.effort)
-	around := chat.Around{Working: "esc to interrupt", Empty: "? for shortcuts", Meter: c.meter, Suggestion: c.suggestion, Rewind: rewinds}
+	around := chat.Around{
+		Working: "esc to interrupt", Empty: "? for shortcuts", Meter: c.meter,
+		Suggestion: c.suggestion, Rewind: rewinds, Agents: c.agents,
+	}
 	c.mu.Unlock()
 	if model != "" {
 		around.Items = []string{model}

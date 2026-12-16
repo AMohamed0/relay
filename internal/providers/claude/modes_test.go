@@ -306,6 +306,37 @@ func TestTheDrawnCommandsAreCarriedOutFromClaudeCodesOwnAnswers(t *testing.T) {
 	if tasks := items[len(items)-1].Card; tasks == nil || tasks.Lead != "1 running" || tasks.Sections[0].Rows[0].Label != "npm run dev" {
 		t.Errorf("tasks: %+v", tasks)
 	}
+
+	if row := items[len(items)-1].Card.Sections[0].Rows[0]; row.TaskID != "b1" || !row.TaskOutput {
+		t.Fatalf("missing task controls: %+v", row)
+	}
+	if err := c.Slash("tasks", "stop other"); err == nil {
+		t.Fatal("stopped a task outside the session's list")
+	}
+	if err := c.Slash("tasks", "output b1"); err != nil {
+		t.Fatal(err)
+	}
+	id, op, _ := request()
+	if op != "get_task_output" {
+		t.Fatalf("request = %q", op)
+	}
+	answer(id, `{"output":"<b>literal</b>\nsecond line","truncated":true}`)
+	items = told.Snapshot().Items
+	if card := items[len(items)-1].Card; card == nil || card.Body != "    <b>literal</b>\n    second line" || card.Lead != "Last 8 KiB" {
+		t.Fatalf("task output: %+v", card)
+	}
+	if err := c.Slash("tasks", "stop b1"); err != nil {
+		t.Fatal(err)
+	}
+	id, op, _ = request()
+	if op != "stop_task" {
+		t.Fatalf("request = %q", op)
+	}
+	answer(id, `{}`)
+	items = told.Snapshot().Items
+	if got := items[len(items)-1].Text; got != "Claude Code stopped the task." {
+		t.Fatalf("stop notice = %q", got)
+	}
 }
 
 // /plan enters plan mode first, then sends the task, as the terminal does.

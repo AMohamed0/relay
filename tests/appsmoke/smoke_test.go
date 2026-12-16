@@ -520,6 +520,12 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 	p.do(`smoke.trust()`)
 	p.until("the folder trusted", `!smoke.button("Trust this folder")`)
+	p.do(`const field = smoke.field("What should Claude Code work on?"); field.focus();
+		smoke.fill("What should Claude Code work on?", "keep this draft");
+		field.dispatchEvent(new KeyboardEvent("keydown", {key:"π", code:"KeyP", altKey:true, bubbles:true}));`)
+	p.until("the model picker over the intact draft", `document.querySelector('.blank [role=listbox][aria-label="/model"]') && smoke.field("What should Claude Code work on?").value === "keep this draft"`)
+	p.do(`smoke.field("What should Claude Code work on?").dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));`)
+	p.until("the model picker dismissed", `!document.querySelector('.blank [role=listbox][aria-label="/model"]')`)
 	p.do(`smoke.fill("What should Claude Code work on?", "check the reconnect test"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the session in the sidebar", `smoke.text(".session b").includes("check the reconnect test")`)
 	p.until("what the provider asks, in the conversation", `smoke.screen().includes("Trust this folder?") && document.querySelector('.pane .chat .item.ask button[data-option="allow"]')`)

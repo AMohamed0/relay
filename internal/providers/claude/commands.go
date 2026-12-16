@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -65,9 +66,32 @@ type commandModel struct {
 	SupportsFastMode                  bool
 }
 
+// Claude Code parses @agent- references as tokens, trimming punctuation at
+// the end. Offer only names that round-trip intact, including plugin:agent.
+var agentToken = regexp.MustCompile(`^[a-zA-Z0-9_.:-]*[a-zA-Z0-9_]$`)
+
+func (c *Chat) setAgents(names []string) {
+	seen := make(map[string]bool)
+	var agents []string
+	for _, name := range names {
+		if len(name) <= 512 && agentToken.MatchString(name) && !seen[name] {
+			agents = append(agents, name)
+			seen[name] = true
+		}
+	}
+	c.mu.Lock()
+	changed := !slices.Equal(c.agents, agents)
+	c.agents = agents
+	c.mu.Unlock()
+	if changed {
+		c.publishAround()
+	}
+}
+
 func (c *Chat) updateCommands(raw json.RawMessage) {
 	var info struct {
 		Commands     []commandInfo
+		Agents       []struct{ Name string }
 		Models       []commandModel
 		Version      string   `json:"claude_code_version"`
 		Mode         string   `json:"current_permission_mode"`
@@ -76,7 +100,17 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		FastState    string   `json:"fast_mode_state"`
 		FastDisabled string   `json:"fast_mode_disabled_reason"`
 	}
-	if json.Unmarshal(raw, &info) != nil || info.Commands == nil {
+	if json.Unmarshal(raw, &info) != nil {
+		return
+	}
+	if info.Agents != nil {
+		names := make([]string, len(info.Agents))
+		for i, agent := range info.Agents {
+			names[i] = agent.Name
+		}
+		c.setAgents(names)
+	}
+	if info.Commands == nil {
 		return
 	}
 	if c.pickers == nil {

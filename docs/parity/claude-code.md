@@ -133,7 +133,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-125 | `/subtask` | Starts a subtask. | Task messages. | missing | |
 | CC-CMD-126 | `/workflows` | Workflow view. | Task messages. | missing | |
 | CC-CMD-127 | `/tags` | Tag view for background sessions. | Task messages. | missing | |
-| CC-CMD-128 | `/tasks` (`/bashes`) | Background shells and subagents; open one, see output tail, stop it. | `background_tasks_changed`, `task_*`, `get_task_output`, `stop_task`. | partial | Lists the background tasks Claude Code reports; a task output cannot be opened and a task cannot be stopped from it. |
+| CC-CMD-128 | `/tasks` (`/bashes`) | Background shells and subagents; open one, see output tail, stop it. | `background_tasks_changed`, `task_*`, `get_task_output`, `stop_task`. | partial | Shows a snapshot of background tasks with controls to view shell output or stop a reported task. Live updates and agent output remain open. |
 | CC-CMD-129 | `/teleport` (`/tp`) | Pulls a cloud session. | `claude --teleport`. | missing | |
 | CC-CMD-130 | `/pr-comments` | Removed in 2.1.91. | Not applicable. | done | Not in 2.1.347; Relay refuses it as unavailable. |
 | CC-CMD-131 | `/vim` (removed) | Removed in 2.1.92. | Not applicable. | done | Not in 2.1.347; Relay refuses it as unavailable. |
@@ -144,7 +144,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-136 | claude.ai synced skills | Short name with the `anthropic-skills:` alias in one row, ending "(claude.ai sync)". | Arrive in a later `commands_changed`. | partial | Relay lists the name and alias as two separate rows. |
 | CC-CMD-137 | Bundled workflows | `deep-research`, ending "(dynamic workflow)". | Message. | done | |
 | CC-CMD-138 | MCP prompts | Named like `mcp__server__prompt` or `server:prompt (MCP)`; arrive when the server connects. | `commands_changed`; headless behaviour to check. | partial | Names with a space, like `server:prompt (MCP)`, are dropped by Relay's name filter. |
-| CC-CMD-139 | Subagents | Not commands: picked with `@` or typed `@agent-<name>`. | `initialize.agents`; send `@agent-<name>` without `client_composed`. | missing | No agent list; a typed `@` sets `client_composed`, which stops it resolving. |
+| CC-CMD-139 | Subagents | Not commands: picked with `@` or typed `@agent-<name>`. | `initialize.agents`; send `@agent-<name>` without `client_composed`. | partial | A running session offers its subagents in the picker. Manually typed names and pre-session agent discovery remain open. |
 
 ## Input
 
@@ -156,7 +156,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-004 | `/` menu matching | Matches name or alias from the start of the name or a word, ignoring `:`, `_`, `-`; close matches after a typo; Enter sends the text as typed; `No commands match "/name"`. | Host-local. | partial | Prefix of the full name only; aliases are separate rows; unknown names are refused with a message, not sent. |
 | CC-IN-005 | `@` file and folder mention | Fuzzy path completion; Tab or Enter accepts; file content attached. | `file_suggestions {query}`; send `@path` text without `client_composed`. | partial | Relay's own lister and ranking, chip sent as `@"/abs/path"`; a typed `@path` is sent with `client_composed`, so not expanded. |
 | CC-IN-006 | `@` session mention | Suggests other live sessions. | None known. | missing | |
-| CC-IN-007 | `@agent` mention | `@` lists subagents next to files; manual `@agent-<name>`. | Names from `initialize.agents`; send without `client_composed`. | missing | |
+| CC-IN-007 | `@agent` mention | `@` lists subagents next to files; manual `@agent-<name>`. | Runtime catalogue, with selected references sent through Claude Code’s own mention parser. | partial | Picker in an active session. Manual references remain literal. |
 | CC-IN-008 | `@server:protocol://path` | MCP resources in the `@` list; the resource is attached. | Send the text as typed; `mcp_read_resource`. | missing | |
 | CC-IN-009 | `!` shell mode | Runs a command directly; output joins the context; Tab completes from `!` history; Esc, Backspace or Ctrl+U on empty leaves. | No control request found; host runs it and sends the output. | partial | Runs, shows the output and hands it to Claude Code under the terminal tags; no Tab completion from `!` history, no path list, and `respondToBashCommands` is not read. |
 | CC-IN-010 | `#` memory shortcut | Gone in 2.1.347. | Not applicable. | done | Not in 2.1.347; nothing to match. |
@@ -198,7 +198,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-009 | Cmd+K | Clears the screen. | None. | impossible | Terminal screen clear with no meaning in a window. |
 | CC-KEY-010 | Ctrl+O | Transcript viewer: full tool detail, timestamps, model per message. | Host-local. | partial | Steps fold open one by one; no verbose view, timestamps or model per message. |
 | CC-KEY-011 | Ctrl+T | Shows or hides the task checklist. | Host-local from task tool calls. | missing | |
-| CC-KEY-012 | Ctrl+B, Ctrl+X Ctrl+B | Backgrounds the running command or subagent. | `background_tasks {tool_use_id}`. | partial | Ctrl+B backgrounds active foreground tasks. Ctrl+X Ctrl+B remains open. |
+| CC-KEY-012 | Ctrl+B, Ctrl+X Ctrl+B | Backgrounds the running command or subagent. | `background_tasks {tool_use_id}`. | done | Both shortcuts send Claude Code’s background task request. |
 | CC-KEY-013 | Ctrl+X Ctrl+K | Stops all background subagents (press twice). | `stop_task` per task. | missing | |
 | CC-KEY-014 | Ctrl+R | Reverse history search. | Host-local. | done | |
 | CC-KEY-015 | Up, Down, Ctrl+P, Ctrl+N | Move in a multi-line draft first, then history; Up takes back queued messages. | Host-local; `cancel_async_message`. | partial | Up, Down, Ctrl+P and Ctrl+N move in the draft first, then recall history; no queued take-back. |
@@ -320,7 +320,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-SES-023 | IDE integration | `/ide`, `--ide`. | Not relevant to a desktop host. | missing | |
 | CC-SES-024 | Remote control | `/remote-control`, `--remote-control`. | `remote_control` control. | missing | |
 | CC-SES-025 | Teleport | `/teleport`, `--teleport`. | New process with `--teleport`. | missing | |
-| CC-SES-026 | Background tasks | Ctrl+B, `/tasks`. | `background_tasks`, task messages, `stop_task`; `perTaskStopAffordance`. | missing | |
+| CC-SES-026 | Background tasks | Ctrl+B, `/tasks`. | `background_tasks`, task messages, `stop_task`; `perTaskStopAffordance`. | partial | Background commands, view shell output and stop a task. Per-task interrupt semantics remain open. |
 | CC-SES-027 | Side question | `/btw`. | `side_question`. | missing | |
 | CC-SES-028 | Goal | `/goal`. | Message; active goal message. | partial | Passed through; no goal indicator. |
 | CC-SES-029 | Loops and schedules | `/loop`, `/schedule`. | Messages; `work_in_flight.session_crons`. | done | |

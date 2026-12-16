@@ -54,6 +54,7 @@ type Chat struct {
 	// session settings reported by the running program, and its skill names.
 	settings settings
 	skills   []string
+	agents   []string
 	// asks are the requests Claude Code waits on, by the ask item's ID.
 	asks map[string]request
 	// streamed marks the replies whose text arrived piece by piece, so the
@@ -228,7 +229,7 @@ func (c *Chat) write(v any) error {
 // outside Claude Code, which makes it read as plain text. That holds for
 // what Relay sends by itself too: a handoff's text can never turn into a
 // command or expand a file reference. Commands go through Slash, and only
-// when the person picks one. SendDraft carries explicit file references.
+// when the person picks one. SendDraft carries explicit file and agent references.
 func (c *Chat) Send(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
@@ -446,10 +447,14 @@ func (c *Chat) read(conversation string, line []byte) {
 			// Claude Code names its permission mode when it starts and
 			// whenever the mode changes, and says when it is compacting.
 			var said struct {
+				Agents []string
 				Mode   string  `json:"permissionMode"`
 				Status *string `json:"status"`
 			}
 			if json.Unmarshal(line, &said) == nil {
+				if m.Subtype == "init" && m.Parent == "" && said.Agents != nil {
+					c.setAgents(said.Agents)
+				}
 				c.moded(said.Mode)
 				if said.Status != nil && *said.Status == "compacting" {
 					c.compacting("compacting", line)

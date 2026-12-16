@@ -54,9 +54,11 @@ type Section struct {
 
 // Row is one line of a card: what it is, its value, and anything said beside it.
 type Row struct {
-	Label string `json:"label"`
-	Value string `json:"value,omitempty"`
-	Note  string `json:"note,omitempty"`
+	TaskID     string `json:"taskId,omitempty"`
+	TaskOutput bool   `json:"taskOutput,omitempty"`
+	Label      string `json:"label"`
+	Value      string `json:"value,omitempty"`
+	Note       string `json:"note,omitempty"`
 	// Warn marks a row that tells of something wrong, such as a server that failed.
 	Warn bool `json:"warn,omitempty"`
 }
@@ -286,6 +288,8 @@ type Confirm struct {
 // Around is what the provider's terminal shows around its message box, in
 // the terminal's own words.
 type Around struct {
+	// Agents are the provider subagents offered for explicit mentions.
+	Agents []string `json:"agents,omitempty"`
 	// Placeholder is the dim text of an empty box.
 	Placeholder string `json:"placeholder,omitempty"`
 	// Items are the parts of the status line, such as the model and its

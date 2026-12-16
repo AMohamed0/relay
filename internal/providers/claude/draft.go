@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -12,9 +14,9 @@ import (
 )
 
 // SendDraft keeps attachments in Claude Code's native user message. In
-// 2.1.347 only the final text block is parsed for file references and
-// commands. Give it only the paths picked in the window and checked by the
-// desktop service. When there are none, turn off parsing altogether.
+// 2.1.348 only the final text block is parsed for references and commands.
+// Give it only selected paths and advertised agents. When there are none,
+// turn off parsing altogether.
 func (c *Chat) SendDraft(d chat.Draft) error {
 	if err := d.Validate(); err != nil {
 		return err
@@ -25,10 +27,23 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	if len(d.Attachments) == 0 {
 		return c.Send(d.Text)
 	}
+	c.mu.Lock()
+	agents := c.agents
+	c.mu.Unlock()
 	var blocks []map[string]any
 	var mentions []string
 	for _, a := range d.Attachments {
 		switch a.Kind {
+		case "agent":
+			if !slices.Contains(agents, a.Name) {
+				return fmt.Errorf("agent %q is unavailable in this Claude Code session", a.Name)
+			}
+			// Claude also expands @agent-X as a file if agent-X exists.
+			ref := "agent-" + a.Name
+			if _, err := os.Lstat(filepath.Join(c.Dir, ref)); !os.IsNotExist(err) {
+				return fmt.Errorf("cannot mention %s because Claude Code may also read the workspace path %q", a.Name, ref)
+			}
+			mentions = append(mentions, "@"+ref)
 		case "image":
 			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{
 				"type": "base64", "media_type": a.MediaType, "data": a.Data,
@@ -86,15 +101,19 @@ func displayBlock(b content) string {
 		if !said(b.Text) {
 			return ""
 		}
-		if strings.HasPrefix(b.Text, `@"/`) {
-			var files []string
+		if strings.HasPrefix(b.Text, `@"/`) || strings.HasPrefix(b.Text, "@agent-") {
+			var refs []string
 			for line := range strings.SplitSeq(b.Text, "\n") {
-				if !strings.HasPrefix(line, `@"/`) || !strings.HasSuffix(line, `"`) {
+				switch {
+				case strings.HasPrefix(line, "@agent-"):
+					refs = append(refs, line)
+				case strings.HasPrefix(line, `@"/`) && strings.HasSuffix(line, `"`):
+					refs = append(refs, "["+filepath.Base(line[2:len(line)-1])+"]")
+				default:
 					return b.Text
 				}
-				files = append(files, "["+filepath.Base(line[2:len(line)-1])+"]")
 			}
-			return strings.Join(files, "\n")
+			return strings.Join(refs, "\n")
 		}
 		return b.Text
 	}

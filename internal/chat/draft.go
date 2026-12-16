@@ -48,9 +48,9 @@ func (d Draft) Validate() error {
 			if a.Path == "" || a.Data != "" || a.MediaType != "" {
 				return errors.New("choose a file or folder to mention")
 			}
-		case "skill":
+		case "skill", "agent":
 			if a.Path != "" || a.Data != "" || a.MediaType != "" {
-				return errors.New("select a skill by name")
+				return errors.New("select a skill or agent by name")
 			}
 		case "image", "audio", "file":
 			if a.Path != "" && (a.Data != "" || a.MediaType != "" || a.Kind != "file") {

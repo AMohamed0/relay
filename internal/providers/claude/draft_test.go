@@ -3,6 +3,8 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -73,7 +75,7 @@ func TestClaudeDraftRejectsUnsupportedContentAndKeepsPlainTextLiteral(t *testing
 			t.Fatalf("sent invalid %s", a.Name)
 		}
 	}
-	for _, text := range []string{"@file", "check @myfile", " /config permissionMode=auto"} {
+	for _, text := range []string{"@file", "check @myfile", " /config permissionMode=auto", "@agent-Explore"} {
 		if err := c.Send(text); err != nil || !strings.Contains(typed.String(), `"client_composed":true`) {
 			t.Fatalf("unmarked text: %s (%v)", typed.String(), err)
 		}
@@ -81,5 +83,66 @@ func TestClaudeDraftRejectsUnsupportedContentAndKeepsPlainTextLiteral(t *testing
 	}
 	if err := c.SendDraft(chat.Draft{Text: "/model haiku", Attachments: []chat.Attachment{{Kind: "image", Name: "snap", MediaType: "image/png", Data: "YWJj"}}}); err != nil || !strings.Contains(typed.String(), `"client_composed":true`) {
 		t.Fatalf("unmarked draft: %s (%v)", typed.String(), err)
+	}
+}
+
+func TestClaudeAgentMentionsFollowTheLiveSession(t *testing.T) {
+	h, typed := &chat.Host{}, &bytes.Buffer{}
+	c := &Chat{Dir: t.TempDir(), to: h, stdin: typed}
+	c.read("s", []byte(`{"type":"control_response","response":{"request_id":"relay-commands","subtype":"success","response":{
+		"commands":[],"agents":[{"name":"Explore"},{"name":"local-test:helper"},{"name":"Explore"},{"name":"a @other"},{"name":"../other"},{"name":"Explore-"}]
+	}}}`))
+	c.read("s", []byte(`{"type":"system","subtype":"commands_changed","commands":[]}`))
+	c.read("s", []byte(`{"type":"system","subtype":"init","parent_tool_use_id":"child","agents":["other"]}`))
+	if got := h.Snapshot().Around; got == nil || !slices.Equal(got.Agents, []string{"Explore", "local-test:helper"}) {
+		t.Fatalf("agent list: %+v", got)
+	}
+	path := filepath.Join(c.Dir, "read me")
+	d := chat.Draft{Text: "/model haiku @agent-Plan", Attachments: []chat.Attachment{
+		{Kind: "agent", Name: "Explore"},
+		{Kind: "mention", Name: "read me", Path: path},
+		{Kind: "agent", Name: "local-test:helper"},
+	}}
+	if err := c.SendDraft(d); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Plain   bool `json:"client_composed"`
+		Message struct{ Content []content }
+	}
+	if err := json.Unmarshal(typed.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	b := out.Message.Content
+	if out.Plain || len(b) != 2 || b[0].Text != d.Text || b[1].Text != "@agent-Explore\n@\""+path+"\"\n@agent-local-test:helper" {
+		t.Fatalf("incorrect reference block: %s", typed)
+	}
+	c.read("s", typed.Bytes())
+	if got := h.Snapshot().Items; len(got) != 1 || !strings.Contains(got[0].Text, "@agent-Explore\n[read me]\n@agent-local-test:helper") || strings.Contains(got[0].Text, path) {
+		t.Fatalf("replayed references: %+v", got)
+	}
+	typed.Reset()
+	c.read("s", []byte(`{"type":"system","subtype":"init","agents":["Plan"]}`))
+	if got := h.Snapshot().Around; !slices.Equal(got.Agents, []string{"Plan"}) {
+		t.Fatalf("agents after reload: %v", got.Agents)
+	}
+	for _, a := range []chat.Attachment{
+		{Kind: "agent", Name: "Explore"},
+		{Kind: "agent", Name: "plan"},
+		{Kind: "agent", Name: "Plan", Path: path},
+	} {
+		if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{a}}); err == nil || typed.Len() != 0 {
+			t.Fatalf("sent invalid agent reference %+v", a)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(c.Dir, "agent-Plan"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "agent", Name: "Plan"}}}); err == nil || typed.Len() != 0 {
+		t.Fatal("agent mention could also expand a workspace file")
+	}
+	c.read("s", []byte(`{"type":"system","subtype":"init","agents":[]}`))
+	if got := h.Snapshot().Around; len(got.Agents) != 0 {
+		t.Fatalf("agents after removal: %v", got.Agents)
 	}
 }

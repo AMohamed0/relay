@@ -64,7 +64,7 @@ function edge(box: HTMLTextAreaElement, step: number): boolean {
   return step > 0 ? !box.value.slice(0, box.selectionStart).includes("\n") : !box.value.slice(box.selectionEnd).includes("\n");
 }
 
-export function useDraft({ id, field, workspace, session = "", provider, disabled, problem, skills = noSkills }: {
+export function useDraft({ id, field, workspace, session = "", provider, disabled, problem, skills = noSkills, agents = noSkills }: {
   id: string;
   field: RefObject<HTMLTextAreaElement | null>;
   workspace: string;
@@ -73,12 +73,13 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
   disabled: boolean;
   problem: (value: string) => void;
   skills?: string[];
+  agents?: string[];
 }) {
   const [stored] = useState(() => saved(id));
   const [current, update] = useState(stored.current);
   const [loading, load] = useState(false);
   const [token, setToken] = useState<{ at: number; end: number; kind: string; query: string }>();
-  const [matches, setMatches] = useState<string[]>([]);
+  const [files, setFiles] = useState<string[]>([]);
   const [active, setActive] = useState(0);
   const [historyAt, setHistoryAt] = useState(-1);
   const historyDraft = useRef<Content>(empty);
@@ -126,34 +127,37 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
 
   useEffect(() => {
     setActive(0);
-    setMatches([]);
-    if (!token || disabled) return;
-    if (token.kind === "$") {
-      setMatches(skills.filter((name) => name.toLowerCase().includes(token.query.toLowerCase())).slice(0, 18));
-      return;
-    }
+    setFiles([]);
+    if (!token || disabled || token.kind !== "@") return;
     let closed = false;
     const timer = window.setTimeout(() => {
       Providers.ComposerFiles(workspace, session, token.query).then((list) => {
-        if (!closed) setMatches(list ?? []);
+        if (!closed) setFiles(list ?? []);
       }, () => {
-        if (!closed) setMatches([]);
+        if (!closed) setFiles([]);
       });
     }, 100);
     return () => { closed = true; window.clearTimeout(timer); };
-  }, [workspace, session, token, disabled, skills]);
+  }, [workspace, session, token, disabled]);
 
-  const selected = menuId + "-" + active;
+  const query = token?.query.toLowerCase() ?? "";
+  const matches = !token ? [] : token.kind === "$"
+    ? skills.filter((name) => name.toLowerCase().includes(query)).slice(0, 18).map((name) => ({ name, kind: "skill" }))
+    : [
+      ...agents.filter((name) => ("agent-" + name.toLowerCase()).includes(query)).map((name) => ({ name, kind: "agent" })),
+      ...files.map((name) => ({ name, kind: "mention" })),
+    ].slice(0, 18);
+  const selectedIndex = Math.min(active, matches.length - 1);
+  const selected = menuId + "-" + selectedIndex;
   useEffect(() => {
     document.getElementById(selected)?.scrollIntoView({ block: "nearest" });
   }, [selected]);
 
-  function addReference(name: string) {
+  function addReference({ name, kind }: { name: string; kind: string }) {
     if (!token || attachments.length >= 12) {
       problem("A message can include up to 12 attachments.");
       return;
     }
-    const kind = token.kind === "$" ? "skill" : "mention";
     const item = { kind, name, ...(kind === "mention" ? { path: name } : {}) };
     const next = text.slice(0, token.at) + text.slice(token.end);
     const exists = attachments.some((a) => a.kind === item.kind && a.name === item.name);
@@ -251,7 +255,7 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
       const step = event.key === "ArrowDown" ? 1 : -1;
       setActive((active + step + matches.length) % matches.length);
     } else if (matches.length && (event.key === "Tab" || event.key === "Enter") && !event.shiftKey) {
-      addReference(matches[active] ?? matches[0]);
+      addReference(matches[selectedIndex]);
     } else if (provider === "claude" && event.ctrlKey && event.key === "s") {
       if (text || attachments.length) {
         stored.stash = current;
@@ -340,11 +344,12 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
 
   const menu = seeking || (token && !disabled && !!matches.length && (
     <div className="slash references" onMouseDown={(event) => event.preventDefault()}>
-      <ul id={menuId} aria-label={token.kind === "$" ? "Skills" : "Workspace files"} role="listbox">
-        {matches.map((name, i) => (
-          <li key={name} id={menuId + "-" + i} role="option" aria-selected={i === active} className={i === active ? "on" : undefined}
-            onMouseMove={() => setActive(i)} onClick={() => addReference(name)}>
-            <Icon name="file" /><span>{name}</span>
+      <ul id={menuId} aria-label={token.kind === "$" ? "Skills" : "Workspace files and agents"} role="listbox">
+        {matches.map((reference, i) => (
+          <li key={reference.kind + ":" + reference.name} id={menuId + "-" + i} role="option" aria-selected={i === selectedIndex} className={i === selectedIndex ? "on" : undefined}
+            onMouseMove={() => setActive(i)} onClick={() => addReference(reference)}>
+            <Icon name={reference.kind === "agent" ? "delegate" : "file"} /><span>{reference.kind === "agent" ? "agent-" + reference.name : reference.name}</span>
+            {reference.kind === "agent" && <small>Subagent</small>}
           </li>
         ))}
       </ul>

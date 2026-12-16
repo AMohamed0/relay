@@ -199,3 +199,6 @@ body.light ::highlight(relay-find-current){background-color:#a55112;color:#fff}
 .chat .tool .tasks li.active{color:var(--text);font-weight:600}
 .chat .report .cardbody{margin-top:8px}
 .chat .approval .answers button kbd{font:inherit;color:var(--dim)}
+
+.chat .task-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin-top:6px}
+.chat .task-actions button{font-size:12px;height:auto;padding:3px 7px}

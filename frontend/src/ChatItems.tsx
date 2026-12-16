@@ -2,10 +2,12 @@
 // provider's text, its thinking, a step it took, and a notice.
 import { memo, useContext, useState } from "react";
 import type { ReactNode } from "react";
+import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { message } from "./state";
 import { Icon } from "./icons";
 import { Markdown } from "./Markdown";
 import { AskCard } from "./ChatAsk";
-import { Finding, useItem, useUnder } from "./conversation";
+import { Finding, Viewing, useItem, useUnder } from "./conversation";
 import type { Conversation, Item, Tool } from "./conversation";
 
 const holds = (query: string, text: string) => query !== "" && text.toLowerCase().includes(query);
@@ -197,6 +199,30 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
 
 
 // Entry draws one item and listens for changes to it alone.
+function TaskActions({ id, output }: { id: string; output: boolean }) {
+  const { view } = useContext(Viewing);
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState("");
+  async function run(action: "output" | "stop") {
+    setSending(true);
+    setProblem("");
+    try {
+      await Chats.Slash(view, "tasks", action + " " + id);
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setSending(false);
+    }
+  }
+  return (
+    <span className="task-actions">
+      {output && <button type="button" className="line" disabled={!view || sending} onClick={() => void run("output")}>View output</button>}
+      <button type="button" className="line" disabled={!view || sending} onClick={() => void run("stop")}>Stop task</button>
+      {problem && <small className="problem" role="alert">{problem}</small>}
+    </span>
+  );
+}
+
 export const Entry = memo(function Entry({ conversation, id }: { conversation: Conversation; id: string }) {
   const item = useItem(conversation, id);
   if (!item) return null;
@@ -226,6 +252,7 @@ export const Entry = memo(function Entry({ conversation, id }: { conversation: C
                   <dd>
                     {row.value}
                     {row.note && <small>{row.note}</small>}
+                    {row.taskId && <TaskActions id={row.taskId} output={!!row.taskOutput} />}
                   </dd>
                 </div>
               ))}

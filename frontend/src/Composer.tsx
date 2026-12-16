@@ -30,7 +30,7 @@ function hold(session: Session): string {
 const shortcuts: Record<string, [string, string][]> = {
   claude: [
     ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle permission modes"],
-    ["option + p", "choose the model"], ["option + t", "toggle extended thinking"], ["option + o", "toggle Fast mode"], ["ctrl + b", "move active tasks to the background"],
+    ["option + p", "choose the model"], ["option + t", "toggle extended thinking"], ["option + o", "toggle Fast mode"], ["ctrl + b, ctrl + x ctrl + b", "move active tasks to the background"],
     ["esc", "stop the turn"], ["esc esc", "clear the draft"], ["ctrl + c", "stop the turn, or clear the draft"],
     ["shift + enter", "new line"], ["option + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"], ["ctrl + s", "stash the draft"],
@@ -86,6 +86,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const doing = useDoing(conversation);
   const around = useAround(conversation);
   const draft = useDraft({ id: "session:" + session.id, field, workspace: session.workspace, session: session.id, provider: session.provider, disabled: !!held || busy || !view, problem: setProblem,
+    agents: around?.agents,
     skills: useMemo(() => remote.filter((cmd) => cmd.category === "skill").map((cmd) => cmd.name), [remote]),
   });
   const { text, attachments } = draft.current;
@@ -307,7 +308,11 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       else void run(name, command.current === "on" || command.current === "cooldown" ? "off" : "on").catch((error) => setProblem(message(error)));
       return done();
     }
-    if (provider === "claude" && control && event.code === "KeyB" && working && view && remote.some((cmd) => cmd.name === "background")) {
+    if (provider === "claude" && control && event.code === "KeyX" && working && view) {
+      return done();
+    }
+    const backgroundKey = control && event.code === "KeyB";
+    if (provider === "claude" && backgroundKey && working && view && remote.some((cmd) => cmd.name === "background")) {
       void run("background", "").catch((error) => setProblem(message(error)));
       return done();
     }
