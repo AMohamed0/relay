@@ -71,7 +71,7 @@ var agyRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$`)
 // cli runs a bounded agy management subcommand (mcp, plugin, agent, login, -p /credits).
 func (c *Chat) cli(args ...string) ([]byte, error) {
 	if c.Launch.Executable == "" || !filepath.IsAbs(c.Launch.Executable) {
-		return nil, errors.New("Antigravity executable is not configured")
+		return nil, errors.New("the Antigravity executable is not configured")
 	}
 	parent := context.Background()
 	if c.running != nil {
@@ -128,7 +128,7 @@ func (c *Chat) Rewind(item, what string) error {
 		return errors.New("wait for Antigravity to finish starting")
 	}
 	if what != chat.RewindConversation {
-		return errors.New("Antigravity can restore the conversation only (file revert is not supported over ACP)")
+		return errors.New("conversation-only rewind is supported in Antigravity (file revert is not supported over ACP)")
 	}
 	idx := slices.IndexFunc(c.userMessages, func(u userMessage) bool { return u.itemID == item })
 	if idx < 0 {

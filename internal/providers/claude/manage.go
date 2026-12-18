@@ -26,7 +26,7 @@ var pluginRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$`)
 // the same executable and environment as the live session.
 func (c *Chat) cli(args ...string) ([]byte, error) {
 	if c.Launch.Executable == "" || !filepath.IsAbs(c.Launch.Executable) {
-		return nil, errors.New("Claude Code executable is not configured")
+		return nil, errors.New("the Claude Code executable is not configured")
 	}
 	parent := context.Background()
 	c.mu.Lock()
@@ -76,9 +76,10 @@ func (c *Chat) runPlugin(args string) error {
 			return fmt.Errorf("use /plugin %s <plugin>", sub)
 		}
 		verb := sub
-		if verb == "i" {
+		switch verb {
+		case "i":
 			verb = "install"
-		} else if verb == "remove" {
+		case "remove":
 			verb = "uninstall"
 		}
 		out, err := c.cli("plugin", verb, fields[1])

@@ -349,9 +349,10 @@ func (c *Chat) status(s commandState, thread string) error {
 		now := c.now()
 		for _, lim := range lims {
 			lbl := "Usage limit:"
-			if lim.Key == usage.FiveHour {
+			switch lim.Key {
+			case usage.FiveHour:
 				lbl = "5h limit:"
-			} else if lim.Key == usage.Week {
+			case usage.Week:
 				lbl = "Weekly limit:"
 			}
 			rest = append(rest, chat.Row{
