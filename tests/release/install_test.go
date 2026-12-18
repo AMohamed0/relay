@@ -31,17 +31,26 @@ func TestInstall(t *testing.T) {
 		-m) echo "${ARCH:-arm64}" ;;
 		*) exit 1 ;;
 	esac`)
-	stub("curl", `while [ "$1" != "-o" ]; do shift; done
-		echo "$3" >> "$ROOT/downloads"
+	stub("curl", `out=""
+		url=""
+		while [ "$#" -gt 0 ]; do
+			case "$1" in
+				-o) out="$2"; shift 2 ;;
+				-w|--proto|--retry) shift 2 ;;
+				-*) shift ;;
+				*) url="$1"; shift ;;
+			esac
+		done
+		echo "$url" >> "$ROOT/downloads"
 		base=https://github.com/AMohamed0/relay/releases/download/v0.2.0
-		case "$3" in
-			https://api.github.com/repos/AMohamed0/relay/releases/latest) echo v0.2.0 > "$2" ;;
-			"$base/$ARCHIVE") printf bundle > "$2" ;;
-			"$base/checksums.txt") cp "$ROOT/checksums.txt" "$2" ;;
+		case "$url" in
+			https://github.com/AMohamed0/relay/releases/latest) echo https://github.com/AMohamed0/relay/releases/tag/v0.2.0 ;;
+			"$base/$ARCHIVE") printf bundle > "$out" ;;
+			"$base/checksums.txt") cp "$ROOT/checksums.txt" "$out" ;;
 			*) exit 1 ;;
 		esac`)
 	stub("plutil", `case "$2" in
-		tag_name|CFBundleShortVersionString) cat "$4" ;;
+		CFBundleShortVersionString) cat "$4" ;;
 		CFBundleIdentifier) echo com.amohamed0.relay ;;
 		*) exit 1 ;;
 	esac`)
