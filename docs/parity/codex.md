@@ -17,16 +17,16 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-009 | `/vim` | "toggle Vim mode for the composer". | Relay does this itself in the message box. | missing | |
 | CX-CMD-010 | `/setup-default-sandbox` | "set up elevated agent sandbox" (Windows only). | `windowsSandbox/*`. | done | Not offered on a macOS release build; nothing to match. |
 | CX-CMD-011 | `/experimental` | "toggle experimental features": checkbox list of beta features. | `experimentalFeature/list`, `experimentalFeature/enablement/set`. | missing | |
-| CX-CMD-012 | `/approve` | "approve one retry of a recent auto-review denial": popup of recent denials. | `thread/approveGuardianDeniedAction`; denials from `item/autoApprovalReview/completed`. | missing | |
-| CX-CMD-013 | `/memories` | "configure memory use and generation": memories settings view. | `memory/status`, `memory/reset`, `thread/memoryMode/set`. | missing | |
+| CX-CMD-012 | `/approve` | "approve one retry of a recent auto-review denial": popup of recent denials. | `thread/approveGuardianDeniedAction`; denials from `item/autoApprovalReview/completed`. | done | Tracks auto-review denials from item/autoApprovalReview/completed and approves retry via thread/approveGuardianDeniedAction. |
+| CX-CMD-013 | `/memories` | "configure memory use and generation": memories settings view. | `memory/status`, `memory/reset`, `thread/memoryMode/set`. | done | Interactive /memories card via memory/status with Enable, Disable (thread/memoryMode/set) and Reset (memory/reset). |
 | CX-CMD-014 | `/skills` | "use skills to improve how Codex performs specific tasks": list and enable or disable skills. | `skills/list`, `skills/config/write`. Relay `/skills` lists names and runs one. | partial | No enable or disable menu. |
 | CX-CMD-015 | `/import` | "import setup, this project, and recent chats from Claude Code": migration wizard. | `externalAgentConfig/detect`, `externalAgentConfig/import`. | missing | |
 | CX-CMD-016 | `/hooks` | "view and manage lifecycle hooks": hooks browser with enable and disable. | `hooks/list`, changes with `config/batchWrite`. Relay prints a text list. | partial | No browser, no enable or disable. |
 | CX-CMD-017 | `/review` | "review my current changes and find issues": "Select a review preset" with base branch (searchable), uncommitted changes, a commit (last 100), custom instructions. | `review/start {threadId, target}`; branch and commit lists from local git. Relay takes `--base` and `--commit` text flags. | partial | No preset popup and no branch or commit pickers. |
 | CX-CMD-018 | `/rename` | "rename the current thread". | `thread/name/set`. Relay `/rename` renames the Relay session. | partial | Codex thread name is not set or read. |
 | CX-CMD-019 | `/new` | "start a new chat during a conversation". | `thread/start` in the same app-server. Relay starts a new Relay session and process. | partial | New process instead of a new thread; no name argument. |
-| CX-CMD-020 | `/archive` | "archive this session" with a confirmation. | `thread/archive`, `thread/unarchive`. | missing | |
-| CX-CMD-021 | `/delete` | "permanently delete this session" with a confirmation. | `thread/delete`. | missing | |
+| CX-CMD-020 | `/archive` | "archive this session" with a confirmation. | `thread/archive`, `thread/unarchive`. | done | Confirmation card before thread/archive, plus /archive unarchive via thread/unarchive. |
+| CX-CMD-021 | `/delete` | "permanently delete this session" with a confirmation. | `thread/delete`. | done | Confirmation card before thread/delete. |
 | CX-CMD-022 | `/resume` | "resume a saved chat": full-screen picker with search, preview and pages. | `thread/list`, `thread/read`, `thread/resume`. Relay `/resume` opens its own session search. | partial | Lists the threads Codex keeps for the folder, with search, and carries one on in a new session; no preview or paging, and a thread open in another program is refused by Codex. |
 | CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | partial | `/fork` starts a new session on the copy `thread/fork` makes; no name argument. |
 | CX-CMD-024 | `/worktree` | "start or continue a conversation in a new worktree" (gated). | Local git, then `thread/start {cwd}`. Relay has its own worktree feature. | missing | |
@@ -34,15 +34,15 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-026 | `/init` | "create an AGENTS.md file with instructions for Codex": submits a canned prompt. | `turn/start` with the CLI's init prompt text. | done | |
 | CX-CMD-027 | `/config` | "configure Codex preferences": config panel, works while disconnected. | `config/read`, `config/value/write`, `config/batchWrite`. Relay `/settings` opens Relay settings. | missing | |
 | CX-CMD-028 | `/compact` | "summarize conversation to prevent hitting the context limit", with a "Compacting" indicator. | `thread/compact/start`; Relay shows a note when it finishes. | partial | No "Compacting" indicator while it runs. |
-| CX-CMD-029 | `/recap` | "summarize the current conversation now": loading row, then a recap cell. | Ephemeral `thread/start` plus `turn/start` with the recap prompt. | missing | |
+| CX-CMD-029 | `/recap` | "summarize the current conversation now": loading row, then a recap cell. | Ephemeral `thread/start` plus `turn/start` with the recap prompt. | done | Runs an ephemeral forked recap turn and renders the Recap card. |
 | CX-CMD-030 | `/plan` | "switch to Plan mode"; with text sends the task in plan mode. | `thread/settings/update {collaborationMode}`. Relay offers `/plan`, `/plan task` and `/default`. | done | |
 | CX-CMD-031 | `/voice` | "start or stop voice; use /voice settings to choose a voice". | `thread/realtime/*`, `account/voiceSettings/*`. | missing | |
-| CX-CMD-032 | `/goal` | "set or view the goal for a long-running task": goal menu and editor. | `thread/goal/get`, `set`, `clear`. Relay `/goal` prints notes. | partial | No menu or editor; a bare objective is refused when a goal exists. |
-| CX-CMD-033 | `/agents` | "open the agent command center". | `thread/loaded/list`, `thread/list`, `threadSection/*`. | missing | |
+| CX-CMD-032 | `/goal` | "set or view the goal for a long-running task": goal menu and editor. | `thread/goal/get`, `set`, `clear`. Relay `/goal` prints notes. | done | Interactive /goal card with Pause/Resume/Clear buttons and live Goal indicator around the box. |
+| CX-CMD-033 | `/agents` | "open the agent command center". | `thread/loaded/list`, `thread/list`, `threadSection/*`. | done | Agent command center card via thread/loaded/list with Inspect actions. |
 | CX-CMD-034 | `/dot` | "open your Dot conversation" (feature off). | Separate Dot transport. | done | Not offered on a macOS release build; nothing to match. |
-| CX-CMD-035 | `/side` (`/btw`) | "start a side conversation" in a side pane. | `thread/fork` with side presentation. | missing | |
+| CX-CMD-035 | `/side` (`/btw`) | "start a side conversation" in a side pane. | `thread/fork` with side presentation. | done | Ephemeral forked side conversation via thread/fork streamed into a /side card. |
 | CX-CMD-036 | `/copy` | "copy the last response or part of it": picker for whole reply or code blocks. | Relay does this itself; `/copy` copies the last reply. | partial | No picker for code blocks. |
-| CX-CMD-037 | `/export` | "export the conversation as markdown" to a path. | Relay does this itself from `thread/turns/list`. | missing | |
+| CX-CMD-037 | `/export` | "export the conversation as markdown" to a path. | Relay does this itself from `thread/turns/list`. | done | Exports turns from thread/turns/list as Markdown inside the session folder without overwriting. |
 | CX-CMD-038 | `/raw` | "toggle raw scrollback mode for copy-friendly terminal selection". | No route: terminal-only. | impossible | Terminal scrollback feature with no window meaning (research 7); Relay text is always selectable. |
 | CX-CMD-039 | `/tui` | "choose the TUI mode for the next launch". | No route: terminal-only. | impossible | Picks the terminal renderer only (research 7); Relay has no terminal screen to choose. |
 | CX-CMD-040 | `/diff` | "show git diff (including untracked files)" in a full-screen pager. | Local git; `turn/diff/updated`. Relay `/diff` shows changed files in the inspector. | partial | No full diff pager with untracked files. |
@@ -51,18 +51,18 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-043 | `/daemon` | "Manage the local background server". | Local daemon control. | missing | Relay owns its app-server child; nothing to manage yet. |
 | CX-CMD-044 | `/rc` (`/remote`) | "manage remote control for the local background server", pairing code. | `remoteControl/*`. | missing | |
 | CX-CMD-045 | `/warnings` | "view retained warnings and diagnostic details". | Keep `warning`, `configWarning`, `deprecationNotice`, `guardianWarning`. | partial | A card lists the warnings Codex sent in this session; no details view per warning. |
-| CX-CMD-046 | `/cd` | "change the current working directory" (bare goes to `~`). | `thread/settings/update {cwd}` or a fork. | missing | |
+| CX-CMD-046 | `/cd` | "change the current working directory" (bare goes to `~`). | `thread/settings/update {cwd}` or a fork. | done | Validates directory and updates thread cwd via thread/settings/update. |
 | CX-CMD-047 | `/pwd` (`/cwd`) | "show the current working directory". | Relay shows the thread's cwd. | done | |
 | CX-CMD-048 | `/usage` | "view account usage or use a usage limit reset": usage menu, daily, weekly, cumulative. | `account/usage/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`. Relay `/usage` opens its own limits view. | partial | No Codex usage menu, analytics or reset. |
 | CX-CMD-049 | `/debug-config` | "show config layers and requirement sources for debugging". | `config/read {includeLayers}`, `configRequirements/read`. | missing | |
-| CX-CMD-050 | `/title` | "configure which items appear in the terminal title". | Relay does this itself for the window title. | missing | |
-| CX-CMD-051 | `/statusline` | "configure which items appear in the status line": multi-select picker. | Relay does this itself; saved like `tui.status_line`. | missing | |
+| CX-CMD-050 | `/title` | "configure which items appear in the terminal title". | Relay does this itself for the window title. | done | Interactive /title configuration card updating Around.Title. |
+| CX-CMD-051 | `/statusline` | "configure which items appear in the status line": multi-select picker. | Relay does this itself; saved like `tui.status_line`. | done | Interactive /statusline configuration card updating Around.Items. |
 | CX-CMD-052 | `/theme` | "choose a syntax highlighting theme". | Relay does this itself. Relay `/theme` switches Paper and Midnight. | partial | No syntax theme picker. |
 | CX-CMD-053 | `/pets` (`/pet`) | "choose or hide the terminal pet". | Relay does this itself. | missing | |
-| CX-CMD-054 | `/mcp` | "list MCP tools; /mcp verbose or /mcp login <name>". | `mcpServerStatus/list`, `mcpServer/oauth/login`. Relay lists servers and tools. | partial | No `login`. |
+| CX-CMD-054 | `/mcp` | "list MCP tools; /mcp verbose or /mcp login <name>". | `mcpServerStatus/list`, `mcpServer/oauth/login`. Relay lists servers and tools. | done | Interactive /mcp card with Login (mcpServer/oauth/login) and Reload MCP (config/mcpServer/reload). |
 | CX-CMD-055 | `/apps` | "manage apps", typed only. | `app/list`, `app/installed`, `app/read`. Relay lists installed apps. | partial | Relay shows it in the menu; list of installed apps only. |
-| CX-CMD-056 | `/plugins` | "browse plugins": list or cloud plugin popup. | `plugin/list`, `installed`, `install`, `uninstall`, `marketplace/*`. Relay lists installed plugins. | partial | No browse, install or uninstall. |
-| CX-CMD-057 | `/logout` | "log out of Codex". | `account/logout`. | missing | |
+| CX-CMD-056 | `/plugins` | "browse plugins": list or cloud plugin popup. | `plugin/list`, `installed`, `install`, `uninstall`, `marketplace/*`. Relay lists installed plugins. | done | Interactive /plugins card with Browse (plugin/list), Install and Uninstall. |
+| CX-CMD-057 | `/logout` | "log out of Codex". | `account/logout`. | done | Calls account/logout and reports sign-out. |
 | CX-CMD-058 | `/quit` (`/exit`) | "exit Codex". | Close stdin. Relay opens its end-session review. | partial | Asks through Relay's review instead of quitting. |
 | CX-CMD-059 | `/feedback` | "send logs to maintainers or save a ZIP": category and note. | `feedback/upload`, `feedback/save`. | missing | |
 | CX-CMD-060 | `/rollout` | "print the rollout file path" (debug builds only). | `thread.path`. | done | Not offered on a macOS release build; nothing to match. |
@@ -70,7 +70,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-062 | `/stop` (`/clean`) | "stop all background terminals". | `thread/backgroundTerminals/clean`. | done | |
 | CX-CMD-063 | `/clear` | "clear the terminal and start a new chat". | `thread/start`. Relay `/clear` starts a new Relay session. | partial | New process instead of a new thread; no name argument. |
 | CX-CMD-064 | `/test-approval` | "test approval request" (debug builds only). | None. | done | Not offered on a macOS release build; nothing to match. |
-| CX-CMD-065 | `/subagents` | "switch between this session's subagents": agent picker. | `thread/loaded/list`, `thread/read`. Relay nests helper output under the delegating step. | missing | |
+| CX-CMD-065 | `/subagents` | "switch between this session's subagents": agent picker. | `thread/loaded/list`, `thread/read`. Relay nests helper output under the delegating step. | done | Interactive /subagents card with Inspect (thread/read) and Alt+Left/Right cycling. |
 | CX-CMD-066 | `/debug-m-drop` | "DO NOT USE": stub message "Memory maintenance". | None. | done | Hidden stub; nothing to match. |
 | CX-CMD-067 | `/debug-m-update` | "DO NOT USE": stub message "Memory maintenance". | None. | done | Hidden stub; nothing to match. |
 | CX-CMD-068 | Custom prompts | Not in 0.177.4: no `~/.codex/prompts` loader; reusable prompts moved to `/presets`. | None needed. | done | Not in this CLI version; nothing to match. |
@@ -104,7 +104,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-020 | Undo and redo | Alt+Z (Cmd+Z, F7) undo, Shift for redo; kill buffer survives submit. | Native text field undo. | partial | Cmd+Z only; no Alt+Z or F7; kill buffer not kept. |
 | CX-IN-021 | Vim mode | `/vim` gives normal, insert, operator, text-object and search modes. | Relay does this itself. | missing | |
 | CX-IN-022 | Quick dials | Numbered saved prompts through `/presets` and a leader key. | Config plus local recall. | missing | |
-| CX-IN-023 | Side conversation | `/side` or Ctrl+/ opens an ephemeral side chat. | `thread/fork` side presentation. | missing | |
+| CX-IN-023 | Side conversation | `/side` or Ctrl+/ opens an ephemeral side chat. | `thread/fork` side presentation. | done | /side, /btw and Ctrl+/ open an ephemeral side conversation card. |
 | CX-IN-024 | IDE context | `/ide` attaches editor selection and open files. | Local IPC. | missing | |
 | CX-IN-025 | Question draft recovery | Unsent answers to a question go into the box as blockquotes when the question goes away. | Relay does this itself. | missing | |
 | CX-IN-026 | Startup draft | Typing allowed while the thread starts; one submit is held and sent when ready. | Relay holds messages until ready. | done | |
@@ -120,7 +120,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-004 | Shift+Tab | Cycles collaboration mode Default and Plan. | `thread/settings/update {collaborationMode}`. | done | |
 | CX-KEY-005 | Esc while working | Interrupts the running turn. | `turn/interrupt`. | done | |
 | CX-KEY-006 | Esc Esc on empty box | Edit previous message (backtrack). | `thread/revert`. | done | |
-| CX-KEY-007 | Alt+Left, Alt+Right | Previous or next agent thread on an empty prompt. | `thread/read` of subagent threads. | missing | |
+| CX-KEY-007 | Alt+Left, Alt+Right | Previous or next agent thread on an empty prompt. | `thread/read` of subagent threads. | done | Alt+Left and Alt+Right on an empty box cycle subagent views via /subagents. |
 | CX-KEY-008 | `/` at token start | Opens the slash popup. | Relay does this itself. | done | |
 | CX-KEY-009 | `!` at token start | Shell mode. | `thread/shellCommand`. | done | |
 | CX-KEY-010 | `@` at token start | File and plugin mention popup. | `fuzzyFileSearch`. Relay opens its file menu. | partial | Relay's own file list; no plugins. |
@@ -191,7 +191,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-004 | Context meter | Right side: `72% context left`, or `{n} used` when the window is unknown. | `thread/tokenUsage/updated`. | done | |
 | CX-BOX-005 | Queue hint | `tab to queue message` with a draft while a turn runs. | Relay does this itself. | done | |
 | CX-BOX-006 | Plan mode indicator | `Plan mode (⇧tab to cycle)` in magenta, or `Plan mode`. | `thread/settings/updated`. | partial | `Plan mode (⇧tab to cycle)` is shown under the box, not in magenta. |
-| CX-BOX-007 | Goal indicator | `Pursuing goal`, `Goal paused (/goal resume)`, `Goal achieved` and other states with usage. | `thread/goal/updated`, `thread/goal/cleared`. | missing | |
+| CX-BOX-007 | Goal indicator | `Pursuing goal`, `Goal paused (/goal resume)`, `Goal achieved` and other states with usage. | `thread/goal/updated`, `thread/goal/cleared`. | done | Active goal shown around the message box. |
 | CX-BOX-008 | IDE context indicator | Cyan `IDE context`. | Local IDE bridge. | missing | |
 | CX-BOX-009 | Quit reminder | `⌃c again to quit` after a first Ctrl+C. | No route. | impossible | Terminal quit flow; a window closes instead. Relay offers `/end`. |
 | CX-BOX-010 | Esc backtrack hint | `esc esc to edit previous message`, then `esc again to edit previous message`. | Relay does this itself. | missing | |
@@ -200,71 +200,71 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-013 | Shell mode indicator | Prompt glyph `!` and `Shell mode`. | Relay does this itself. | partial | `Shell mode` is shown; the prompt glyph does not become `!`. |
 | CX-BOX-014 | Paste pending | Dim `Paste pending.` while an image attaches. | Relay does this itself. | missing | |
 | CX-BOX-015 | Active agent label | Subagent label like `Robie [explorer]` and `← for agents`. | `thread/started`, `collabAgentToolCall`. | missing | Helpers are nested, never named by the box. |
-| CX-BOX-016 | Status line row | One dim row, items joined by ` · `; defaults model with reasoning, current dir, thread name. | Relay does this itself from thread data. | partial | Model with reasoning and the folder are shown; no thread name, and the items cannot be configured. |
+| CX-BOX-016 | Status line row | One dim row, items joined by ` · `; defaults model with reasoning, current dir, thread name. | Relay does this itself from thread data. | done | Configurable status line row driven by /statusline. |
 | CX-BOX-017 | Working indicator | `Working (1s • esc to interrupt)` with a spinner. | `turn/started`, `turn/completed`. Relay shows Working, elapsed, Stop. | partial | `Working`, elapsed time and `esc to interrupt`; not in the terminal form `Working (1s • esc to interrupt)`. |
 | CX-BOX-018 | Elapsed time format | `59s`, `1m 00s`, `1h 00m 00s`; pauses while an approval is open. | Relay clock. | partial | Hours drop seconds; does not pause while waiting. |
 | CX-BOX-019 | Header from reasoning | Header becomes the last bold heading of the reasoning summary. | `item/reasoning/summaryTextDelta`. | missing | Always says Working. |
 | CX-BOX-020 | Other headers | `Waiting for background terminal`, `Compacting context`, `Reviewing approval request`, `Booting MCP server: {name}`, `Waiting for startup`, `Reconnecting to server…`. | Terminal interaction, compaction, auto-review, MCP startup and `error` notifications. | missing | |
 | CX-BOX-021 | Details line | Dim `  └ ` lines under the header for retries, reviews, waited commands. | Same notifications. | missing | |
 | CX-BOX-022 | Inline background summary | Background terminal summary appended to the working row. | Running `commandExecution` items. | missing | |
-| CX-BOX-023 | Background terminals footer | `{n} background terminal(s) running · /ps to view · /stop to close`. | Running `commandExecution` items; `thread/backgroundTerminals/*`. | missing | |
+| CX-BOX-023 | Background terminals footer | `{n} background terminal(s) running · /ps to view · /stop to close`. | Running `commandExecution` items; `thread/backgroundTerminals/*`. | done | Live background terminals strip above the box with per-terminal Stop, plus /ps. |
 | CX-BOX-024 | Hook status | `• {Status message}` while a hook runs. | `hook/started`, `hook/completed`. | missing | Hook notifications ignored. |
 | CX-BOX-025 | Pending approvals elsewhere | `! Approval needed in {thread label}` and `/subagents to review requests`. | Requests for other threads. Relay shows the ask inline under the helper. | partial | No summary line. |
 | CX-BOX-026 | Queued messages preview | `Messages to be submitted after next tool call`, `Queued follow-up inputs`, `↳` rows, `... edit last queued message`. | Client queue, `thread/queue/changed`. | partial | `Queued follow-up inputs` with `↳` rows from `thread/queue/list`; no steer preview section and no edit hint. |
 | CX-BOX-027 | Warning count | Warning label in the hint row, opens the warnings view. | `warning`, `configWarning`. | missing | |
 | CX-BOX-028 | Actionable banner | Numbered banner, `Press a number to choose · esc to dismiss · type to continue`. | Backend banners. | missing | |
-| CX-BOX-029 | Terminal title | Spinner, thread name, project; `[ ! ] Action Required` when input is needed. | Relay window and session list. | partial | Relay's own status glyphs and names. |
+| CX-BOX-029 | Terminal title | Spinner, thread name, project; `[ ! ] Action Required` when input is needed. | Relay window and session list. | done | Configurable session title line driven by /title. |
 | CX-BOX-030 | Pets | Optional animated companion. | Relay does this itself. | missing | |
-| CX-BOX-031 | Status item `model` | Model display name. | Thread settings. Relay shows it in the `/model` picker. | missing | Not by the box. |
-| CX-BOX-032 | Status item `model-with-reasoning` | `{model} {effort}` plus tier, e.g. `xhigh fast`. | Thread settings. | missing | |
-| CX-BOX-033 | Status item `reasoning` | Effort label. | Thread settings. | missing | |
+| CX-BOX-031 | Status item `model` | Model display name. | Thread settings. Relay shows it in the `/model` picker. | done | Available in /statusline. |
+| CX-BOX-032 | Status item `model-with-reasoning` | `{model} {effort}` plus tier, e.g. `xhigh fast`. | Thread settings. | done | Available in /statusline (default). |
+| CX-BOX-033 | Status item `reasoning` | Effort label. | Thread settings. | done | Available in /statusline. |
 | CX-BOX-034 | Status item `profile` | `profile: {name}`. | `config/read`. | missing | |
-| CX-BOX-035 | Status item `provider` | `provider: {id}`. | `thread/start` response. | missing | |
-| CX-BOX-036 | Status item `current-dir` | Cwd with `~`. | `thread/start` response. Relay shows the branch or folder by the box. | partial | Shows the folder only when there is no branch. |
-| CX-BOX-037 | Status item `project-name` | Project root name. | Local git root. | missing | |
-| CX-BOX-038 | Status item `hostname` | Machine hostname. | Local. | missing | |
+| CX-BOX-035 | Status item `provider` | `provider: {id}`. | `thread/start` response. | done | Available in /statusline. |
+| CX-BOX-036 | Status item `current-dir` | Cwd with `~`. | `thread/start` response. Relay shows the branch or folder by the box. | done | Available in /statusline (default). |
+| CX-BOX-037 | Status item `project-name` | Project root name. | Local git root. | done | Available in /statusline. |
+| CX-BOX-038 | Status item `hostname` | Machine hostname. | Local. | done | Available in /statusline. |
 | CX-BOX-039 | Status item `git-branch` | Current branch. | Local git. Relay shows the branch by the box. | done | |
 | CX-BOX-040 | Status item `pull-request-number` | `PR #{n}`, linked. | Local `gh`. | missing | |
 | CX-BOX-041 | Status item `branch-changes` | `+{adds} -{dels}` or `No changes`. | Local git. | missing | |
-| CX-BOX-042 | Status item `run-state` | `Starting`, `Ready`, `Working`, `Waiting`, `Thinking`. | MCP startup, turn and reasoning notifications. Relay status row. | partial | Relay words differ and sit in the conversation. |
-| CX-BOX-043 | Status item `permissions` | Active permission profile; `Permissions unknown` until known. | `thread/start` response. | partial | The active preset is named under the box; it is not a configurable status line item. |
-| CX-BOX-044 | Status item `approval-mode` | Approval mode label. | `thread/start` response. | missing | |
-| CX-BOX-045 | Status item `context-remaining` | `Context {n}% left`. | `thread/tokenUsage/updated`. | missing | |
-| CX-BOX-046 | Status item `context-used` | `Context {n}% used`. | `thread/tokenUsage/updated`. | missing | |
-| CX-BOX-047 | Status item `five-hour-limit` | `5h {n}% left`. | `account/rateLimits/*`. Relay inspector Allowance card. | partial | Not by the box. |
-| CX-BOX-048 | Status item `weekly-limit` | `weekly {n}% left`. | `account/rateLimits/*`. Relay inspector Allowance card. | partial | Not by the box. |
-| CX-BOX-049 | Status item `codex-version` | CLI version. | `initialize` `userAgent`. | missing | |
-| CX-BOX-050 | Status item `context-window-size` | `{n} window`. | `tokenUsage.modelContextWindow`. | missing | |
-| CX-BOX-051 | Status item `used-tokens` | `{n} used`. | `tokenUsage.total`. | missing | |
-| CX-BOX-052 | Status item `total-input-tokens` | `{n} in`. | `tokenUsage.total.inputTokens`. | missing | |
-| CX-BOX-053 | Status item `total-output-tokens` | `{n} out`. | `tokenUsage.total.outputTokens`. | missing | |
+| CX-BOX-042 | Status item `run-state` | `Starting`, `Ready`, `Working`, `Waiting`, `Thinking`. | MCP startup, turn and reasoning notifications. Relay status row. | done | Available in /statusline. |
+| CX-BOX-043 | Status item `permissions` | Active permission profile; `Permissions unknown` until known. | `thread/start` response. | done | Available in /statusline. |
+| CX-BOX-044 | Status item `approval-mode` | Approval mode label. | `thread/start` response. | done | Available in /statusline. |
+| CX-BOX-045 | Status item `context-remaining` | `Context {n}% left`. | `thread/tokenUsage/updated`. | done | Available in /statusline. |
+| CX-BOX-046 | Status item `context-used` | `Context {n}% used`. | `thread/tokenUsage/updated`. | done | Available in /statusline. |
+| CX-BOX-047 | Status item `five-hour-limit` | `5h {n}% left`. | `account/rateLimits/*`. Relay inspector Allowance card. | done | Available in /statusline. |
+| CX-BOX-048 | Status item `weekly-limit` | `weekly {n}% left`. | `account/rateLimits/*`. Relay inspector Allowance card. | done | Available in /statusline. |
+| CX-BOX-049 | Status item `codex-version` | CLI version. | `initialize` `userAgent`. | done | Available in /statusline. |
+| CX-BOX-050 | Status item `context-window-size` | `{n} window`. | `tokenUsage.modelContextWindow`. | done | Available in /statusline. |
+| CX-BOX-051 | Status item `used-tokens` | `{n} used`. | `tokenUsage.total`. | done | Available in /statusline. |
+| CX-BOX-052 | Status item `total-input-tokens` | `{n} in`. | `tokenUsage.total.inputTokens`. | done | Available in /statusline. |
+| CX-BOX-053 | Status item `total-output-tokens` | `{n} out`. | `tokenUsage.total.outputTokens`. | done | Available in /statusline. |
 | CX-BOX-054 | Status item `thread-credits` | `{n} credits` (Enterprise). | Thread usage fields. | missing | |
 | CX-BOX-055 | Status item `estimated-thread-cost` | Estimated USD (Enterprise). | Thread usage fields. | missing | |
-| CX-BOX-056 | Status item `thread-id` | Thread id. | `thread.id`. | missing | Relay stores it for resume only. |
-| CX-BOX-057 | Status item `fast-mode` | Tier name or `Standard`. | Thread settings. | missing | Only in the `/fast` picker. |
+| CX-BOX-056 | Status item `thread-id` | Thread id. | `thread.id`. | done | Available in /statusline. |
+| CX-BOX-057 | Status item `fast-mode` | Tier name or `Standard`. | Thread settings. | done | Available in /statusline. |
 | CX-BOX-058 | Status item `daybreak` | `Daybreak on` or `Daybreak off`. | `thread.daybreakEnabled`. | missing | |
 | CX-BOX-059 | Status item `raw-output` | `raw output` while raw mode is on. | No route. | impossible | Shows the terminal-only raw mode (research 7); Relay has no raw mode. |
-| CX-BOX-060 | Status item `thread-name` | Thread name. | `thread/name/updated`. | missing | Not read. |
-| CX-BOX-061 | Status item `thread-title` | Thread name or id. | `thread/name/updated`. | missing | |
+| CX-BOX-060 | Status item `thread-name` | Thread name. | `thread/name/updated`. | done | Available in /statusline (default). |
+| CX-BOX-061 | Status item `thread-title` | Thread name or id. | `thread/name/updated`. | done | Available in /statusline. |
 | CX-BOX-062 | Status item `workspace-headline` | Enterprise workspace headline. | Backend workspace messages. | missing | |
-| CX-BOX-063 | Status item `task-progress` | `Tasks {done}/{total}`. | `turn/plan/updated`. | missing | The plan shows as a tool row with no counter. |
+| CX-BOX-063 | Status item `task-progress` | `Tasks {done}/{total}`. | `turn/plan/updated`. | done | Available in /statusline. |
 | CX-BOX-064 | Title item `app-name` | `codex`. | Relay names the provider. | done | |
 | CX-BOX-065 | Title item `project-name` | Project root name. | Relay workspace name. | done | |
-| CX-BOX-066 | Title item `current-dir` | Cwd, 32 characters. | Relay session card. | partial | Not in a title. |
-| CX-BOX-067 | Title item `activity` | Braille spinner; `[ ! ] Action Required` when input is needed. | Relay session glyphs. | partial | Different vocabulary. |
-| CX-BOX-068 | Title item `run-state` | `Starting`, `Ready`, `Working`, `Waiting`, `Thinking`. | Relay session status. | partial | Different words. |
-| CX-BOX-069 | Title item `thread-name` | Thread name, 48 characters. | `thread/name/updated`. | missing | |
-| CX-BOX-070 | Title item `thread-title` | Thread name or id. | `thread/name/updated`. | missing | |
-| CX-BOX-071 | Title item `git-branch` | Branch, 32 characters. | Relay tracks branches. | partial | Not in a title. |
-| CX-BOX-072 | Title items `context-remaining`, `context-used` | Same strings as the status line. | `thread/tokenUsage/updated`. | missing | |
-| CX-BOX-073 | Title items `five-hour-limit`, `weekly-limit` | Same strings as the status line. | `account/rateLimits/*`. | partial | Only in the inspector. |
-| CX-BOX-074 | Title item `codex-version` | Version. | `initialize`. | missing | |
-| CX-BOX-075 | Title items for tokens | `used-tokens`, `total-input-tokens`, `total-output-tokens`. | `thread/tokenUsage/updated`. | missing | |
+| CX-BOX-066 | Title item `current-dir` | Cwd, 32 characters. | Relay session card. | done | Available in /title. |
+| CX-BOX-067 | Title item `activity` | Braille spinner; `[ ! ] Action Required` when input is needed. | Relay session glyphs. | done | Available in /title (default). |
+| CX-BOX-068 | Title item `run-state` | `Starting`, `Ready`, `Working`, `Waiting`, `Thinking`. | Relay session status. | done | Available in /title. |
+| CX-BOX-069 | Title item `thread-name` | Thread name, 48 characters. | `thread/name/updated`. | done | Available in /title (default). |
+| CX-BOX-070 | Title item `thread-title` | Thread name or id. | `thread/name/updated`. | done | Available in /title. |
+| CX-BOX-071 | Title item `git-branch` | Branch, 32 characters. | Relay tracks branches. | done | Available in /title. |
+| CX-BOX-072 | Title items `context-remaining`, `context-used` | Same strings as the status line. | `thread/tokenUsage/updated`. | done | Available in /title. |
+| CX-BOX-073 | Title items `five-hour-limit`, `weekly-limit` | Same strings as the status line. | `account/rateLimits/*`. | done | Available in /title. |
+| CX-BOX-074 | Title item `codex-version` | Version. | `initialize`. | done | Available in /title. |
+| CX-BOX-075 | Title items for tokens | `used-tokens`, `total-input-tokens`, `total-output-tokens`. | `thread/tokenUsage/updated`. | done | Available in /title. |
 | CX-BOX-076 | Title items for credits and cost | Enterprise only. | Thread usage. | missing | |
-| CX-BOX-077 | Title item `thread-id` | Thread id. | `thread.id`. | missing | |
+| CX-BOX-077 | Title item `thread-id` | Thread id. | `thread.id`. | done | Available in /title. |
 | CX-BOX-078 | Title items `fast-mode`, `daybreak` | Same strings as the status line. | Thread settings. | missing | |
-| CX-BOX-079 | Title items for model and reasoning | `model`, `model-with-reasoning`, `reasoning`. | Thread settings. | missing | |
-| CX-BOX-080 | Title item `task-progress` | `Tasks {done}/{total}`. | `turn/plan/updated`. | missing | |
+| CX-BOX-079 | Title items for model and reasoning | `model`, `model-with-reasoning`, `reasoning`. | Thread settings. | done | Available in /title. |
+| CX-BOX-080 | Title item `task-progress` | `Tasks {done}/{total}`. | `turn/plan/updated`. | done | Available in /title. |
 | CX-BOX-081 | `/status` card: title | Modal `>_ Session status` with the version, tabs `Overview`, `Configuration`, `Session`, footer keys; `c` copies the full report `>_ OpenAI Codex (v{version})`. | `initialize` `userAgent`. Relay prints one note line. | missing | |
 | CX-BOX-082 | `/status` card: usage link | `Visit https://chatgpt.com/settings/usage for up-to-date` / `information on rate limits and credits`; `u` opens the usage menu. | Relay does this itself. | missing | |
 | CX-BOX-083 | `/status` card: `Server:` | Remote or background server address, or `Local background server`. | Local connection info. | done | Shown only for a remote or background server, which Relay never uses. |
@@ -275,13 +275,13 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-088 | `/status` card: `Agents.md:` | Instruction files or `<none>`. | `thread/start` `instructionSources`. | done | |
 | CX-BOX-089 | `/status` card: `Account:` | Account and plan, or `API key configured (run codex login to use ChatGPT)`. | `account/read`. | done | |
 | CX-BOX-090 | `/status` card: `ChatGPT workspace:` | Workspace name. | `account/read`. | done | |
-| CX-BOX-091 | `/status` card: `Thread name:` | Thread name. | `thread/name/updated`. | missing | |
+| CX-BOX-091 | `/status` card: `Thread name:` | Thread name. | `thread/name/updated`. | done | Shown in /status when thread name is set. |
 | CX-BOX-092 | `/status` card: `Collaboration mode:` | `Default`, `Plan`. | `thread/settings/updated`. | done | |
 | CX-BOX-093 | `/status` card: `Session:` | Thread id. | `thread.id`. | done | |
-| CX-BOX-094 | `/status` card: `Forked from:` | Parent thread id. | `thread.forkedFromId`. | missing | |
-| CX-BOX-095 | `/status` card: `Token usage:` | `{total} total  ({in} input + {out} output)`, hidden for ChatGPT subscribers. | `thread/tokenUsage/updated`. | missing | |
+| CX-BOX-094 | `/status` card: `Forked from:` | Parent thread id. | `thread.forkedFromId`. | done | Shown in /status when forkedFromId is present. |
+| CX-BOX-095 | `/status` card: `Token usage:` | `{total} total  ({in} input + {out} output)`, hidden for ChatGPT subscribers. | `thread/tokenUsage/updated`. | done | Shown in /status for non-ChatGPT accounts. |
 | CX-BOX-096 | `/status` card: `Context window:` | `{n}% left ({used} used / {window})` with a 20-cell bar. | `thread/tokenUsage/updated`. | partial | `{n}% left ({used} used / {window})` without the 20-cell bar. |
-| CX-BOX-097 | `/status` card: limits | `5h limit:` and `Weekly limit:` bars, `{n}% left`, `(resets {time})`. | `account/rateLimits/*`. Relay Allowance card and Usage page. | partial | Relay's own wording, not in `/status`. |
+| CX-BOX-097 | `/status` card: limits | `5h limit:` and `Weekly limit:` bars, `{n}% left`, `(resets {time})`. | `account/rateLimits/*`. Relay Allowance card and Usage page. | done | Shown in /status with 20-cell bars and reset times. |
 | CX-BOX-098 | `/status` card: `Credits:` | `Unlimited`, `{balance} credits` or `Available`. | `rateLimits.credits`. | missing | |
 | CX-BOX-099 | `/status` card: `Monthly credit limit:` | `{used} of {limit} credits used` with a bar. | `rateLimits.individualLimit`. | missing | |
 | CX-BOX-100 | `/status` card: `Limits:` fallback | `data not available yet`, `refresh requested; run /status again shortly.`, `not available for this account`. | Absence of data. | partial | Relay says `No current reading`. |
@@ -309,7 +309,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-ASK-014 | Question draft recovery | Unsent answers go to the box as blockquotes when the request resolves elsewhere. | Relay does this itself. | missing | |
 | CX-ASK-015 | Async questions | Deferred questions and replies. | Async messaging items. | missing | |
 | CX-ASK-016 | Plan implementation prompt | `Implement this plan?`: `Yes, implement this plan`, `Yes, clear context and implement`, `No, stay in Plan mode`. | `thread/settings/update {collaborationMode: default}` and `turn/start`; `thread/prepareApprovedPlan`. | missing | |
-| CX-ASK-017 | Sign in | `Sign in with ChatGPT`, `Sign in with Device Code`, `Use an OpenAI API key` and others; `Finish signing in via your browser`. | `account/login/start`, `account/login/completed`. Relay detects signed-out turns. | partial | No sign-in inside Relay. |
+| CX-ASK-017 | Sign in | `Sign in with ChatGPT`, `Sign in with Device Code`, `Use an OpenAI API key` and others; `Finish signing in via your browser`. | `account/login/start`, `account/login/completed`. Relay detects signed-out turns. | done | /login starts account/login/start (ChatGPT, device code, or API key) and displays the browser link; /logout signs out. |
 | CX-ASK-018 | Directory trust | `Trust and continue` or `Open restricted`, with a subdirectory note. | Trust saved with `config/batchWrite`. Relay has its own workspace trust. | partial | Codex's trust prompt is never shown or saved. |
 | CX-ASK-019 | Sandbox setup | Windows sandbox elevation. | `windowsSandbox/*`. | done | Not offered on a macOS release build; nothing to match. |
 
@@ -323,7 +323,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-TXT-004 | Agent message | Streamed markdown with highlighting, tables and links. | `item/agentMessage/delta`. Relay renders markdown. | done | |
 | CX-TXT-005 | Reasoning | Not a cell in the main view; drives the status header; full text in the Ctrl+T transcript. | `item/reasoning/summaryTextDelta`. Relay shows a folded Thinking row. | partial | Shown in the main view; no header use. |
 | CX-TXT-006 | Command execution | `• Running`, `• Ran <cmd>`; output `└` up to 5 lines with `… +N lines`; duration; read-only runs grouped as `Exploring` and `Explored`. | `commandExecution` items, `outputDelta`. Relay shows "Ran <cmd>" with an output tail. | partial | No Exploring grouping, duration or 5-line rule. |
-| CX-TXT-007 | Background terminal interaction | `↳ Interacted with background terminal · <cmd>` with `└ <input>`. | `item/commandExecution/terminalInteraction`. | missing | |
+| CX-TXT-007 | Background terminal interaction | `↳ Interacted with background terminal · <cmd>` with `└ <input>`. | `item/commandExecution/terminalInteraction`. | done | Renders item/commandExecution/terminalInteraction as a step with stdin preview. |
 | CX-TXT-008 | File change | `• Edited <file> (+a -r)`; diff with line numbers and highlighting; `Failed to apply patch`. | `fileChange` items, `turn/diff/updated`. Relay shows a diff row with counts. | partial | No line numbers; turn diff ignored. |
 | CX-TXT-009 | Web search | `Searching the web`, `Searched for <query>`, `Opened page <url>`, `Searched page`. | `webSearch` item. Relay shows Searched and Fetched. | partial | No find-in-page; wording differs. |
 | CX-TXT-010 | MCP tool call | `• Calling server.tool(args)`, `• Called ...` with result preview and images. | `mcpToolCall`. Relay shows "Used server: tool" and text. | partial | No arguments or images. |
@@ -332,7 +332,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-TXT-013 | Sleep | Sleep tool item. | `sleep` item. | missing | Ignored. |
 | CX-TXT-014 | Hook prompt | Hook prompt cell. | `hookPrompt` item. | missing | Ignored. |
 | CX-TXT-015 | Hooks | `• Running hook`, `• Hook completed`, `• Hook failed`, `• Blocked by hook`, `Heads up from the hook`. | `hook/started`, `hook/completed`. | missing | Ignored. |
-| CX-TXT-016 | Subagents | Spawn, send and wait cells with `Name [role]`; switch into a subagent thread. | `collabAgentToolCall`, `subAgentActivity`, `thread/started`. Relay nests helper items. | partial | No switching into a helper thread; no labels. |
+| CX-TXT-016 | Subagents | Spawn, send and wait cells with `Name [role]`; switch into a subagent thread. | `collabAgentToolCall`, `subAgentActivity`, `thread/started`. Relay nests helper items. | done | Shows agent role on Delegated steps and inspects subagent threads via /subagents or Alt+Left/Right. |
 | CX-TXT-017 | Review mode | `>> Code review started: <target> <<`, findings, `<< Code review finished >>`. | `enteredReviewMode`, `exitedReviewMode`. Relay shows review text. | partial | No banners. |
 | CX-TXT-018 | Context compaction | `Compacting context`, then a notice cell. | `contextCompaction`, `thread/compacted`. Relay notes "Codex compacted the conversation." | partial | No "Compacting context" while it runs. |
 | CX-TXT-019 | Auto-review | `Reviewing approval request`; `⚠ Automatic approval review denied (risk: high): <rationale>`; `✗ Request denied for codex to run <cmd>`. | `item/autoApprovalReview/*`, `guardianWarning`. | missing | |
@@ -355,24 +355,24 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-SES-001 | New thread | `/new`, `/clear` start a thread in the same process. | `thread/start`. Relay starts a new session and process. | partial | Not the same process or thread list. |
 | CX-SES-002 | Resume | `codex resume` and `/resume` picker with search, preview, pages, archived toggle, by id or name. | `thread/list`, `thread/read`, `thread/resume`. Relay resumes sessions it recorded. | partial | Any of Codex threads for the folder can be carried on from `/resume`; only this folder is listed. |
 | CX-SES-003 | Fork | `/fork [name]`; fork at a turn. | `thread/fork`. | partial | The whole thread is copied; not from a chosen turn. |
-| CX-SES-004 | Side conversation | `/side`, `/btw`, Ctrl+/. | `thread/fork` side presentation. | missing | |
-| CX-SES-005 | Archive | `/archive` with confirmation; unarchive prompt on resume. | `thread/archive`, `thread/unarchive`. | missing | |
-| CX-SES-006 | Delete | `/delete` with confirmation. | `thread/delete`. | missing | |
+| CX-SES-004 | Side conversation | `/side`, `/btw`, Ctrl+/. | `thread/fork` side presentation. | done | /side, /btw and Ctrl+/ via ephemeral thread/fork. |
+| CX-SES-005 | Archive | `/archive` with confirmation; unarchive prompt on resume. | `thread/archive`, `thread/unarchive`. | done | /archive confirmation and unarchive. |
+| CX-SES-006 | Delete | `/delete` with confirmation. | `thread/delete`. | done | /delete confirmation. |
 | CX-SES-007 | Rename | `/rename [name]`, agents view `r`. | `thread/name/set`. Relay renames its own session. | partial | Codex thread name untouched. |
 | CX-SES-008 | Undo and revert | Esc Esc reverts history, not files; old `/undo` removed. | `thread/revert`. Relay has its own checkpoints. | partial | History is reverted with `thread/revert`; files are untouched, as in Codex. |
 | CX-SES-009 | Compact | `/compact` and automatic compaction. | `thread/compact/start`. | done | |
 | CX-SES-010 | Review | `/review` presets with branch and commit pickers. | `review/start`. Relay takes text flags. | partial | No presets or pickers. |
-| CX-SES-011 | Goals | `/goal` menu with `Goal:`, `Status:`, `Time used:`, `Tokens used:`, `Token budget:`; `Resume paused goal?`. | `thread/goal/*`. Relay has text commands. | partial | No menu, budget or time. |
+| CX-SES-011 | Goals | `/goal` menu with `Goal:`, `Status:`, `Time used:`, `Tokens used:`, `Token budget:`; `Resume paused goal?`. | `thread/goal/*`. Relay has text commands. | done | Interactive /goal card with budget/time fields and footer Goal indicator. |
 | CX-SES-012 | Model and effort | "Select Model and Effort", all efforts including Max, Ultra, Persistent; scope choice "Changes apply only to this session."; Alt+, and Alt+. | `model/list`, `thread/settings/update`; `config/value/write` for a default. | partial | Pickers only; no scope choice; launch efforts limited to low to xhigh. |
 | CX-SES-013 | Service tier | `/fast`. | `thread/settings/update {serviceTier}`. | done | |
 | CX-SES-014 | Personality | Removed in 0.177.4. | None. | done | Not in this CLI version; nothing to match. |
 | CX-SES-015 | Permissions presets | `/permissions`: Ask for approval, Approve for me, Full Access ("Use with caution: Codex can edit files outside this workspace and access the internet without approval"), Read Only, custom profiles. | `permissionProfile/list`, `thread/settings/update`. Relay picks read-only or workspace-write at launch. | partial | The four presets work at launch (not Approve for me) and while running; custom profiles are not listed. |
 | CX-SES-016 | Collaboration modes | `/plan`, Shift+Tab cycle, "Plan mode (⇧tab to cycle)". | `thread/settings/update {collaborationMode}`. Relay has `/plan`, `/default`. | done | |
-| CX-SES-017 | MCP management | `/mcp`, `/mcp verbose`, `/mcp login`; startup status. | `mcpServerStatus/list`, `mcpServer/oauth/login`, `config/mcpServer/reload`. Relay lists. | partial | No login, reload or status. |
+| CX-SES-017 | MCP management | `/mcp`, `/mcp verbose`, `/mcp login`; startup status. | `mcpServerStatus/list`, `mcpServer/oauth/login`, `config/mcpServer/reload`. Relay lists. | done | Interactive /mcp card with OAuth login and reload. |
 | CX-SES-018 | Apps | `/apps`, `$app` mentions, app link views. | `app/list`, `app/read`. Relay lists installed apps. | partial | No mentions or views. |
-| CX-SES-019 | Plugins | `/plugins` list or cloud browser with install and marketplaces. | `plugin/*`, `marketplace/*`. Relay lists installed plugins. | partial | No browse or install. |
+| CX-SES-019 | Plugins | `/plugins` list or cloud browser with install and marketplaces. | `plugin/*`, `marketplace/*`. Relay lists installed plugins. | done | Interactive /plugins card with browse, install and uninstall. |
 | CX-SES-020 | Skills config | `/skills` enable and disable. | `skills/list`, `skills/config/write`. Relay lists and runs. | partial | No enable or disable. |
-| CX-SES-021 | Memory | `/memories` settings; memory mode per thread. | `memory/*`, `thread/memoryMode/set`. | missing | |
+| CX-SES-021 | Memory | `/memories` settings; memory mode per thread. | `memory/*`, `thread/memoryMode/set`. | done | Interactive /memories card and thread memory mode toggle. |
 | CX-SES-022 | Hooks | `/hooks` browser; startup hooks review. | `hooks/list`, config writes. Relay lists. | partial | No browser, toggles or review. |
 | CX-SES-023 | Experimental features | `/experimental`. | `experimentalFeature/*`. | missing | |
 | CX-SES-024 | Account | Login, logout, usage, resets. | `account/*`. Relay reads limits. | partial | No login, logout, usage menu or resets. |
@@ -380,10 +380,10 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-SES-026 | Import from Claude Code | `/import`. | `externalAgentConfig/*`. | missing | |
 | CX-SES-027 | Cloud tasks | Local and cloud tasks (beta, off). | `environment/*`. | missing | Off by default in the CLI. |
 | CX-SES-028 | Remote control | `/rc` pairing and clients. | `remoteControl/*`. | missing | |
-| CX-SES-029 | Background terminals | `/ps`, `/stop`; footer count. | `thread/backgroundTerminals/*`. Relay lists and cleans. | partial | No footer count; no single terminate. |
-| CX-SES-030 | Working directory | `/cd`, `/pwd`. | `thread/settings/update {cwd}`. Relay has `/pwd`. | partial | No `/cd`. |
+| CX-SES-029 | Background terminals | `/ps`, `/stop`; footer count. | `thread/backgroundTerminals/*`. Relay lists and cleans. | done | Interactive /ps card, single-terminal terminate, and live footer strip. |
+| CX-SES-030 | Working directory | `/cd`, `/pwd`. | `thread/settings/update {cwd}`. Relay has `/pwd`. | done | /cd and /pwd. |
 | CX-SES-031 | Thread attachments | Worktree tools attach files to threads. | `thread/attachment/*`. | missing | |
 | CX-SES-032 | Read state and sections | Agents overview pins and sections. | `thread/readState/update`, `threadSection/*`. | missing | |
 | CX-SES-033 | Interrupt | Esc or Ctrl+C. | `turn/interrupt`. Relay Stop button and `/interrupt`. | partial | No Esc or Ctrl+C key. |
 | CX-SES-034 | Shell command | `!cmd`. | `thread/shellCommand`. | done | |
-| CX-SES-035 | Export and copy | `/export`, `/copy` picker. | Local from `thread/turns/list`. Relay `/copy` copies the last reply. | partial | No export, no picker. |
+| CX-SES-035 | Export and copy | `/export`, `/copy` picker. | Local from `thread/turns/list`. Relay `/copy` copies the last reply. | partial | /export writes Markdown from thread/turns/list; /copy copies the last reply (no block picker). |

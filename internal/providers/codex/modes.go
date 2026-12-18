@@ -3,12 +3,14 @@ package codex
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/usage"
 )
 
 // fullAccess is the one sandbox in which Codex asks for nothing and is held
@@ -219,25 +221,27 @@ func compact(n int64) string {
 }
 
 // publishAround tells the window what Codex's terminal shows around its
-// box: its placeholder, its status line of model with reasoning level and
-// folder, its context meter and its key hints.
+// box: its placeholder, its configurable status line and title, its goal,
+// live background terminals, context meter and key hints.
 func (c *Chat) publishAround() {
 	c.mu.Lock()
-	s, root, home, queued := c.commands, c.root, c.Home, slices.Clone(c.queued)
+	s := c.commands
+	queued := slices.Clone(c.queued)
+	goal := c.activeGoal
+	tasks := slices.Clone(c.bgTasks)
+	var items []string
+	for _, key := range c.activeStatusItems() {
+		if val := strings.TrimSpace(c.renderStatusValue(key)); val != "" {
+			items = append(items, val)
+		}
+	}
+	title := c.buildTitleLocked()
 	c.mu.Unlock()
 	around := chat.Around{
 		Placeholder: "Ask Codex to do anything", Meter: s.usage.meter(),
 		Empty: "? for shortcuts", Drafting: "tab to queue message", Working: "esc to interrupt",
 		Queue: queued, QueueTitle: "Queued follow-up inputs", Rewind: []string{chat.RewindConversation},
-	}
-	if model := strings.TrimSpace(s.model + " " + s.effort); model != "" {
-		around.Items = append(around.Items, model)
-	}
-	if root != "" {
-		if inside, err := filepath.Rel(home, root); home != "" && err == nil && filepath.IsLocal(inside) {
-			root = filepath.Join("~", inside)
-		}
-		around.Items = append(around.Items, root)
+		Items: items, Goal: goal, Title: title, Tasks: tasks,
 	}
 	chat.PublishAround(c.to, around)
 }
@@ -267,7 +271,7 @@ func tilde(home, path string) string {
 // does not say.
 func (c *Chat) status(s commandState, thread string) error {
 	c.mu.Lock()
-	root, home, permission := c.root, c.Home, c.permission
+	root, home, permission, threadName, forkedFrom, lims := c.root, c.Home, c.permission, c.threadName, c.forkedFrom, slices.Clone(c.lastLimits)
 	c.mu.Unlock()
 	allowed := permission
 	for _, one := range presets {
@@ -304,7 +308,14 @@ func (c *Chat) status(s commandState, thread string) error {
 		rows = append(rows, chat.Row{Label: "Model provider:", Value: s.provider})
 	}
 	rows = append(rows, chat.Row{Label: "Directory:", Value: tilde(home, root)}, chat.Row{Label: "Permissions:", Value: allowed}, chat.Row{Label: "Agents.md:", Value: sources})
-	rest := []chat.Row{{Label: "Collaboration mode:", Value: mode}, {Label: "Session:", Value: thread}, {Label: "Context window:", Value: s.usage.window()}}
+	rest := []chat.Row{{Label: "Collaboration mode:", Value: mode}}
+	if threadName != "" {
+		rest = append(rest, chat.Row{Label: "Thread name:", Value: threadName})
+	}
+	rest = append(rest, chat.Row{Label: "Session:", Value: thread})
+	if forkedFrom != "" {
+		rest = append(rest, chat.Row{Label: "Forked from:", Value: forkedFrom})
+	}
 	id := "card:status:" + strconv.Itoa(c.next())
 	return c.lookup("account/read", map[string]bool{"refreshToken": false}, func(raw json.RawMessage, no *refusal) {
 		var read struct {
@@ -313,7 +324,9 @@ func (c *Chat) status(s commandState, thread string) error {
 				Workspace             string `json:"workspaceName"`
 			}
 		}
+		isChatGPT := false
 		if no == nil && json.Unmarshal(raw, &read) == nil && read.Account != nil {
+			isChatGPT = read.Account.Type == "chatgpt"
 			switch account := read.Account; {
 			case account.Email != "" && account.PlanType != "":
 				rows = append(rows, chat.Row{Label: "Account:", Value: account.Email + " (" + strings.ToUpper(account.PlanType[:1]) + account.PlanType[1:] + ")"})
@@ -325,6 +338,26 @@ func (c *Chat) status(s commandState, thread string) error {
 			if read.Account.Workspace != "" {
 				rows = append(rows, chat.Row{Label: "ChatGPT workspace:", Value: read.Account.Workspace})
 			}
+		}
+		if !isChatGPT && s.usage.Total.TotalTokens > 0 {
+			rest = append(rest, chat.Row{
+				Label: "Token usage:",
+				Value: fmt.Sprintf("%s total  (%s input + %s output)", compact(s.usage.Total.TotalTokens), compact(s.usage.Total.InputTokens), compact(s.usage.Total.OutputTokens)),
+			})
+		}
+		rest = append(rest, chat.Row{Label: "Context window:", Value: s.usage.window()})
+		now := c.now()
+		for _, lim := range lims {
+			lbl := "Usage limit:"
+			if lim.Key == usage.FiveHour {
+				lbl = "5h limit:"
+			} else if lim.Key == usage.Week {
+				lbl = "Weekly limit:"
+			}
+			rest = append(rest, chat.Row{
+				Label: lbl,
+				Value: fmt.Sprintf("%s %.0f%% left%s", progressBar(lim.Left), lim.Left, formatResetTime(lim.Reset, now)),
+			})
 		}
 		c.to.Put(chat.Item{ID: id, Kind: chat.KindCard, Done: true, AtMs: c.now().UnixMilli(), Card: &chat.Card{
 			Title:    "Session status",

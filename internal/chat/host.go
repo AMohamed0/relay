@@ -222,9 +222,12 @@ func (h *Host) Around(around Around) {
 	defer h.mu.Unlock()
 	around.Items, around.Queue = append([]string(nil), around.Items...), append([]Queued(nil), around.Queue...)
 	around.Agents = slices.Clone(around.Agents)
+	around.Rewind = slices.Clone(around.Rewind)
+	around.Tasks = slices.Clone(around.Tasks)
 	if h.around != nil && slices.Equal(h.around.Agents, around.Agents) && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Empty == around.Empty &&
 		h.around.Drafting == around.Drafting && h.around.Working == around.Working && h.around.QueueTitle == around.QueueTitle && h.around.Suggestion == around.Suggestion &&
-		slices.Equal(h.around.Items, around.Items) && slices.Equal(h.around.Queue, around.Queue) && slices.Equal(h.around.Rewind, around.Rewind) {
+		h.around.Goal == around.Goal && h.around.Title == around.Title &&
+		slices.Equal(h.around.Items, around.Items) && slices.Equal(h.around.Queue, around.Queue) && slices.Equal(h.around.Rewind, around.Rewind) && slices.Equal(h.around.Tasks, around.Tasks) {
 		return
 	}
 	h.around = &around

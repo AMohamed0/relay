@@ -44,6 +44,7 @@ const shortcuts: Record<string, [string, string][]> = {
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"],
     ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"], ["f2", "warnings"],
+    ["ctrl + /", "side conversation"], ["alt + left, alt + right", "switch subagent view"],
   ],
   antigravity: [
     ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle modes"],
@@ -355,6 +356,16 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     if (around?.suggestion && !text && !attachments.length && bare && (event.key === "Tab" || event.key === "ArrowRight")) {
       // Tab or Right takes the prompt the provider suggests, as in its terminal.
       setText(around.suggestion);
+      return done();
+    }
+    if (provider === "codex" && control && event.key === "/" && !text && !attachments.length) {
+      // Ctrl+/ opens Codex's /side conversation prompt.
+      setText("/side ");
+      return done();
+    }
+    if (provider === "codex" && event.altKey && !event.metaKey && !event.ctrlKey && !text && !attachments.length && (event.key === "ArrowLeft" || event.key === "ArrowRight") && view) {
+      // Alt+Left and Alt+Right cycle through subagent views in Codex.
+      void Chats.Slash(view, "subagents", event.key === "ArrowRight" ? "next" : "prev").catch((error) => setProblem(message(error)));
       return done();
     }
     if (provider === "codex" && event.key === "F2" && bare) {
