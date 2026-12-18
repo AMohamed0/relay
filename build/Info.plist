@@ -24,5 +24,9 @@
 	<string>public.app-category.developer-tools</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Relay uses the microphone for voice dictation into the message box when you click the mic button or run /voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Relay uses macOS Speech Recognition to transcribe your spoken dictation into the message box.</string>
 </dict>
 </plist>

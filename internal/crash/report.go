@@ -24,7 +24,7 @@ import (
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
 	`app/(?:alerts|app|menu|window)|autopilot/(?:engine|returns|review|router|routing)|` +
 	`chat/(?:chat|draft|earlier|form|host|peer_darwin|run|shell|typed)|crash/(?:monitor|report)|` +
-	`desktop/(?:autopilot|chat_files|chats|crashes|desktop|handoffs|providers|pull|repositories|reveal|sessions|settings|skills|tasks|usage|workspaces)|` +
+	`desktop/(?:autopilot|chat_files|chats|crashes|desktop|handoffs|providers|pull|repositories|reveal|sessions|settings|skills|tasks|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
 	`events/events|handoff/(?:checkpoint|handoff|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
 	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|earlier|form|modes|parity|rules|shell|usage)|claude/(?:ask|cards|chat|commands|controls|draft|earlier|elicit|extras|launch|manage|modes|notices|rewind|settings|shell)|codex/(?:ask|chat|codex|draft|earlier|modes|parity|shell|slash|usage))|` +
 	`repo/repo|session/(?:deliver|environment|launcher)|storage/(?:autopilot|checkpoints|handoffs|proposals|store|tasks|usage|workspaces)|` +

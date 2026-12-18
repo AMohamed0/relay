@@ -52,7 +52,7 @@ const shortcuts: Record<string, [string, string][]> = {
     ["enter", "send"], ["alt + m", "send into the running turn"],
     ["esc", "interrupt"], ["esc esc", "clear the prompt"], ["ctrl + c", "interrupt, or clear the prompt"],
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
-    ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"], ["/voice, /record", "voice dictation"],
+    ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"], ["f5, /voice, /record", "voice dictation"],
   ],
 };
 
@@ -388,11 +388,20 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       voice.toggle();
       return done();
     }
+    if (provider === "antigravity" && event.key === "F5" && bare) {
+      // F5 toggles voice dictation in Antigravity.
+      voice.toggle();
+      return done();
+    }
+    if (provider === "claude" && event.key === " " && bare && (pttActive.current || (ptt.current !== null && event.repeat))) {
+      return done();
+    }
     if (provider === "claude" && event.key === " " && bare && !text && !attachments.length && !event.repeat && !voice.listening) {
       // Hold Space on an empty box for push-to-talk dictation.
       ptt.current = window.setTimeout(() => {
         ptt.current = null;
         pttActive.current = true;
+        if ((field.current?.value ?? "").trim() === "") setText("");
         voice.start();
       }, 450);
     }
@@ -518,7 +527,6 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           if (pttActive.current) {
             pttActive.current = false;
             voice.stop();
-            setText(text.trimStart());
           }
         }}
       />

@@ -513,3 +513,11 @@ export const Settings = {
   },
   async Version() { return "0.2.0"; },
 };
+
+export const Voice = {
+  async Available() { return false; },
+  async Start(_locale: string) {
+    throw new Error("Native voice dictation is only available in Relay.app on macOS.");
+  },
+  async Stop() {},
+};

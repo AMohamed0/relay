@@ -95,7 +95,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-018 | External editor | Ctrl+G opens `$EDITOR` for the prompt. | Host-side. | missing | |
 | AG-IN-019 | Edit and resend an earlier prompt (rewind) | Esc Esc on an empty idle prompt opens a chat-only rewind picker; the chosen prompt goes back in the box. | `session/fork` at the `messageId` before the chosen prompt; put the text back in the box. | done | Esc Esc and /rewind restore the conversation via session/fork and put the old prompt back in the box. |
 | AG-IN-020 | Fork | `/fork [project_id]`. | `session/fork`. | partial | `/fork` copies the whole conversation into a new session with `session/fork`; not from a chosen message. |
-| AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | missing | |
+| AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | done | F5, `/voice`, `/record` and the mic button stream native macOS Speech Recognition into the message box. |
 | AG-IN-022 | Voice live call | F6 start or mute, Shift+F6 mute, F7 end; duplex, speed, volume. | None. | impossible | Evidence: TUI-local Gemini Live feature with nothing in ACP. Stand-in: dictation. |
 | AG-IN-023 | Vim editor mode | `editorMode: "vim"`, `vimInsertFirst`; normal, insert, visual modes, motions, `:` search. | Host-side editor feature. | missing | |
 | AG-IN-024 | Undo, redo, yank in the prompt | Ctrl+_ undo, Ctrl+Shift+Z redo, Ctrl+Y yank, Ctrl+A and Ctrl+E line start and end. | Native text field. | partial | Cmd+Z and Ctrl+A/E work; Ctrl+_ and the kill ring do not. |
@@ -138,7 +138,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-026 | Ctrl+K | Approves the waiting sub-agent request. | Reply `allow` to that request. | missing | |
 | AG-KEY-027 | Alt+S | Opens the live swarm board. | Host. | missing | |
 | AG-KEY-028 | Alt+X | Dismisses a finished swarm status row. | Host. | missing | |
-| AG-KEY-029 | F5 | Starts dictation. | Host. | missing | |
+| AG-KEY-029 | F5 | Starts dictation. | Host. | done | F5 starts or stops native macOS voice dictation into the message box. |
 | AG-KEY-030 | F6 | Starts or mutes a live voice call. | None. | impossible | Evidence: Gemini Live is TUI-local with nothing in ACP. |
 | AG-KEY-031 | Shift+F6 | Mutes the live voice call. | None. | impossible | Evidence: Gemini Live is TUI-local with nothing in ACP. |
 | AG-KEY-032 | F7 | Ends the live voice call. | None. | impossible | Evidence: Gemini Live is TUI-local with nothing in ACP. |
