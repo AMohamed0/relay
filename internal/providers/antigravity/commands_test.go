@@ -27,7 +27,11 @@ func TestSlashUsesOnlyTheCommandsAgyCurrentlyOffers(t *testing.T) {
 	for _, cmd := range told.commands {
 		names = append(names, cmd.Name)
 	}
-	same(t, "menu", names, []string{"model", "effort", "status", "context", "goal", "compact"})
+	want := []string{"model", "effort", "status", "context", "goal", "compact"}
+	for _, cmd := range hostCommands {
+		want = append(want, cmd.Name)
+	}
+	same(t, "menu", names, want)
 	if model := told.commands[0]; model.Current != "gemini-4-hydrogen-low" || len(model.Choices) != 20 || model.Choices[0] != (chat.Choice{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"}) {
 		t.Fatalf("model choices %+v", model)
 	}
@@ -45,7 +49,7 @@ func TestSlashUsesOnlyTheCommandsAgyCurrentlyOffers(t *testing.T) {
 	same(t, "command", written(typed), []string{prompt(6, "/goal fix the tests")})
 	c.read([]byte(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":6}`))
 	c.read([]byte(`{"method":"session/update","params":{"sessionId":"` + conversation + `","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"check","description":"Run checks","input":{"hint":"package"}},{"name":"bad name"},{"name":"model"},{"name":"check"}]}}}`))
-	if len(told.commands) != 5 || told.commands[4].Name != "check" || told.commands[4].Argument != "package" {
+	if len(told.commands) != 5+len(hostCommands) || told.commands[4].Name != "check" || told.commands[4].Argument != "package" {
 		t.Fatalf("updated menu %+v", told.commands)
 	}
 	if err := c.Slash("compact", ""); err == nil {

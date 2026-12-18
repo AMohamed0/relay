@@ -24,7 +24,7 @@ import (
 var remaining = map[string]int{
 	"claude-code.md": 158,
 	"codex.md":       195,
-	"antigravity.md": 162,
+	"antigravity.md": 127,
 }
 
 // dir is where the ledgers live, from this test's folder.

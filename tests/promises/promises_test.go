@@ -85,6 +85,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/providers/claude/chat.go":         1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/claude/manage.go":       1, // claude plugin and claude auth subcommands with a timeout, only when the person runs them
 		"internal/providers/antigravity/chat.go":    1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/antigravity/parity.go":  1, // agy mcp, plugin, agent, login and /credits subcommands with a timeout, only when the person runs them
 		"internal/providers/codex/chat.go":          1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
 		"internal/providers/antigravity/earlier.go": 1, // agy acp, asked only for the list of earlier conversations
 		"internal/providers/antigravity/usage.go":   1, // agy usage --json

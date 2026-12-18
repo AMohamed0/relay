@@ -46,6 +46,12 @@ func (c *Chat) attachment(a chat.Attachment) (block, error) {
 			return block{}, errors.New("this Antigravity session does not support that media type")
 		}
 		return block{Type: a.Kind, MediaType: a.MediaType, Data: a.Data}, nil
+	case "video":
+		if !c.inputs.Embedded {
+			return block{}, errors.New("this Antigravity session does not support embedded video")
+		}
+		link := url.URL{Scheme: "attachment", Path: "/" + filepath.Base(a.Name)}
+		return block{Type: "resource", Resource: &resource{URI: link.String(), MediaType: a.MediaType, Blob: a.Data}}, nil
 	case "mention", "file":
 		if a.Path != "" {
 			path := a.Path
@@ -177,6 +183,8 @@ func (c *Chat) prompt(d chat.Draft, parts []block) error {
 		c.close()
 	}
 	c.turn.pending++
-	c.to.Put(chat.Item{ID: "user:" + id, Kind: chat.KindUser, Text: d.Display(), Done: true})
+	itemID := "user:" + id
+	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, messageID: id, text: d.Display()})
+	c.to.Put(chat.Item{ID: itemID, Kind: chat.KindUser, Text: d.Display(), Done: true})
 	return nil
 }

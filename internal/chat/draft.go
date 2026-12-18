@@ -52,7 +52,7 @@ func (d Draft) Validate() error {
 			if a.Path != "" || a.Data != "" || a.MediaType != "" {
 				return errors.New("select a skill or agent by name")
 			}
-		case "image", "audio", "file":
+		case "image", "audio", "video", "file":
 			if a.Path != "" && (a.Data != "" || a.MediaType != "" || a.Kind != "file") {
 				return errors.New("choose either a workspace file or an attachment")
 			}
@@ -85,12 +85,17 @@ func validMedia(kind, mediaType string) bool {
 	switch kind {
 	case "image":
 		switch mediaType {
-		case "image/png", "image/jpeg", "image/webp", "image/gif":
+		case "image/png", "image/jpeg", "image/webp", "image/gif", "image/bmp", "image/tiff", "image/svg+xml":
 			return true
 		}
 	case "audio":
 		switch mediaType {
 		case "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp4", "audio/ogg", "audio/webm":
+			return true
+		}
+	case "video":
+		switch mediaType {
+		case "video/mp4", "video/webm", "video/quicktime", "video/x-matroska":
 			return true
 		}
 	case "file":

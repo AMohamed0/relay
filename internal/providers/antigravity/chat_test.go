@@ -586,6 +586,7 @@ func TestThinkingAStreamedMessageAndAPlanFileAreShown(t *testing.T) {
 		"user: Plan, in two short steps, how to add a README.md here.",
 		"thinking: Target artifact path identified for the two-step README creation plan. Structuring the implementation blueprint now to request user feedback before proceeding with documentation updates.",
 		"tool: Wrote " + plan + " [ok]",
+		"card:",
 		"text: " + message,
 	})
 	wantTools := []chat.Tool{{

@@ -140,7 +140,10 @@ func (c *Chat) took(raw json.RawMessage) string {
 // the mode's own line in the empty box, the model with its thinking level,
 // and how much of the context is in use. The caller holds the lock.
 func (c *Chat) publishAround() {
-	around := chat.Around{Working: "esc to interrupt", QueueTitle: "Queued messages"}
+	around := chat.Around{
+		Working: "esc to interrupt", QueueTitle: "Queued messages",
+		Rewind: []string{chat.RewindConversation},
+	}
 	for i, waiting := range c.queue {
 		around.Queue = append(around.Queue, chat.Queued{ID: "q" + strconv.Itoa(i), Text: chat.Brief(waiting.Display())})
 	}
@@ -161,6 +164,17 @@ func (c *Chat) publishAround() {
 			model += " (" + c.menu.effort + ")"
 		}
 		around.Items = append(around.Items, model)
+	}
+	if c.sandbox {
+		around.Items = append(around.Items, "Sandbox")
+	}
+	for _, t := range c.bgTasks {
+		if t.Status == "" || t.Status == "running" {
+			around.Tasks = append(around.Tasks, chat.BackgroundTask{
+				ID: t.ID, Label: t.Command, Kind: "shell",
+				ViewCommand: "tasks",
+			})
+		}
 	}
 	if size := c.menu.context.Size; size > 0 {
 		around.Meter = "ctx " + strconv.FormatInt((c.menu.context.Used*100+size/2)/size, 10) + "%"

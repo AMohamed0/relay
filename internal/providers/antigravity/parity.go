@@ -1,0 +1,845 @@
+package antigravity
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+)
+
+type userMessage struct {
+	itemID    string
+	messageID string
+	text      string
+}
+
+type authMethod struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+type planTier struct {
+	Name       string `json:"name"`
+	ID         string `json:"id"`
+	UpgradeURI string `json:"upgradeUri"`
+}
+
+type artifactRecord struct {
+	Name       string
+	Path       string
+	Summary    string
+	UserFacing bool
+	Feedback   bool
+	UpdatedAt  time.Time
+}
+
+type subagentRecord struct {
+	ID     string
+	Name   string
+	Role   string
+	Status string
+	Prompt string
+}
+
+type bgTaskRecord struct {
+	ID      string
+	Command string
+	Status  string
+	Output  string
+}
+
+type btwSession struct {
+	cardID string
+	title  string
+	text   strings.Builder
+}
+
+var agyRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$`)
+
+// cli runs a bounded agy management subcommand (mcp, plugin, agent, login, -p /credits).
+func (c *Chat) cli(args ...string) ([]byte, error) {
+	if c.Launch.Executable == "" || !filepath.IsAbs(c.Launch.Executable) {
+		return nil, errors.New("Antigravity executable is not configured")
+	}
+	parent := context.Background()
+	if c.running != nil {
+		parent = c.running
+	}
+	dir := c.Dir
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, c.Launch.Executable, args...)
+	cmd.Dir = dir
+	if c.Env != nil {
+		cmd.Env = c.Env
+	}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		return out, errors.New(chat.Clip(msg))
+	}
+	return out, nil
+}
+
+// hostCommands are the Antigravity CLI commands Relay provides alongside the
+// ones agy advertises over ACP.
+var hostCommands = []chat.SlashCommand{
+	{Name: "btw", Description: "Ask a read-only side question without affecting history", Argument: "<question>"},
+	{Name: "artifact", Description: "Review artifacts (plans, walkthroughs, tasks)", Argument: "[approve|reject|comment <name> <text>]"},
+	{Name: "agents", Description: "List custom agents and live subagents"},
+	{Name: "tasks", Description: "List background shell commands and their output"},
+	{Name: "swarm", Description: "Open the live swarm board", Argument: "board"},
+	{Name: "mcp", Description: "Manage Antigravity MCP servers", Argument: "[list|enable|disable|remove <name>]"},
+	{Name: "plugin", Description: "Manage Antigravity plugins", Argument: "[list|install|uninstall|enable|disable|import <name>]"},
+	{Name: "plugins", Description: "Manage Antigravity plugins", Argument: "[list|install|uninstall|enable|disable|import <name>]"},
+	{Name: "hooks", Description: "Browse configured Antigravity hooks"},
+	{Name: "permissions", Description: "View and edit permission rules", Argument: "[list|allow|ask|deny <rule>|remove <kind> <rule>]"},
+	{Name: "add-dir", Description: "Add a folder to the workspace", Argument: "<path>"},
+	{Name: "sandbox", Description: "Toggle terminal sandbox in settings", Argument: "[on|off]", Choices: []chat.Choice{{ID: "on", Label: "on"}, {ID: "off", Label: "off"}}},
+	{Name: "credits", Description: "Show AI credit balance and plan tier"},
+	{Name: "login", Description: "Sign in to Antigravity", Argument: "[status|<method>]"},
+	{Name: "logout", Description: "Sign out of Antigravity"},
+}
+
+// Rewind goes back to before an earlier user message by forking the session at
+// the preceding point via ACP session/fork and closing the replaced branch.
+func (c *Chat) Rewind(item, what string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stdin == nil {
+		return errGone
+	}
+	if !c.ready {
+		return errors.New("wait for Antigravity to finish starting")
+	}
+	if what != chat.RewindConversation {
+		return errors.New("Antigravity can restore the conversation only (file revert is not supported over ACP)")
+	}
+	idx := slices.IndexFunc(c.userMessages, func(u userMessage) bool { return u.itemID == item })
+	if idx < 0 {
+		return errors.New("pick one of your own messages to go back to")
+	}
+	oldSession := c.session
+	params := map[string]any{
+		"sessionId":  oldSession,
+		"cwd":        c.Dir,
+		"mcpServers": []struct{}{},
+	}
+	if idx > 0 && c.userMessages[idx-1].messageID != "" {
+		params["_meta"] = map[string]any{
+			"jetbrains": map[string]any{
+				"air": map[string]any{
+					"fork": map[string]any{"messageId": c.userMessages[idx-1].messageID},
+				},
+			},
+		}
+	}
+	return c.call("session/fork", params, func(result json.RawMessage, failed *problem, _ []byte) {
+		var copied struct {
+			Session string `json:"sessionId"`
+		}
+		if failed != nil || json.Unmarshal(result, &copied) != nil || copied.Session == "" {
+			msg := "Antigravity could not rewind the conversation."
+			if failed != nil {
+				msg += " " + failed.Message
+			}
+			c.notice(msg, true)
+			return
+		}
+		c.session = copied.Session
+		c.userMessages = c.userMessages[:idx]
+		chat.Cut(c.to, item)
+		c.to.State(chat.State{Status: chat.StatusIdle})
+		c.notice("Conversation rewound (history only; files were not reverted).", false)
+		if oldSession != "" && oldSession != copied.Session {
+			_ = c.call("session/close", map[string]string{"sessionId": oldSession}, func(json.RawMessage, *problem, []byte) {})
+		}
+	})
+}
+
+// hostSlash carries out one of the host-side Antigravity commands. Caller holds c.mu.
+func (c *Chat) hostSlash(name, args string) (bool, error) {
+	switch name {
+	case "btw":
+		if args == "" {
+			return true, errors.New("write the question after /btw")
+		}
+		return true, c.startBTW(args)
+	case "artifact":
+		return true, c.manageArtifacts(args)
+	case "swarm":
+		if args != "" && args != "board" {
+			return true, errors.New("use /swarm board")
+		}
+		c.showSwarmBoard()
+		return true, nil
+	case "agents":
+		return true, c.showAgents()
+	case "tasks":
+		c.showTasks()
+		return true, nil
+	case "mcp":
+		return true, c.manageMCP(args)
+	case "plugin", "plugins":
+		return true, c.managePlugins(args)
+	case "hooks":
+		c.showHooks()
+		return true, nil
+	case "permissions":
+		return true, c.managePermissions(args)
+	case "add-dir":
+		return true, c.addDir(args)
+	case "sandbox":
+		return true, c.manageSandbox(args)
+	case "credits":
+		return true, c.showCredits()
+	case "login", "logout":
+		return true, c.manageAuth(name, args)
+	}
+	return false, nil
+}
+
+func (c *Chat) startBTW(question string) error {
+	c.items++
+	cardID := "card:btw:" + strconv.Itoa(c.items)
+	title := "/btw " + question
+	c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: "Answering…"}})
+	params := map[string]any{"sessionId": c.session, "cwd": c.Dir, "mcpServers": []struct{}{}}
+	return c.call("session/fork", params, func(result json.RawMessage, failed *problem, _ []byte) {
+		var copied struct {
+			Session string `json:"sessionId"`
+		}
+		if failed != nil || json.Unmarshal(result, &copied) != nil || copied.Session == "" {
+			msg := "Antigravity could not start a side question."
+			if failed != nil {
+				msg += " " + failed.Message
+			}
+			c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: msg}, Done: true})
+			return
+		}
+		forkID := copied.Session
+		if c.btws == nil {
+			c.btws = map[string]*btwSession{}
+		}
+		c.btws[forkID] = &btwSession{cardID: cardID, title: title}
+		_ = c.call("session/set_config_option", option{forkID, "mode", "plan"}, func(json.RawMessage, *problem, []byte) {
+			_ = c.call("session/prompt", struct {
+				Session string  `json:"sessionId"`
+				Prompt  []block `json:"prompt"`
+			}{forkID, []block{{Type: "text", Text: question}}}, func(_ json.RawMessage, failed *problem, _ []byte) {
+				side := c.btws[forkID]
+				delete(c.btws, forkID)
+				body := ""
+				if side != nil {
+					body = strings.TrimSpace(side.text.String())
+				}
+				if failed != nil && body == "" {
+					body = "Antigravity could not answer: " + failed.Message
+				}
+				if body == "" {
+					body = "(no response)"
+				}
+				c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: body}, Done: true})
+				_ = c.call("session/close", map[string]string{"sessionId": forkID}, func(json.RawMessage, *problem, []byte) {})
+			})
+		})
+	})
+}
+
+func (c *Chat) handleBTWUpdate(sessionID string, update json.RawMessage) bool {
+	side := c.btws[sessionID]
+	if side == nil {
+		return false
+	}
+	var u struct {
+		Is      string `json:"sessionUpdate"`
+		Content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(update, &u) == nil && u.Is == "agent_message_chunk" && u.Content.Type == "text" {
+		side.text.WriteString(u.Content.Text)
+		c.to.Put(chat.Item{ID: side.cardID, Kind: chat.KindCard, Card: &chat.Card{Title: side.title, Body: side.text.String()}})
+	}
+	return true
+}
+
+// recordArtifact inspects write_file/edit_file tool calls for ArtifactMetadata
+// and surfaces an interactive Artifact Review card when an artifact is created.
+func (c *Chat) recordArtifact(s call) {
+	if len(s.Input) == 0 {
+		return
+	}
+	var in struct {
+		Path     string `json:"Path"`
+		Content  string `json:"Content"`
+		Metadata *struct {
+			Summary         string `json:"Summary"`
+			UserFacing      bool   `json:"UserFacing"`
+			RequestFeedback bool   `json:"RequestFeedback"`
+		} `json:"ArtifactMetadata"`
+	}
+	if json.Unmarshal(s.Input, &in) != nil {
+		return
+	}
+	isArtifact := in.Metadata != nil || (strings.Contains(in.Path, "/brain/") && (strings.HasSuffix(in.Path, "implementation_plan.md") || strings.HasSuffix(in.Path, "walkthrough.md") || strings.HasSuffix(in.Path, "task.md")))
+	if !isArtifact || in.Path == "" {
+		return
+	}
+	name := filepath.Base(in.Path)
+	rec := artifactRecord{Name: name, Path: in.Path, UpdatedAt: c.now()}
+	if in.Metadata != nil {
+		rec.Summary = in.Metadata.Summary
+		rec.UserFacing = in.Metadata.UserFacing
+		rec.Feedback = in.Metadata.RequestFeedback
+	}
+	idx := slices.IndexFunc(c.artifacts, func(a artifactRecord) bool { return a.Path == rec.Path })
+	if idx >= 0 {
+		c.artifacts[idx] = rec
+	} else {
+		c.artifacts = append(c.artifacts, rec)
+	}
+	if !c.recalling && (rec.Feedback || rec.UserFacing || name == "implementation_plan.md") {
+		preview := strings.TrimSpace(in.Content)
+		if len(preview) > 2400 {
+			preview = preview[:2400] + "\n…"
+		}
+		card := &chat.Card{
+			Title: "Artifact · " + name,
+			Lead:  cmp.Or(rec.Summary, in.Path),
+			Body:  preview,
+			Actions: []chat.Action{
+				{Label: "Approve", Command: "artifact", Args: "approve " + name},
+				{Label: "Request changes", Command: "artifact", Args: "reject " + name, Warn: true},
+			},
+		}
+		c.to.Put(chat.Item{ID: "card:artifact:" + name, Kind: chat.KindCard, Card: card, Done: true})
+	}
+}
+
+func (c *Chat) manageArtifacts(args string) error {
+	if args != "" {
+		fields := strings.Fields(args)
+		if len(fields) >= 2 && (fields[0] == "approve" || fields[0] == "reject" || fields[0] == "comment") {
+			name := fields[1]
+			var reply string
+			switch fields[0] {
+			case "approve":
+				reply = "Approved artifact " + name + ". Please proceed."
+			case "reject":
+				reply = "Please revise artifact " + name + " before proceeding."
+			case "comment":
+				comment := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(args, "comment"), " "+name))
+				if comment == "" {
+					return errors.New("write a comment after /artifact comment <name>")
+				}
+				reply = "Feedback on artifact " + name + ": " + comment
+			}
+			return c.prompt(chat.Draft{Text: reply}, []block{{Type: "text", Text: reply}})
+		}
+		return errors.New("use /artifact [approve|reject|comment <name> <text>]")
+	}
+	card := &chat.Card{Title: "Artifact Review", Lead: "No artifacts written in this session yet."}
+	if len(c.artifacts) > 0 {
+		card.Lead = strconv.Itoa(len(c.artifacts)) + " artifacts"
+		sec := chat.Section{}
+		for _, a := range c.artifacts {
+			sec.Rows = append(sec.Rows, chat.Row{
+				Label: a.Name,
+				Value: cmp.Or(a.Summary, a.Path),
+				Actions: []chat.Action{
+					{Label: "Approve", Command: "artifact", Args: "approve " + a.Name},
+					{Label: "Request changes", Command: "artifact", Args: "reject " + a.Name, Warn: true},
+				},
+			})
+		}
+		card.Sections = []chat.Section{sec}
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:artifacts:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+	return nil
+}
+
+// trackSubagentAndTasks records subagents, swarm workers, and background shell commands.
+func (c *Chat) trackSubagentAndTasks(s call, tool *chat.Tool) {
+	lower := strings.ToLower(s.Name)
+	switch {
+	case lower == "invoke_subagent" || lower == "browser_subagent" || lower == "swarm" || strings.Contains(lower, "subagent"):
+		var in struct {
+			Role     string `json:"Role"`
+			TypeName string `json:"TypeName"`
+			Prompt   string `json:"Prompt"`
+			Name     string `json:"name"`
+			Action   string `json:"action"`
+		}
+		_ = json.Unmarshal(s.Input, &in)
+		role := cmp.Or(in.Role, in.TypeName, in.Name, s.Name)
+		tool.Verb = "Delegated"
+		tool.AgentType = role
+		if in.Prompt != "" && tool.Title == "" {
+			tool.Title = chat.Brief(in.Prompt)
+		}
+		rec := subagentRecord{ID: s.ID, Name: cmp.Or(in.Name, role), Role: role, Status: cmp.Or(s.Status, "running"), Prompt: chat.Brief(in.Prompt)}
+		idx := slices.IndexFunc(c.subagents, func(r subagentRecord) bool { return r.ID == s.ID })
+		if idx >= 0 {
+			c.subagents[idx] = rec
+		} else {
+			c.subagents = append(c.subagents, rec)
+		}
+	case lower == "run_command" || s.Kind == "execute":
+		var in struct {
+			Command string `json:"CommandLine"`
+			Daemon  bool   `json:"IsDaemon"`
+			WaitMs  int    `json:"WaitMsBeforeAsync"`
+		}
+		_ = json.Unmarshal(s.Input, &in)
+		isBg := in.Daemon || strings.Contains(tool.Output, "background") || (s.Status == "" && in.WaitMs > 0 && in.WaitMs <= 1000)
+		idx := slices.IndexFunc(c.bgTasks, func(t bgTaskRecord) bool { return t.ID == s.ID })
+		if isBg || idx >= 0 {
+			rec := bgTaskRecord{ID: s.ID, Command: cmp.Or(in.Command, tool.Title), Status: cmp.Or(s.Status, "running"), Output: tool.Output}
+			if idx >= 0 {
+				c.bgTasks[idx] = rec
+			} else {
+				c.bgTasks = append(c.bgTasks, rec)
+			}
+			c.publishAround()
+		}
+	}
+}
+
+func (c *Chat) showSwarmBoard() {
+	card := &chat.Card{Title: "Swarm Board", Lead: "No active or completed subagents in this session."}
+	if len(c.subagents) > 0 {
+		card.Lead = strconv.Itoa(len(c.subagents)) + " agents"
+		sec := chat.Section{}
+		for _, a := range c.subagents {
+			sec.Rows = append(sec.Rows, chat.Row{Label: a.Name, Value: a.Status, Note: a.Prompt})
+		}
+		card.Sections = []chat.Section{sec}
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:swarm:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+}
+
+func (c *Chat) showAgents() error {
+	card := &chat.Card{Title: "Agents"}
+	if out, err := c.cli("agent"); err == nil && strings.TrimSpace(string(out)) != "" {
+		card.Body = strings.TrimSpace(string(out))
+	}
+	if len(c.subagents) > 0 {
+		sec := chat.Section{Title: "Active & recent subagents"}
+		for _, a := range c.subagents {
+			sec.Rows = append(sec.Rows, chat.Row{Label: a.Name, Value: a.Status, Note: a.Prompt})
+		}
+		card.Sections = append(card.Sections, sec)
+	}
+	if card.Body == "" && len(card.Sections) == 0 {
+		card.Lead = "No custom agents or active subagents found."
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:agents:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+	return nil
+}
+
+func (c *Chat) showTasks() {
+	card := &chat.Card{Title: "Task Manager", Lead: "No background tasks recorded in this session."}
+	if len(c.bgTasks) > 0 {
+		card.Lead = strconv.Itoa(len(c.bgTasks)) + " background tasks"
+		sec := chat.Section{}
+		for _, t := range c.bgTasks {
+			sec.Rows = append(sec.Rows, chat.Row{Label: t.Command, Value: t.Status, Note: chat.Brief(t.Output)})
+		}
+		card.Sections = []chat.Section{sec}
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:tasks:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+}
+
+func (c *Chat) manageMCP(args string) error {
+	fields := strings.Fields(args)
+	if len(fields) == 0 || fields[0] == "list" {
+		out, err := c.cli("mcp", "list")
+		if err != nil {
+			return err
+		}
+		c.items++
+		c.to.Put(chat.Item{ID: "card:mcp:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: &chat.Card{
+			Title: "MCP servers", Body: strings.TrimSpace(string(out)),
+		}, Done: true})
+		return nil
+	}
+	if len(fields) == 2 && (fields[0] == "enable" || fields[0] == "disable" || fields[0] == "remove") && agyRef.MatchString(fields[1]) {
+		out, err := c.cli("mcp", fields[0], fields[1])
+		if err != nil {
+			return err
+		}
+		c.notice(cmp.Or(strings.TrimSpace(string(out)), "Updated MCP server "+fields[1]+"."), false)
+		return nil
+	}
+	return errors.New("use /mcp [list|enable|disable|remove <name>]")
+}
+
+func (c *Chat) managePlugins(args string) error {
+	fields := strings.Fields(args)
+	if len(fields) == 0 || fields[0] == "list" {
+		out, err := c.cli("plugin", "list", "--json")
+		if err != nil {
+			return err
+		}
+		card := agyPluginsCard(out)
+		c.items++
+		c.to.Put(chat.Item{ID: "card:plugin:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+		return nil
+	}
+	sub := fields[0]
+	if slices.Contains([]string{"install", "uninstall", "enable", "disable", "import"}, sub) {
+		if len(fields) != 2 || !agyRef.MatchString(fields[1]) {
+			return fmt.Errorf("use /plugin %s <name>", sub)
+		}
+		out, err := c.cli("plugin", sub, fields[1])
+		if err != nil {
+			return err
+		}
+		c.notice(cmp.Or(strings.TrimSpace(string(out)), "Plugin "+fields[1]+": "+sub+" complete."), false)
+		return nil
+	}
+	return errors.New("use /plugin [list|install|uninstall|enable|disable|import <name>]")
+}
+
+func agyPluginsCard(raw []byte) *chat.Card {
+	var list []struct {
+		Name        string `json:"name"`
+		ID          string `json:"id"`
+		Description string `json:"description"`
+		Enabled     bool   `json:"enabled"`
+		Version     string `json:"version"`
+	}
+	if json.Unmarshal(raw, &list) != nil {
+		return &chat.Card{Title: "Plugins", Body: strings.TrimSpace(string(raw))}
+	}
+	card := &chat.Card{Title: "Plugins", Lead: strconv.Itoa(len(list)) + " installed"}
+	if len(list) == 0 {
+		card.Lead = "No plugins installed."
+		return card
+	}
+	sec := chat.Section{}
+	for _, p := range list {
+		name := cmp.Or(p.Name, p.ID)
+		state := "disabled"
+		toggle := chat.Action{Label: "Enable", Command: "plugin", Args: "enable " + name}
+		if p.Enabled {
+			state = "enabled"
+			toggle = chat.Action{Label: "Disable", Command: "plugin", Args: "disable " + name}
+		}
+		sec.Rows = append(sec.Rows, chat.Row{
+			Label: name,
+			Value: state,
+			Note:  cmp.Or(p.Description, p.Version),
+			Actions: []chat.Action{
+				toggle,
+				{Label: "Uninstall", Command: "plugin", Args: "uninstall " + name, Warn: true},
+			},
+		})
+	}
+	card.Sections = []chat.Section{sec}
+	return card
+}
+
+func (c *Chat) showHooks() {
+	card := &chat.Card{Title: "Hooks"}
+	sources := []struct {
+		title, path string
+	}{
+		{"Workspace hooks", filepath.Join(c.Dir, ".agents", "hooks.json")},
+		{"User hooks", filepath.Join(c.Home, ".gemini", "config", "hooks.json")},
+	}
+	total := 0
+	for _, src := range sources {
+		if src.path == "" {
+			continue
+		}
+		entries, err := readHooks(src.path)
+		if err != nil || len(entries) == 0 {
+			continue
+		}
+		sec := chat.Section{Title: src.title}
+		for name, raw := range entries {
+			total++
+			sec.Rows = append(sec.Rows, chat.Row{Label: name, Value: chat.Brief(string(raw))})
+		}
+		card.Sections = append(card.Sections, sec)
+	}
+	card.Lead = strconv.Itoa(total) + " hooks configured"
+	if total == 0 {
+		card.Lead = "No hooks configured."
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:hooks:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+}
+
+func (c *Chat) settingsPath() string {
+	if c.Home == "" {
+		return ""
+	}
+	return filepath.Join(c.Home, ".gemini", "antigravity-cli", "settings.json")
+}
+
+func (c *Chat) managePermissions(args string) error {
+	path := c.settingsPath()
+	if path == "" {
+		return errors.New("home directory is not configured")
+	}
+	data := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
+	}
+	perms, _ := data["permissions"].(map[string]any)
+	if perms == nil {
+		perms = map[string]any{}
+	}
+	readList := func(k string) []string {
+		raw, _ := perms[k].([]any)
+		var out []string
+		for _, v := range raw {
+			if s, ok := v.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	save := func() error {
+		data["permissions"] = perms
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		out, err := json.MarshalIndent(data, "", "  ")
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(path, append(out, '\n'), 0o600)
+	}
+	if args != "" && args != "list" {
+		fields := strings.Fields(args)
+		switch {
+		case len(fields) >= 2 && (fields[0] == "allow" || fields[0] == "ask" || fields[0] == "deny"):
+			kind := fields[0]
+			rule := strings.TrimSpace(strings.TrimPrefix(args, kind))
+			list := readList(kind)
+			if !slices.Contains(list, rule) {
+				list = append(list, rule)
+			}
+			perms[kind] = list
+			if err := save(); err != nil {
+				return err
+			}
+			c.notice("Added "+kind+" rule: "+rule, false)
+		case len(fields) >= 3 && fields[0] == "remove" && (fields[1] == "allow" || fields[1] == "ask" || fields[1] == "deny"):
+			kind := fields[1]
+			rule := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(args, "remove"), " "+kind))
+			list := slices.DeleteFunc(readList(kind), func(s string) bool { return s == rule })
+			perms[kind] = list
+			if err := save(); err != nil {
+				return err
+			}
+			c.notice("Removed "+kind+" rule: "+rule, false)
+		default:
+			return errors.New("use /permissions [list|allow <rule>|ask <rule>|deny <rule>|remove <kind> <rule>]")
+		}
+	}
+	card := &chat.Card{Title: "Permission rules"}
+	total := 0
+	for _, k := range []string{"allow", "ask", "deny"} {
+		list := readList(k)
+		if len(list) == 0 {
+			continue
+		}
+		sec := chat.Section{Title: strings.ToUpper(k[:1]) + k[1:]}
+		for _, rule := range list {
+			total++
+			sec.Rows = append(sec.Rows, chat.Row{
+				Label:   rule,
+				Actions: []chat.Action{{Label: "Remove", Command: "permissions", Args: "remove " + k + " " + rule, Warn: true}},
+			})
+		}
+		card.Sections = append(card.Sections, sec)
+	}
+	card.Lead = strconv.Itoa(total) + " rules in ~/.gemini/antigravity-cli/settings.json"
+	c.items++
+	c.to.Put(chat.Item{ID: "card:permissions:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+	return nil
+}
+
+func (c *Chat) manageSandbox(args string) error {
+	path := c.settingsPath()
+	if path == "" {
+		return errors.New("home directory is not configured")
+	}
+	data := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
+		_ = json.Unmarshal(raw, &data)
+	}
+	enabled, _ := data["enableTerminalSandbox"].(bool)
+	val := strings.ToLower(strings.TrimSpace(args))
+	if val == "on" || val == "off" {
+		enabled = val == "on"
+		data["enableTerminalSandbox"] = enabled
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return err
+		}
+		out, err := json.MarshalIndent(data, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
+			return err
+		}
+		c.sandbox = enabled
+		c.publishAround()
+	} else if val != "" {
+		return errors.New("use /sandbox on or /sandbox off")
+	}
+	state := "Off"
+	toggle := chat.Action{Label: "Enable sandbox", Command: "sandbox", Args: "on"}
+	if enabled || c.Launch.Sandbox {
+		state = "Enabled"
+		toggle = chat.Action{Label: "Disable sandbox", Command: "sandbox", Args: "off"}
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:sandbox:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: &chat.Card{
+		Title:   "Terminal sandbox",
+		Lead:    state,
+		Actions: []chat.Action{toggle},
+	}, Done: true})
+	return nil
+}
+
+func (c *Chat) addDir(args string) error {
+	if args == "" {
+		card := &chat.Card{Title: "Additional directories", Lead: "No extra directories added."}
+		if len(c.extraDirs) > 0 {
+			card.Lead = strconv.Itoa(len(c.extraDirs)) + " directories"
+			sec := chat.Section{}
+			for _, d := range c.extraDirs {
+				sec.Rows = append(sec.Rows, chat.Row{Label: filepath.Base(d), Value: d})
+			}
+			card.Sections = []chat.Section{sec}
+		}
+		c.items++
+		c.to.Put(chat.Item{ID: "card:add-dir:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+		return nil
+	}
+	path := args
+	if strings.HasPrefix(path, "~/") && c.Home != "" {
+		path = filepath.Join(c.Home, path[2:])
+	} else if !filepath.IsAbs(path) {
+		path = filepath.Join(c.Dir, path)
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("choose a directory, not a file")
+	}
+	if !slices.Contains(c.extraDirs, abs) {
+		c.extraDirs = append(c.extraDirs, abs)
+	}
+	c.notice("Added directory "+abs+" for Antigravity workspace access.", false)
+	return nil
+}
+
+func (c *Chat) showCredits() error {
+	card := &chat.Card{Title: "AI Credits"}
+	if c.tier.Name != "" {
+		rows := []chat.Row{{Label: "Plan tier", Value: c.tier.Name}}
+		if c.tier.UpgradeURI != "" {
+			rows = append(rows, chat.Row{Label: "Upgrade", Value: c.tier.UpgradeURI})
+		}
+		card.Sections = []chat.Section{{Rows: rows}}
+	}
+	if out, err := c.cli("-p", "/credits"); err == nil && strings.TrimSpace(string(out)) != "" {
+		card.Body = strings.TrimSpace(string(out))
+	} else if len(card.Sections) == 0 {
+		card.Lead = "Credits information is unavailable."
+		if err != nil {
+			card.Body = err.Error()
+		}
+	}
+	c.items++
+	c.to.Put(chat.Item{ID: "card:credits:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: card, Done: true})
+	return nil
+}
+
+func (c *Chat) manageAuth(name, args string) error {
+	if name == "logout" {
+		if args != "" {
+			return errors.New("/logout takes no arguments")
+		}
+		return c.call("logout", map[string]any{}, func(_ json.RawMessage, failed *problem, _ []byte) {
+			if failed != nil {
+				c.notice("Antigravity could not sign out: "+failed.Message, true)
+				return
+			}
+			c.notice("Signed out of Antigravity.", false)
+		})
+	}
+	if args == "status" {
+		out, err := c.cli("login", "--status")
+		state := "Signed in"
+		if err != nil {
+			state = "Signed out"
+		}
+		c.items++
+		c.to.Put(chat.Item{ID: "card:login:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: &chat.Card{
+			Title: "Antigravity account",
+			Lead:  state,
+			Body:  strings.TrimSpace(string(out)),
+		}, Done: true})
+		return nil
+	}
+	methodID := args
+	if methodID == "" && len(c.authMethods) > 0 {
+		methodID = c.authMethods[0].ID
+	}
+	if methodID == "" {
+		methodID = "google"
+	}
+	return c.call("authenticate", map[string]string{"methodId": methodID}, func(result json.RawMessage, failed *problem, _ []byte) {
+		if failed != nil {
+			c.notice("Antigravity sign-in failed: "+failed.Message, true)
+			return
+		}
+		var res struct {
+			URL     string `json:"url"`
+			AuthURL string `json:"authUrl"`
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(result, &res)
+		body := cmp.Or(res.AuthURL, res.URL, res.Message, "Signed in to Antigravity.")
+		c.items++
+		c.to.Put(chat.Item{ID: "card:login:" + strconv.Itoa(c.items), Kind: chat.KindCard, Card: &chat.Card{
+			Title: "Sign in to Antigravity",
+			Body:  body,
+		}, Done: true})
+	})
+}

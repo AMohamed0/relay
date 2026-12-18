@@ -35,8 +35,10 @@ function saved(key: string) {
 
 const types: Record<string, string> = {
   "image/png": "image", "image/jpeg": "image", "image/gif": "image", "image/webp": "image",
+  "image/bmp": "image", "image/tiff": "image", "image/svg+xml": "image",
   "application/pdf": "file", "text/plain": "file",
   "audio/wav": "audio", "audio/x-wav": "audio", "audio/mpeg": "audio", "audio/mp4": "audio", "audio/ogg": "audio", "audio/webm": "audio",
+  "video/mp4": "video", "video/webm": "video", "video/quicktime": "video", "video/x-matroska": "video",
 };
 
 function encoded(file: File) {
@@ -169,7 +171,9 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
   }
 
   const accepts = Object.entries(types).filter(([mime]) =>
-    provider === "codex" ? mime !== "application/pdf" : provider === "claude" ? !mime.startsWith("audio/") : true,
+    provider === "codex" ? mime !== "application/pdf" && !mime.startsWith("video/")
+    : provider === "claude" ? !mime.startsWith("audio/") && !mime.startsWith("video/") && !["image/bmp", "image/tiff", "image/svg+xml"].includes(mime)
+    : true,
   ).map(([mime]) => mime);
 
   async function addFiles(files: File[]) {
