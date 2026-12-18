@@ -20,6 +20,8 @@ func (c *Chat) changeControl(name, value string) error {
 	switch name {
 	case "fast":
 		req = map[string]any{"subtype": "apply_flag_settings", "settings": map[string]bool{"fastMode": value == "on"}}
+	case "sandbox":
+		req = map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"sandbox": map[string]bool{"enabled": value == "on"}}}
 	case "thinking":
 		c.mu.Lock()
 		model := strings.ToLower(c.settings.model)
@@ -44,7 +46,18 @@ func (c *Chat) controlApplied(id string, ok bool, problem string) {
 		c.to.Put(chat.Item{ID: "notice:" + id, Kind: chat.KindNotice, Text: "Claude Code declined /" + name + ": " + problem, Warn: true, Done: true})
 		return
 	}
+	c.mu.Lock()
+	switch name {
+	case "sandbox":
+		c.sandbox = value == "on"
+	case "fast":
+		c.fastOn = value == "on"
+	case "thinking":
+		c.thinkingOff = value == "off"
+	}
+	c.mu.Unlock()
 	c.updateControl(name, value)
+	c.publishAround()
 }
 
 func (c *Chat) updateControl(name, value string) {

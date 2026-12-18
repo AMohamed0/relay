@@ -173,3 +173,124 @@ func (c *Chat) suggested(line []byte) {
 	c.mu.Unlock()
 	c.publishAround()
 }
+
+// taskEvent enriches a subagent/background task step with its agent type,
+// progress summary, tool count, token usage and completion notice.
+func (c *Chat) taskEvent(subtype string, line []byte) {
+	var m struct {
+		TaskID      string `json:"task_id"`
+		ToolUseID   string `json:"tool_use_id"`
+		TaskType    string `json:"task_type"`
+		AgentType   string `json:"subagent_type"`
+		Description string `json:"description"`
+		Summary     string `json:"summary"`
+		Status      string `json:"status"`
+		Usage       struct {
+			TotalTokens int64 `json:"total_tokens"`
+			ToolUses    int   `json:"tool_uses"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	if m.ToolUseID != "" {
+		c.mu.Lock()
+		item, ok := c.steps[m.ToolUseID]
+		if ok && item.Tool != nil {
+			tool := *item.Tool
+			if m.AgentType != "" {
+				tool.AgentType = m.AgentType
+			}
+			if m.Description != "" && tool.Title == "" {
+				tool.Title = m.Description
+			}
+			if m.Summary != "" {
+				tool.Progress = m.Summary
+			}
+			if m.Usage.TotalTokens > 0 {
+				tool.Tokens = m.Usage.TotalTokens
+			}
+			if m.Usage.ToolUses > 0 {
+				tool.ToolsUsed = m.Usage.ToolUses
+			}
+			if subtype == "task_notification" {
+				switch m.Status {
+				case "completed":
+					tool.Status = chat.ToolOK
+					item.Done = true
+				case "failed", "stopped":
+					tool.Status = chat.ToolFailed
+					item.Done = true
+				}
+			}
+			item.Tool = &tool
+			c.steps[m.ToolUseID] = item
+			c.mu.Unlock()
+			c.to.Put(item)
+		} else {
+			c.mu.Unlock()
+		}
+	}
+	if subtype == "task_notification" && m.Summary != "" && m.ToolUseID == "" {
+		c.to.Put(chat.Item{
+			ID:   "notice:task:" + m.TaskID + ":" + rand.Text(),
+			Kind: chat.KindNotice,
+			Text: strings.TrimSpace(m.Summary),
+			Warn: m.Status == "failed",
+			Done: true,
+		})
+	}
+}
+
+// goalEvent tracks Claude Code's active goal so the box can show its indicator.
+func (c *Chat) goalEvent(line []byte) {
+	var m struct {
+		Goal      string `json:"goal"`
+		Condition string `json:"condition"`
+		Active    *bool  `json:"active"`
+		Cleared   bool   `json:"cleared"`
+	}
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	goal := strings.TrimSpace(m.Goal)
+	if goal == "" {
+		goal = strings.TrimSpace(m.Condition)
+	}
+	if m.Cleared || (m.Active != nil && !*m.Active) {
+		goal = ""
+	}
+	c.mu.Lock()
+	changed := c.goal != goal
+	c.goal = goal
+	c.mu.Unlock()
+	if changed {
+		c.publishAround()
+	}
+}
+
+// authEvent reports sign-in progress from Claude Code.
+func (c *Chat) authEvent(line []byte) {
+	var m struct {
+		IsAuthenticating bool     `json:"isAuthenticating"`
+		Output           []string `json:"output"`
+		Error            string   `json:"error"`
+	}
+	if json.Unmarshal(line, &m) != nil {
+		return
+	}
+	text := strings.TrimSpace(strings.Join(m.Output, "\n"))
+	if m.Error != "" {
+		text = "Authentication error: " + m.Error
+	}
+	if text == "" {
+		return
+	}
+	c.to.Put(chat.Item{
+		ID:   "notice:auth:" + rand.Text(),
+		Kind: chat.KindNotice,
+		Text: chat.Clip(text),
+		Warn: m.Error != "",
+		Done: !m.IsAuthenticating,
+	})
+}

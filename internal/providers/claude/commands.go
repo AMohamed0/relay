@@ -70,18 +70,36 @@ type commandModel struct {
 // the end. Offer only names that round-trip intact, including plugin:agent.
 var agentToken = regexp.MustCompile(`^[a-zA-Z0-9_.:-]*[a-zA-Z0-9_]$`)
 
+type agentInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Model       string `json:"model"`
+	Source      string `json:"-"`
+}
+
 func (c *Chat) setAgents(names []string) {
+	infos := make([]agentInfo, 0, len(names))
+	for _, name := range names {
+		infos = append(infos, agentInfo{Name: name})
+	}
+	c.setAgentInfos(infos)
+}
+
+func (c *Chat) setAgentInfos(list []agentInfo) {
 	seen := make(map[string]bool)
 	var agents []string
-	for _, name := range names {
-		if len(name) <= 512 && agentToken.MatchString(name) && !seen[name] {
-			agents = append(agents, name)
-			seen[name] = true
+	var infos []agentInfo
+	for _, info := range append(slices.Clone(list), c.discoverDiskAgents()...) {
+		if len(info.Name) <= 512 && agentToken.MatchString(info.Name) && !seen[info.Name] {
+			agents = append(agents, info.Name)
+			infos = append(infos, info)
+			seen[info.Name] = true
 		}
 	}
 	c.mu.Lock()
 	changed := !slices.Equal(c.agents, agents)
 	c.agents = agents
+	c.agentInfos = infos
 	c.mu.Unlock()
 	if changed {
 		c.publishAround()
@@ -90,25 +108,23 @@ func (c *Chat) setAgents(names []string) {
 
 func (c *Chat) updateCommands(raw json.RawMessage) {
 	var info struct {
-		Commands     []commandInfo
-		Agents       []struct{ Name string }
-		Models       []commandModel
-		Version      string   `json:"claude_code_version"`
-		Mode         string   `json:"current_permission_mode"`
-		Style        string   `json:"output_style"`
-		Styles       []string `json:"available_output_styles"`
-		FastState    string   `json:"fast_mode_state"`
-		FastDisabled string   `json:"fast_mode_disabled_reason"`
+		Commands        []commandInfo
+		Agents          []agentInfo
+		Models          []commandModel
+		Version         string   `json:"claude_code_version"`
+		Mode            string   `json:"current_permission_mode"`
+		Style           string   `json:"output_style"`
+		Styles          []string `json:"available_output_styles"`
+		FastState       string   `json:"fast_mode_state"`
+		FastDisabled    string   `json:"fast_mode_disabled_reason"`
+		SandboxEnabled  bool     `json:"sandbox_enabled"`
+		RemoteAvailable bool     `json:"remote_control_available"`
 	}
 	if json.Unmarshal(raw, &info) != nil {
 		return
 	}
 	if info.Agents != nil {
-		names := make([]string, len(info.Agents))
-		for i, agent := range info.Agents {
-			names[i] = agent.Name
-		}
-		c.setAgents(names)
+		c.setAgentInfos(info.Agents)
 	}
 	if info.Commands == nil {
 		return
@@ -118,9 +134,15 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		c.settings.version = info.Version
 		c.settings.style = info.Style
 		c.settings.resolved = map[string]string{}
+		c.mu.Lock()
+		c.sandbox = info.SandboxEnabled
+		c.fastOn = info.FastState == "on"
+		c.remoteAvailable = info.RemoteAvailable
+		c.mu.Unlock()
 		c.pickers = map[string][]chat.Choice{
 			"effort":       choices(append(Efforts(), "auto", "ultracode on", "ultracode off")...),
 			"output-style": choices(info.Styles...),
+			"sandbox":      choices("on", "off"),
 		}
 		if info.FastDisabled == "" || (info.FastDisabled == "sdk_opt_in_required" && slices.ContainsFunc(info.Models, func(m commandModel) bool { return m.SupportsFastMode })) {
 			c.pickers["fast"] = choices("on", "off")
@@ -132,8 +154,14 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 			}
 		}
 	}
+	sandboxState := "off"
+	if info.SandboxEnabled {
+		sandboxState = "on"
+	}
 	current := map[string]string{
-		"model": cmp.Or(c.Launch.Model, "default"), "effort": cmp.Or(c.Launch.Effort, "auto"), "output-style": c.settings.style, "fast": cmp.Or(info.FastState, "off"), "thinking": "on",
+		"model": cmp.Or(c.Launch.Model, "default"), "effort": cmp.Or(c.Launch.Effort, "auto"),
+		"output-style": c.settings.style, "fast": cmp.Or(info.FastState, "off"),
+		"thinking": "on", "sandbox": sandboxState,
 	}
 	for _, cmd := range c.commands {
 		current[cmd.Name] = cmd.Current
@@ -146,8 +174,12 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		{Name: "status", Description: "Show Claude Code’s model, effort and permissions"},
 		{Name: "skills", Description: "List available custom skills and commands"},
 	}
-	commands = append(commands, chat.SlashCommand{Name: "thinking", Description: "Set extended thinking for this session", Choices: choices("on", "off"), Current: current["thinking"]})
+	commands = append(commands,
+		chat.SlashCommand{Name: "thinking", Description: "Set extended thinking for this session", Choices: choices("on", "off"), Current: current["thinking"]},
+		chat.SlashCommand{Name: "sandbox", Description: "Toggle sandbox for this session", Choices: choices("on", "off"), Current: current["sandbox"]},
+	)
 	seen["thinking"] = true
+	seen["sandbox"] = true
 	if len(c.pickers["fast"]) > 0 {
 		commands = append(commands, chat.SlashCommand{Name: "fast", Description: "Set Fast mode for this session. Fast mode uses more allowance.", Choices: choices("on", "off"), Current: current["fast"]})
 		seen["fast"] = true
@@ -214,7 +246,7 @@ func (c *Chat) Slash(name, args string) error {
 	if _, drawn := panels[name]; drawn && strings.TrimSpace(args) == "" {
 		return c.panel(name)
 	}
-	if name == "fast" || name == "thinking" {
+	if name == "fast" || name == "thinking" || name == "sandbox" {
 		return c.changeControl(name, strings.TrimSpace(args))
 	}
 	if name == "skills" {

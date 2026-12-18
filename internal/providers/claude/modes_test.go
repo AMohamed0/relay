@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -294,7 +295,7 @@ func TestTheDrawnCommandsAreCarriedOutFromClaudeCodesOwnAnswers(t *testing.T) {
 	answer(id, `{"memoryFiles":[{"path":"/Users/sam/.claude/CLAUDE.md","type":"User","tokens":1255}]}`)
 	items := told.Snapshot().Items
 	memory := items[len(items)-1].Card
-	if memory == nil || memory.Title != "Memory" || memory.Sections[0].Rows[0] != (chat.Row{Label: "User", Value: "~/.claude/CLAUDE.md", Note: "1.3k tokens"}) {
+	if memory == nil || memory.Title != "Memory" || !reflect.DeepEqual(memory.Sections[0].Rows[0], chat.Row{Label: "User", Value: "~/.claude/CLAUDE.md", Note: "1.3k tokens"}) {
 		t.Errorf("memory: %+v", memory)
 	}
 

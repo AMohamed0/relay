@@ -31,7 +31,7 @@ function hold(session: Session): string {
 const shortcuts: Record<string, [string, string][]> = {
   claude: [
     ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle permission modes"],
-    ["option + p", "choose the model"], ["option + t", "toggle extended thinking"], ["option + o", "toggle Fast mode"], ["ctrl + b, ctrl + x ctrl + b", "move active tasks to the background"],
+    ["option + p", "choose the model"], ["option + t", "toggle extended thinking"], ["option + o", "toggle Fast mode"], ["ctrl + b, ctrl + x ctrl + b", "move active tasks to the background"], ["ctrl + x ctrl + k (x2)", "stop all background tasks"],
     ["esc", "stop the turn"], ["esc esc", "clear the draft"], ["ctrl + c", "stop the turn, or clear the draft"],
     ["shift + enter", "new line"], ["option + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"], ["ctrl + s", "stash the draft"],
@@ -76,6 +76,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const [keys, setKeys] = useState(false);
   // escaped is when Esc was last pressed over a draft: a second press soon after clears it.
   const escaped = useRef(0);
+  // chord tracks Ctrl+X prefixes and killChord tracks double Ctrl+X Ctrl+K to stop all background tasks.
+  const chord = useRef(0);
+  const killChord = useRef(0);
   const caret = useRef<number | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const name = providerName(s, session.provider);
@@ -309,11 +312,24 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       else void run(name, command.current === "on" || command.current === "cooldown" ? "off" : "on").catch((error) => setProblem(message(error)));
       return done();
     }
-    if (provider === "claude" && control && event.code === "KeyX" && working && view) {
+    if (provider === "claude" && control && event.code === "KeyX" && view) {
+      chord.current = Date.now();
+      return done();
+    }
+    if (provider === "claude" && control && event.code === "KeyK" && Date.now() - chord.current < 1200 && view) {
+      chord.current = 0;
+      if (Date.now() - killChord.current < 1500) {
+        killChord.current = 0;
+        void run("tasks", "stop-all").catch((error) => setProblem(message(error)));
+      } else {
+        killChord.current = Date.now();
+        setProblem("Press Ctrl+X Ctrl+K again to stop all background tasks.");
+      }
       return done();
     }
     const backgroundKey = control && event.code === "KeyB";
     if (provider === "claude" && backgroundKey && working && view && remote.some((cmd) => cmd.name === "background")) {
+      chord.current = 0;
       void run("background", "").catch((error) => setProblem(message(error)));
       return done();
     }
@@ -399,6 +415,29 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       }}
     >
       {rewind.menu || mode.menu || (slash.picking && slash.menu) || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {!!around?.tasks?.length && (
+        <div className="bgtasks" role="group" aria-label="Background tasks">
+          <p>{around.tasks.length} background {around.tasks.length === 1 ? "task" : "tasks"}</p>
+          <ul>
+            {around.tasks.map((task) => (
+              <li key={task.id}>
+                <span className="what" title={task.label}>{task.label}</span>
+                {task.kind && <small>{task.kind}</small>}
+                {task.viewCommand && (
+                  <button type="button" className="mini" title="View output" disabled={!view} onClick={() => void Chats.Slash(view, task.viewCommand!, task.viewArgs ?? "").catch((error) => setProblem(message(error)))}>
+                    Output
+                  </button>
+                )}
+                {task.stopCommand && (
+                  <button type="button" className="mini" title="Stop task" disabled={!view} onClick={() => void Chats.Slash(view, task.stopCommand!, task.stopArgs ?? "").catch((error) => setProblem(message(error)))}>
+                    Stop
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!!around?.queue?.length && (
         <div className="queued" role="group" aria-label={around.queueTitle || "Queued messages"}>
           <p>{around.queueTitle || "Queued messages"}</p>
@@ -443,6 +482,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           {name}
         </span>
         {mode.line}
+        {around?.goal && <span className="around goal" title={around.goal}>Goal: {around.goal}</span>}
         {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
         <div className="right">
         {hint && <span className="around hint">{hint}</span>}

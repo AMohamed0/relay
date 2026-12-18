@@ -834,7 +834,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	if !running && live {
 		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Digest: digest(line)})
 	}
-	if running && tool == known.told {
+	if running && tool.Equal(known.told) {
 		return
 	}
 	known.told = tool

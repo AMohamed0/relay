@@ -16,7 +16,7 @@ import (
 // SendDraft keeps attachments in Claude Code's native user message. In
 // 2.1.348 only the final text block is parsed for references and commands.
 // Give it only selected paths and advertised agents. When there are none,
-// turn off parsing altogether.
+// turn off parsing altogether unless the text explicitly names an @agent-.
 func (c *Chat) SendDraft(d chat.Draft) error {
 	if err := d.Validate(); err != nil {
 		return err

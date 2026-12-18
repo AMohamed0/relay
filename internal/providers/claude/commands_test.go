@@ -3,6 +3,7 @@ package claude
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -123,7 +124,7 @@ func TestClaudeStatusUsesAppliedSettingsWithoutStartingATurn(t *testing.T) {
 	{"title":"Session","rows":[{"label":"Version","value":"2.1.348"},{"label":"cwd","value":"/Users/sam/project"}]},
 	{"title":"Environment","rows":[{"label":"Model","value":"claude-haiku-5-5"}]}]}}}`))
 	card := told.items["card:"+request.ID].Card
-	if card == nil || card.Title != "Status" || len(card.Sections) != 2 || card.Sections[0].Rows[0] != (chat.Row{Label: "Version", Value: "2.1.348"}) || card.Sections[1].Rows[0].Value != "claude-haiku-5-5" {
+	if card == nil || card.Title != "Status" || len(card.Sections) != 2 || !reflect.DeepEqual(card.Sections[0].Rows[0], chat.Row{Label: "Version", Value: "2.1.348"}) || card.Sections[1].Rows[0].Value != "claude-haiku-5-5" {
 		t.Fatalf("the status card is %+v", card)
 	}
 	if len(told.states) != 0 || len(told.reports) != 0 {

@@ -342,10 +342,13 @@ func TestAnEditIsShownAsWhatChanged(t *testing.T) {
 		"tool: Edited hello.txt [ok]",
 		"text: done",
 	})
-	same(t, "steps", told.tools(), []chat.Tool{
+	wantTools := []chat.Tool{
 		{Verb: "Wrote", Title: "hello.txt", Diff: "+hi", Added: 1, Status: chat.ToolOK},
 		{Verb: "Edited", Title: "hello.txt", Diff: "-hi\n+hello", Added: 1, Removed: 1, Status: chat.ToolOK},
-	})
+	}
+	if !slices.EqualFunc(told.tools(), wantTools, chat.Tool.Equal) {
+		t.Errorf("steps =\n%#v\nwant\n%#v", told.tools(), wantTools)
+	}
 	same(t, "reports", told.kinds(), []events.Kind{
 		events.PromptSubmitted, events.ToolStarted, events.ToolFinished, events.ToolStarted, events.ToolFinished, events.TurnEnded,
 	})
@@ -560,9 +563,12 @@ func TestAStepThatFinishesAfterItsTurnIsShownAsItEnded(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	same(t, "steps", told.tools(), []chat.Tool{
+	wantTools := []chat.Tool{
 		{Verb: "Ran", Title: "echo one; sleep 8; echo two", Output: "one\ntwo", Status: chat.ToolOK},
-	})
+	}
+	if !slices.EqualFunc(told.tools(), wantTools, chat.Tool.Equal) {
+		t.Errorf("steps =\n%#v\nwant\n%#v", told.tools(), wantTools)
+	}
 	if step := told.items[told.order[1]]; !step.Done {
 		t.Error("the step is still shown as running")
 	}
@@ -582,10 +588,13 @@ func TestThinkingAStreamedMessageAndAPlanFileAreShown(t *testing.T) {
 		"tool: Wrote " + plan + " [ok]",
 		"text: " + message,
 	})
-	same(t, "steps", told.tools(), []chat.Tool{{
+	wantTools := []chat.Tool{{
 		Verb: "Wrote", Title: plan, Added: 4, Status: chat.ToolOK,
 		Diff: "+# Add README.md\n+\n+1. Create `README.md` in `/Users/sam/project/README.md` mentioning `hello.txt`.\n+2. Verify `README.md` exists and references `hello.txt`.",
-	}})
+	}}
+	if !slices.EqualFunc(told.tools(), wantTools, chat.Tool.Equal) {
+		t.Errorf("steps =\n%#v\nwant\n%#v", told.tools(), wantTools)
+	}
 	if ended := told.reports[len(told.reports)-1]; ended.Kind != events.TurnEnded || ended.Result != message {
 		t.Errorf("the turn's end is reported as %+v", ended)
 	}

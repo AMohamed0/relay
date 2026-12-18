@@ -2,6 +2,7 @@ package codex
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -239,7 +240,7 @@ func TestWarningsAreKeptForTheWarningsCommand(t *testing.T) {
 	}
 	items := rec.Snapshot().Items
 	card := items[len(items)-1].Card
-	if card == nil || card.Lead != "2 warnings" || card.Sections[0].Rows[0] != (chat.Row{Label: "Config", Value: "Unknown key tui.foo", Note: "in ~/.codex/config.toml", Warn: true}) || card.Sections[0].Rows[1].Value != "Model fell back to gpt-6-luna" {
+	if card == nil || card.Lead != "2 warnings" || !reflect.DeepEqual(card.Sections[0].Rows[0], chat.Row{Label: "Config", Value: "Unknown key tui.foo", Note: "in ~/.codex/config.toml", Warn: true}) || card.Sections[0].Rows[1].Value != "Model fell back to gpt-6-luna" {
 		t.Errorf("warnings: %+v", card)
 	}
 }

@@ -10,6 +10,7 @@ package chat
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -35,6 +36,15 @@ const (
 	KindCard = "card"
 )
 
+// Action is one explicit button a card offers the person to click, such as
+// stopping a task, reconnecting an MCP server, or toggling a plugin.
+type Action struct {
+	Label   string `json:"label"`
+	Command string `json:"command"`
+	Args    string `json:"args,omitempty"`
+	Warn    bool   `json:"warn,omitempty"`
+}
+
 // Card is a provider's report in labelled rows, in the provider's own words.
 type Card struct {
 	Title string `json:"title"`
@@ -43,6 +53,7 @@ type Card struct {
 	// Body is text the panel shows in full, written in Markdown, such as
 	// the answer to a side question.
 	Body     string    `json:"body,omitempty"`
+	Actions  []Action  `json:"actions,omitempty"`
 	Sections []Section `json:"sections"`
 }
 
@@ -54,11 +65,12 @@ type Section struct {
 
 // Row is one line of a card: what it is, its value, and anything said beside it.
 type Row struct {
-	TaskID     string `json:"taskId,omitempty"`
-	TaskOutput bool   `json:"taskOutput,omitempty"`
-	Label      string `json:"label"`
-	Value      string `json:"value,omitempty"`
-	Note       string `json:"note,omitempty"`
+	TaskID     string   `json:"taskId,omitempty"`
+	TaskOutput bool     `json:"taskOutput,omitempty"`
+	Actions    []Action `json:"actions,omitempty"`
+	Label      string   `json:"label"`
+	Value      string   `json:"value,omitempty"`
+	Note       string   `json:"note,omitempty"`
 	// Warn marks a row that tells of something wrong, such as a server that failed.
 	Warn bool `json:"warn,omitempty"`
 }
@@ -114,6 +126,28 @@ type Tool struct {
 	Added   int    `json:"added"`
 	Removed int    `json:"removed"`
 	Status  string `json:"status"`
+	// Subagent and media metadata reported alongside a step.
+	AgentType string   `json:"agentType,omitempty"`
+	Progress  string   `json:"progress,omitempty"`
+	Tokens    int64    `json:"tokens,omitempty"`
+	ToolsUsed int      `json:"toolsUsed,omitempty"`
+	Images    []string `json:"images,omitempty"`
+}
+
+// Equal reports whether two tool snapshots are identical.
+func (t Tool) Equal(other Tool) bool {
+	return t.Verb == other.Verb &&
+		t.Title == other.Title &&
+		t.Output == other.Output &&
+		t.Diff == other.Diff &&
+		t.Added == other.Added &&
+		t.Removed == other.Removed &&
+		t.Status == other.Status &&
+		t.AgentType == other.AgentType &&
+		t.Progress == other.Progress &&
+		t.Tokens == other.Tokens &&
+		t.ToolsUsed == other.ToolsUsed &&
+		slices.Equal(t.Images, other.Images)
 }
 
 // States of a task in a provider's list.
@@ -313,13 +347,34 @@ type Around struct {
 	// of the person's, in the order its terminal offers them: both, the
 	// conversation alone, or the files alone. Empty means it cannot.
 	Rewind []string `json:"rewind,omitempty"`
+	// Goal is the active session goal shown around the box, when one is set.
+	Goal string `json:"goal,omitempty"`
+	// Title is a provider-configured title line shown for the session.
+	Title string `json:"title,omitempty"`
+	// Tasks are the live background tasks or shells running in the session.
+	Tasks []BackgroundTask `json:"tasks,omitempty"`
+}
+
+// BackgroundTask is one running background shell, terminal or subagent shown
+// in the composer footer with explicit open/stop actions.
+type BackgroundTask struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Kind        string `json:"kind,omitempty"`
+	Status      string `json:"status,omitempty"`
+	ViewCommand string `json:"viewCommand,omitempty"`
+	ViewArgs    string `json:"viewArgs,omitempty"`
+	StopCommand string `json:"stopCommand,omitempty"`
+	StopArgs    string `json:"stopArgs,omitempty"`
 }
 
 // The ways a provider can go back to an earlier message.
 const (
-	RewindBoth         = "both"
-	RewindConversation = "conversation"
-	RewindCode         = "code"
+	RewindBoth          = "both"
+	RewindConversation  = "conversation"
+	RewindCode          = "code"
+	RewindSummarizeFrom = "summarize_from"
+	RewindSummarizeUpTo = "summarize_up_to"
 )
 
 // Cut takes a message of the person's and everything after it out of the

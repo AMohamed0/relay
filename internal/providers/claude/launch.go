@@ -45,6 +45,13 @@ type Launch struct {
 	// Fork carries the conversation named by Resume on as a copy under
 	// SessionID, and leaves the one it was copied from as it is.
 	Fork bool
+	// AddDirs are extra working directories passed with --add-dir.
+	AddDirs []string
+	// Chrome enables Claude in Chrome (--chrome) and IDE enables IDE sync (--ide).
+	Chrome bool
+	IDE    bool
+	// Teleport resumes a cloud teleport session (--teleport [session]).
+	Teleport string
 }
 
 // efforts are the thinking levels Claude Code accepts.
@@ -66,10 +73,28 @@ func (l Launch) ChatArgv() ([]string, error) {
 	argv := []string{l.Executable, "--print", "--verbose",
 		"--input-format", "stream-json", "--output-format", "stream-json",
 		"--include-partial-messages", "--replay-user-messages",
-		// The lines its terminal shows for hooks, and the prompt it suggests next.
-		"--include-hook-events", "--prompt-suggestions",
+		// The lines its terminal shows for hooks, subagent text, and the prompt it suggests next.
+		"--include-hook-events", "--prompt-suggestions", "--forward-subagent-text",
 		"--permission-prompt-tool", "stdio",
 		"--settings", l.Settings, "--permission-mode", l.Mode}
+	for _, dir := range l.AddDirs {
+		if !filepath.IsAbs(dir) {
+			return nil, errors.New("claude: --add-dir paths must be absolute")
+		}
+		argv = append(argv, "--add-dir", dir)
+	}
+	if l.Chrome {
+		argv = append(argv, "--chrome")
+	}
+	if l.IDE {
+		argv = append(argv, "--ide")
+	}
+	if l.Teleport != "" {
+		if !events.SafeID(l.Teleport) {
+			return nil, fmt.Errorf("claude: teleport: %w", events.ErrUnsafeID)
+		}
+		argv = append(argv, "--teleport", l.Teleport)
+	}
 	if l.Model != "" {
 		argv = append(argv, "--model", l.Model)
 	}

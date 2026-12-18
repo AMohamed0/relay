@@ -52,9 +52,10 @@ type Chat struct {
 	// pickers are read and changed only by the reader of Claude Code's output.
 	pickers map[string][]chat.Choice
 	// session settings reported by the running program, and its skill names.
-	settings settings
-	skills   []string
-	agents   []string
+	settings   settings
+	skills     []string
+	agents     []string
+	agentInfos []agentInfo
 	// asks are the requests Claude Code waits on, by the ask item's ID.
 	asks map[string]request
 	// streamed marks the replies whose text arrived piece by piece, so the
@@ -65,8 +66,9 @@ type Chat struct {
 	reply string
 	// shown are the ask items still waiting, and steps the tool items, each
 	// kept so that its outcome can be added to it.
-	shown map[string]chat.Item
-	steps map[string]chat.Item
+	shown    map[string]chat.Item
+	steps    map[string]chat.Item
+	userText map[string]string
 	// stopping means the person asked for the turn to stop.
 	stopping bool
 	// mode is the permission mode Claude Code last said it is in.
@@ -82,6 +84,13 @@ type Chat struct {
 	exports []string
 	// background are the tasks Claude Code runs in the background.
 	background []backgroundTask
+	// extraDirs are additional working directories added via /add-dir.
+	extraDirs []string
+	// statusItems configures which footer items are shown around the box.
+	statusItems []string
+	// live session flags and indicators shown around the box.
+	sandbox, fastOn, thinkingOff, remoteAvailable bool
+	remoteURL, goal                               string
 	// compaction is the notice of a compaction under way, turnName names
 	// the turn under way, meter is the context-left warning shown by the
 	// box, and suggestion the prompt Claude Code suggests next.
@@ -119,7 +128,8 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Unlock()
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
 	c.questions = map[string]string{}
-	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
+	c.shown, c.steps, c.userText = map[string]chat.Item{}, map[string]chat.Item{}, map[string]string{}
+	c.extraDirs = slices.Clone(c.Launch.AddDirs)
 	launch := c.Launch
 	conversation := launch.Resume
 	if conversation == "" {
@@ -170,7 +180,16 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Unlock()
 	// Ask the running program for its commands before the first turn. This
 	// control request does not send a prompt or start a second Claude process.
-	if err := c.write(map[string]any{"type": "control_request", "request_id": commandRequest, "request": map[string]string{"subtype": "initialize"}}); err != nil {
+	if err := c.write(map[string]any{
+		"type": "control_request", "request_id": commandRequest,
+		"request": map[string]any{
+			"subtype":                "initialize",
+			"promptSuggestions":      true,
+			"agentProgressSummaries": true,
+			"forwardSubagentText":    true,
+			"perTaskStopAffordance":  true,
+		},
+	}); err != nil {
 		stdin.Close()
 		_ = cmd.Wait()
 		return fmt.Errorf("claude: initialize: %w", err)
@@ -234,7 +253,48 @@ func (c *Chat) Send(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	return c.say(text, strings.HasPrefix(strings.TrimSpace(text), "/") || strings.Contains(text, "@"))
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "/") {
+		return c.say(text, true)
+	}
+	// Let explicitly typed @agent-<name> references resolve when every "@" in
+	// the message is a valid advertised/local agent mention and not a file.
+	if strings.Contains(text, "@") {
+		return c.say(text, !c.onlyAgentMentions(text))
+	}
+	return c.say(text, false)
+}
+
+// onlyAgentMentions reports whether every @-token in text is an @agent-<name>
+// reference to a known agent whose token does not collide with a workspace path.
+func (c *Chat) onlyAgentMentions(text string) bool {
+	c.mu.Lock()
+	agents := slices.Clone(c.agents)
+	dir := c.Dir
+	c.mu.Unlock()
+	if len(agents) == 0 {
+		return false
+	}
+	found := false
+	for field := range strings.FieldsSeq(text) {
+		if !strings.Contains(field, "@") {
+			continue
+		}
+		if !strings.HasPrefix(field, "@agent-") {
+			return false
+		}
+		name := strings.TrimRight(strings.TrimPrefix(field, "@agent-"), ".,!?;:)")
+		if !slices.Contains(agents, name) {
+			return false
+		}
+		if dir != "" {
+			if _, err := os.Lstat(filepath.Join(dir, "agent-"+name)); !os.IsNotExist(err) {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
 }
 
 // say writes one user message. plain marks it as text that must not be run
@@ -437,6 +497,10 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.updateCommands(line)
 		case "background_tasks_changed":
 			c.backgrounded(line)
+		case "task_started", "task_progress", "task_updated", "task_notification":
+			c.taskEvent(m.Subtype, line)
+		case "active_goal":
+			c.goalEvent(line)
 		case "compact_boundary":
 			c.compacting("", line)
 		case "api_retry":
@@ -488,6 +552,10 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.settle(ask, "No longer needed")
 			c.to.State(chat.State{Status: chat.StatusWorking})
 		}
+	case "active_goal":
+		c.goalEvent(line)
+	case "auth_status":
+		c.authEvent(line)
 	case "prompt_suggestion":
 		c.suggested(line)
 	case "rate_limit_event":
@@ -536,6 +604,14 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 		}
 		text = strings.Join(parts, "\n")
 	}
+	c.mu.Lock()
+	if c.userText == nil {
+		c.userText = map[string]string{}
+	}
+	if m.Parent == "" && m.UUID != "" {
+		c.userText["user:"+m.UUID] = text
+	}
+	c.mu.Unlock()
 	c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: text, Done: true, Parent: m.Parent})
 	if live {
 		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: conversation, Turn: m.UUID, Digest: digest(line)})
@@ -895,17 +971,18 @@ func todos(name string, raw json.RawMessage) []chat.Task {
 // step says how a tool call is shown.
 func step(name string, raw json.RawMessage, dir string) chat.Tool {
 	var input struct {
-		Command     string `json:"command"`
-		File        string `json:"file_path"`
-		Notebook    string `json:"notebook_path"`
-		Old         string `json:"old_string"`
-		New         string `json:"new_string"`
-		Content     string `json:"content"`
-		Pattern     string `json:"pattern"`
-		URL         string `json:"url"`
-		Query       string `json:"query"`
-		Description string `json:"description"`
-		Edits       []struct {
+		Command      string `json:"command"`
+		File         string `json:"file_path"`
+		Notebook     string `json:"notebook_path"`
+		Old          string `json:"old_string"`
+		New          string `json:"new_string"`
+		Content      string `json:"content"`
+		Pattern      string `json:"pattern"`
+		URL          string `json:"url"`
+		Query        string `json:"query"`
+		Description  string `json:"description"`
+		SubagentType string `json:"subagent_type"`
+		Edits        []struct {
 			Old string `json:"old_string"`
 			New string `json:"new_string"`
 		} `json:"edits"`
@@ -966,7 +1043,7 @@ func step(name string, raw json.RawMessage, dir string) chat.Tool {
 	case "WebFetch":
 		tool.Verb, tool.Title = "Fetched", input.URL
 	case "Task", "Agent":
-		tool.Verb, tool.Title = "Delegated", input.Description
+		tool.Verb, tool.Title, tool.AgentType = "Delegated", input.Description, input.SubagentType
 	default:
 		tool.Verb, tool.Title = "Used", strings.ReplaceAll(strings.TrimPrefix(name, "mcp__"), "__", ": ")
 	}

@@ -187,10 +187,14 @@ func usageCard(raw json.RawMessage, now time.Time) *chat.Card {
 	return card
 }
 
-// serversCard is /mcp: each MCP server Claude Code knows, and how it stands.
+// serversCard is /mcp: each MCP server Claude Code knows, and how it stands,
+// with interactive reconnect, enable/disable and OAuth buttons.
 func serversCard(raw json.RawMessage) *chat.Card {
 	var r struct {
-		Servers []struct{ Name, Status, Transport, Scope, Error string } `json:"mcpServers"`
+		Servers []struct {
+			Name, Status, Transport, Scope, Error string
+			Disabled                              bool
+		} `json:"mcpServers"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
 		return nil
@@ -203,18 +207,47 @@ func serversCard(raw json.RawMessage) *chat.Card {
 	section := chat.Section{}
 	for _, s := range r.Servers {
 		row := chat.Row{Label: s.Name, Value: s.Status, Note: strings.TrimSpace(s.Transport + " · " + s.Scope + " settings")}
+		var acts []chat.Action
 		switch s.Status {
 		case "connected":
 			row.Value = "✔ connected"
+			acts = append(acts,
+				chat.Action{Label: "Reconnect", Command: "mcp", Args: "reconnect " + s.Name},
+				chat.Action{Label: "Disable", Command: "mcp", Args: "disable " + s.Name},
+			)
+		case "disabled":
+			row.Value = "disabled"
+			acts = append(acts, chat.Action{Label: "Enable", Command: "mcp", Args: "enable " + s.Name})
 		case "failed":
 			row.Value, row.Warn = "✘ failed", true
 			if s.Error != "" {
 				row.Value += ": " + s.Error
 			}
+			acts = append(acts,
+				chat.Action{Label: "Reconnect", Command: "mcp", Args: "reconnect " + s.Name},
+				chat.Action{Label: "Disable", Command: "mcp", Args: "disable " + s.Name},
+			)
 		case "needs-auth":
 			row.Value, row.Warn = "△ needs authentication", true
+			acts = append(acts,
+				chat.Action{Label: "Authenticate", Command: "mcp", Args: "auth " + s.Name},
+				chat.Action{Label: "Reconnect", Command: "mcp", Args: "reconnect " + s.Name},
+			)
 		case "pending":
 			row.Value = "connecting…"
+			acts = append(acts, chat.Action{Label: "Reconnect", Command: "mcp", Args: "reconnect " + s.Name})
+		default:
+			if s.Disabled {
+				acts = append(acts, chat.Action{Label: "Enable", Command: "mcp", Args: "enable " + s.Name})
+			} else {
+				acts = append(acts,
+					chat.Action{Label: "Reconnect", Command: "mcp", Args: "reconnect " + s.Name},
+					chat.Action{Label: "Disable", Command: "mcp", Args: "disable " + s.Name},
+				)
+			}
+		}
+		if s.Name != "" && !strings.ContainsAny(s.Name, " \t\r\n") {
+			row.Actions = acts
 		}
 		section.Rows = append(section.Rows, row)
 	}

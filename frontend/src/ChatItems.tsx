@@ -9,6 +9,15 @@ import { Markdown } from "./Markdown";
 import { AskCard } from "./ChatAsk";
 import { Finding, Viewing, useItem, useUnder } from "./conversation";
 import type { Conversation, Item, Tool } from "./conversation";
+import type { Action as CardAction } from "../bindings/github.com/AMohamed0/relay/internal/chat/models";
+
+// Explicit management commands that card buttons may invoke on user click.
+const CARD_COMMANDS = new Set([
+  "tasks", "ps", "mcp", "plugin", "plugins", "login", "logout",
+  "agents", "subagents", "hooks", "permissions", "memories",
+  "approve", "artifact", "statusline", "title", "goal",
+  "archive", "delete", "remote-control", "sandbox", "add-dir", "cd",
+]);
 
 const holds = (query: string, text: string) => query !== "" && text.toLowerCase().includes(query);
 
@@ -151,13 +160,19 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
   const command = tool.title.trim();
   const long = command.includes("\n") || command.length > 96;
   const body = tool.diff !== "" || tool.output !== "";
+  const images = (tool.images ?? []).filter((src) => src.startsWith("data:image/"));
   const listed = (item.tasks?.length ?? 0) > 0;
-  const folds = body || long || listed || helpers.length > 0;
+  const folds = body || long || listed || images.length > 0 || !!tool.progress || helpers.length > 0;
   const verb = tool.status === "running" ? (running[tool.verb] ?? tool.verb) : tool.verb;
+  const meta: string[] = [];
+  if (tool.agentType) meta.push(tool.agentType);
+  if (tool.toolsUsed) meta.push(`${tool.toolsUsed} ${tool.toolsUsed === 1 ? "tool" : "tools"}`);
+  if (tool.tokens) meta.push(`${tool.tokens >= 1000 ? (tool.tokens / 1000).toFixed(1) + "k" : tool.tokens} tok`);
   const heading = (
     <>
       <span className="verb">{verb}</span>
       <code className="title">{command.split("\n", 1)[0]}</code>
+      {meta.length > 0 && <span className="agentmeta">{meta.join(" · ")}</span>}
       <Outcome tool={tool} />
       {folds && <Chevron />}
     </>
@@ -173,6 +188,7 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
           {heading}
         </div>
       )}
+      {open && tool.progress && <p className="agentprogress">{tool.progress}</p>}
       {open && long && <pre className="code command">{command}</pre>}
       {open && listed && (
         <ul className="tasks">
@@ -186,6 +202,13 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
         </ul>
       )}
       {open && body && <Body tool={tool} query={query} />}
+      {open && images.length > 0 && (
+        <div className="toolimages">
+          {images.map((src, i) => (
+            <img key={i} src={src} alt={"Screenshot " + (i + 1)} loading="lazy" />
+          ))}
+        </div>
+      )}
       {open && helpers.length > 0 && (
         <div className="under" role="group" aria-label={"What the helper did for " + command.split("\n", 1)[0]}>
           {helpers.map((id) => (
@@ -198,16 +221,19 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
 }
 
 
-// Entry draws one item and listens for changes to it alone.
-function TaskActions({ id, output }: { id: string; output: boolean }) {
+// CardActions renders explicit user-triggered buttons inside a provider card.
+function CardActions({ actions }: { actions: CardAction[] }) {
   const { view } = useContext(Viewing);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState("");
-  async function run(action: "output" | "stop") {
+  const allowed = actions.filter((a) => CARD_COMMANDS.has(a.command));
+  if (!allowed.length) return null;
+  async function run(action: CardAction) {
+    if (!CARD_COMMANDS.has(action.command)) return;
     setSending(true);
     setProblem("");
     try {
-      await Chats.Slash(view, "tasks", action + " " + id);
+      await Chats.Slash(view, action.command, action.args ?? "");
     } catch (error) {
       setProblem(message(error));
     } finally {
@@ -216,8 +242,11 @@ function TaskActions({ id, output }: { id: string; output: boolean }) {
   }
   return (
     <span className="task-actions">
-      {output && <button type="button" className="line" disabled={!view || sending} onClick={() => void run("output")}>View output</button>}
-      <button type="button" className="line" disabled={!view || sending} onClick={() => void run("stop")}>Stop task</button>
+      {allowed.map((action, i) => (
+        <button type="button" key={i + action.label + (action.args ?? "")} className={action.warn ? "line danger" : "line"} disabled={!view || sending} onClick={() => void run(action)}>
+          {action.label}
+        </button>
+      ))}
       {problem && <small className="problem" role="alert">{problem}</small>}
     </span>
   );
@@ -243,19 +272,27 @@ export const Entry = memo(function Entry({ conversation, id }: { conversation: C
           <h4>{card.title}</h4>
           {card.lead && <p className="lead">{card.lead}</p>}
           {card.body && <div className="cardbody"><Markdown text={card.body} /></div>}
+          {!!card.actions?.length && <CardActions actions={card.actions} />}
           {card.sections.map((section, i) => (
             <dl key={i + (section.title ?? "")}>
               {section.title && <dt className="group">{section.title}</dt>}
-              {section.rows.map((row, j) => (
-                <div key={j + row.label} className={row.warn ? "warn" : undefined}>
-                  <dt>{row.label}</dt>
-                  <dd>
-                    {row.value}
-                    {row.note && <small>{row.note}</small>}
-                    {row.taskId && <TaskActions id={row.taskId} output={!!row.taskOutput} />}
-                  </dd>
-                </div>
-              ))}
+              {section.rows.map((row, j) => {
+                const rowActions: CardAction[] = [...(row.actions ?? [])];
+                if (row.taskId && rowActions.length === 0) {
+                  if (row.taskOutput) rowActions.push({ label: "View output", command: "tasks", args: "output " + row.taskId, warn: false });
+                  rowActions.push({ label: "Stop task", command: "tasks", args: "stop " + row.taskId, warn: false });
+                }
+                return (
+                  <div key={j + row.label} className={row.warn ? "warn" : undefined}>
+                    <dt>{row.label}</dt>
+                    <dd>
+                      {row.value}
+                      {row.note && <small>{row.note}</small>}
+                      {rowActions.length > 0 && <CardActions actions={rowActions} />}
+                    </dd>
+                  </div>
+                );
+              })}
             </dl>
           ))}
         </section>

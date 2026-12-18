@@ -877,7 +877,7 @@ func TestAChangeToFilesIsShownAsLinesInAndOut(t *testing.T) {
 	got := changed(changes, "/Users/sam/project")
 	want := chat.Tool{Verb: "Edited", Title: "a.go → b.go, old.txt, /Users/sam/elsewhere/new.txt", Status: chat.ToolRunning, Added: 3, Removed: 4,
 		Diff: " ⋯ a.go → b.go\n one\n-two\n+2\n three\n ⋯\n---x\n+++y\n ⋯ old.txt\n-gone\n-for good\n ⋯ /Users/sam/elsewhere/new.txt\n+hello"}
-	if got != want {
+	if !got.Equal(want) {
 		t.Errorf("the change =\n%+v\nwant\n%+v", got, want)
 	}
 	long := changed([]change{{Path: "/Users/sam/project/big.txt", Kind: changes[2].Kind, Diff: strings.Repeat("line\n", 250)}}, "/Users/sam/project")
