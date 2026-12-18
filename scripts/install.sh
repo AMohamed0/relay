@@ -12,6 +12,19 @@ download() {
     curl -fsSL --proto '=https' --retry 2 -o "$2" "$1"
 }
 
+resolve_latest() {
+    url=$(curl -fsSLI --proto '=https' --retry 2 -o /dev/null -w '%{url_effective}' \
+        https://github.com/AMohamed0/relay/releases/latest)
+    case "$url" in
+        https://github.com/AMohamed0/relay/releases/tag/v*)
+            printf '%s\n' "${url##*/}"
+            ;;
+        *)
+            fail "Could not resolve the latest release."
+            ;;
+    esac
+}
+
 is_relay() {
     [ ! -L "$1" ] &&
         [ "$(plutil -extract CFBundleIdentifier raw "$1/Contents/Info.plist")" = com.amohamed0.relay ]
@@ -49,8 +62,7 @@ install_relay() {
 
     tag=${RELAY_VERSION:-}
     if [ -z "$tag" ]; then
-        download https://api.github.com/repos/AMohamed0/relay/releases/latest release.json
-        tag=$(plutil -extract tag_name raw release.json)
+        tag=$(resolve_latest)
     fi
     version=${tag#v}
     case "$version" in
