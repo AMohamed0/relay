@@ -9,6 +9,7 @@ import { accept, accepted, Warning } from "./Modes";
 import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
 import { maxDraftText, useDraft } from "./Draft";
+import { useVoice } from "./Voice";
 import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
@@ -16,6 +17,8 @@ import type { State, Workspace } from "./state";
 
 export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const ptt = useRef<number | null>(null);
+  const pttActive = useRef(false);
   const [skills, setSkills] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -81,6 +84,36 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
 
   const draft = useDraft({ id: "workspace:" + workspace.id, field, workspace: workspace.id, provider: tool ?? "", disabled: !workspace.trusted || !provider || busy, problem: setProblem, skills });
   const { text: prompt, attachments } = draft.current;
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
+  const voice = useVoice({
+    disabled: !workspace.trusted || !provider || busy,
+    append: (spoken) => {
+      const current = promptRef.current;
+      const sep = current && !/\s$/.test(current) ? " " : "";
+      const next = current + sep + spoken;
+      promptRef.current = next;
+      draft.setText(next);
+    },
+    problem: setProblem,
+  });
+  function clearPTT() {
+    if (ptt.current !== null) {
+      window.clearTimeout(ptt.current);
+      ptt.current = null;
+    }
+    if (pttActive.current) {
+      pttActive.current = false;
+      voice.stop();
+    }
+  }
+  useEffect(() => () => {
+    if (ptt.current !== null) {
+      window.clearTimeout(ptt.current);
+      ptt.current = null;
+    }
+    pttActive.current = false;
+  }, []);
 
   async function start(text: string, command?: FirstCommand) {
     if (!provider || !mode || (!text.trim() && !attachments.length) || busy || draft.loading) return;
@@ -109,6 +142,8 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   }
 
   const commands: Action[] = generalCommands(open).filter((cmd) => cmd.name !== "resume" || !provider);
+  commands.push({ name: "voice", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } });
+  if (provider?.id === "antigravity") commands.push({ name: "record", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } });
   if (provider) commands.push({ name: "resume", description: "Carry on an earlier " + provider.name + " conversation", run: () => open({ kind: "resume", workspace: workspace.id, provider: provider.id }) });
   if (provider && mode) {
     const modes = provider.modes.map((m) => ({ id: m.id, label: m.label }));
@@ -187,17 +222,44 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
           <div className="prompt">
             <b>❯</b>
             <textarea ref={field} {...slash.input} {...draft.input}
-              onBlur={() => { slash.input.onBlur(); draft.blur(); }}
+              onBlur={() => { slash.input.onBlur(); draft.blur(); clearPTT(); }}
               onKeyDown={(event) => {
                 if (slash.key(event) || draft.key(event)) return;
+                const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
                 if (provider?.id === "claude" && event.altKey && !event.metaKey && !event.ctrlKey && event.code === "KeyP" && slash.openPicker("model")) {
                   event.preventDefault();
                   return;
+                }
+                if (provider?.id === "codex" && event.key === "F8" && bare) {
+                  event.preventDefault();
+                  voice.toggle();
+                  return;
+                }
+                if (provider?.id === "antigravity" && event.key === "F5" && bare) {
+                  event.preventDefault();
+                  voice.toggle();
+                  return;
+                }
+                if (provider?.id === "claude" && event.key === " " && bare && (pttActive.current || (ptt.current !== null && event.repeat))) {
+                  event.preventDefault();
+                  return;
+                }
+                if (provider?.id === "claude" && event.key === " " && bare && !prompt && !attachments.length && !event.repeat && !voice.listening) {
+                  ptt.current = window.setTimeout(() => {
+                    ptt.current = null;
+                    pttActive.current = true;
+                    if ((field.current?.value ?? "").trim() === "") draft.setText("");
+                    voice.start();
+                  }, 450);
                 }
                 if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
                 }
+              }}
+              onKeyUp={(event) => {
+                if (event.key !== " ") return;
+                clearPTT();
               }}
               id="firstMessage" className="field" name="message" rows={1} maxLength={maxDraftText}
               autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
@@ -243,11 +305,16 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                 )}
               </>
             )}
-            <span className="gap" />
-            {draft.picker}
-            <button type="submit" className="solid send" aria-label="Start session" disabled={!provider || busy || !workspace.trusted || draft.loading || (!prompt.trim() && !attachments.length)}>
-              <Icon name="up" width={2.2} />
-            </button>
+            <div className="right">
+              {voice.listening && <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span>}
+              <button type="button" className={voice.listening ? "mini voiceon" : "mini"} title={voice.listening ? "Stop voice dictation" : "Voice dictation (/voice)"} aria-label={voice.listening ? "Stop voice dictation" : "Voice dictation"} aria-pressed={voice.listening} disabled={!provider || busy || !workspace.trusted} onClick={voice.toggle}>
+                <Icon name="mic" />
+              </button>
+              {draft.picker}
+              <button type="submit" className="solid send" aria-label="Start session" disabled={!provider || busy || !workspace.trusted || draft.loading || (!prompt.trim() && !attachments.length)}>
+                <Icon name="up" width={2.2} />
+              </button>
+            </div>
           </div>
           {slash.hint && <small className="argument">{slash.hint}</small>}
           {problem && (
