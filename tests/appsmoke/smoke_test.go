@@ -302,7 +302,7 @@ func launch(t *testing.T, ctx context.Context, program string, env []string, fre
 		// the old page on a slow machine, they would be gone a moment later.
 		p.run(`window.relaySmokeOld = true; location.replace("/__smoke/reset")`, time.Second)
 		for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			if value, ok := p.run(`return typeof window.relaySmokeOld === "undefined" && document.readyState !== "loading"`, 2*time.Second); ok && string(value) == "true" {
+			if value, ok := p.run(`return typeof window.relaySmokeOld === "undefined" && location.pathname !== "/__smoke/reset" && document.readyState !== "loading"`, 2*time.Second); ok && string(value) == "true" {
 				break
 			}
 			if time.Now().After(deadline) {
