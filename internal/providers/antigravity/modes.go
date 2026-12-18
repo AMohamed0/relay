@@ -169,7 +169,7 @@ func (c *Chat) publishAround() {
 		around.Items = append(around.Items, "Sandbox")
 	}
 	for _, t := range c.bgTasks {
-		if t.Status == "" || t.Status == "running" {
+		if t.Status == "" || t.Status == "running" || t.Status == "in_progress" || t.Status == "pending" {
 			around.Tasks = append(around.Tasks, chat.BackgroundTask{
 				ID: t.ID, Label: t.Command, Kind: "shell",
 				ViewCommand: "tasks",

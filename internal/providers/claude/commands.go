@@ -285,6 +285,18 @@ func (c *Chat) localCommand(id string, run localCommand) {
 		}
 	}
 	c.publishCommands(commands)
+	if run.Command == "model" || run.Command == "effort" {
+		c.mu.Lock()
+		switch run.Command {
+		case "model":
+			c.settings.model = run.Args
+		case "effort":
+			c.settings.effort = run.Args
+		}
+		c.mu.Unlock()
+		c.publishAround()
+		_ = c.requestSettings()
+	}
 }
 
 // Skills are replayed as a user message containing the command name and

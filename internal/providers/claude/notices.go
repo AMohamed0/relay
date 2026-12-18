@@ -193,10 +193,12 @@ func (c *Chat) taskEvent(subtype string, line []byte) {
 	if json.Unmarshal(line, &m) != nil {
 		return
 	}
+	updatedStep := false
 	if m.ToolUseID != "" {
 		c.mu.Lock()
 		item, ok := c.steps[m.ToolUseID]
 		if ok && item.Tool != nil {
+			updatedStep = true
 			tool := *item.Tool
 			if m.AgentType != "" {
 				tool.AgentType = m.AgentType
@@ -231,7 +233,7 @@ func (c *Chat) taskEvent(subtype string, line []byte) {
 			c.mu.Unlock()
 		}
 	}
-	if subtype == "task_notification" && m.Summary != "" && m.ToolUseID == "" {
+	if subtype == "task_notification" && m.Summary != "" && !updatedStep {
 		c.to.Put(chat.Item{
 			ID:   "notice:task:" + m.TaskID + ":" + rand.Text(),
 			Kind: chat.KindNotice,

@@ -74,7 +74,7 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 var defaultStatusItems = []string{"model", "effort", "fast", "thinking", "sandbox", "remote", "context", "goal", "tasks"}
 
 func (c *Chat) statusItemOn(name string) bool {
-	if len(c.statusItems) == 0 {
+	if c.statusItems == nil {
 		return slices.Contains(defaultStatusItems, name)
 	}
 	return slices.Contains(c.statusItems, name)

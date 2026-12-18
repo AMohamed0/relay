@@ -14,13 +14,13 @@ import (
 // the command and hands over the output in the form the terminal uses.
 func (c *Chat) Shell(command string) error {
 	c.mu.Lock()
-	ctx, gone := c.running, c.stdin == nil
+	ctx, dir, gone := c.running, c.Dir, c.stdin == nil
 	c.mu.Unlock()
 	if gone || ctx == nil {
 		return errors.New("Claude Code is not running")
 	}
 	go func() {
-		output := chat.ShellStep(ctx, c.to, c.Dir, c.Env, command)
+		output := chat.ShellStep(ctx, c.to, dir, c.Env, command)
 		// The terminal files a command and its output under these tags.
 		_ = c.say("<bash-input>"+html.EscapeString(command)+"</bash-input>\n<bash-stdout>"+html.EscapeString(output)+"</bash-stdout><bash-stderr></bash-stderr>", false)
 	}()

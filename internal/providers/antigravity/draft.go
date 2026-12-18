@@ -54,18 +54,26 @@ func (c *Chat) attachment(a chat.Attachment) (block, error) {
 		return block{Type: "resource", Resource: &resource{URI: link.String(), MediaType: a.MediaType, Blob: a.Data}}, nil
 	case "mention", "file":
 		if a.Path != "" {
-			path := a.Path
-			if filepath.IsAbs(path) {
-				rel, err := filepath.Rel(c.Dir, path)
-				if err != nil {
-					return block{}, err
+			resolved := a.Path
+			allowed := false
+			if filepath.IsAbs(resolved) {
+				for _, root := range append([]string{c.Dir}, c.extraDirs...) {
+					if root == "" {
+						continue
+					}
+					if rel, err := filepath.Rel(root, resolved); err == nil && filepath.IsLocal(rel) {
+						allowed = true
+						break
+					}
 				}
-				path = rel
+			} else if filepath.IsLocal(resolved) {
+				resolved = filepath.Join(c.Dir, resolved)
+				allowed = true
 			}
-			if !filepath.IsLocal(path) {
+			if !allowed {
 				return block{}, errors.New("choose a file or folder in this workspace")
 			}
-			link := url.URL{Scheme: "file", Path: filepath.Join(c.Dir, path)}
+			link := url.URL{Scheme: "file", Path: resolved}
 			return block{Type: "resource_link", URI: link.String(), Name: a.Name}, nil
 		}
 		if !c.inputs.Embedded {

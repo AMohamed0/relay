@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 type userMessage struct {
@@ -69,8 +71,10 @@ type btwSession struct {
 var agyRef = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$`)
 
 // cli runs a bounded agy management subcommand (mcp, plugin, agent, login, -p /credits).
+// Caller holds c.mu; cli releases c.mu while the subprocess runs so it never blocks the session.
 func (c *Chat) cli(args ...string) ([]byte, error) {
-	if c.Launch.Executable == "" || !filepath.IsAbs(c.Launch.Executable) {
+	exe := c.Launch.Executable
+	if exe == "" || !filepath.IsAbs(exe) {
 		return nil, errors.New("the Antigravity executable is not configured")
 	}
 	parent := context.Background()
@@ -78,12 +82,15 @@ func (c *Chat) cli(args ...string) ([]byte, error) {
 		parent = c.running
 	}
 	dir := c.Dir
+	env := slices.Clone(c.Env)
+	c.mu.Unlock()
+	defer c.mu.Lock()
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, c.Launch.Executable, args...)
+	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Dir = dir
-	if c.Env != nil {
-		cmd.Env = c.Env
+	if env != nil {
+		cmd.Env = env
 	}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -127,6 +134,12 @@ func (c *Chat) Rewind(item, what string) error {
 	if !c.ready {
 		return errors.New("wait for Antigravity to finish starting")
 	}
+	if c.menu.changing {
+		return errChanging
+	}
+	if c.turn != nil {
+		return errors.New("wait for Antigravity to finish this turn and try again")
+	}
 	if what != chat.RewindConversation {
 		return errors.New("conversation-only rewind is supported in Antigravity (file revert is not supported over ACP)")
 	}
@@ -139,6 +152,9 @@ func (c *Chat) Rewind(item, what string) error {
 		"sessionId":  oldSession,
 		"cwd":        c.Dir,
 		"mcpServers": []struct{}{},
+	}
+	if len(c.extraDirs) > 0 {
+		params["additionalDirectories"] = slices.Clone(c.extraDirs)
 	}
 	if idx > 0 && c.userMessages[idx-1].messageID != "" {
 		params["_meta"] = map[string]any{
@@ -153,7 +169,7 @@ func (c *Chat) Rewind(item, what string) error {
 		var copied struct {
 			Session string `json:"sessionId"`
 		}
-		if failed != nil || json.Unmarshal(result, &copied) != nil || copied.Session == "" {
+		if failed != nil || json.Unmarshal(result, &copied) != nil || !events.SafeID(copied.Session) {
 			msg := "Antigravity could not rewind the conversation."
 			if failed != nil {
 				msg += " " + failed.Message
@@ -167,6 +183,10 @@ func (c *Chat) Rewind(item, what string) error {
 		c.to.State(chat.State{Status: chat.StatusIdle})
 		c.notice("Conversation rewound (history only; files were not reverted).", false)
 		if oldSession != "" && oldSession != copied.Session {
+			if c.closedSessions == nil {
+				c.closedSessions = map[string]bool{}
+			}
+			c.closedSessions[oldSession] = true
 			_ = c.call("session/close", map[string]string{"sessionId": oldSession}, func(json.RawMessage, *problem, []byte) {})
 		}
 	})
@@ -237,13 +257,30 @@ func (c *Chat) startBTW(question string) error {
 			c.btws = map[string]*btwSession{}
 		}
 		c.btws[forkID] = &btwSession{cardID: cardID, title: title}
-		_ = c.call("session/set_config_option", option{forkID, "mode", "plan"}, func(json.RawMessage, *problem, []byte) {
-			_ = c.call("session/prompt", struct {
+		failBTW := func(msg string) {
+			delete(c.btws, forkID)
+			if c.closedSessions == nil {
+				c.closedSessions = map[string]bool{}
+			}
+			c.closedSessions[forkID] = true
+			c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: msg}, Warn: true, Done: true})
+			_ = c.call("session/close", map[string]string{"sessionId": forkID}, func(json.RawMessage, *problem, []byte) {})
+		}
+		if err := c.call("session/set_config_option", option{forkID, "mode", "plan"}, func(_ json.RawMessage, failed *problem, _ []byte) {
+			if failed != nil {
+				failBTW("Antigravity could not put /btw into read-only plan mode: " + failed.Message)
+				return
+			}
+			if err := c.call("session/prompt", struct {
 				Session string  `json:"sessionId"`
 				Prompt  []block `json:"prompt"`
 			}{forkID, []block{{Type: "text", Text: question}}}, func(_ json.RawMessage, failed *problem, _ []byte) {
 				side := c.btws[forkID]
 				delete(c.btws, forkID)
+				if c.closedSessions == nil {
+					c.closedSessions = map[string]bool{}
+				}
+				c.closedSessions[forkID] = true
 				body := ""
 				if side != nil {
 					body = strings.TrimSpace(side.text.String())
@@ -256,8 +293,12 @@ func (c *Chat) startBTW(question string) error {
 				}
 				c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: body}, Done: true})
 				_ = c.call("session/close", map[string]string{"sessionId": forkID}, func(json.RawMessage, *problem, []byte) {})
-			})
-		})
+			}); err != nil {
+				failBTW("Antigravity could not send /btw: " + err.Error())
+			}
+		}); err != nil {
+			failBTW("Antigravity could not configure /btw: " + err.Error())
+		}
 	})
 }
 
@@ -317,8 +358,8 @@ func (c *Chat) recordArtifact(s call) {
 	}
 	if !c.recalling && (rec.Feedback || rec.UserFacing || name == "implementation_plan.md") {
 		preview := strings.TrimSpace(in.Content)
-		if len(preview) > 2400 {
-			preview = preview[:2400] + "\n…"
+		if runes := []rune(preview); len(runes) > 2400 {
+			preview = string(runes[:2400]) + "\n…"
 		}
 		card := &chat.Card{
 			Title: "Artifact · " + name,
@@ -345,7 +386,8 @@ func (c *Chat) manageArtifacts(args string) error {
 			case "reject":
 				reply = "Please revise artifact " + name + " before proceeding."
 			case "comment":
-				comment := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(args, "comment"), " "+name))
+				rest := strings.TrimSpace(strings.TrimPrefix(args, fields[0]))
+				comment := strings.TrimSpace(strings.TrimPrefix(rest, name))
 				if comment == "" {
 					return errors.New("write a comment after /artifact comment <name>")
 				}
@@ -540,20 +582,21 @@ func agyPluginsCard(raw []byte) *chat.Card {
 	}
 	sec := chat.Section{}
 	for _, p := range list {
-		name := cmp.Or(p.Name, p.ID)
+		label := cmp.Or(p.Name, p.ID)
+		ref := cmp.Or(p.ID, p.Name)
 		state := "disabled"
-		toggle := chat.Action{Label: "Enable", Command: "plugin", Args: "enable " + name}
+		toggle := chat.Action{Label: "Enable", Command: "plugin", Args: "enable " + ref}
 		if p.Enabled {
 			state = "enabled"
-			toggle = chat.Action{Label: "Disable", Command: "plugin", Args: "disable " + name}
+			toggle = chat.Action{Label: "Disable", Command: "plugin", Args: "disable " + ref}
 		}
 		sec.Rows = append(sec.Rows, chat.Row{
-			Label: name,
+			Label: label,
 			Value: state,
 			Note:  cmp.Or(p.Description, p.Version),
 			Actions: []chat.Action{
 				toggle,
-				{Label: "Uninstall", Command: "plugin", Args: "uninstall " + name, Warn: true},
+				{Label: "Uninstall", Command: "plugin", Args: "uninstall " + ref, Warn: true},
 			},
 		})
 	}
@@ -563,11 +606,12 @@ func agyPluginsCard(raw []byte) *chat.Card {
 
 func (c *Chat) showHooks() {
 	card := &chat.Card{Title: "Hooks"}
-	sources := []struct {
-		title, path string
-	}{
-		{"Workspace hooks", filepath.Join(c.Dir, ".agents", "hooks.json")},
-		{"User hooks", filepath.Join(c.Home, ".gemini", "config", "hooks.json")},
+	var sources []struct{ title, path string }
+	if c.Dir != "" {
+		sources = append(sources, struct{ title, path string }{"Workspace hooks", filepath.Join(c.Dir, ".agents", "hooks.json")})
+	}
+	if c.Home != "" {
+		sources = append(sources, struct{ title, path string }{"User hooks", filepath.Join(c.Home, ".gemini", "config", "hooks.json")})
 	}
 	total := 0
 	for _, src := range sources {
@@ -600,14 +644,53 @@ func (c *Chat) settingsPath() string {
 	return filepath.Join(c.Home, ".gemini", "antigravity-cli", "settings.json")
 }
 
+func writeJSONAtomic(path string, data any) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	out, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".relay-settings-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if _, err := tmp.Write(append(out, '\n')); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
+}
+
 func (c *Chat) managePermissions(args string) error {
 	path := c.settingsPath()
 	if path == "" {
 		return errors.New("home directory is not configured")
 	}
 	data := map[string]any{}
-	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &data)
+	if raw, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			return fmt.Errorf("could not parse %s: %w", path, err)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
 	}
 	perms, _ := data["permissions"].(map[string]any)
 	if perms == nil {
@@ -625,14 +708,7 @@ func (c *Chat) managePermissions(args string) error {
 	}
 	save := func() error {
 		data["permissions"] = perms
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		out, err := json.MarshalIndent(data, "", "  ")
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(path, append(out, '\n'), 0o600)
+		return writeJSONAtomic(path, data)
 	}
 	if args != "" && args != "list" {
 		fields := strings.Fields(args)
@@ -651,7 +727,8 @@ func (c *Chat) managePermissions(args string) error {
 			c.notice("Added "+kind+" rule: "+rule, false)
 		case len(fields) >= 3 && fields[0] == "remove" && (fields[1] == "allow" || fields[1] == "ask" || fields[1] == "deny"):
 			kind := fields[1]
-			rule := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(args, "remove"), " "+kind))
+			rest := strings.TrimSpace(strings.TrimPrefix(args, fields[0]))
+			rule := strings.TrimSpace(strings.TrimPrefix(rest, kind))
 			list := slices.DeleteFunc(readList(kind), func(s string) bool { return s == rule })
 			perms[kind] = list
 			if err := save(); err != nil {
@@ -691,22 +768,22 @@ func (c *Chat) manageSandbox(args string) error {
 		return errors.New("home directory is not configured")
 	}
 	data := map[string]any{}
-	if raw, err := os.ReadFile(path); err == nil && len(raw) > 0 {
-		_ = json.Unmarshal(raw, &data)
+	if raw, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			return fmt.Errorf("could not parse %s: %w", path, err)
+		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return err
 	}
-	enabled, _ := data["enableTerminalSandbox"].(bool)
+	enabled, hasKey := data["enableTerminalSandbox"].(bool)
+	if !hasKey {
+		enabled = c.sandbox || c.Launch.Sandbox
+	}
 	val := strings.ToLower(strings.TrimSpace(args))
 	if val == "on" || val == "off" {
 		enabled = val == "on"
 		data["enableTerminalSandbox"] = enabled
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		out, err := json.MarshalIndent(data, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
+		if err := writeJSONAtomic(path, data); err != nil {
 			return err
 		}
 		c.sandbox = enabled
@@ -716,7 +793,7 @@ func (c *Chat) manageSandbox(args string) error {
 	}
 	state := "Off"
 	toggle := chat.Action{Label: "Enable sandbox", Command: "sandbox", Args: "on"}
-	if enabled || c.Launch.Sandbox {
+	if enabled {
 		state = "Enabled"
 		toggle = chat.Action{Label: "Disable sandbox", Command: "sandbox", Args: "off"}
 	}
