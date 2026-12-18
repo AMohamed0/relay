@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -182,7 +183,8 @@ func (c *Chat) Slash(name, args string) error {
 			if c.menu.effort != "" {
 				settings = append(settings, c.menu.effort+" thinking")
 			}
-			c.notice(strings.Join(append(settings, c.Launch.Mode+" mode"), " · "), false)
+			mode := cmp.Or(c.menu.mode, c.Launch.Mode)
+			c.notice(strings.Join(append(settings, mode+" mode"), " · "), false)
 		} else if u := c.menu.context; u.Size > 0 {
 			c.notice(fmt.Sprintf("Using %d of %d context tokens.", u.Used, u.Size), false)
 		} else {

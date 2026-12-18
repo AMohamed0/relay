@@ -149,3 +149,10 @@ func (s notificationStarter) ServiceStartup(ctx context.Context, options applica
 	s.alerts.ready.Store(true)
 	return nil
 }
+
+func (s notificationStarter) ServiceShutdown() error {
+	if !s.alerts.ready.Swap(false) {
+		return nil
+	}
+	return s.alerts.service.ServiceShutdown()
+}

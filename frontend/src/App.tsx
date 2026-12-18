@@ -39,7 +39,7 @@ export type Dialog =
 
 export function Mini({ icon, label, on = false, onClick }: { icon: IconName; label: string; on?: boolean; onClick: () => void }) {
   return (
-    <button type="button" className={"mini" + (on ? " on" : "")} aria-label={label} title={label} aria-pressed={on || undefined} onClick={onClick}>
+    <button type="button" className={"mini" + (on ? " on" : "")} aria-label={label} title={label} aria-pressed={on || undefined} onClick={() => onClick()}>
       <Icon name={icon} />
     </button>
   );
@@ -186,7 +186,7 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
             </>
           )}
           {peers && <Mini icon="split" label={place.split ? "Close split" : "Split view"} on={place.split} onClick={actions.split} />}
-          <Mini icon="inspector" label="Toggle inspector" on={s.inspector && !place.split} onClick={actions.inspector} />
+          <Mini icon="inspector" label="Toggle inspector" on={s.inspector && !place.split} onClick={() => actions.inspector()} />
         </>
       )}
     </header>

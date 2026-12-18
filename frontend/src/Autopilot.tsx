@@ -67,7 +67,10 @@ export function Autopilot({ s }: { s: State }) {
         (list) => current && setRoutes(list),
         (error) => current && setProblem(message(error)),
       );
-      if (workspace) void Service.Steps(workspace.id).then((list) => current && setSteps(list));
+      if (workspace) void Service.Steps(workspace.id).then(
+        (list) => current && setSteps(list),
+        (error) => current && setProblem(message(error)),
+      );
     };
     read();
     // Limits and the log move while the person is elsewhere.

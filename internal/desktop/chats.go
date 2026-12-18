@@ -31,8 +31,9 @@ type ChatEvent struct {
 type Chats struct {
 	Backend *Backend
 
-	mu    sync.Mutex
-	views map[string]*conversation
+	mu     sync.Mutex
+	closed bool
+	views  map[string]*conversation
 }
 
 // conversation is one view's connection to a session's host.
@@ -89,6 +90,11 @@ func (c *Chats) Open(ctx context.Context, session string) (string, error) {
 	id := hex.EncodeToString(random[:])
 	one := &conversation{session: session, conn: conn, done: make(chan struct{})}
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		conn.Close()
+		return "", errors.New("Relay is shutting down")
+	}
 	if c.views == nil {
 		c.views = map[string]*conversation{}
 	}
@@ -186,6 +192,7 @@ func (one *conversation) send(command chat.Command) error {
 	}
 	one.writing.Lock()
 	defer one.writing.Unlock()
+	_ = one.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err = one.conn.Write(append(line, '\n'))
 	return err
 }
@@ -340,6 +347,7 @@ func (c *Chats) Close(view string) {
 // ServiceShutdown closes every view when the app quits.
 func (c *Chats) ServiceShutdown() error {
 	c.mu.Lock()
+	c.closed = true
 	views := c.views
 	c.views = nil
 	c.mu.Unlock()

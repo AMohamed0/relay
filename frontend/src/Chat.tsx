@@ -181,8 +181,9 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
     let open = "";
     let closed = false;
     let retry = 0;
-    // Changes can arrive before Open returns the view's ID. They wait here.
+    // Changes or an immediate close can arrive before Open returns the view's ID.
     let early: ChatEvent[] = [];
+    const earlyEnded = new Set<string>();
     const take = (event: ChatEvent) => {
       if (event.updates?.length) conversation.apply(event.updates);
       if (event.problem) setRefusal((now) => ({ text: event.problem, count: now.count + 1 }));
@@ -196,7 +197,11 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
     });
     // The provider's program has gone. If the session is still live, it is being started again: look in a moment.
     const offEnd = Events.On(RelayChatEnded, (event) => {
-      if (!open || event.data !== open) return;
+      if (!open) {
+        if (typeof event.data === "string") earlyEnded.add(event.data);
+        return;
+      }
+      if (event.data !== open) return;
       open = "";
       onView("");
       again();
@@ -204,11 +209,18 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
     Chats.Open(session.id).then(
       (id) => {
         if (closed) return void Chats.Close(id);
+        for (const event of early) if (event.view === id) take(event);
+        early = [];
+        if (earlyEnded.has(id)) {
+          earlyEnded.clear();
+          onView("");
+          again();
+          return;
+        }
+        earlyEnded.clear();
         open = id;
         setTrouble("");
         onView(id);
-        for (const event of early) if (event.view === id) take(event);
-        early = [];
       },
       // The core refused, most likely because the program just ended. Ask again in a moment, not in a tight loop.
       (error) => {

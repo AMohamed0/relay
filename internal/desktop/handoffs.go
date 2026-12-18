@@ -174,6 +174,16 @@ func (h *Handoffs) PreviewReturn(ctx context.Context, to string) (HandoffPreview
 	if err != nil {
 		return HandoffPreview{}, err
 	}
+	target, err := h.Backend.Store.Session(ctx, to)
+	if err != nil {
+		return HandoffPreview{}, err
+	}
+	if !target.Ended.IsZero() {
+		return HandoffPreview{}, errors.New(say(handoff.ErrEnded))
+	}
+	if w.Holder == to {
+		return HandoffPreview{}, errors.New(say(handoff.ErrHolds))
+	}
 	// The session that holds the work now is the one whose progress goes back.
 	if current, err := handoffs.Current(ctx, w.Holder); err != nil {
 		return HandoffPreview{}, errors.New(say(err))
@@ -215,12 +225,14 @@ func (h *Handoffs) Approve(ctx context.Context, id string) (Session, error) {
 	}
 	// A session that was parked with its program still running is at rest
 	// now. Its message need not wait for the next time it reports.
+	var deliverErr error
 	if receiver.Live && (receiver.Status == "idle" || receiver.Status == "done") {
-		if err := sessions.deliver(ctx, receiver.ID, receiver.Terminal, receiver.Status); err != nil {
-			return Session{}, err
-		}
+		deliverErr = sessions.deliver(ctx, receiver.ID, receiver.Terminal, receiver.Status)
 	}
 	TellInbox(h.Backend)
+	if deliverErr != nil {
+		return Session{}, deliverErr
+	}
 	return receiver, nil
 }
 

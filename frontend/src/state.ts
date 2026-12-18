@@ -71,8 +71,20 @@ const defaults: Layout = {
 
 function remembered(): Layout {
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
-    return { ...defaults, ...(saved && typeof saved === "object" ? saved : {}) };
+    const raw = JSON.parse(localStorage.getItem(key) ?? "{}");
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaults;
+    const saved = raw as Partial<Layout>;
+    return {
+      theme: saved.theme === "paper" || saved.theme === "midnight" ? saved.theme : defaults.theme,
+      rail: typeof saved.rail === "boolean" ? saved.rail : defaults.rail,
+      inspector: typeof saved.inspector === "boolean" ? saved.inspector : defaults.inspector,
+      still: typeof saved.still === "boolean" ? saved.still : defaults.still,
+      workspace: typeof saved.workspace === "string" || saved.workspace === null ? saved.workspace : defaults.workspace,
+      closed: Array.isArray(saved.closed) ? saved.closed.filter((id): id is string => typeof id === "string") : defaults.closed,
+      places: saved.places && typeof saved.places === "object" && !Array.isArray(saved.places) ? saved.places : defaults.places,
+      provider: typeof saved.provider === "string" ? saved.provider : defaults.provider,
+      modes: saved.modes && typeof saved.modes === "object" && !Array.isArray(saved.modes) ? saved.modes : defaults.modes,
+    };
   } catch {
     return defaults;
   }
@@ -84,7 +96,11 @@ const listeners = new Set<() => void>();
 function set(change: Partial<State>) {
   state = { ...state, ...change };
   const { theme, rail, inspector, still, workspace, closed, places, provider, modes } = state;
-  localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, still, workspace, closed, places, provider, modes }));
+  try {
+    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, still, workspace, closed, places, provider, modes }));
+  } catch {
+    // Storage failures must never stop the window from updating.
+  }
   for (const listener of listeners) listener();
 }
 
@@ -211,12 +227,19 @@ export const actions = {
   theme() {
     set({ theme: state.theme === "midnight" ? "paper" : "midnight" });
   },
-  rail(open = !state.rail) {
-    set({ rail: open });
+  rail(open?: boolean) {
+    set({ rail: typeof open === "boolean" ? open : !state.rail });
   },
   // inspector shows or hides the inspector. Without a say it switches.
-  inspector(open = !state.inspector) {
-    set({ inspector: open });
+  // In split view the inspector is hidden, so toggling it exits split view and shows it.
+  inspector(open?: boolean) {
+    const splitOpen = state.workspace != null && placeOf(state, state.workspace).split && sessionsIn(state, state.workspace).length > 1;
+    if (splitOpen && open !== false) {
+      place(state.workspace!, { split: false });
+      set({ inspector: true });
+      return;
+    }
+    set({ inspector: typeof open === "boolean" ? open : !state.inspector });
   },
   still(on: boolean) {
     set({ still: on });
@@ -310,9 +333,12 @@ export const actions = {
   async end(id: string) {
     const ended = await Sessions.End(id);
     merge(ended);
+    const remaining = sessionsIn(state, ended.workspace);
     // The window moves on to a session that is still open, if the workspace has one.
     if (placeOf(state, ended.workspace).active === id) {
-      place(ended.workspace, { active: sessionsIn(state, ended.workspace).at(-1)?.id ?? null, split: false });
+      place(ended.workspace, { active: remaining.at(-1)?.id ?? null, split: false });
+    } else if (remaining.length < 2 && placeOf(state, ended.workspace).split) {
+      place(ended.workspace, { split: false });
     }
   },
   async rename(id: string, title: string) {

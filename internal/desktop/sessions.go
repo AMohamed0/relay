@@ -299,6 +299,9 @@ func (s *Sessions) Send(ctx context.Context, id, text string) error {
 	if !now.Live {
 		return errors.New("this session's program is not running")
 	}
+	if now.Parked {
+		return ErrParked
+	}
 	client, err := terminal.Dial(ctx, s.Backend.Socket)
 	if err != nil {
 		return err

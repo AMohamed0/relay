@@ -307,7 +307,10 @@ func (c *Chat) Slash(name, args string) error {
 			Card: &chat.Card{Title: "Context window", Sections: []chat.Section{{Rows: []chat.Row{{Label: "Context window", Value: s.usage.window()}}}}}})
 		return nil
 	case "pwd", "cwd":
-		c.note("", c.root, false)
+		c.mu.Lock()
+		root := c.root
+		c.mu.Unlock()
+		c.note("", root, false)
 		return nil
 	case "cd":
 		return c.changeDir(thread, args)

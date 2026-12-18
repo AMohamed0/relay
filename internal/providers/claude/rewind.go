@@ -47,8 +47,8 @@ func (c *Chat) Rewind(item, what string) error {
 		}
 		instruction := "Summarize the conversation " + direction + " the selected prompt."
 		if snippet := strings.TrimSpace(strings.SplitN(prompt, "\n", 2)[0]); snippet != "" {
-			if len(snippet) > 120 {
-				snippet = snippet[:120] + "…"
+			if runes := []rune(snippet); len(runes) > 120 {
+				snippet = string(runes[:120]) + "…"
 			}
 			instruction = fmt.Sprintf("Summarize the conversation %s the user prompt %q.", direction, snippet)
 		}

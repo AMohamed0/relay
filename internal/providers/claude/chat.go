@@ -217,6 +217,9 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		}
 	}
 	gone := cmd.Wait()
+	c.mu.Lock()
+	c.stdin = nil
+	c.mu.Unlock()
 	to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
 	if ctx.Err() != nil {
 		// It was asked to stop, so how it left is no failure.
@@ -350,6 +353,9 @@ func (c *Chat) Answer(a chat.Command) error {
 		c.mu.Lock()
 		shown := c.shown[a.Ask]
 		c.mu.Unlock()
+		if shown.Ask == nil {
+			return errors.New("Claude Code is no longer waiting for that answer")
+		}
 		var err error
 		if response, said, err = elicitAnswer(asked, shown.Ask, a); err != nil {
 			c.mu.Lock()

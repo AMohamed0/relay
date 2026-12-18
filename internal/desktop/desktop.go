@@ -31,6 +31,9 @@ const (
 	// UsageChanged carries every provider's allowance whenever a limit is
 	// read, and whenever time alone changes what a reading means.
 	UsageChanged = "relay:usage-changed"
+	// VoiceUpdated carries live speech-to-text transcripts and state from
+	// macOS Speech Recognition.
+	VoiceUpdated = "relay:voice-updated"
 )
 
 func init() {
@@ -39,6 +42,7 @@ func init() {
 	application.RegisterEvent[string](ChatEnded)
 	application.RegisterEvent[application.Void](InboxChanged)
 	application.RegisterEvent[[]Allowance](UsageChanged)
+	application.RegisterEvent[VoiceEvent](VoiceUpdated)
 }
 
 // Backend is what the services share.
@@ -77,5 +81,6 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 		application.NewService(&Handoffs{Backend: b}),
 		application.NewService(&Usage{Backend: b}),
 		application.NewService(&Crashes{Backend: b}),
+		application.NewService(&Voice{Backend: b}),
 	}, sessions, workspaces
 }

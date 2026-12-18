@@ -13,7 +13,7 @@ import type { Action as CardAction } from "../bindings/github.com/AMohamed0/rela
 
 // Explicit management commands that card buttons may invoke on user click.
 const CARD_COMMANDS = new Set([
-  "tasks", "ps", "mcp", "plugin", "plugins", "login", "logout",
+  "tasks", "ps", "stop", "mcp", "plugin", "plugins", "login", "logout",
   "agents", "subagents", "hooks", "permissions", "memories",
   "approve", "artifact", "statusline", "title", "goal",
   "archive", "delete", "remote-control", "sandbox", "add-dir", "cd",
@@ -163,6 +163,18 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
   const images = (tool.images ?? []).filter((src) => src.startsWith("data:image/"));
   const listed = (item.tasks?.length ?? 0) > 0;
   const folds = body || long || listed || images.length > 0 || !!tool.progress || helpers.length > 0;
+  const matchInStep =
+    query !== "" &&
+    (holds(query, tool.progress ?? "") ||
+      holds(query, command) ||
+      holds(query, tool.diff) ||
+      holds(query, tool.output.replace(colourCodes, "")) ||
+      (item.tasks?.some((t) => holds(query, t.text)) ?? false) ||
+      helpers.some((id) => {
+        const sub = conversation.item(id);
+        return !!sub && (holds(query, sub.text) || holds(query, sub.tool?.title ?? "") || holds(query, sub.tool?.output ?? "") || holds(query, sub.tool?.diff ?? ""));
+      }));
+  const shown = open || matchInStep;
   const verb = tool.status === "running" ? (running[tool.verb] ?? tool.verb) : tool.verb;
   const meta: string[] = [];
   if (tool.agentType) meta.push(tool.agentType);
@@ -180,7 +192,7 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
   return (
     <Row item={item} look={"tool" + (tool.status ? " " + tool.status : "")}>
       {folds ? (
-        <button type="button" className="head" aria-expanded={open} title={command} onClick={() => setOpen(!open)}>
+        <button type="button" className="head" aria-expanded={shown} title={command} onClick={() => setOpen(!shown)}>
           {heading}
         </button>
       ) : (
@@ -188,9 +200,9 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
           {heading}
         </div>
       )}
-      {open && tool.progress && <p className="agentprogress">{tool.progress}</p>}
-      {open && long && <pre className="code command">{command}</pre>}
-      {open && listed && (
+      {shown && tool.progress && <p className="agentprogress">{tool.progress}</p>}
+      {shown && long && <pre className="code command">{command}</pre>}
+      {shown && listed && (
         <ul className="tasks">
           {item.tasks!.map((task, i) => (
             <li key={i + task.text} className={task.state}>
@@ -201,15 +213,15 @@ function Step({ conversation, item, tool }: { conversation: Conversation; item: 
           ))}
         </ul>
       )}
-      {open && body && <Body tool={tool} query={query} />}
-      {open && images.length > 0 && (
+      {shown && body && <Body tool={tool} query={query} />}
+      {shown && images.length > 0 && (
         <div className="toolimages">
           {images.map((src, i) => (
             <img key={i} src={src} alt={"Screenshot " + (i + 1)} loading="lazy" />
           ))}
         </div>
       )}
-      {open && helpers.length > 0 && (
+      {shown && helpers.length > 0 && (
         <div className="under" role="group" aria-label={"What the helper did for " + command.split("\n", 1)[0]}>
           {helpers.map((id) => (
             <Entry key={id} conversation={conversation} id={id} />

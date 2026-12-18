@@ -29,6 +29,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	}
 	c.mu.Lock()
 	agents := c.agents
+	dir := c.Dir
 	c.mu.Unlock()
 	var blocks []map[string]any
 	var mentions []string
@@ -40,7 +41,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 			}
 			// Claude also expands @agent-X as a file if agent-X exists.
 			ref := "agent-" + a.Name
-			if _, err := os.Lstat(filepath.Join(c.Dir, ref)); !os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(dir, ref)); !os.IsNotExist(err) {
 				return fmt.Errorf("cannot mention %s because Claude Code may also read the workspace path %q", a.Name, ref)
 			}
 			mentions = append(mentions, "@"+ref)
@@ -50,7 +51,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 			}})
 		case "file", "mention":
 			if a.Path != "" {
-				rel, err := filepath.Rel(c.Dir, a.Path)
+				rel, err := filepath.Rel(dir, a.Path)
 				if err != nil || !filepath.IsLocal(rel) || rel == "." || !filepath.IsAbs(a.Path) {
 					return errors.New("choose a file or folder in this workspace")
 				}

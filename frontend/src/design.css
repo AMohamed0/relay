@@ -368,13 +368,13 @@ dialog::backdrop{background:#07080ea6}
  .rail{width:200px}.rail kbd,.lights{display:none}.pill.live{font-size:0;gap:0;padding:0 9px}
 }
 @media(max-width:800px){
- .inspect{position:absolute;right:0;top:0;bottom:0;width:min(300px,90%);background:var(--base);box-shadow:-4px 0 12px #0002;z-index:2}
+ .inspect{position:absolute;right:0;top:0;bottom:0;width:min(300px,90%);background:var(--base);box-shadow:-4px 0 12px #0002;z-index:6}
  .pane+.pane{border-top:1px solid var(--line);border-left:none}.panes{flex-direction:column}
- .composer .between span:nth-of-type(2),.toolbar .separator{display:none}
+ .composer .between>span:nth-of-type(2):not(.gap):not(.attach),.toolbar .separator{display:none}
  table.rows th:nth-child(5),table.rows td:nth-child(5){display:none}
 }
 @media(max-width:630px){
- .rail{position:absolute;inset:0 auto 0 0;background:var(--side);z-index:3;width:min(305px,95%);box-shadow:0 0 0 100vw #0005}
+ .rail{position:absolute;inset:0 auto 0 0;background:var(--side);z-index:7;width:min(305px,95%);box-shadow:0 0 0 100vw #0005}
  .surface{margin:0;border-radius:0}.toolbar{gap:2px;padding:0 7px}
  .page{padding-inline:13px}.chart{padding-inline:10px}.legend{gap:8px}
  .buttons{flex-wrap:wrap}.reminder img,.transfer .agent{display:none}

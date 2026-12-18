@@ -88,15 +88,16 @@ type Chat struct {
 	broken error
 	// parity state: auth methods, plan tier, user prompts (for /rewind),
 	// artifacts, subagents, background tasks, /btw forks and extra dirs.
-	authMethods  []authMethod
-	tier         planTier
-	userMessages []userMessage
-	artifacts    []artifactRecord
-	subagents    []subagentRecord
-	bgTasks      []bgTaskRecord
-	btws         map[string]*btwSession
-	extraDirs    []string
-	sandbox      bool
+	authMethods    []authMethod
+	tier           planTier
+	userMessages   []userMessage
+	artifacts      []artifactRecord
+	subagents      []subagentRecord
+	bgTasks        []bgTaskRecord
+	btws           map[string]*btwSession
+	closedSessions map[string]bool
+	extraDirs      []string
+	sandbox        bool
 }
 
 // turn is one prompt and what agy makes of it.
@@ -713,8 +714,10 @@ func (c *Chat) update(params json.RawMessage, line []byte) {
 	if json.Unmarshal(params, &p) != nil || json.Unmarshal(p.Update, &kind) != nil {
 		return
 	}
-	if p.Session != "" && p.Session != c.session && c.handleBTWUpdate(p.Session, p.Update) {
-		return
+	if p.Session != "" && p.Session != c.session {
+		if c.handleBTWUpdate(p.Session, p.Update) || c.closedSessions[p.Session] {
+			return
+		}
 	}
 	switch kind.Is {
 	case "available_commands_update":
@@ -1343,6 +1346,16 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		c.to.Put(chat.Item{ID: id, Kind: chat.KindTool, Tool: &tool, Done: true})
 	}
 	c.steps, c.denied = map[string]*call{}, map[string]bool{}
+	changedBg := false
+	for i := range c.bgTasks {
+		if c.bgTasks[i].Status == "" || c.bgTasks[i].Status == "running" || c.bgTasks[i].Status == "in_progress" || c.bgTasks[i].Status == "pending" {
+			c.bgTasks[i].Status = "completed"
+			changedBg = true
+		}
+	}
+	if changedBg {
+		c.publishAround()
+	}
 	var r struct {
 		Stop  string `json:"stopReason"`
 		Usage *struct {

@@ -101,7 +101,7 @@ function Entry({ s, item, now }: { s: State; item: InboxItem; now: number }) {
               className="line"
               onClick={() => {
                 // Opening the delegation from its report is reading the report.
-                if (!item.read) void actions.markRead(item.id);
+                if (!item.read) void actions.markRead(item.id).catch(() => undefined);
                 actions.pick(worker);
               }}
             >

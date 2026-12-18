@@ -415,6 +415,7 @@ func (c *Chat) admit() {
 	c.held = nil
 	c.mu.Unlock()
 	c.discover()
+	c.publishAround()
 	c.to.State(chat.State{Status: chat.StatusIdle})
 	for _, text := range held {
 		if err := c.Send(text); err != nil {
@@ -544,11 +545,12 @@ func (c *Chat) enter(turn string) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.turn = turn
 	if c.over == nil {
 		c.over = make(chan struct{})
 	}
+	c.mu.Unlock()
+	c.publishAround()
 }
 
 // Interrupt stops the turn Codex is in. With no turn there is nothing to stop.
@@ -696,6 +698,7 @@ func (c *Chat) settle(ask, said string) {
 	answered.Answer = said
 	item.Ask, item.Done = &answered, true
 	c.to.Put(item)
+	c.publishAround()
 }
 
 // resume says what Codex is doing while a turn goes on: waiting, as long as
@@ -1381,6 +1384,7 @@ func (c *Chat) ended(t turn, line []byte) {
 	waiting, running, writing := c.shown, c.steps, c.writing
 	c.asks, c.shown, c.steps, c.writing = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}, map[string]bool{}
 	c.mu.Unlock()
+	c.publishAround()
 	for _, item := range waiting {
 		answered := *item.Ask
 		answered.Answer = "No longer needed"
@@ -1584,6 +1588,7 @@ func (c *Chat) put(m message, waiting request, ask chat.Ask, thread, turn, tool,
 	c.to.Put(item)
 	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: session, Turn: turn, Tool: tool, ToolUse: use, Detail: ask.Detail, Digest: digest(line)})
 	c.resume()
+	c.publishAround()
 }
 
 // command reads the command an approval is for. The older request gives it

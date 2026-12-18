@@ -82,8 +82,15 @@ func (c *Chat) extra(name, args string) (bool, error) {
 		c.questions[id] = question
 		c.mu.Unlock()
 		c.to.Put(chat.Item{ID: "card:" + id, Kind: chat.KindCard, Card: &chat.Card{Title: "/btw " + question, Body: "Answering…"}})
-		return true, c.write(map[string]any{"type": "control_request", "request_id": extraRequest + id,
-			"request": map[string]any{"subtype": "side_question", "question": question, "history": history}})
+		if err := c.write(map[string]any{"type": "control_request", "request_id": extraRequest + id,
+			"request": map[string]any{"subtype": "side_question", "question": question, "history": history}}); err != nil {
+			c.mu.Lock()
+			delete(c.questions, id)
+			c.mu.Unlock()
+			c.to.Put(chat.Item{ID: "card:" + id, Kind: chat.KindCard, Card: &chat.Card{Title: "/btw " + question, Body: err.Error()}, Warn: true, Done: true})
+			return true, err
+		}
+		return true, nil
 	case "export":
 		file := strings.TrimSpace(args)
 		if file != "" && (!filepath.IsLocal(file) || strings.ContainsAny(file, "\n\r:")) {
@@ -92,7 +99,15 @@ func (c *Chat) extra(name, args string) (bool, error) {
 		c.mu.Lock()
 		c.exports = append(c.exports, file)
 		c.mu.Unlock()
-		return true, ask("export", map[string]any{"subtype": "export_conversation"})
+		if err := ask("export", map[string]any{"subtype": "export_conversation"}); err != nil {
+			c.mu.Lock()
+			if len(c.exports) > 0 {
+				c.exports = c.exports[:len(c.exports)-1]
+			}
+			c.mu.Unlock()
+			return true, err
+		}
+		return true, nil
 	case "memory":
 		return true, ask("memory", map[string]any{"subtype": "get_context_usage", "detail": "summary"})
 	case "add-dir":
@@ -584,7 +599,7 @@ func (c *Chat) configureStatusLine(args string) error {
 			return errors.New("unknown status line item; choose from: " + strings.Join(defaultStatusItems, ", "))
 		}
 		c.mu.Lock()
-		if len(c.statusItems) == 0 {
+		if c.statusItems == nil {
 			c.statusItems = slices.Clone(defaultStatusItems)
 		}
 		has := slices.Contains(c.statusItems, fields[0])
@@ -592,6 +607,9 @@ func (c *Chat) configureStatusLine(args string) error {
 			c.statusItems = append(c.statusItems, fields[0])
 		} else if fields[1] == "off" && has {
 			c.statusItems = slices.DeleteFunc(c.statusItems, func(s string) bool { return s == fields[0] })
+			if c.statusItems == nil {
+				c.statusItems = []string{}
+			}
 		}
 		c.mu.Unlock()
 		c.publishAround()

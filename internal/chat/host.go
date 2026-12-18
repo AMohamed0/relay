@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -41,6 +40,7 @@ type Host struct {
 	Now func() time.Time
 
 	mu        sync.Mutex
+	termMu    sync.Mutex
 	items     []Item
 	commands  []SlashCommand
 	modes     *Modes
@@ -162,8 +162,8 @@ func (h *Host) Output(id, text string) {
 
 // State says what the provider is doing, to the listeners and to the core.
 func (h *Host) State(s State) {
+	var osc string
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if s.Status == StatusWorking && s.SinceMs == 0 {
 		if h.state.Status == StatusWorking {
 			s.SinceMs = h.state.SinceMs
@@ -172,6 +172,7 @@ func (h *Host) State(s State) {
 		}
 	}
 	if s == h.state {
+		h.mu.Unlock()
 		return
 	}
 	h.state = s
@@ -182,8 +183,14 @@ func (h *Host) State(s State) {
 	}
 	if h.Terminal != nil && word != "" && word != h.said {
 		h.said = word
+		osc = "\x1b]7501;state=" + word + "\x1b\\"
+	}
+	h.mu.Unlock()
+	if osc != "" {
 		// OSC 7501 is how a program tells Relay's core its own status.
-		fmt.Fprintf(h.Terminal, "\x1b]7501;state=%s\x1b\\", word)
+		h.termMu.Lock()
+		_, _ = io.WriteString(h.Terminal, osc)
+		h.termMu.Unlock()
 	}
 }
 
@@ -303,6 +310,8 @@ type Reply struct {
 // follow serves one listener until it leaves.
 func (h *Host) follow(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	one := &listener{updates: make(chan Update, backlog)}
 	h.mu.Lock()
 	if h.listeners == nil {

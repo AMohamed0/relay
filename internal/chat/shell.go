@@ -38,11 +38,13 @@ func Shell(ctx context.Context, dir string, env []string, command string) (outpu
 	err = cmd.Run()
 	var exit *exec.ExitError
 	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		err = errors.New("the command was stopped after " + shellTime.String())
+	case ctx.Err() != nil:
+		err = errors.New("the command was stopped")
 	case errors.As(err, &exit):
 		// A command that fails is told by its exit code, and is no failure of Relay's.
 		code, err = exit.ExitCode(), nil
-	case ctx.Err() != nil:
-		err = errors.New("the command was stopped after " + shellTime.String())
 	}
 	return out.String(), code, err
 }

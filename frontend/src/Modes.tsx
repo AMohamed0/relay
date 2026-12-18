@@ -18,11 +18,22 @@ const acceptedKey = "relay.modes.accepted.";
 const remembers = (provider: string) => provider === "claude";
 
 export function accepted(provider: string, mode: Mode): boolean {
-  return !mode.confirm || (remembers(provider) && localStorage.getItem(acceptedKey + provider + "." + mode.id) === "yes");
+  if (!mode.confirm) return true;
+  if (!remembers(provider)) return false;
+  try {
+    return localStorage.getItem(acceptedKey + provider + "." + mode.id) === "yes";
+  } catch {
+    return false;
+  }
 }
 
 export function accept(provider: string, mode: Mode) {
-  if (remembers(provider)) localStorage.setItem(acceptedKey + provider + "." + mode.id, "yes");
+  if (!remembers(provider)) return;
+  try {
+    localStorage.setItem(acceptedKey + provider + "." + mode.id, "yes");
+  } catch {
+    // Storage failures must not prevent applying the accepted mode.
+  }
 }
 
 // Warning is a provider's own question before a mode is entered, in its own words.
@@ -51,6 +62,7 @@ type Box = {
   conversation: Conversation;
   view: string;
   provider: string;
+  providerName?: string;
   field: React.RefObject<HTMLTextAreaElement | null>;
   disabled: boolean;
   problem: (text: string) => void;
@@ -59,7 +71,7 @@ type Box = {
   placed?: string;
 };
 
-export function useModes({ conversation, view, provider, field, disabled, problem, placed }: Box) {
+export function useModes({ conversation, view, provider, providerName, field, disabled, problem, placed }: Box) {
   const modes = useOffered(conversation);
   const [listed, setListed] = useState(false);
   const [asking, setAsking] = useState<Mode>();
@@ -104,12 +116,12 @@ export function useModes({ conversation, view, provider, field, disabled, proble
     setListed(true);
   }
 
-  function key(event: KeyboardEvent<HTMLTextAreaElement>) {
+  function key(event: KeyboardEvent<HTMLElement>) {
     if (!modes || disabled) return false;
     if (asking && event.key === "Escape") setAsking(undefined);
     else if (listed && event.key === "Escape") setListed(false);
-    else if (listed && (event.key === "ArrowUp" || event.key === "ArrowDown")) setActive((active + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
-    else if (listed && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) pick(options[active].id);
+    else if (listed && options.length > 0 && (event.key === "ArrowUp" || event.key === "ArrowDown")) setActive((active + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length);
+    else if (listed && options.length > 0 && (event.key === "Enter" || event.key === "Tab") && !event.shiftKey) pick(options[active].id);
     else if (event.key === "Tab" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) { if (!step()) return false; }
     else return false;
     event.preventDefault();
@@ -141,8 +153,8 @@ export function useModes({ conversation, view, provider, field, disabled, proble
   const named = cycles && !!modes?.key && (modes.at ? !!modes.atLabel : true);
   const line = modes && current && (
     <button type="button" className={"modeline" + (current.open || modes.flag ? " open" : "")} disabled={disabled} aria-haspopup="listbox" aria-expanded={listed}
-      title={cycles ? "Shift+Tab to cycle" : "Change what " + provider + " may do without asking"}
-      onClick={() => (listed ? setListed(false) : open())} onBlur={() => setListed(false)}>
+      title={cycles ? "Shift+Tab to cycle" : "Change what " + (providerName ?? provider) + " may do without asking"}
+      onClick={() => (listed ? setListed(false) : open())} onKeyDown={key} onBlur={() => setListed(false)}>
       <span className="now">{(current.hint !== placed && current.hint) || current.label}</span>
       {modes.flag && <i className="flag">{modes.flag}</i>}
       {modes.atLabel && <i>{modes.atLabel}</i>}

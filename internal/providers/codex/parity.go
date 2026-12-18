@@ -63,14 +63,14 @@ var titleItems = []string{
 var defaultCodexTitle = []string{"activity", "thread-name", "project-name"}
 
 func (c *Chat) activeStatusItems() []string {
-	if len(c.statusLine) > 0 {
+	if c.statusLine != nil {
 		return c.statusLine
 	}
 	return defaultCodexStatusLine
 }
 
 func (c *Chat) activeTitleItems() []string {
-	if len(c.titleLine) > 0 {
+	if c.titleLine != nil {
 		return c.titleLine
 	}
 	return defaultCodexTitle
@@ -216,8 +216,8 @@ func (c *Chat) buildTitleLocked() string {
 		if item == "thread-name" || item == "thread-title" || item == "thread" {
 			limit = 48
 		}
-		if len(v) > limit {
-			v = v[:limit] + "…"
+		if runes := []rune(v); len(runes) > limit {
+			v = string(runes[:limit]) + "…"
 		}
 		parts = append(parts, v)
 	}
@@ -248,7 +248,7 @@ func (c *Chat) startSide(thread, title, prompt string) error {
 		}
 		c.sides[sideID] = &sideSession{cardID: cardID, title: title}
 		c.mu.Unlock()
-		_ = c.call("turn/start", map[string]any{
+		if err := c.call("turn/start", map[string]any{
 			"threadId": sideID,
 			"input":    []map[string]string{{"type": "text", "text": prompt}},
 		}, func(_ json.RawMessage, no *refusal) {
@@ -258,7 +258,12 @@ func (c *Chat) startSide(thread, title, prompt string) error {
 				c.mu.Unlock()
 				c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: "Codex declined: " + no.Message}, Done: true})
 			}
-		})
+		}); err != nil {
+			c.mu.Lock()
+			delete(c.sides, sideID)
+			c.mu.Unlock()
+			c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: "Codex could not start the side turn: " + err.Error()}, Warn: true, Done: true})
+		}
 	})
 }
 
@@ -355,78 +360,97 @@ func (c *Chat) exportMarkdown(thread, args string) error {
 	if !filepath.IsLocal(file) || strings.ContainsAny(file, "\n\r:") {
 		return errors.New("name a file inside the session's folder")
 	}
-	return c.call("thread/turns/list", map[string]any{"threadId": thread}, func(raw json.RawMessage, no *refusal) {
-		if no != nil {
-			c.notice("", "Codex could not export the conversation: "+no.Message)
-			return
+	var b strings.Builder
+	b.WriteString("# Codex conversation\n\n")
+	var fetch func(cursor string, pages int) error
+	fetch = func(cursor string, pages int) error {
+		params := map[string]any{
+			"threadId":      thread,
+			"sortDirection": "asc",
+			"itemsView":     "full",
 		}
-		var res struct {
-			Data []struct {
-				Items []struct {
-					Type    string `json:"type"`
-					Text    string `json:"text"`
-					Content []struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
-					} `json:"content"`
-				} `json:"items"`
-			} `json:"data"`
-			Turns []struct {
-				Items []struct {
-					Type    string `json:"type"`
-					Text    string `json:"text"`
-					Content []struct {
-						Type string `json:"type"`
-						Text string `json:"text"`
-					} `json:"content"`
-				} `json:"items"`
-			} `json:"turns"`
+		if cursor != "" {
+			params["cursor"] = cursor
 		}
-		if json.Unmarshal(raw, &res) != nil {
-			c.notice("", "Codex returned unreadable turns for export.")
-			return
-		}
-		turns := res.Data
-		if len(turns) == 0 {
-			turns = res.Turns
-		}
-		var b strings.Builder
-		b.WriteString("# Codex conversation\n\n")
-		for _, t := range turns {
-			for _, it := range t.Items {
-				switch it.Type {
-				case "userMessage":
-					var parts []string
-					for _, p := range it.Content {
-						if p.Text != "" {
-							parts = append(parts, p.Text)
+		return c.call("thread/turns/list", params, func(raw json.RawMessage, no *refusal) {
+			if no != nil {
+				c.notice("", "Codex could not export the conversation: "+no.Message)
+				return
+			}
+			var res struct {
+				Data []struct {
+					Items []struct {
+						Type    string `json:"type"`
+						Text    string `json:"text"`
+						Content []struct {
+							Type string `json:"type"`
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"items"`
+				} `json:"data"`
+				Turns []struct {
+					Items []struct {
+						Type    string `json:"type"`
+						Text    string `json:"text"`
+						Content []struct {
+							Type string `json:"type"`
+							Text string `json:"text"`
+						} `json:"content"`
+					} `json:"items"`
+				} `json:"turns"`
+				NextCursor string `json:"nextCursor"`
+			}
+			if json.Unmarshal(raw, &res) != nil {
+				c.notice("", "Codex returned unreadable turns for export.")
+				return
+			}
+			turns := res.Data
+			if len(turns) == 0 {
+				turns = res.Turns
+			}
+			for _, t := range turns {
+				for _, it := range t.Items {
+					switch it.Type {
+					case "userMessage":
+						var parts []string
+						for _, p := range it.Content {
+							if p.Text != "" {
+								parts = append(parts, p.Text)
+							}
 						}
-					}
-					if len(parts) > 0 {
-						b.WriteString("## User\n\n" + strings.Join(parts, "\n") + "\n\n")
-					}
-				case "agentMessage":
-					if it.Text != "" {
-						b.WriteString("## Codex\n\n" + it.Text + "\n\n")
+						if len(parts) > 0 {
+							b.WriteString("## User\n\n" + strings.Join(parts, "\n") + "\n\n")
+						}
+					case "agentMessage":
+						if it.Text != "" {
+							b.WriteString("## Codex\n\n" + it.Text + "\n\n")
+						}
 					}
 				}
 			}
-		}
-		c.mu.Lock()
-		root := c.root
-		c.mu.Unlock()
-		out, err := os.OpenFile(filepath.Join(root, file), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-		if err != nil {
-			c.notice("", "The conversation was not exported: "+err.Error())
-			return
-		}
-		_, err = out.WriteString(b.String())
-		if err = errors.Join(err, out.Close()); err != nil {
-			c.notice("", "The conversation was not exported: "+err.Error())
-			return
-		}
-		c.note("", "Conversation exported to: "+file, false)
-	})
+			if res.NextCursor != "" && pages < 50 {
+				if err := fetch(res.NextCursor, pages+1); err != nil {
+					c.notice("", "The conversation was not exported: "+err.Error())
+				}
+				return
+			}
+			c.mu.Lock()
+			root := c.root
+			c.mu.Unlock()
+			out, err := os.OpenFile(filepath.Join(root, file), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				c.notice("", "The conversation was not exported: "+err.Error())
+				return
+			}
+			_, err = out.WriteString(b.String())
+			if err = errors.Join(err, out.Close()); err != nil {
+				c.notice("", "The conversation was not exported: "+err.Error())
+				return
+			}
+			c.note("", "Conversation exported to: "+file, false)
+		})
+	}
+	return fetch("", 0)
 }
 
 func (c *Chat) memories(thread, args string) error {
@@ -712,7 +736,7 @@ func (c *Chat) configureSurface(which, args string) error {
 			c.mu.Unlock()
 			return errors.New("unknown item; choose from: " + strings.Join(allowed, ", "))
 		}
-		if len(*target) == 0 {
+		if *target == nil {
 			*target = slices.Clone(defaults)
 		}
 		has := slices.Contains(*target, fields[0])
@@ -720,13 +744,16 @@ func (c *Chat) configureSurface(which, args string) error {
 			*target = append(*target, fields[0])
 		} else if fields[1] == "off" && has {
 			*target = slices.DeleteFunc(*target, func(s string) bool { return s == fields[0] })
+			if *target == nil {
+				*target = []string{}
+			}
 		}
 	} else if len(fields) != 0 {
 		c.mu.Unlock()
 		return fmt.Errorf("use /%s [<item> on|off|reset]", which)
 	}
 	active := slices.Clone(*target)
-	if len(active) == 0 {
+	if active == nil {
 		active = defaults
 	}
 	sec := chat.Section{}
@@ -845,7 +872,10 @@ func (c *Chat) managePlugins(args string) error {
 		if len(fields) > 0 && (fields[0] == "browse" || fields[0] == "list") {
 			method = "plugin/list"
 		}
-		return c.call(method, map[string]any{"cwds": []string{c.root}}, func(raw json.RawMessage, no *refusal) {
+		c.mu.Lock()
+		root := c.root
+		c.mu.Unlock()
+		return c.call(method, map[string]any{"cwds": []string{root}}, func(raw json.RawMessage, no *refusal) {
 			if no != nil {
 				c.notice("", "Codex could not list plugins: "+no.Message)
 				return
