@@ -187,7 +187,9 @@ func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 			} `json:"response"`
 		} `json:"response"`
 	}
-	if err := json.Unmarshal(typed.Bytes(), &reply); err != nil {
+	// The answer is the first line written. After the turn Relay also asks how full the context is.
+	first, _, _ := bytes.Cut(typed.Bytes(), []byte("\n"))
+	if err := json.Unmarshal(first, &reply); err != nil {
 		t.Fatalf("the answer sent was %q: %v", typed.String(), err)
 	}
 	if reply.Type != "control_response" || reply.Response.Subtype != "success" || reply.Response.Request == "" ||
@@ -228,7 +230,8 @@ func TestAYesThatRemembersPassesOnTheOneOfferThePersonPicked(t *testing.T) {
 			} `json:"response"`
 		} `json:"response"`
 	}
-	if err := json.Unmarshal(typed.Bytes(), &reply); err != nil {
+	first, _, _ := bytes.Cut(typed.Bytes(), []byte("\n"))
+	if err := json.Unmarshal(first, &reply); err != nil {
 		t.Fatal(err)
 	}
 	// Claude Code also offered to add the folder and to change its mode.
@@ -379,7 +382,7 @@ func TestAnEarlierConversationIsShownFromClaudeCodesOwnHistory(t *testing.T) {
 func TestClaudeCodeIsStartedWithoutItsScreenAndAsksThroughRelay(t *testing.T) {
 	argv, err := Launch{Executable: "/opt/homebrew/bin/claude", Settings: "/tmp/s.json", Mode: "manual", Model: "haiku", Resume: "c1"}.ChatArgv()
 	want := []string{"/opt/homebrew/bin/claude", "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--include-partial-messages", "--replay-user-messages", "--permission-prompt-tool", "stdio",
+		"--include-partial-messages", "--replay-user-messages", "--include-hook-events", "--prompt-suggestions", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
 		"--settings", "/tmp/s.json", "--permission-mode", "manual", "--model", "haiku", "--resume", "c1"}
 	if err != nil || !slices.Equal(argv, want) {
 		t.Errorf("started with %q, %v\nwant %q", argv, err, want)

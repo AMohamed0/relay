@@ -81,7 +81,7 @@ func TestCodexCommandsUseTheirOwnMethodsAndKeepTheSandbox(t *testing.T) {
 
 func TestCodexRejectsUnknownCommandsAndNeverPromptsOnARefusal(t *testing.T) {
 	c, rec, wrote := midway(threadEdit)
-	for _, cmd := range [][2]string{{"model", ""}, {"effort", "bogus"}, {"fast", "maybe"}, {"compact", "ignored"}, {"approve", ""}, {"disabled", "task"}} {
+	for _, cmd := range [][2]string{{"model", ""}, {"effort", "bogus"}, {"fast", "maybe"}, {"compact", "ignored"}, {"unknown", ""}, {"disabled", "task"}} {
 		if err := c.Slash(cmd[0], cmd[1]); err == nil || wrote.Len() > 0 {
 			t.Errorf("accepted %q", cmd)
 		}
@@ -126,7 +126,7 @@ func TestCodexGoalEditsAreExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.read([]byte(`{"id":1,"result":{"goal":{"objective":"Fix the parser","status":"active"}}}`))
-	if items := rec.Snapshot().Items; len(items) != 1 || !strings.Contains(items[0].Text, "Fix the parser") || !strings.Contains(items[0].Text, "/goal edit ") {
+	if items := rec.Snapshot().Items; len(items) != 1 || items[0].Card == nil || items[0].Card.Sections[0].Rows[0].Value != "Fix the parser" || !strings.Contains(items[0].Card.Lead, "/goal edit ") {
 		t.Fatalf("goal editor instructions: %v", items)
 	}
 	sent(wrote)
@@ -182,7 +182,7 @@ func TestCodexShowsCurrentContextAndBackgroundTerminals(t *testing.T) {
 		t.Fatalf("page requests = %v", got)
 	}
 	c.read([]byte(`{"id":2,"result":{"data":[{"processId":"job","command":"go test ./..."}],"nextCursor":null}}`))
-	if items := rec.Snapshot().Items; len(items) != 2 || !strings.Contains(items[1].Text, "proc") || !strings.Contains(items[1].Text, "go test ./...") {
+	if items := rec.Snapshot().Items; len(items) != 2 || items[1].Card == nil || len(items[1].Card.Sections[0].Rows) != 2 || items[1].Card.Sections[0].Rows[0].Value != "proc" || items[1].Card.Sections[0].Rows[1].Label != "go test ./..." {
 		t.Errorf("terminals = %+v", items)
 	}
 }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/usage"
 )
 
 // Chat runs Codex without its screen and reports the conversation as chat
@@ -66,6 +67,8 @@ type Chat struct {
 	reviews    bool
 	// looked counts the lookups asked of Codex.
 	looked int
+	// warnings are what Codex warned of in this session, kept for /warnings.
+	warnings []chat.Row
 	// began is the turn each message of the person's began, by the message's item.
 	began map[string]string
 	// queued are the messages that wait in Codex's queue for the turn to end.
@@ -97,6 +100,18 @@ type Chat struct {
 	account, general string
 	notes            int
 	failed           error
+	// parity state: version, thread metadata, configurable status/title,
+	// active goal, recent auto-review denials, side conversations, subagents,
+	// live background terminals and rate limit readings.
+	version, threadName, forkedFrom, gitBranch, activeGoal string
+	statusLine, titleLine                                  []string
+	planDone, planTotal                                    int
+	lastLimits                                             []usage.Reading
+	sides                                                  map[string]*sideSession
+	denials                                                []deniedAction
+	subagents                                              []subagentInfo
+	subIndex                                               int
+	bgTasks                                                []chat.BackgroundTask
 }
 
 // refusal is one side saying no to the other's request.
@@ -118,6 +133,10 @@ type request struct {
 	permissions json.RawMessage
 	// questions are the IDs of what a question asked, in its order.
 	questions []string
+	// form is the form an MCP server asked for, when the request is one,
+	// and asked the questions it was laid out as.
+	form  *chat.Form
+	asked *chat.Ask
 }
 
 // call is a request Relay makes, and reply its answer to one of Codex's.
@@ -291,10 +310,18 @@ func (c *Chat) begin() {
 		"clientInfo":   map[string]string{"name": "relay", "title": "Relay", "version": "1"},
 		"capabilities": map[string]bool{"experimentalApi": true, "requestAttestation": false},
 	}
-	_ = c.call("initialize", client, func(_ json.RawMessage, no *refusal) {
+	_ = c.call("initialize", client, func(raw json.RawMessage, no *refusal) {
 		if no != nil {
 			c.fail(fmt.Errorf("codex: initialize refused: %s", no.Message))
 			return
+		}
+		var initResp struct {
+			UserAgent string `json:"userAgent"`
+		}
+		if json.Unmarshal(raw, &initResp) == nil && initResp.UserAgent != "" {
+			c.mu.Lock()
+			c.version = initResp.UserAgent
+			c.mu.Unlock()
 		}
 		_ = c.write(struct {
 			Method string `json:"method"`
@@ -330,7 +357,12 @@ func (c *Chat) open() {
 	_ = c.call(method, params, func(result json.RawMessage, no *refusal) {
 		var opened struct {
 			Thread struct {
-				ID string `json:"id"`
+				ID         string `json:"id"`
+				Name       string `json:"name"`
+				ForkedFrom string `json:"forkedFromId"`
+				GitInfo    struct {
+					Branch string `json:"branch"`
+				} `json:"gitInfo"`
 			} `json:"thread"`
 			Cwd      string   `json:"cwd"`
 			Model    string   `json:"model"`
@@ -354,6 +386,7 @@ func (c *Chat) open() {
 		thread := opened.Thread.ID
 		c.mu.Lock()
 		c.thread, c.root, c.permission = thread, opened.Cwd, c.Launch.Sandbox
+		c.threadName, c.forkedFrom, c.gitBranch = opened.Thread.Name, opened.Thread.ForkedFrom, opened.Thread.GitInfo.Branch
 		c.commands.model, c.commands.effort, c.commands.tier = opened.Model, opened.Effort, opened.Tier
 		c.commands.provider, c.commands.sources = opened.Provider, opened.Sources
 		if c.commands.initialEffort != "" {
@@ -572,6 +605,20 @@ func (c *Chat) Answer(a chat.Command) error {
 func (r request) answer(a chat.Command) (result any, said string) {
 	said = r.labels[a.Option]
 	switch r.method {
+	case "mcpServer/elicitation/request":
+		switch {
+		case r.form == nil && (a.Option == "accept" || a.Option == "decline" || a.Option == "cancel"):
+			return map[string]any{"action": a.Option, "content": nil, "_meta": nil}, said
+		case r.form != nil && a.Option == optionDeny:
+			return map[string]any{"action": "decline", "content": nil, "_meta": nil}, "Skipped"
+		case r.form != nil:
+			content, err := r.form.Content(r.asked, a)
+			if err != nil {
+				return nil, ""
+			}
+			return map[string]any{"action": "accept", "content": content, "_meta": nil}, "Answered"
+		}
+		return nil, ""
 	case "item/tool/requestUserInput":
 		answers, told := map[string]map[string][]string{}, []string{}
 		for _, question := range r.questions {
@@ -804,7 +851,84 @@ func (c *Chat) told(m message, line []byte) {
 	if main && m.Method == "thread/tokenUsage/updated" {
 		c.publishAround()
 	}
+	// Route ephemeral /side and /recap forked threads directly to their cards.
+	if p.Thread != "" && !main && c.handleSideEvent(m.Method, p.Thread, p.Delta, p.Item) {
+		return
+	}
 	switch m.Method {
+	case "thread/name/updated":
+		if main {
+			var n struct {
+				Name string `json:"threadName"`
+			}
+			if json.Unmarshal(m.Params, &n) == nil {
+				c.mu.Lock()
+				c.threadName = n.Name
+				c.mu.Unlock()
+				c.publishAround()
+			}
+		}
+	case "item/commandExecution/terminalInteraction":
+		var ti struct {
+			ProcessID string `json:"processId"`
+			Command   string `json:"command"`
+			Stdin     string `json:"stdin"`
+		}
+		if json.Unmarshal(m.Params, &ti) == nil {
+			title := firstText(ti.Command, ti.ProcessID)
+			out := ""
+			if strings.TrimSpace(ti.Stdin) != "" {
+				out = "└ " + strings.TrimSpace(ti.Stdin)
+			}
+			tool := chat.Tool{Verb: "Interacted with background terminal", Title: title, Output: out, Status: chat.ToolOK}
+			c.to.Put(chat.Item{ID: "term:" + strconv.Itoa(c.next()), Kind: chat.KindTool, Tool: &tool, Done: true, AtMs: c.now().UnixMilli()})
+		}
+	case "item/autoApprovalReview/completed":
+		var rev struct {
+			ReviewID string `json:"reviewId"`
+			Decision string `json:"decision"`
+			Action   string `json:"action"`
+			Summary  string `json:"summary"`
+			Reason   string `json:"reason"`
+		}
+		if json.Unmarshal(m.Params, &rev) == nil && (rev.Decision == "denied" || rev.Decision == "deny") && rev.ReviewID != "" {
+			c.mu.Lock()
+			c.denials = append(c.denials, deniedAction{ID: rev.ReviewID, Action: rev.Action, Summary: firstText(rev.Summary, rev.Reason)})
+			c.mu.Unlock()
+		}
+	case "account/login/completed":
+		var done struct {
+			Success bool   `json:"success"`
+			Error   string `json:"error"`
+		}
+		if json.Unmarshal(m.Params, &done) == nil {
+			if done.Error != "" {
+				c.notice("", "Codex sign-in failed: "+done.Error)
+			} else if done.Success {
+				c.note("", "Signed in to Codex.", false)
+			}
+		}
+	case "warning", "configWarning", "deprecationNotice", "guardianWarning":
+		// Codex's terminal keeps these for /warnings.
+		var w struct {
+			Thread  *string `json:"threadId"`
+			Message string  `json:"message"`
+			Summary string  `json:"summary"`
+			Details *string `json:"details"`
+		}
+		if json.Unmarshal(m.Params, &w) == nil && (w.Thread == nil || *w.Thread == c.thread) {
+			row := chat.Row{Label: map[string]string{"warning": "Warning", "configWarning": "Config", "deprecationNotice": "Deprecated", "guardianWarning": "Auto review"}[m.Method], Value: firstText(w.Message, w.Summary), Warn: true}
+			if w.Details != nil {
+				row.Note = *w.Details
+			}
+			if row.Value != "" {
+				c.mu.Lock()
+				if len(c.warnings) < 100 {
+					c.warnings = append(c.warnings, row)
+				}
+				c.mu.Unlock()
+			}
+		}
 	case "skills/changed":
 		if c.thread != "" {
 			c.loadSkills()
@@ -878,6 +1002,18 @@ func (c *Chat) told(m message, line []byte) {
 			list = append(list, chat.Task{Text: part.Step, State: state})
 		}
 		// One item a turn, which each new form of the plan takes the place of.
+		doneCount := 0
+		for _, one := range list {
+			if one.State == chat.TaskDone {
+				doneCount++
+			}
+		}
+		if main {
+			c.mu.Lock()
+			c.planDone, c.planTotal = doneCount, len(list)
+			c.mu.Unlock()
+			c.publishAround()
+		}
 		tool := chat.Tool{Verb: "Updated Plan", Output: strings.TrimSpace(p.Why), Status: chat.ToolOK}
 		c.to.Put(chat.Item{ID: "plan:" + p.TurnID, Kind: chat.KindTool, Tool: &tool, Tasks: list, Done: true, Parent: parent})
 	case "serverRequest/resolved":
@@ -1136,15 +1272,28 @@ func (c *Chat) helper(raw json.RawMessage, session, turn, parent string, when in
 		Kind   string `json:"kind"`
 		Thread string `json:"agentThreadId"`
 		Path   string `json:"agentPath"`
+		Role   string `json:"agentRole"`
 	}
 	if json.Unmarshal(raw, &m) != nil || m.Thread == "" {
 		return
 	}
 	// Codex names a helper by its place under the first one: /root/name.
-	tool := chat.Tool{Verb: "Delegated", Title: path.Base(m.Path)}
+	name := path.Base(m.Path)
 	if m.Path == "" {
-		tool.Title = "a helper"
+		name = "a helper"
 	}
+	tool := chat.Tool{Verb: "Delegated", Title: name, AgentType: m.Role}
+	c.mu.Lock()
+	idx := slices.IndexFunc(c.subagents, func(s subagentInfo) bool { return s.ThreadID == m.Thread })
+	if idx >= 0 {
+		c.subagents[idx].Status = m.Kind
+		if m.Role != "" {
+			c.subagents[idx].Role = m.Role
+		}
+	} else {
+		c.subagents = append(c.subagents, subagentInfo{ThreadID: m.Thread, Name: name, Role: m.Role, Status: m.Kind})
+	}
+	c.mu.Unlock()
 	kind := events.HelperEnded
 	switch m.Kind {
 	case "started":
@@ -1287,13 +1436,7 @@ func (c *Chat) asked(m message, line []byte) {
 	case "item/tool/requestUserInput":
 		c.question(m, line)
 	case "mcpServer/elicitation/request":
-		var p struct {
-			Server string `json:"serverName"`
-		}
-		_ = json.Unmarshal(m.Params, &p)
-		c.refuse(m)
-		// The tool that asked fails with nothing to say why.
-		c.notice("", "The MCP server "+p.Server+" asked for something Relay cannot show yet, so it was turned down.")
+		c.elicitation(m, line)
 	default:
 		c.refuse(m)
 	}
@@ -1803,9 +1946,10 @@ func (c *Chat) limits(result json.RawMessage, no *refusal) {
 		return
 	}
 	c.mu.Lock()
-	c.account, c.general = whole.Account, whole.General.ID
+	c.account, c.general, c.lastLimits = whole.Account, whole.General.ID, readings
 	c.mu.Unlock()
 	c.to.Usage(readings)
+	c.publishAround()
 }
 
 // limit reads a change to one limit, which Codex sends after each reply.
@@ -1840,7 +1984,11 @@ func (c *Chat) limit(changed json.RawMessage) {
 		return
 	}
 	if readings, err := ParseRateLimits(answer, c.now()); err == nil {
+		c.mu.Lock()
+		c.lastLimits = readings
+		c.mu.Unlock()
 		c.to.Usage(readings)
+		c.publishAround()
 	}
 }
 

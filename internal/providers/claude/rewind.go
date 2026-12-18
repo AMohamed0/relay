@@ -20,16 +20,39 @@ const rewindRequest = "relay-rewind-"
 const checkpoints = "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=true"
 
 // rewinds are the ways Claude Code's terminal offers to go back, in its order.
-var rewinds = []string{chat.RewindBoth, chat.RewindConversation, chat.RewindCode}
+var rewinds = []string{
+	chat.RewindBoth,
+	chat.RewindConversation,
+	chat.RewindCode,
+	chat.RewindSummarizeFrom,
+	chat.RewindSummarizeUpTo,
+}
 
 // Rewind goes back to before a message of the person's, the way Claude
-// Code's /rewind does: the files it changed since, the conversation, or
-// both. Claude Code is asked for each, and what it answers is what happens.
+// Code's /rewind does: the files it changed since, the conversation, both, or
+// summarizing from/up to that point. Claude Code is asked for each, and what
+// it answers is what happens.
 func (c *Chat) Rewind(item, what string) error {
 	message, isUser := strings.CutPrefix(item, "user:")
 	switch {
 	case !isUser || !events.SafeID(message):
 		return errors.New("pick one of your own messages to go back to")
+	case what == chat.RewindSummarizeFrom || what == chat.RewindSummarizeUpTo:
+		c.mu.Lock()
+		prompt := c.userText[item]
+		c.mu.Unlock()
+		direction := "starting from"
+		if what == chat.RewindSummarizeUpTo {
+			direction = "up to"
+		}
+		instruction := "Summarize the conversation " + direction + " the selected prompt."
+		if snippet := strings.TrimSpace(strings.SplitN(prompt, "\n", 2)[0]); snippet != "" {
+			if len(snippet) > 120 {
+				snippet = snippet[:120] + "…"
+			}
+			instruction = fmt.Sprintf("Summarize the conversation %s the user prompt %q.", direction, snippet)
+		}
+		return c.say("/compact "+instruction, false)
 	case what != chat.RewindBoth && what != chat.RewindConversation && what != chat.RewindCode:
 		return errors.New("that is not a way Claude Code goes back")
 	}

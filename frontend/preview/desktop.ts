@@ -13,7 +13,7 @@ const now = Date.now();
 type Session = {
   id: string; workspace: string; provider: string; title: string; model: string; effort: string; mode: string;
   createdMs: number; ended: boolean; terminal: string; live: boolean; status: string; kind: string; message: string; asks: string;
-  reason: string; exitCode: number | null; signal: number | null; changedMs: number; resumable: boolean; parked?: boolean;
+  reason: string; exitCode: number | null; signal: number | null; changedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
   parent: string; task: string; worktree: string; branch: string;
 };
 
@@ -24,6 +24,7 @@ const session = (id: string, workspace: string, provider: string, title: string,
 });
 
 // "Field notes" was added and never trusted, so its New session form asks first.
+const legacy = new URLSearchParams(location.search).has("legacy");
 const workspaces = [
   { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, trusted: true },
   { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, trusted: true },
@@ -31,7 +32,7 @@ const workspaces = [
 ];
 
 let sessions: Session[] = [
-  session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", "blocked", 2, { kind: "permission", asks: "git stash drop" }),
+  session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", legacy ? "done" : "blocked", 2, legacy ? { legacy } : { kind: "permission", asks: "git stash drop" }),
   session("a1b2c3d4e5f60002", "w1", "codex", "Reset timestamps", "workspace-write", "blocked", 1, { kind: "question", asks: "Which time zone should reset times be shown in?" }),
   session("a1b2c3d4e5f60003", "w1", "antigravity", "Usage adapters", "accept-edits", "done", 14, { parked: true }),
   session("a1b2c3d4e5f60004", "w2", "claude", "Import pipeline", "manual", "idle", 52),
@@ -154,6 +155,7 @@ export const Sessions = {
   },
   Fork: (id: string) => Sessions.Start({ workspace: find(id).workspace, provider: find(id).provider, title: find(id).title + " (fork)", mode: find(id).mode, model: "", effort: "" }),
   Resume: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
+  RecoverLegacy: (id: string, _address: string) => change(id, { legacy: false, live: true, status: "idle" }),
   Restart: (id: string) => change(id, { live: true, status: "idle", exitCode: null, reason: "" }),
   End: (id: string) => {
     chats.end(id);

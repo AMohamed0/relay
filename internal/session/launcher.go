@@ -209,6 +209,79 @@ func (l *Launcher) Resume(ctx context.Context, id string) error {
 	return l.run(ctx, n, workspace, argv)
 }
 
+// LegacyTerminal reports whether an older Relay launched the provider's
+// terminal executable directly, before chat hosts had their own socket.
+func LegacyTerminal(provider string, t terminal.Terminal) bool {
+	program, known := programs[provider]
+	return known && t.Live() && len(t.Argv) > 0 && filepath.Base(t.Argv[0]) == program
+}
+
+// RecoverLegacy switches the selected old terminal to a chat host. Validate
+// the saved conversation, launch settings and selected terminal before
+// stopping anything. Ending the old process does not end the Relay session.
+func (l *Launcher) RecoverLegacy(ctx context.Context, id, address string) error {
+	n, err := l.Store.Session(ctx, id)
+	if err != nil {
+		return err
+	}
+	workspace, err := l.Store.Workspace(ctx, n.Workspace)
+	if err != nil {
+		return err
+	}
+	if !workspace.Trusted {
+		return errors.New("trust the workspace before resuming this conversation")
+	}
+	if work, err := l.Store.Work(ctx, id); err == nil && work.Holder != "" && work.Holder != id {
+		return errors.New("bring the work back before resuming this conversation")
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	conversation, err := l.Store.Conversation(ctx, id)
+	if err != nil {
+		return err
+	}
+	if conversation == "" {
+		return ErrNoConversation
+	}
+	if _, _, err := l.place(ctx, n, workspace); err != nil {
+		return err
+	}
+	client, err := terminal.Dial(ctx, l.Socket)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	labels := map[string]string{terminal.LabelSession: id}
+	running, err := client.List(ctx, labels)
+	if err != nil {
+		return err
+	}
+	if len(running) != 1 || running[0].Address != address || !LegacyTerminal(n.Provider, running[0]) {
+		return errors.New("the old terminal changed. Reopen the session and check its status")
+	}
+	latest, err := client.Get(ctx, address)
+	if err != nil {
+		return err
+	}
+	if latest.Labels[terminal.LabelSession] != id || !LegacyTerminal(n.Provider, latest) {
+		return errors.New("the selected terminal is no longer running this session")
+	}
+	if status := latest.Status; status != nil && (status.State == "working" || status.State == "blocked") {
+		return errors.New("finish the current turn or answer its prompt in the old terminal before resuming in chat")
+	}
+	argv, err := l.argv(n, conversation)
+	if err != nil {
+		return err
+	}
+	if _, err := client.Kill(ctx, address); err != nil {
+		return err
+	}
+	if err := l.run(ctx, n, workspace, argv); err != nil {
+		return fmt.Errorf("the old terminal was stopped. Use Resume to try opening the saved conversation again: %w", err)
+	}
+	return nil
+}
+
 // Restart starts the provider afresh for a session whose program has gone,
 // in a new conversation. It is for a session with nothing to resume.
 func (l *Launcher) Restart(ctx context.Context, id string) error {

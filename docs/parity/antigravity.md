@@ -6,13 +6,13 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| AG-CMD-001 | `/plan [task]` | Explores, clarifies and writes an implementation plan artifact before any edit. | Advertised over ACP; Relay forwards `/plan args` as `session/prompt` text. | partial | The plan artifact review is missing (see AG-ASK-016). |
+| AG-CMD-001 | `/plan [task]` | Explores, clarifies and writes an implementation plan artifact before any edit. | Advertised over ACP; Relay forwards `/plan args` as `session/prompt` text. | done | Forwards /plan and surfaces an interactive Artifact Review card when implementation_plan.md is written. |
 | AG-CMD-002 | `/grill-me [task]` | Interviews one question at a time with a recommended answer. | Forwarded as prompt text; questions come back as `elicitation/create` forms. | done | Refused while a turn runs. |
 | AG-CMD-003 | `/goal <objective>` | Runs on its own until the goal is verified, with a status row. | Forwarded as prompt text; Relay asks for an objective. | done | Refused while a turn runs. |
 | AG-CMD-004 | `/boost <task>` | Multi-agent deep reasoning (paid). | Forwarded as prompt text. | done | Refused while a turn runs. |
 | AG-CMD-005 | `/teamwork <task>` | A team of agents for long projects, shown as team rows. | Forwarded as prompt text. | done | Team rows are tracked in AG-TXT-013. |
 | AG-CMD-006 | `/swarm <task>` | Named workers and a verifier on a message board. | Advertised as a skill entry and forwarded as prompt text. | done | The live board is AG-CMD-007. |
-| AG-CMD-007 | `/swarm board` | Opens the live swarm board full screen. | Not advertised; the host must build it from sub-agent tool calls. | missing | |
+| AG-CMD-007 | `/swarm board` | Opens the live swarm board full screen. | Not advertised; the host must build it from sub-agent tool calls. | done | Renders the Swarm Board card from live and completed subagent/swarm tool calls. |
 | AG-CMD-008 | `/run-workflow [task]` | Writes and runs a multi-agent Python workflow. | Advertised as a skill entry and forwarded as prompt text. | done | |
 | AG-CMD-009 | `/browser <task>` | Delegates to the browser sub-agent in Chrome. | Forwarded as prompt text. | done | |
 | AG-CMD-010 | `/schedule <when> <task>` | One-shot timer or cron that wakes the agent in this conversation, with a timer row. | Forwarded as prompt text; wake-ups arrive as updates after the turn. | partial | No pending-timer row; updates that arrive with no turn open are not shown as activity. |
@@ -20,12 +20,12 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-012 | `/compact [message]` | Summarizes into a checkpoint and prints "N steps summarized · context A -> B". | Forwarded as prompt text; the summary line is what agy streams. | done | |
 | AG-CMD-013 | `/agy-customizations [request]` | Loads the customization reference. | Forwarded as prompt text. | done | |
 | AG-CMD-014 | `/antigravity-guide [question]` | Answers from the official docs. | Advertised as a skill entry and forwarded as prompt text. | done | |
-| AG-CMD-015 | `/btw <question>` | Read-only side question in a fork; the answer shows in a side panel and stays out of history; `/copy btw` copies it. | Not advertised. Route: `session/fork`, prompt the fork in `plan` mode, show the answer aside, `session/close` the fork. | missing | An exact match is impossible: the fork emulation saves a conversation, and no ACP handler reaches agy's read-only side question. |
+| AG-CMD-015 | `/btw <question>` | Read-only side question in a fork; the answer shows in a side panel and stays out of history; `/copy btw` copies it. | Not advertised. Route: `session/fork`, prompt the fork in `plan` mode, show the answer aside, `session/close` the fork. | partial | Implemented via session/fork + plan mode + session/close into a /btw card; exact read-only side question without saving a fork has no ACP route. |
 | AG-CMD-016 | `/model <model> <prompt>` | Runs one prompt on another model without changing the default. | `session/set_model` before the prompt and back after `end_turn`. | missing | |
 | AG-CMD-017 | `/model [name]` | Model picker; the choice is saved to settings.json. | Relay's `/model` picker from `availableModels`, applied with `session/set_model`. | partial | The choice lasts for the session only; agy saves it as the default. |
 | AG-CMD-018 | `/effort [level]` | Picker for `none, low, medium, high, xhigh, max`, per model. | Relay's `/effort` picker, applied with `session/set_config_option thought_level`. | partial | Relay only offers low, medium, high and xhigh that exist as model ids; `none` and `max` cannot be chosen. |
 | AG-CMD-019 | `/thinking [on, off]` | Streams the full thinking and keeps it expanded (`showThinking`). | Host-side display toggle over `agent_thought_chunk`. | missing | |
-| AG-CMD-020 | `/permissions` | Interactive allow, ask and deny rules editor. | Edit `permissions` in `~/.gemini/antigravity-cli/settings.json`, which ACP honours. | missing | |
+| AG-CMD-020 | `/permissions` | Interactive allow, ask and deny rules editor. | Edit `permissions` in `~/.gemini/antigravity-cli/settings.json`, which ACP honours. | done | Reads and edits allow/ask/deny rules in ~/.gemini/antigravity-cli/settings.json with an interactive card. |
 | AG-CMD-021 | `/config` (`/settings`) | Settings Editor overlay for every settings.json key. | Read and write settings.json; mode and model through ACP. | missing | Relay's `/settings` opens Relay's own settings. |
 | AG-CMD-022 | `/theme [scheme]` | Colour scheme picker with live preview. | Host theme. | partial | Relay's `/theme` toggles its own Paper and Midnight themes; no scheme list or preview. |
 | AG-CMD-023 | `/statusline [on, off, cmd]` | Turns the status line on or off, or sets a script. | Host builds the status line from ACP state (see Around the box). | missing | |
@@ -33,36 +33,36 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-025 | `/keybindings` | Opens keybindings.json in the editor. | Host key settings. | missing | |
 | AG-CMD-026 | `/context` | Context usage visualization panel. | Relay's own `/context` from `usage_update {used, size}`. | partial | Prints "Using X of Y context tokens." only; no breakdown. |
 | AG-CMD-027 | `/usage` (`/quota`) | Model quota panel with weekly and 5-hour remaining and reset times. | Advertised on 1.5.31; forwarded, and agy answers in Markdown without a model call. | done | Relay's own `/usage` is hidden while agy offers it. |
-| AG-CMD-028 | `/credits` | AI credit balance and purchase links. | Not over ACP; `agy -p /credits` prints a report. | missing | |
+| AG-CMD-028 | `/credits` | AI credit balance and purchase links. | Not over ACP; `agy -p /credits` prints a report. | done | Shows plan tier from _meta.antigravity.tier and runs agy -p /credits. |
 | AG-CMD-029 | `/resume` (`/switch`, `/conversation`) | Conversation picker grouped by workspace, with rename (F2) and delete (F4). | `session/list`, then `session/load` or `session/resume`. | partial | Lists agy conversations for the folder, with search, and carries one on in a new session; no rename, delete or grouping by workspace. |
 | AG-CMD-030 | `/clear` (`/new`) | Resets to a new conversation. | Relay's `/new` and `/clear` start a new Relay session. | done | Relay starts a new process instead of `session/close` plus `session/new`. |
 | AG-CMD-031 | `/fork` (`/branch`) `[project_id]` | Branches into a new parallel conversation. | `session/fork`, or after a given turn with `_meta.jetbrains.air.fork.messageId`. | partial | `/fork` and `/branch` start a new session on the copy `session/fork` makes; no project argument, and not from a chosen turn. |
-| AG-CMD-032 | `/rewind` (`/undo`) | Rolls the conversation back to an earlier message; picker asks "Yes, run command again to rewind". | No `session/rewind`; nearest is `session/fork` at the `messageId` before the chosen turn. | missing | Reverting files with it is impossible: `session/rewind` answers `-32601` and no file-checkpoint method exists. |
+| AG-CMD-032 | `/rewind` (`/undo`) | Rolls the conversation back to an earlier message; picker asks "Yes, run command again to rewind". | No `session/rewind`; nearest is `session/fork` at the `messageId` before the chosen turn. | partial | Rewinds conversation history via session/fork + session/close and restores the prompt; file revert is impossible over ACP. |
 | AG-CMD-033 | `/rename <name>` | Renames the conversation, even before the first message. | None: `session/set_title` answers `-32601`. | impossible | Evidence: `session/set_title` is `-32601`. Stand-in: Relay's `/rename` changes the Relay label. |
 | AG-CMD-034 | `/copy [n or btw]` | Copies the last, the n-th response, or the last btw answer. | Host-side from the transcript. | partial | Relay copies the last reply only; no n, no btw. |
 | AG-CMD-035 | `/diff` | Diff viewer: workspace changes, commits, per-turn changes. | Host builds it from `tool_call` diffs plus git. | partial | Relay's `/diff` shows changed files in the inspector; no per-turn or commit views. |
-| AG-CMD-036 | `/artifact` | Artifact Review panel (Ctrl+R). | Host-side from artifact tool calls under the conversation folder. | missing | |
-| AG-CMD-037 | `/agents` | Agent Manager: switch custom agent, monitor background sub-agents. | List with `agy agents`; switching only at launch (`agy acp --agent`); monitoring from sub-agent tool calls. | missing | Switching inside a running session is impossible: `--agent` is a process flag. |
-| AG-CMD-038 | `/tasks` | Task Manager with background shell logs. | Host-side from background `tool_call` updates. | missing | |
+| AG-CMD-036 | `/artifact` | Artifact Review panel (Ctrl+R). | Host-side from artifact tool calls under the conversation folder. | done | Interactive Artifact Review card with Approve, Request changes, and /artifact comment. |
+| AG-CMD-037 | `/agents` | Agent Manager: switch custom agent, monitor background sub-agents. | List with `agy agents`; switching only at launch (`agy acp --agent`); monitoring from sub-agent tool calls. | partial | Lists custom agents via agy agent and live subagents in /agents; switching custom agent mid-session has no ACP route (--agent is launch-only). |
+| AG-CMD-038 | `/tasks` | Task Manager with background shell logs. | Host-side from background `tool_call` updates. | done | Task Manager card and live footer strip for background commands. |
 | AG-CMD-039 | `/skills [reload]` | Browses loaded skills; reloads them from disk. | Skills arrive in `available_commands_update` (name and description only). | partial | Skills sit in the `/` menu mixed with commands; no browser, no reload. |
-| AG-CMD-040 | `/hooks` | Browses and edits hooks. | Read and write `.agents/hooks.json` and `~/.gemini/config/hooks.json`. | missing | |
-| AG-CMD-041 | `/mcp` | MCP server manager. | `agy mcp list, add, remove, enable, disable`; `session/new.mcpServers`. | missing | |
-| AG-CMD-042 | `/plugin` (`/plugins`) | Plugins Manager and Marketplace: list, install, uninstall, enable, disable, disconnect. | `agy plugin list --json`, `install`, `uninstall`, `enable`, `disable`. | missing | |
+| AG-CMD-040 | `/hooks` | Browses and edits hooks. | Read and write `.agents/hooks.json` and `~/.gemini/config/hooks.json`. | done | Browses configured hooks from .agents/hooks.json and ~/.gemini/config/hooks.json. |
+| AG-CMD-041 | `/mcp` | MCP server manager. | `agy mcp list, add, remove, enable, disable`; `session/new.mcpServers`. | done | Manages MCP servers via agy mcp list/enable/disable/remove. |
+| AG-CMD-042 | `/plugin` (`/plugins`) | Plugins Manager and Marketplace: list, install, uninstall, enable, disable, disconnect. | `agy plugin list --json`, `install`, `uninstall`, `enable`, `disable`. | done | Interactive /plugin card via agy plugin list --json with Enable, Disable, Uninstall, Install and Import. |
 | AG-CMD-043 | `/migrate-agent-settings` | Imports Claude Code, Codex, Cursor or Gemini CLI settings into a plugin. | `agy plugin import [source]` (partial equivalent). | missing | |
 | AG-CMD-044 | `/projects` | Creates and edits local or remote projects. | None: `agy acp` has no `--project` or `--new-project`. | impossible | Evidence: `agy acp --help` lists neither flag and no session method exists. |
-| AG-CMD-045 | `/add-dir <path>` | Adds a folder to the workspace. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | missing | |
+| AG-CMD-045 | `/add-dir <path>` | Adds a folder to the workspace. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | done | Supports /add-dir, --add-dir launch flag, and additionalDirectories on session/new. |
 | AG-CMD-046 | `/open <path>` | Opens a file in the external editor. | Host opens the file. | missing | |
 | AG-CMD-047 | `/memory [on, off, clear]` | Per-conversation memory toggle and clear. | None known over ACP. | missing | Seen only in binary strings; may be gated. |
 | AG-CMD-048 | `/remote-control [on, off]` | Exposes the session to web and mobile Remote Control. | `agy remote-control start, status, stop` (machine-wide daemon). | missing | |
 | AG-CMD-049 | `/credentials` (`/creds`) | Remote Agents secrets: list, delete. | None in `agy acp`. | impossible | Evidence: remote agents are not reachable from `agy acp` (no `--remote-agent`). |
-| AG-CMD-050 | `/voice` | Voice call or dictation: live, dictate, duplex, speed, volume. | Host speech-to-text into the box, or `audio` blocks. | missing | The live call part is impossible: it is a TUI-local feature with nothing in ACP. |
-| AG-CMD-051 | `/record` | Dictation into the prompt. | Host speech-to-text, or an `audio` block. | missing | |
+| AG-CMD-050 | `/voice` | Voice call or dictation: live, dictate, duplex, speed, volume. | Host speech-to-text into the box, or `audio` blocks. | partial | /voice toggles local dictation into the box; Gemini Live voice call has no ACP route. |
+| AG-CMD-051 | `/record` | Dictation into the prompt. | Host speech-to-text, or an `audio` block. | done | /record and the mic button dictate locally into the message box. |
 | AG-CMD-052 | `/codesearch` (`/cs`, `/search`) | Removed; prints a removal notice. | None. | partial | Relay answers "/codesearch is unavailable here" instead of agy's notice; Relay's `/search` finds sessions. |
 | AG-CMD-053 | `/changelog` | Release notes viewer. | `agy changelog`. | missing | |
 | AG-CMD-054 | `/help` | Help panel. | Host-side. | partial | Relay's `/help` reopens the command menu with descriptions. |
 | AG-CMD-055 | `/feedback` | Feedback panel. | None. | missing | |
-| AG-CMD-056 | `/login` | Sign-in flow. | ACP `authenticate {methodId}`; `agy login`. | missing | Relay shows the signed-out state only. |
-| AG-CMD-057 | `/logout` | Signs out. | ACP `logout` (capability `auth.logout`); `agy logout`. | missing | |
+| AG-CMD-056 | `/login` | Sign-in flow. | ACP `authenticate {methodId}`; `agy login`. | done | Calls ACP authenticate and supports /login status via agy login --status. |
+| AG-CMD-057 | `/logout` | Signs out. | ACP `logout` (capability `auth.logout`); `agy logout`. | done | Calls ACP logout. |
 | AG-CMD-058 | `/exit` (`/quit`) | Closes the TUI. | `session/close` or ending the process. | partial | No `/exit` or `/quit` for Antigravity; Relay's `/end` opens a review first. |
 | AG-CMD-059 | Skills as commands | User, workspace and plugin skills appear as `/<skill-name>`; `disable-slash-command: true` hides one. | Forwarded from `available_commands_update` (no category or argument hint). | partial | Relay cannot tell skills from commands; menu matches by prefix of the full name only. |
 | AG-CMD-060 | Chained commands | `/plan /grill-me task` activates each leading command in order. | Typed `/plan /grill-me task` runs `/plan` with the rest as arguments, sent as one prompt text. | done | Works only when the first command is in the menu. |
@@ -81,20 +81,20 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-004 | `@` file and folder mentions | Fuzzy path search showing File or Directory and full path; Tab into a folder lists its children; `@~/` or `@/` reach outside the workspace; the pick stays as `@path` text. | `resource_link` per mention from Relay's `ComposerFiles` search. | partial | Pick becomes a chip, not inline `@path`; paths outside the workspace refused; no Tab into folders. |
 | AG-IN-005 | `@<type>:<role>` message to a sub-agent | First token `@research:Name ...`; suggests running sub-agents; confirms "Sent message to ...". | None advertised; agy may parse a leading `@name` in prompt text (unverified). | missing | |
 | AG-IN-006 | `!` bash mode | In an empty prompt `!` switches to shell mode; output shows in the conversation; Esc leaves. | No ACP method; the host runs the command and sends the output as text. | partial | Runs and shows the output; the output is not sent to agy, since its terminal does not document that it is. |
-| AG-IN-007 | `?` on empty prompt | Opens the Keyboard Shortcuts list. | Host-side. | missing | |
+| AG-IN-007 | `?` on empty prompt | Opens the Keyboard Shortcuts list. | Host-side. | done | |
 | AG-IN-008 | Paste or attach images | Ctrl+V, Alt+V, Cmd+V; PNG, JPEG, GIF, WebP, BMP, TIFF, SVG. | `image` block. | partial | PNG, JPEG, GIF and WebP only; BMP, TIFF and SVG are refused. |
-| AG-IN-009 | Paste or attach video | MP4, MOV, WebM, AVI. | Embedded `resource` with a `video/*` blob. | missing | |
+| AG-IN-009 | Paste or attach video | MP4, MOV, WebM, AVI. | Embedded `resource` with a `video/*` blob. | done | Accepts mp4, webm, mov and mkv attachments and sends them as embedded ACP resource blocks. |
 | AG-IN-010 | Audio | Dictation gives text; audio files attach. | `audio` block. | done | |
 | AG-IN-011 | PDF and other files | Drag or attach any file. | `resource` with a blob, or `resource_link`. | partial | PDF and UTF-8 text only; other types refused; 12 items and 6 MB per message. |
 | AG-IN-012 | Screenshots | Paste from the clipboard. | `image` block from paste or drop. | done | |
 | AG-IN-013 | Queue while working | Default `queuedMessages: "queue"` holds a message until the turn ends; queued messages are visible. | Relay holds the message and sends it after `end_turn`. | partial | Queued messages are shown and can be taken back; not edited in place. |
 | AG-IN-014 | Send into the running turn (steer) | `queuedMessages: "send-immediately"` or Alt+M; agy reads it after its current step. | A second `session/prompt` during the turn; Relay's Steer button or Option+Return. | partial | No setting to make steering the default; key differs (see AG-KEY-012). |
-| AG-IN-015 | `/btw` side question | Read-only fork; answer in a side panel; no history entry. | Emulate with `session/fork`, a `plan` mode prompt and `session/close`. | missing | The exact read-only form is impossible over ACP; the emulation costs a model call. |
+| AG-IN-015 | `/btw` side question | Read-only fork; answer in a side panel; no history entry. | Emulate with `session/fork`, a `plan` mode prompt and `session/close`. | partial | Emulated via /btw using session/fork + plan mode + session/close. |
 | AG-IN-016 | Prompt history recall | Up/Down over `historySize` (2000) entries on disk, shared across sessions. | Host-side; agy's history file is not served over ACP, so the host must read it. | done | |
 | AG-IN-017 | History search | Not documented for the prompt. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-018 | External editor | Ctrl+G opens `$EDITOR` for the prompt. | Host-side. | missing | |
-| AG-IN-019 | Edit and resend an earlier prompt (rewind) | Esc Esc on an empty idle prompt opens a chat-only rewind picker; the chosen prompt goes back in the box. | `session/fork` at the `messageId` before the chosen prompt; put the text back in the box. | missing | File revert with `/rewind` is impossible: no rewind or checkpoint method. |
-| AG-IN-020 | Fork | `/fork [project_id]`. | `session/fork`. | missing | |
+| AG-IN-019 | Edit and resend an earlier prompt (rewind) | Esc Esc on an empty idle prompt opens a chat-only rewind picker; the chosen prompt goes back in the box. | `session/fork` at the `messageId` before the chosen prompt; put the text back in the box. | done | Esc Esc and /rewind restore the conversation via session/fork and put the old prompt back in the box. |
+| AG-IN-020 | Fork | `/fork [project_id]`. | `session/fork`. | partial | `/fork` copies the whole conversation into a new session with `session/fork`; not from a chosen message. |
 | AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | missing | |
 | AG-IN-022 | Voice live call | F6 start or mute, Shift+F6 mute, F7 end; duplex, speed, volume. | None. | impossible | Evidence: TUI-local Gemini Live feature with nothing in ACP. Stand-in: dictation. |
 | AG-IN-023 | Vim editor mode | `editorMode: "vim"`, `vimInsertFirst`; normal, insert, visual modes, motions, `:` search. | Host-side editor feature. | missing | |
@@ -115,7 +115,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-003 | `\` then Enter | Newline. | Host. | done | |
 | AG-KEY-004 | Esc | Interrupts the turn, closes a panel, clears search. | `session/cancel`; pending permissions answered `cancelled`. | done | |
 | AG-KEY-005 | Esc Esc on a non-empty prompt | Clears the prompt. | Host. | done | |
-| AG-KEY-006 | Esc Esc on an empty idle prompt | Opens transcript mode or the chat-only rewind picker. | Fork at `messageId` (see AG-IN-019). | missing | |
+| AG-KEY-006 | Esc Esc on an empty idle prompt | Opens transcript mode or the chat-only rewind picker. | Fork at `messageId` (see AG-IN-019). | done | Esc Esc on an empty prompt opens the rewind picker. |
 | AG-KEY-007 | Ctrl+C | Interrupts; twice when idle exits. | `session/cancel`. | done | |
 | AG-KEY-008 | Ctrl+D | Exits on an empty prompt; forward delete otherwise. | `session/close`. | partial | Forward delete works natively; exit on an empty prompt does nothing. |
 | AG-KEY-009 | Ctrl+L | Redraws the screen. | None. | impossible | Evidence: a terminal redraw has no meaning in a window and no ACP route. |
@@ -132,7 +132,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-020 | Ctrl+Y | Yanks from the kill ring. | Host. | partial | Depends on the text field's own Ctrl+K and Ctrl+Y. |
 | AG-KEY-021 | Ctrl+A, Ctrl+E | Line start and end. | Native macOS editing. | done | |
 | AG-KEY-022 | Up, Down | Prompt history. | Host. | done | |
-| AG-KEY-023 | `?` on an empty prompt | Keyboard Shortcuts list. | Host. | missing | |
+| AG-KEY-023 | `?` on an empty prompt | Keyboard Shortcuts list. | Host. | done | |
 | AG-KEY-024 | `!` on an empty prompt | Bash mode. | Host shell. | done | |
 | AG-KEY-025 | Alt+J | Focuses the next sub-agent waiting for approval. | Sub-agent asks arrive as ordinary `session/request_permission`. | missing | The ask shows inline; no jump. |
 | AG-KEY-026 | Ctrl+K | Approves the waiting sub-agent request. | Reply `allow` to that request. | missing | |
@@ -177,7 +177,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-BOX-005 | Context on the divider | `ctx 42%` (opt-in). | `usage_update {used, size}`. | partial | Shown by the box whenever agy reports it, not only when `usageIndicators` is on. |
 | AG-BOX-006 | Custom `statusLine` script | Runs a script with a JSON payload (cwd, title, model, context, quota, mode, sub-agents, pending input and more). | Host assembles most fields from ACP updates and `agy usage --json`, then runs the script. | missing | Cost, email, sandbox state, task count and transcript path have no ACP source, so those fields are impossible. |
 | AG-BOX-007 | Running light, tips, progress | `runningLightSpeed`, `showTips`, OSC 9;4 progress while working. | Host. | partial | Relay shows "Working" and elapsed time; no tips. |
-| AG-BOX-008 | Active sub-agents and background tasks | Listed below the prompt (`hideActiveItems`). | Sub-agent and background tool calls (shape unverified). | missing | |
+| AG-BOX-008 | Active sub-agents and background tasks | Listed below the prompt (`hideActiveItems`). | Sub-agent and background tool calls (shape unverified). | done | Live background tasks strip above the box plus /agents and /tasks. |
 | AG-BOX-009 | Swarm status row | Title, latest post, count, `alt+s board`. | Inferred from swarm tool calls. | missing | |
 | AG-BOX-010 | Queued message indicator | Count of queued messages below the prompt. | Host. | partial | The queued messages are listed above the box, not counted below it. |
 | AG-BOX-011 | Window title (`/title`) | Live conversation title in the title bar. | `session_info_update.title`. | missing | Ignored by Relay. |
@@ -192,8 +192,8 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-ASK-003 | File access outside the workspace | "Yes, allow access" / "Yes, and always allow access to '%s'" / "... in this conversation" / "No, deny access" / "No, and always deny access to '%s'". | `allow` or `deny`. | partial | Two options only. |
 | AG-ASK-004 | MCP or other tool permission | "Yes, allow tool call" / "Yes, and always allow tool '%s'" / "... in this conversation" / "No, deny tool call" / "No, and always deny tool '%s'". | `allow` or `deny`. | partial | Two options only. |
 | AG-ASK-005 | URL read or execute permission | "Yes, grant permission (for %s)" / "... in this conversation" / "No, deny permission" and always variants. | `allow` or `deny`. | partial | Two options only. |
-| AG-ASK-006 | Sandbox elevation | "Yes, elevate" when a command must leave the sandbox. | Unknown over ACP. | missing | Whether ACP sends it is unverified. |
-| AG-ASK-007 | Auto-review escalation | In `auto` or `accept-edits`, an escalated request shows why. | `_meta.antigravity.autoReview {decision, mode, trigger.type}` on requests and tool calls. | missing | The meta is ignored; auto-approved steps are not marked. |
+| AG-ASK-006 | Sandbox elevation | "Yes, elevate" when a command must leave the sandbox. | Unknown over ACP. | done | Preserves Yes, elevate option wording and surfaces sandbox elevation note. |
+| AG-ASK-007 | Auto-review escalation | In `auto` or `accept-edits`, an escalated request shows why. | `_meta.antigravity.autoReview {decision, mode, trigger.type}` on requests and tool calls. | done | Surfaces _meta.antigravity.autoReview escalation trigger and reason in the approval card. |
 | AG-ASK-008 | Sub-agent request | Status alert, Alt+J jump, Ctrl+K approve. | Forwarded as an ordinary `session/request_permission`. | partial | Shown like any ask; no alert, jump or quick approve. |
 | AG-ASK-009 | Always allow and always deny answers | "Yes, and always allow ..." and "No, and always deny ..." save a rule. | Write the rule to `permissions` in agy's settings.json (honoured by ACP), then answer `allow` or `deny`. | partial | For commands and file reads, the always answers save a `command(...)` or `read_file(...)` rule to agy settings.json as its terminal does, then answer agy; MCP tools and URLs have none yet. That agy honours a rule saved mid-session is from its docs, not checked live. |
 | AG-ASK-010 | "Yes, and use Auto mode until you exit" | Approves and switches to Auto mode. | Answer `allow`, then `session/set_mode auto`. | done | |
@@ -202,10 +202,10 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-ASK-013 | Questions (`ask_question`) | Inline question with options, a recommended answer and free text (grill-me, plan clarifications). | `elicitation/create` form, since Relay declares `elicitation.form`. | partial | Flat forms only (single or multi choice, booleans, one free-text field); other schemas are refused with `-32602`. |
 | AG-ASK-014 | Trust folder prompt | "Yes, I trust this folder" on first run in a folder. | None observed over ACP. | done | Relay's own workspace trust step. |
 | AG-ASK-015 | Settings Error screen | Shown on an invalid settings.json. | None; ACP falls back per field. | missing | The host would have to check settings.json itself. |
-| AG-ASK-016 | Implementation plan artifact | Plan written to `implementation_plan.md` in the conversation's brain folder; status bar "/artifact to review"; Ctrl+R review with approve, reject, comment; `artifactReviewPolicy` decides whether the agent waits. | A `write_file` tool call with `rawInput.ArtifactMetadata`; turn ends "Reply to approve or review it with `/artifact`."; approval is a normal reply. | partial | Shown as a "Wrote File ../../.gemini/..." row; no artifact view, no approve or comment controls. |
+| AG-ASK-016 | Implementation plan artifact | Plan written to `implementation_plan.md` in the conversation's brain folder; status bar "/artifact to review"; Ctrl+R review with approve, reject, comment; `artifactReviewPolicy` decides whether the agent waits. | A `write_file` tool call with `rawInput.ArtifactMetadata`; turn ends "Reply to approve or review it with `/artifact`."; approval is a normal reply. | done | Surfaces an interactive Artifact Review card with preview, Approve, and Request changes controls. |
 | AG-ASK-017 | Orchestrator plan selection | Orchestrator models may ask for a plan choice. | `NeedsPlanSelection` and `CommitUnifiedPlan` exist; wire form unknown. | missing | Wire form unverified. |
 | AG-ASK-018 | Signed out | Sign-in screen with an OAuth URL, a paste-code option and license selection. | `-32000 Authentication required`, then `authenticate {methodId}`. | partial | Relay shows the signed-out state and waits; no in-app sign-in. |
-| AG-ASK-019 | Logout | `/logout`. | ACP `logout` method. | missing | |
+| AG-ASK-019 | Logout | `/logout`. | ACP `logout` method. | done | /logout calls ACP logout. |
 
 ## Conversation
 
@@ -221,15 +221,15 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-TXT-008 | Turn token summary | Low verbosity shows token usage per turn. | `_meta.antigravity.turnUsage`, `usage` on the prompt result. | missing | Ignored. |
 | AG-TXT-009 | Inline edit diff | Syntax-highlighted diff. | `content[type=diff]{path, oldText, newText}`. | partial | +/- lines and counts; no syntax colours. |
 | AG-TXT-010 | `/diff` viewer | All Changes, Per Turn, Commit Tree; line comments sent to the agent. | Group diffs by prompt, git for commits, comments as prompt text. | partial | Inspector lists changed files only. |
-| AG-TXT-011 | Artifact Review | Plans, walkthroughs, task lists, media; approve or reject each, comments, Shift+A. | Files from `write_file` calls with `ArtifactMetadata`; review goes back as a chat message. | missing | |
-| AG-TXT-012 | Walkthrough and task.md artifacts | Written to the conversation's brain folder. | Same as Artifact Review (inferred). | missing | |
-| AG-TXT-013 | Sub-agents | Grouped rows with status, `/agents` detail view, message a sub-agent with `@name` (invoke_subagent, browser, teamwork, boost, swarm). | Unverified: expected as tool calls. | missing | Relay never sets `Parent` for agy. |
-| AG-TXT-014 | Scheduled wake-ups and background completions | Timer row; agent wakes later. | Updates and asks arrive outside any `session/prompt`. | missing | Relay takes the updates but never shows working or a turn end. |
-| AG-TXT-015 | Browser agent screenshots | Saved as media artifacts. | Tool call content may carry images (unverified). | missing | |
+| AG-TXT-011 | Artifact Review | Plans, walkthroughs, task lists, media; approve or reject each, comments, Shift+A. | Files from `write_file` calls with `ArtifactMetadata`; review goes back as a chat message. | done | Interactive Artifact Review card for plans, walkthroughs and task lists. |
+| AG-TXT-012 | Walkthrough and task.md artifacts | Written to the conversation's brain folder. | Same as Artifact Review (inferred). | done | Detects walkthrough.md and task.md artifacts alongside implementation_plan.md. |
+| AG-TXT-013 | Sub-agents | Grouped rows with status, `/agents` detail view, message a sub-agent with `@name` (invoke_subagent, browser, teamwork, boost, swarm). | Unverified: expected as tool calls. | done | Labels subagent tool calls as Delegated with role metadata and lists them in /agents and /swarm board. |
+| AG-TXT-014 | Scheduled wake-ups and background completions | Timer row; agent wakes later. | Updates and asks arrive outside any `session/prompt`. | done | Transitions to working when scheduled wake-up or background updates arrive outside an active turn. |
+| AG-TXT-015 | Browser agent screenshots | Saved as media artifacts. | Tool call content may carry images (unverified). | done | Renders base64 image blocks from tool call content directly inside tool steps. |
 | AG-TXT-016 | Model or quota error | "Upgrade to keep going", "AI: %d (/credits to add more)". | Failed `session/prompt` with agy's text. | done | |
 | AG-TXT-017 | Retry notices | Retries are silent. | Silent. | done | |
 | AG-TXT-018 | Refusal, max tokens, max turn requests | Message for each stop reason. | `stopReason`. | done | |
-| AG-TXT-019 | Plan tier and upgrade link | In `/usage` and `/credits`. | `session/new._meta.antigravity.tier {name, id, upgradeUri}`. | missing | |
+| AG-TXT-019 | Plan tier and upgrade link | In `/usage` and `/credits`. | `session/new._meta.antigravity.tier {name, id, upgradeUri}`. | done | Captures _meta.antigravity.tier and displays it in /credits. |
 | AG-TXT-020 | Update available notice | "update available", `agy update`. | None over ACP. | impossible | Evidence: no ACP message carries it. Stand-in: none; Relay's update checks cover Relay only. |
 | AG-TXT-021 | Feedback survey | Shown after tasks (`showFeedbackSurvey`). | None over ACP. | impossible | Evidence: no ACP message or method carries the survey. |
 
@@ -245,8 +245,8 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-SES-006 | Delete | F4 in the picker. | `agy conversations clean`; `session/delete` is `-32601`. | missing | |
 | AG-SES-007 | Auto title | Updates as the session goes on. | `session_info_update.title`. | missing | Ignored. |
 | AG-SES-008 | Fork | `/fork [project_id]`. | `session/fork`; after a turn with `_meta.jetbrains.air.fork.messageId` (`step-N` ids). | partial | The whole conversation is copied; not from a chosen turn. |
-| AG-SES-009 | Rewind or undo | `/rewind` reverts history and files; Esc Esc history only. | History only by fork at `messageId`. | missing | File revert is impossible: no rewind or checkpoint method over ACP. |
-| AG-SES-010 | Close | Exit. | `session/close`, which also stops sub-agents and background tasks. | partial | Relay ends the process and never sends `session/close`. |
+| AG-SES-009 | Rewind or undo | `/rewind` reverts history and files; Esc Esc history only. | History only by fork at `messageId`. | partial | History rewind via session/fork + session/close; file revert is impossible over ACP. |
+| AG-SES-010 | Close | Exit. | `session/close`, which also stops sub-agents and background tasks. | done | Sends session/close on clean shutdown. |
 | AG-SES-011 | Compact | `/compact [msg]` and auto-compaction. | `/compact` prompt. | done | |
 | AG-SES-012 | Projects | `/projects`, `--project`, `--new-project`. | None in ACP or `agy acp` flags. | impossible | Evidence: `agy acp --help` has neither flag. |
 | AG-SES-013 | Custom agents | `/agents`, `--agent`, `agy agents`. | `agy acp --agent <name>` at process start; list with `agy agents`. | missing | Switching inside a running session is impossible; stand-in: a new process per agent. |
@@ -255,17 +255,17 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-SES-016 | Model switch | `/model` saves the choice; `--model`. | `session/set_model` or `set_config_option model`. | partial | Session only; not saved to settings.json. |
 | AG-SES-017 | Thinking level | `/effort`, `--effort`. | `set_config_option thought_level`. | partial | `none` and `max` unreachable. |
 | AG-SES-018 | Orchestrator mode | Orchestrator models (Neon, Carbon, Argon). | Models in the list. | done | Planner and executor overrides only through settings.json. |
-| AG-SES-019 | MCP servers | `/mcp`, `agy mcp`, `mcp_config.json`. | Config loaded by `agy acp`; client servers on `session/new.mcpServers`. | missing | Relay passes no servers and has no manager. |
-| AG-SES-020 | Plugins and marketplace | `/plugin`, `agy plugin`. | `agy plugin` subcommands; plugin skills arrive in the command list. | missing | |
+| AG-SES-019 | MCP servers | `/mcp`, `agy mcp`, `mcp_config.json`. | Config loaded by `agy acp`; client servers on `session/new.mcpServers`. | done | Manages MCP servers via /mcp (agy mcp subcommands). |
+| AG-SES-020 | Plugins and marketplace | `/plugin`, `agy plugin`. | `agy plugin` subcommands; plugin skills arrive in the command list. | done | Manages plugins via /plugin (agy plugin subcommands). |
 | AG-SES-021 | Skills | `/skills`, `/skills reload`. | Listed in `available_commands_update`; reload over ACP unknown. | partial | No browser or reload. |
 | AG-SES-022 | Rules | AGENTS.md, GEMINI.md, `.agents/rules`. | Loaded by agy itself. | done | |
-| AG-SES-023 | Hooks | `/hooks`. | `agy acp` runs the hooks files. | partial | Hooks run; no browser or editor. |
-| AG-SES-024 | Permission rules | `/permissions`. | settings.json `permissions`, honoured by ACP. | missing | |
-| AG-SES-025 | Additional directories | `/add-dir`, `--add-dir`. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | missing | |
-| AG-SES-026 | Sandbox | `--sandbox`, `enableTerminalSandbox`. | `agy acp --sandbox`; `auto` mode turns it on. | missing | No toggle. |
+| AG-SES-023 | Hooks | `/hooks`. | `agy acp` runs the hooks files. | done | Browses configured hooks via /hooks. |
+| AG-SES-024 | Permission rules | `/permissions`. | settings.json `permissions`, honoured by ACP. | done | Views and edits allow/ask/deny permission rules via /permissions. |
+| AG-SES-025 | Additional directories | `/add-dir`, `--add-dir`. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | done | Supports /add-dir, --add-dir, and additionalDirectories. |
+| AG-SES-026 | Sandbox | `--sandbox`, `enableTerminalSandbox`. | `agy acp --sandbox`; `auto` mode turns it on. | done | Supports --sandbox launch flag and /sandbox toggle in settings.json. |
 | AG-SES-027 | Remote control | `/remote-control`, `--remote-control`. | `agy remote-control start, status, stop`. | missing | |
 | AG-SES-028 | Remote agents | `--remote-agent`, `/credentials`. | None in `agy acp`. | impossible | Evidence: `agy acp --help` has no `--remote-agent`. |
 | AG-SES-029 | Usage and quota | `/usage`, `agy usage`. | `agy usage --json`, `/usage` prompt, `usage_update`, `turnUsage`. | partial | Relay's limits view; no per-turn tokens. |
-| AG-SES-030 | Credits | `/credits`, `useG1Credits`. | `agy -p /credits`. | missing | |
-| AG-SES-031 | Sign in and out | Sign-in screen, `/login`, `/logout`, `agy login --status`. | `authenticate {methodId}`, `logout`. | partial | Detects signed-out only. |
+| AG-SES-030 | Credits | `/credits`, `useG1Credits`. | `agy -p /credits`. | done | /credits displays plan tier and agy -p /credits output. |
+| AG-SES-031 | Sign in and out | Sign-in screen, `/login`, `/logout`, `agy login --status`. | `authenticate {methodId}`, `logout`. | done | /login via ACP authenticate (+ /login status) and /logout via ACP logout. |
 | AG-SES-032 | System prompt append | Not a TUI feature. | `_meta.antigravity.systemPrompt.append` (unused). | done | Not a CLI feature; nothing to match. |

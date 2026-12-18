@@ -1,6 +1,8 @@
 package codex
 
 import (
+	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -223,5 +225,62 @@ func TestGoingBackRevertsTheThreadToBeforeTheMessagesTurn(t *testing.T) {
 	c.read([]byte(`{"id":1,"result":{"thread":{"id":"` + threadEdit + `"}}}`))
 	if items := rec.Snapshot().Items; len(items) != 0 {
 		t.Errorf("after going back the conversation is %+v", items)
+	}
+}
+
+// Codex's warnings are kept and shown by /warnings, as its terminal keeps them.
+func TestWarningsAreKeptForTheWarningsCommand(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	c.commands.skillsReady = true
+	say(c, "configWarning", `{"summary":"Unknown key tui.foo","details":"in ~/.codex/config.toml"}`)
+	say(c, "warning", `{"threadId":"other","message":"not this thread"}`)
+	say(c, "warning", `{"threadId":"`+threadEdit+`","message":"Model fell back to gpt-6-luna"}`)
+	if err := c.Slash("warnings", ""); err != nil {
+		t.Fatal(err)
+	}
+	items := rec.Snapshot().Items
+	card := items[len(items)-1].Card
+	if card == nil || card.Lead != "2 warnings" || !reflect.DeepEqual(card.Sections[0].Rows[0], chat.Row{Label: "Config", Value: "Unknown key tui.foo", Note: "in ~/.codex/config.toml", Warn: true}) || card.Sections[0].Rows[1].Value != "Model fell back to gpt-6-luna" {
+		t.Errorf("warnings: %+v", card)
+	}
+}
+
+// A form an MCP server asks for through Codex is asked as questions and
+// answered in the form the server takes. A link is shown with its message.
+func TestAnMCPServersFormIsAskedThroughCodex(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":20,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"form","_meta":null,"message":"Which queue?",
+	"requestedSchema":{"type":"object","properties":{"queue":{"type":"string","enum":["triage","backlog"]}},"required":["queue"]}}}`))
+	if ask := rec.item("ask:20").Ask; ask == nil || ask.Title != "Has a question from tickets" || len(ask.Questions) != 1 {
+		t.Fatalf("the form is asked as %+v", ask)
+	}
+	if err := c.Answer(chat.Command{Ask: "ask:20", Answers: map[string][]string{"queue": {"backlog"}}}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "the answer", sent(wrote), []string{`{"id":20,"result":{"_meta":null,"action":"accept","content":{"queue":"backlog"}}}`})
+	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":21,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"url","_meta":null,"message":"Sign in","url":"https://example.com/auth","elicitationId":"e"}}`))
+	if err := c.Answer(chat.Command{Ask: "ask:21", Option: "decline"}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "the answer to the link", sent(wrote), []string{`{"id":21,"result":{"_meta":null,"action":"decline","content":null}}`})
+	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":22,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"openai/userVerification","_meta":null,"title":"x","description":"y","challenge":"z"}}`))
+	if got := sent(wrote); len(got) != 1 || !strings.Contains(got[0], `"id":22,"error"`) {
+		t.Errorf("a request Relay cannot show was answered %v", got)
+	}
+}
+
+// /init sends the prompt Codex's own terminal sends, word for word.
+func TestInitSendsCodexsOwnPrompt(t *testing.T) {
+	c, _, wrote := midway(threadEdit)
+	if err := c.Slash("init", ""); err != nil {
+		t.Fatal(err)
+	}
+	var sent struct {
+		Method string
+		Params struct{ Input []struct{ Text string } }
+	}
+	if json.Unmarshal(wrote.Bytes(), &sent) != nil || sent.Method != "turn/start" || len(sent.Params.Input) != 1 ||
+		!strings.HasPrefix(sent.Params.Input[0].Text, "Generate a file named AGENTS.md that serves as a contributor guide for this repository.") {
+		t.Errorf("wrote %.300s", wrote.String())
 	}
 }

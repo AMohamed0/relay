@@ -1,6 +1,7 @@
 package codex
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,12 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 )
+
+// initPrompt is the prompt Codex's terminal sends for /init, copied from
+// Codex under its Apache 2.0 licence. codexprompts/README.md says where from.
+//
+//go:embed codexprompts/init.md
+var initPrompt string
 
 // The command menu is scoped to a single app-server connection. Skill paths
 // come only from that server, never from the window or a parsed prompt.
@@ -29,7 +36,12 @@ type commandState struct {
 }
 
 type tokenUsage struct {
-	Total, Last        struct{ TotalTokens int64 }
+	Total struct {
+		TotalTokens  int64
+		InputTokens  int64
+		OutputTokens int64
+	}
+	Last               struct{ TotalTokens int64 }
 	ModelContextWindow int64
 }
 
@@ -187,17 +199,34 @@ func (c *Chat) publishCommands() {
 		{Name: "context", Description: "Show context window and token usage"},
 		{Name: "pwd", Description: "Show the working directory"},
 		{Name: "cwd", Description: "Show the working directory"},
-		{Name: "ps", Description: "List background terminals"},
+		{Name: "cd", Description: "Change the current working directory", Argument: "[path]"},
+		{Name: "ps", Description: "List background terminals", Argument: "[stop <id>]"},
 		{Name: "stop", Description: "Stop all background terminals for this thread"},
 		{Name: "clean", Description: "Stop all background terminals for this thread"},
 		{Name: "compact", Description: "Summarize the conversation to free context"},
 		{Name: "review", Description: "Review uncommitted changes or give instructions", Argument: "[instructions, --base branch or --commit SHA]"},
 		{Name: "goal", Description: "Show or update the task goal", Argument: "[objective, edit, pause, resume or clear]"},
-		{Name: "mcp", Description: "List MCP servers and their tools"},
-		{Name: "apps", Description: "List installed apps"},
-		{Name: "plugins", Description: "List installed plugins"},
+		{Name: "side", Description: "Start a side conversation", Argument: "<question>"},
+		{Name: "btw", Description: "Start a side conversation", Argument: "<question>"},
+		{Name: "agents", Description: "Open the agent command center", Argument: "[threadId]"},
+		{Name: "subagents", Description: "Switch between this session's subagents", Argument: "[threadId|prev|next]"},
+		{Name: "archive", Description: "Archive this session", Argument: "[confirm|unarchive]"},
+		{Name: "delete", Description: "Permanently delete this session", Argument: "[confirm]"},
+		{Name: "export", Description: "Export the conversation as markdown", Argument: "[filename]"},
+		{Name: "recap", Description: "Summarize the current conversation now"},
+		{Name: "memories", Description: "Configure memory use and generation", Argument: "[on|off|reset]"},
+		{Name: "approve", Description: "Approve one retry of a recent auto-review denial", Argument: "[reviewId]"},
+		{Name: "statusline", Description: "Configure which items appear in the status line", Argument: "[item on|off|reset]"},
+		{Name: "title", Description: "Configure which items appear in the window title", Argument: "[item on|off|reset]"},
+		{Name: "mcp", Description: "List MCP servers and tools", Argument: "[verbose|login <name>|reload]"},
+		{Name: "apps", Description: "Manage installed apps"},
+		{Name: "plugins", Description: "Browse and manage plugins", Argument: "[browse|install <name>|uninstall <name>]"},
 		{Name: "hooks", Description: "List configured hooks"},
 		{Name: "skills", Description: "Browse enabled skills", Argument: "[name and task]"},
+		{Name: "warnings", Description: "view retained warnings and diagnostic details"},
+		{Name: "init", Description: "create an AGENTS.md file with instructions for Codex"},
+		{Name: "login", Description: "Sign in to Codex", Argument: "[device|apikey <key>]"},
+		{Name: "logout", Description: "Log out of Codex"},
 	}
 	if fast != "" {
 		current := "off"
@@ -210,7 +239,8 @@ func (c *Chat) publishCommands() {
 		if slices.ContainsFunc(commands, func(cmd chat.SlashCommand) bool { return cmd.Name == sk.Name }) {
 			continue
 		}
-		commands = append(commands, chat.SlashCommand{Name: sk.Name, Description: firstText(sk.Interface.ShortDescription, sk.ShortDescription, sk.Description, "Run this skill"), Argument: "[task]"})
+		// Marked as skills, they are what $ offers in the message box, as in Codex's terminal.
+		commands = append(commands, chat.SlashCommand{Name: sk.Name, Category: "skill", Description: firstText(sk.Interface.ShortDescription, sk.ShortDescription, sk.Description, "Run this skill"), Argument: "[task]"})
 	}
 	chat.Publish(c.to, commands)
 }
@@ -225,7 +255,7 @@ func (c *Chat) Slash(name, args string) error {
 		return errors.New("wait for Codex to finish opening this thread")
 	}
 	args = strings.TrimSpace(args)
-	if args != "" && slices.Contains([]string{"default", "compact", "status", "context", "pwd", "cwd", "ps", "stop", "clean", "apps", "plugins", "hooks"}, name) {
+	if args != "" && slices.Contains([]string{"default", "compact", "status", "context", "pwd", "cwd", "stop", "clean", "apps", "hooks", "init", "warnings", "recap", "logout"}, name) {
 		return fmt.Errorf("/%s takes no arguments", name)
 	}
 	switch name {
@@ -279,19 +309,67 @@ func (c *Chat) Slash(name, args string) error {
 	case "pwd", "cwd":
 		c.note("", c.root, false)
 		return nil
+	case "cd":
+		return c.changeDir(thread, args)
+	case "side", "btw":
+		if args == "" {
+			return errors.New("write the question after /" + name)
+		}
+		return c.startSide(thread, "/"+name+" "+args, args)
+	case "recap":
+		return c.startSide(thread, "Recap", "Provide a concise recap of the conversation so far.")
+	case "agents", "subagents":
+		return c.agentsView(name, args)
+	case "archive", "delete":
+		return c.archiveOrDelete(name, thread, args)
+	case "export":
+		return c.exportMarkdown(thread, args)
+	case "memories":
+		return c.memories(thread, args)
+	case "approve":
+		return c.approveDenied(thread, args)
+	case "statusline", "title":
+		return c.configureSurface(name, args)
+	case "login", "logout":
+		return c.authCommand(name, args)
+	case "ps":
+		return c.managePS(thread, args)
+	case "plugins":
+		return c.managePlugins(args)
 	case "stop", "clean":
 		return c.call("thread/backgroundTerminals/clean", map[string]string{"threadId": thread}, func(_ json.RawMessage, no *refusal) {
 			if no != nil {
 				c.notice("", "Codex could not stop background terminals: "+no.Message)
 				return
 			}
+			c.mu.Lock()
+			c.bgTasks = nil
+			c.mu.Unlock()
+			c.publishAround()
 			c.note("", "Codex stopped background terminals for this thread.", false)
 		})
+	case "init":
+		// The prompt Codex's own terminal sends for /init, word for word.
+		if busy {
+			return errors.New("wait for this turn to finish before running /init")
+		}
+		return c.sendInput([]map[string]string{{"type": "text", "text": initPrompt}})
 	case "goal":
 		return c.goal(thread, args)
-	case "mcp", "apps", "plugins", "hooks", "ps":
+	case "warnings":
+		c.mu.Lock()
+		kept := slices.Clone(c.warnings)
+		c.mu.Unlock()
+		card := &chat.Card{Title: "Warnings", Lead: "No warnings in this session."}
+		if len(kept) > 0 {
+			card.Lead = strconv.Itoa(len(kept)) + " warnings"
+			card.Sections = []chat.Section{{Rows: kept}}
+		}
+		c.to.Put(chat.Item{ID: "card:warnings:" + strconv.Itoa(c.next()), Kind: chat.KindCard, Card: card, Done: true})
+		return nil
+	case "mcp", "apps", "hooks":
 		if name == "mcp" && args != "" && args != "verbose" {
-			return errors.New("use /mcp or /mcp verbose")
+			return c.manageMCP(args)
 		}
 		return c.inventory(name, thread, args == "verbose", "", nil)
 	case "skills":
@@ -399,7 +477,13 @@ func (c *Chat) goal(thread, args string) error {
 	return c.call(method, params, func(raw json.RawMessage, no *refusal) {
 		var r struct {
 			Cleared bool
-			Goal    *struct{ Objective, Status string }
+			Goal    *struct {
+				Objective   string `json:"objective"`
+				Status      string `json:"status"`
+				TimeUsed    string `json:"timeUsed"`
+				TokensUsed  int64  `json:"tokensUsed"`
+				TokenBudget int64  `json:"tokenBudget"`
+			}
 		}
 		switch {
 		case no != nil:
@@ -407,8 +491,16 @@ func (c *Chat) goal(thread, args string) error {
 		case json.Unmarshal(raw, &r) != nil:
 			c.notice("", "Codex returned an unreadable goal.")
 		case r.Cleared:
+			c.mu.Lock()
+			c.activeGoal = ""
+			c.mu.Unlock()
+			c.publishAround()
 			c.note("", "Goal cleared.", false)
 		case r.Goal == nil:
+			c.mu.Lock()
+			c.activeGoal = ""
+			c.mu.Unlock()
+			c.publishAround()
 			if method == "thread/goal/get" && args != "" && args != "status" && args != "edit" {
 				if err := c.goal(thread, "edit "+args); err != nil {
 					c.notice("", err.Error())
@@ -417,11 +509,44 @@ func (c *Chat) goal(thread, args string) error {
 			}
 			c.note("", "No current goal. Use /goal <objective> to set one.", false)
 		default:
-			text := "Goal (" + r.Goal.Status + "): " + r.Goal.Objective
-			if method == "thread/goal/get" {
-				text += "\nUse /goal edit <objective> to replace it."
+			c.mu.Lock()
+			if r.Goal.Status == "paused" || r.Goal.Status == "cleared" {
+				c.activeGoal = ""
+			} else {
+				c.activeGoal = r.Goal.Objective
 			}
-			c.note("", text, false)
+			c.mu.Unlock()
+			c.publishAround()
+			rows := []chat.Row{
+				{Label: "Goal:", Value: r.Goal.Objective},
+				{Label: "Status:", Value: r.Goal.Status},
+			}
+			if r.Goal.TimeUsed != "" {
+				rows = append(rows, chat.Row{Label: "Time used:", Value: r.Goal.TimeUsed})
+			}
+			if r.Goal.TokensUsed > 0 {
+				rows = append(rows, chat.Row{Label: "Tokens used:", Value: compact(r.Goal.TokensUsed)})
+			}
+			if r.Goal.TokenBudget > 0 {
+				rows = append(rows, chat.Row{Label: "Token budget:", Value: compact(r.Goal.TokenBudget)})
+			}
+			var acts []chat.Action
+			if r.Goal.Status == "paused" {
+				acts = append(acts, chat.Action{Label: "Resume", Command: "goal", Args: "resume"})
+			} else {
+				acts = append(acts, chat.Action{Label: "Pause", Command: "goal", Args: "pause"})
+			}
+			acts = append(acts, chat.Action{Label: "Clear", Command: "goal", Args: "clear", Warn: true})
+			lead := ""
+			if method == "thread/goal/get" {
+				lead = "Use /goal edit <objective> to replace it."
+			}
+			c.to.Put(chat.Item{
+				ID:   "card:goal:" + strconv.Itoa(c.next()),
+				Kind: chat.KindCard,
+				Card: &chat.Card{Title: "Goal", Lead: lead, Actions: acts, Sections: []chat.Section{{Rows: rows}}},
+				Done: true,
+			})
 		}
 	})
 }
@@ -513,6 +638,47 @@ func (c *Chat) inventory(name, thread string, verbose bool, cursor string, lines
 				}
 				add(d.Name+" · "+text, true)
 			}
+		}
+		if name == "mcp" && cursor == "" && r.NextCursor == "" {
+			card := &chat.Card{
+				Title:   "MCP servers",
+				Lead:    strconv.Itoa(len(r.Data)) + " servers",
+				Actions: []chat.Action{{Label: "Reload MCP", Command: "mcp", Args: "reload"}},
+			}
+			if len(r.Data) == 0 {
+				card.Lead = "No MCP servers configured."
+			} else {
+				sec := chat.Section{}
+				for _, d := range r.Data {
+					if d.Name == "" {
+						continue
+					}
+					var names []string
+					for tool := range d.Tools {
+						names = append(names, tool)
+					}
+					slices.Sort(names)
+					val := firstText(d.RuntimeStatus, "unknown")
+					note := ""
+					if verbose && d.AuthStatus != "" {
+						note = d.AuthStatus
+					}
+					if len(names) > 0 {
+						if note != "" {
+							note += " · "
+						}
+						note += strings.Join(names, ", ")
+					}
+					var acts []chat.Action
+					if !strings.ContainsAny(d.Name, " \t\r\n") {
+						acts = []chat.Action{{Label: "Login", Command: "mcp", Args: "login " + d.Name}}
+					}
+					sec.Rows = append(sec.Rows, chat.Row{Label: d.Name, Value: val, Note: note, Actions: acts})
+				}
+				card.Sections = []chat.Section{sec}
+			}
+			c.to.Put(chat.Item{ID: "card:mcp:" + strconv.Itoa(c.next()), Kind: chat.KindCard, Card: card, Done: true})
+			return
 		}
 		if r.NextCursor != "" && r.NextCursor != cursor {
 			if err := c.inventory(name, thread, verbose, r.NextCursor, lines); err != nil {

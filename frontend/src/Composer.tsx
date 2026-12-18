@@ -15,11 +15,13 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
 import { useModes } from "./Modes";
 import { useRewind } from "./Rewind";
+import { useVoice } from "./Voice";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
 // a message too: a message is never an answer.
 function hold(session: Session): string {
+  if (session.legacy) return "Resume in Relay chat to send messages";
   if (!session.live) return "Not running";
   if (session.parked) return "Parked: its work was handed to another session";
   return "";
@@ -30,10 +32,11 @@ function hold(session: Session): string {
 const shortcuts: Record<string, [string, string][]> = {
   claude: [
     ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle permission modes"],
+    ["option + p", "choose the model"], ["option + t", "toggle extended thinking"], ["option + o", "toggle Fast mode"], ["ctrl + b, ctrl + x ctrl + b", "move active tasks to the background"], ["ctrl + x ctrl + k (x2)", "stop all background tasks"],
     ["esc", "stop the turn"], ["esc esc", "clear the draft"], ["ctrl + c", "stop the turn, or clear the draft"],
     ["shift + enter", "new line"], ["option + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"], ["ctrl + s", "stash the draft"],
-    ["ctrl + u", "delete to the start of the line"], ["ctrl + w", "delete the word before"],
+    ["ctrl + u", "delete to the start of the line"], ["ctrl + w", "delete the word before"], ["hold space", "voice dictation"],
   ],
   codex: [
     ["/", "commands"], ["@", "file paths"], ["$", "skills"], ["!", "shell command"], ["shift + tab", "plan mode"],
@@ -41,7 +44,15 @@ const shortcuts: Record<string, [string, string][]> = {
     ["esc", "interrupt"], ["ctrl + c", "interrupt, or clear the draft"],
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"],
-    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"],
+    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"], ["f2", "warnings"], ["f8", "toggle voice dictation"],
+    ["ctrl + /", "side conversation"], ["alt + left, alt + right", "switch subagent view"],
+  ],
+  antigravity: [
+    ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle modes"],
+    ["enter", "send"], ["alt + m", "send into the running turn"],
+    ["esc", "interrupt"], ["esc esc", "clear the prompt"], ["ctrl + c", "interrupt, or clear the prompt"],
+    ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
+    ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"], ["/voice, /record", "voice dictation"],
   ],
 };
 
@@ -67,6 +78,12 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const [keys, setKeys] = useState(false);
   // escaped is when Esc was last pressed over a draft: a second press soon after clears it.
   const escaped = useRef(0);
+  // chord tracks Ctrl+X prefixes and killChord tracks double Ctrl+X Ctrl+K to stop all background tasks.
+  const chord = useRef(0);
+  const killChord = useRef(0);
+  // ptt tracks push-to-talk Space hold on an empty Claude Code box.
+  const ptt = useRef<number | null>(null);
+  const pttActive = useRef(false);
   const caret = useRef<number | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const name = providerName(s, session.provider);
@@ -78,10 +95,20 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const doing = useDoing(conversation);
   const around = useAround(conversation);
   const draft = useDraft({ id: "session:" + session.id, field, workspace: session.workspace, session: session.id, provider: session.provider, disabled: !!held || busy || !view, problem: setProblem,
+    agents: around?.agents,
     skills: useMemo(() => remote.filter((cmd) => cmd.category === "skill").map((cmd) => cmd.name), [remote]),
   });
   const { text, attachments } = draft.current;
   const setText = draft.setText;
+  const voice = useVoice({
+    disabled: !!held || busy || !view,
+    append: (spoken) => {
+      const current = field.current?.value ?? draft.current.text;
+      const sep = current && !/\s$/.test(current) ? " " : "";
+      setText(current + sep + spoken);
+    },
+    problem: setProblem,
+  });
   const provider = s.providers.find((p) => p.id === session.provider);
   const controls = remote.map((cmd) => {
     if (cmd.choices?.length || cmd.name !== "model") return cmd;
@@ -108,6 +135,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     { name: "fork", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) },
     ...(session.provider === "codex" ? [] : [{ name: "branch", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) }]),
     { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
+    { name: "voice", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } },
+    ...(session.provider === "antigravity" ? [{ name: "record", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } }] : []),
     ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !remote.some((c) => c.name === "usage"))),
   ];
   if (session.provider === "claude") local.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
@@ -205,7 +234,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   async function send(how: "send" | "steer" | "queue" = "send") {
     if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading) return;
     if (slash.submit()) return;
-    const sent = draft.current;
+    // Long pastes held as placeholders go whole.
+    const typed = draft.current;
+    const sent = draft.whole(typed);
+    const full = sent.text;
     const waits = session.provider === "codex" && doing.status === "working";
     setBusy(true);
     setProblem("");
@@ -214,18 +246,18 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       if (shell) {
         // A line that starts with "!" is the person's own shell command,
         // run the way the provider's terminal runs one. It is no message.
-        await Chats.Shell(view, text.slice(1).trim());
+        await Chats.Shell(view, full.slice(1).trim());
       } else if (how === "steer") {
         await Chats.SendDraft(view, { ...sent, steer: true }).catch((error) => {
           if (!waits) throw error;
           return Chats.SendDraft(view, { ...sent, steer: false });
         });
-      } else if (how === "queue" || waits || attachments.length || new TextEncoder().encode(text).length > 4000) {
+      } else if (how === "queue" || waits || attachments.length || new TextEncoder().encode(full).length > 4000) {
         await Chats.SendDraft(view, { ...sent, steer: false });
       } else {
-        await Chats.Send(view, text);
+        await Chats.Send(view, full);
       }
-      draft.sent(sent);
+      draft.sent(sent, true, typed);
     } catch (error) {
       setProblem(message(error));
     } finally {
@@ -253,7 +285,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       setKeys(false);
       if (event.key === "Escape" || event.key === "?") return done();
     }
-    if (event.key === "?" && !text && !attachments.length && provider !== "antigravity" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+    if (event.key === "?" && !text && !attachments.length && !event.metaKey && !event.ctrlKey && !event.altKey) {
       // A question mark in an empty box lists the keys, as in the terminals.
       setKeys(true);
       return done();
@@ -286,6 +318,37 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       edit(Math.min(start, from), to, "");
       return done();
     }
+    if (provider === "claude" && event.altKey && !event.ctrlKey && !event.metaKey && event.code === "KeyP" && slash.openPicker("model")) {
+      return done();
+    }
+    if (provider === "claude" && event.altKey && !event.ctrlKey && !event.metaKey && (event.code === "KeyT" || event.code === "KeyO") && view) {
+      const name = event.code === "KeyT" ? "thinking" : "fast";
+      const command = remote.find((cmd) => cmd.name === name);
+      if (!command) setProblem(name === "fast" ? "Fast mode is unavailable for this Claude Code session." : "This Claude Code session did not offer a thinking control.");
+      else void run(name, command.current === "on" || command.current === "cooldown" ? "off" : "on").catch((error) => setProblem(message(error)));
+      return done();
+    }
+    if (provider === "claude" && control && event.code === "KeyX" && view) {
+      chord.current = Date.now();
+      return done();
+    }
+    if (provider === "claude" && control && event.code === "KeyK" && Date.now() - chord.current < 1200 && view) {
+      chord.current = 0;
+      if (Date.now() - killChord.current < 1500) {
+        killChord.current = 0;
+        void run("tasks", "stop-all").catch((error) => setProblem(message(error)));
+      } else {
+        killChord.current = Date.now();
+        setProblem("Press Ctrl+X Ctrl+K again to stop all background tasks.");
+      }
+      return done();
+    }
+    const backgroundKey = control && event.code === "KeyB";
+    if (provider === "claude" && backgroundKey && working && view && remote.some((cmd) => cmd.name === "background")) {
+      chord.current = 0;
+      void run("background", "").catch((error) => setProblem(message(error)));
+      return done();
+    }
     if (provider === "codex" && event.altKey && !event.metaKey && !event.ctrlKey && (event.code === "Comma" || event.code === "Period")) {
       // Alt+, and Alt+. step Codex's reasoning effort down and up.
       const effort = remote.find((cmd) => cmd.name === "effort");
@@ -303,6 +366,39 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       // Alt+Up takes the last queued message back into the box.
       const last = around.queue[around.queue.length - 1];
       void takeBack(last.id, last.text);
+      return done();
+    }
+    if (around?.suggestion && !text && !attachments.length && bare && (event.key === "Tab" || event.key === "ArrowRight")) {
+      // Tab or Right takes the prompt the provider suggests, as in its terminal.
+      setText(around.suggestion);
+      return done();
+    }
+    if (provider === "codex" && control && event.key === "/" && !text && !attachments.length) {
+      // Ctrl+/ opens Codex's /side conversation prompt.
+      setText("/side ");
+      return done();
+    }
+    if (provider === "codex" && event.altKey && !event.metaKey && !event.ctrlKey && !text && !attachments.length && (event.key === "ArrowLeft" || event.key === "ArrowRight") && view) {
+      // Alt+Left and Alt+Right cycle through subagent views in Codex.
+      void Chats.Slash(view, "subagents", event.key === "ArrowRight" ? "next" : "prev").catch((error) => setProblem(message(error)));
+      return done();
+    }
+    if (provider === "codex" && event.key === "F8" && bare) {
+      // F8 toggles voice dictation in Codex.
+      voice.toggle();
+      return done();
+    }
+    if (provider === "claude" && event.key === " " && bare && !text && !attachments.length && !event.repeat && !voice.listening) {
+      // Hold Space on an empty box for push-to-talk dictation.
+      ptt.current = window.setTimeout(() => {
+        ptt.current = null;
+        pttActive.current = true;
+        voice.start();
+      }, 450);
+    }
+    if (provider === "codex" && event.key === "F2" && bare) {
+      // F2 opens Codex's warnings.
+      void Chats.Slash(view, "warnings", "").catch((error) => setProblem(message(error)));
       return done();
     }
     if (provider === "codex" && event.key === "Tab" && bare && (text.trim() || attachments.length)) {
@@ -357,7 +453,30 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         void send();
       }}
     >
-      {rewind.menu || mode.menu || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {rewind.menu || mode.menu || (slash.picking && slash.menu) || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      {!!around?.tasks?.length && (
+        <div className="bgtasks" role="group" aria-label="Background tasks">
+          <p>{around.tasks.length} background {around.tasks.length === 1 ? "task" : "tasks"}</p>
+          <ul>
+            {around.tasks.map((task) => (
+              <li key={task.id}>
+                <span className="what" title={task.label}>{task.label}</span>
+                {task.kind && <small>{task.kind}</small>}
+                {task.viewCommand && (
+                  <button type="button" className="taskbtn" title="View output" disabled={!view} onClick={() => void Chats.Slash(view, task.viewCommand!, task.viewArgs ?? "").catch((error) => setProblem(message(error)))}>
+                    Output
+                  </button>
+                )}
+                {task.stopCommand && (
+                  <button type="button" className="taskbtn" title="Stop task" disabled={!view} onClick={() => void Chats.Slash(view, task.stopCommand!, task.stopArgs ?? "").catch((error) => setProblem(message(error)))}>
+                    Stop
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {!!around?.queue?.length && (
         <div className="queued" role="group" aria-label={around.queueTitle || "Queued messages"}>
           <p>{around.queueTitle || "Queued messages"}</p>
@@ -386,10 +505,22 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         {...draft.input}
         onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
         aria-label={`Message ${name} in ${session.title}`}
-        placeholder={held || around?.placeholder || `Message ${name}`}
+        placeholder={held || around?.suggestion || around?.placeholder || `Message ${name}`}
         disabled={!!held}
         value={text}
         onKeyDown={onKeyDown}
+        onKeyUp={(event) => {
+          if (event.key !== " ") return;
+          if (ptt.current !== null) {
+            window.clearTimeout(ptt.current);
+            ptt.current = null;
+          }
+          if (pttActive.current) {
+            pttActive.current = false;
+            voice.stop();
+            setText(text.trimStart());
+          }
+        }}
       />
       {draft.chips}
       <div className="between">
@@ -402,10 +533,14 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           {name}
         </span>
         {mode.line}
+        {around?.goal && <span className="around goal" title={around.goal}>Goal: {around.goal}</span>}
         {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
         <div className="right">
         {hint && <span className="around hint">{hint}</span>}
-        {shell ? <span className="shellmode">Shell mode</span> : around?.meter && <span className="around left">{around.meter}</span>}
+        {shell ? <span className="shellmode">Shell mode</span> : voice.listening ? <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span> : around?.meter && <span className="around left">{around.meter}</span>}
+        <button type="button" className={voice.listening ? "mini voiceon" : "mini"} title={voice.listening ? "Stop voice dictation" : "Voice dictation (/voice)"} aria-label={voice.listening ? "Stop voice dictation" : "Voice dictation"} aria-pressed={voice.listening} disabled={!!held || busy || !view} onClick={voice.toggle}>
+          <Icon name="mic" />
+        </button>
         {draft.picker}
         {canSteer && <button type="button" className="line steer" title={session.provider === "codex" ? "Steer the running turn (Return). Tab queues the message behind it" : "Steer the running turn (Option+M)"} disabled={cannotSend} onClick={() => void send("steer")}>Steer</button>}
         <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>

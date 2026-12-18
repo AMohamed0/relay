@@ -86,6 +86,17 @@ type Chat struct {
 	denied map[string]bool
 	// broken is why the session cannot go on.
 	broken error
+	// parity state: auth methods, plan tier, user prompts (for /rewind),
+	// artifacts, subagents, background tasks, /btw forks and extra dirs.
+	authMethods  []authMethod
+	tier         planTier
+	userMessages []userMessage
+	artifacts    []artifactRecord
+	subagents    []subagentRecord
+	bgTasks      []bgTaskRecord
+	btws         map[string]*btwSession
+	extraDirs    []string
+	sandbox      bool
 }
 
 // turn is one prompt and what agy makes of it.
@@ -106,7 +117,7 @@ type stream struct {
 
 // approval is one request for permission, kept until it is answered.
 type approval struct {
-	form *formSchema
+	form *chat.Form
 	id   json.RawMessage
 	tool string
 	item chat.Item
@@ -178,6 +189,15 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		// every tool by itself.
 		argv = append(argv, "--dangerously-skip-permissions")
 	}
+	if c.Launch.Sandbox {
+		argv = append(argv, "--sandbox")
+	}
+	if c.Launch.Agent != "" {
+		argv = append(argv, "--agent", c.Launch.Agent)
+	}
+	for _, dir := range c.Launch.AddDirs {
+		argv = append(argv, "--add-dir", dir)
+	}
 	cmd := exec.CommandContext(ctx, c.Launch.Executable, argv...)
 	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -195,6 +215,9 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		go func() {
 			c.mu.Lock()
 			_ = c.stop()
+			if c.session != "" {
+				_ = c.call("session/close", map[string]string{"sessionId": c.session}, func(json.RawMessage, *problem, []byte) {})
+			}
 			c.mu.Unlock()
 			_ = stdin.Close()
 		}()
@@ -259,6 +282,8 @@ func (c *Chat) start(to chat.Sink, stdin io.Writer) error {
 	c.to, c.stdin = to, stdin
 	c.calls = map[int]func(json.RawMessage, *problem, []byte){}
 	c.steps, c.asks, c.denied = map[string]*call{}, map[string]approval{}, map[string]bool{}
+	c.extraDirs = slices.Clone(c.Launch.AddDirs)
+	c.sandbox = c.Launch.Sandbox
 	type files struct {
 		Read  bool `json:"readTextFile"`
 		Write bool `json:"writeTextFile"`
@@ -321,8 +346,9 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 		return
 	}
 	var r struct {
-		Version int `json:"protocolVersion"`
-		Agent   struct {
+		Version     int          `json:"protocolVersion"`
+		AuthMethods []authMethod `json:"authMethods"`
+		Agent       struct {
 			Load   bool               `json:"loadSession"`
 			Inputs promptCapabilities `json:"promptCapabilities"`
 		} `json:"agentCapabilities"`
@@ -335,6 +361,7 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 		c.broken = errors.New("antigravity: this agy cannot carry on an earlier conversation")
 		return
 	}
+	c.authMethods = r.AuthMethods
 	c.inputs = r.Agent.Inputs
 	c.greeted = true
 	c.open()
@@ -348,7 +375,8 @@ func (c *Chat) open() {
 		Session string     `json:"sessionId,omitempty"`
 		Dir     string     `json:"cwd"`
 		Servers []struct{} `json:"mcpServers"`
-	}{Dir: c.Dir, Servers: []struct{}{}}
+		Extra   []string   `json:"additionalDirectories,omitempty"`
+	}{Dir: c.Dir, Servers: []struct{}{}, Extra: c.extraDirs}
 	if c.Launch.Conversation != "" {
 		method, params.Session = "session/load", c.Launch.Conversation
 	}
@@ -398,7 +426,12 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	}
 	var r struct {
 		Session string `json:"sessionId"`
-		Models  struct {
+		Meta    struct {
+			Antigravity struct {
+				Tier planTier `json:"tier"`
+			} `json:"antigravity"`
+		} `json:"_meta"`
+		Models struct {
 			Available []struct {
 				ID   string `json:"modelId"`
 				Name string `json:"name"`
@@ -406,6 +439,9 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 		} `json:"models"`
 	}
 	_ = json.Unmarshal(result, &r)
+	if r.Meta.Antigravity.Tier.Name != "" {
+		c.tier = r.Meta.Antigravity.Tier
+	}
 	source := "startup"
 	if c.recalling {
 		r.Session, source = c.Launch.Conversation, "resume"
@@ -668,12 +704,16 @@ func (c *Chat) read(line []byte) {
 // update takes in one thing agy tells about the session.
 func (c *Chat) update(params json.RawMessage, line []byte) {
 	var p struct {
-		Update json.RawMessage `json:"update"`
+		Session string          `json:"sessionId"`
+		Update  json.RawMessage `json:"update"`
 	}
 	var kind struct {
 		Is string `json:"sessionUpdate"`
 	}
 	if json.Unmarshal(params, &p) != nil || json.Unmarshal(p.Update, &kind) != nil {
+		return
+	}
+	if p.Session != "" && p.Session != c.session && c.handleBTWUpdate(p.Session, p.Update) {
 		return
 	}
 	switch kind.Is {
@@ -716,6 +756,9 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 	if json.Unmarshal(raw, &u) != nil || u.Content.Type != "text" || u.Content.Text == "" {
 		return
 	}
+	if !c.recalling && c.ready && c.turn == nil && kind == chat.KindText {
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
 	// agy 1.5.30 gives the person's messages no ID and tells each in one
 	// piece, so two in a row are two messages.
 	whole := kind == chat.KindUser && u.Message == ""
@@ -731,10 +774,17 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 		c.turns++
 	}
 	if whole {
-		c.to.Put(chat.Item{ID: kind + ":" + strconv.Itoa(c.items), Kind: kind, Text: u.Content.Text, Done: true})
+		itemID := kind + ":" + strconv.Itoa(c.items)
+		if kind == chat.KindUser {
+			c.userMessages = append(c.userMessages, userMessage{itemID: itemID, messageID: u.Message, text: u.Content.Text})
+		}
+		c.to.Put(chat.Item{ID: itemID, Kind: kind, Text: u.Content.Text, Done: true})
 		return
 	}
 	*w = stream{id: kind + ":" + strconv.Itoa(c.items), kind: kind, message: u.Message, text: u.Content.Text}
+	if kind == chat.KindUser {
+		c.userMessages = append(c.userMessages, userMessage{itemID: w.id, messageID: u.Message, text: u.Content.Text})
+	}
 	c.to.Put(chat.Item{ID: w.id, Kind: kind, Text: w.text})
 }
 
@@ -775,12 +825,14 @@ type call struct {
 	told chat.Tool
 }
 
-// part is one piece of what a tool call produced: text, or a change to a file.
+// part is one piece of what a tool call produced: text, image, or a change to a file.
 type part struct {
 	Type    string `json:"type"`
 	Content struct {
-		Type string `json:"type"`
-		Text string `json:"text"`
+		Type     string `json:"type"`
+		Text     string `json:"text"`
+		MimeType string `json:"mimeType"`
+		Data     string `json:"data"`
 	} `json:"content"`
 	// Old is nil for a file that was not there before.
 	Old *string `json:"oldText"`
@@ -831,15 +883,22 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	}
 	known.merge(u)
 	tool := c.shown(*known)
+	c.trackSubagentAndTasks(*known, &tool)
 	if !running && live {
+		if c.ready && c.turn == nil {
+			c.to.State(chat.State{Status: chat.StatusWorking})
+		}
 		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Digest: digest(line)})
 	}
-	if running && tool == known.told {
+	if running && tool.Equal(known.told) {
 		return
 	}
 	known.told = tool
 	item := chat.Item{ID: u.ID, Kind: chat.KindTool, Tool: &tool, Done: tool.Status != chat.ToolRunning}
 	c.to.Put(item)
+	if item.Done && tool.Status == chat.ToolOK {
+		c.recordArtifact(*known)
+	}
 	if !item.Done {
 		return
 	}
@@ -893,6 +952,14 @@ func (c *Chat) shown(s call) chat.Tool {
 		case "content":
 			if p.Content.Type == "text" {
 				said = append(said, p.Content.Text)
+			} else if p.Content.Type == "image" && p.Content.Data != "" && len(p.Content.Data) <= 700_000 && len(tool.Images) < 4 {
+				mime := p.Content.MimeType
+				if mime == "" {
+					mime = "image/png"
+				}
+				if strings.HasPrefix(mime, "image/") && !strings.ContainsAny(mime, "; \r\n") {
+					tool.Images = append(tool.Images, "data:"+mime+";base64,"+p.Content.Data)
+				}
 			}
 		case "diff":
 			if len(lines) > 0 {
@@ -1084,6 +1151,19 @@ func (c *Chat) asked(m message, line []byte) {
 			Name string `json:"name"`
 			Kind string `json:"kind"`
 		} `json:"options"`
+		Meta struct {
+			Antigravity struct {
+				AutoReview *struct {
+					Decision string `json:"decision"`
+					Mode     string `json:"mode"`
+					Trigger  struct {
+						Type   string `json:"type"`
+						Reason string `json:"reason"`
+					} `json:"trigger"`
+				} `json:"autoReview"`
+				SandboxElevation bool `json:"sandboxElevation"`
+			} `json:"antigravity"`
+		} `json:"_meta"`
 	}
 	if json.Unmarshal(m.Params, &r) != nil {
 		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Invalid params"}})
@@ -1172,6 +1252,24 @@ func (c *Chat) asked(m message, line []byte) {
 	if deny != "" {
 		ask.Reason = "Tell agy what to do differently"
 	}
+	var notes []string
+	if rev := r.Meta.Antigravity.AutoReview; rev != nil && rev.Decision == "escalated" {
+		why := strings.TrimSpace(rev.Trigger.Reason)
+		if why == "" {
+			why = rev.Trigger.Type
+		}
+		if why != "" {
+			notes = append(notes, "Auto-review escalated: "+why)
+		} else {
+			notes = append(notes, "Escalated by auto-review.")
+		}
+	}
+	if r.Meta.Antigravity.SandboxElevation {
+		notes = append(notes, "This command requests running outside the terminal sandbox.")
+	}
+	if len(notes) > 0 {
+		ask.Note = strings.Join(notes, "\n")
+	}
 	if len(ask.Options) > 0 {
 		ask.Options[0].Default = true
 	}
@@ -1246,7 +1344,21 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	}
 	c.steps, c.denied = map[string]*call{}, map[string]bool{}
 	var r struct {
-		Stop string `json:"stopReason"`
+		Stop  string `json:"stopReason"`
+		Usage *struct {
+			InputTokens  int64 `json:"inputTokens"`
+			OutputTokens int64 `json:"outputTokens"`
+			TotalTokens  int64 `json:"totalTokens"`
+		} `json:"usage"`
+		Meta struct {
+			Antigravity struct {
+				TurnUsage *struct {
+					InputTokens  int64 `json:"inputTokens"`
+					OutputTokens int64 `json:"outputTokens"`
+					TotalTokens  int64 `json:"totalTokens"`
+				} `json:"turnUsage"`
+			} `json:"antigravity"`
+		} `json:"_meta"`
 	}
 	_ = json.Unmarshal(result, &r)
 	event := events.Event{Provider: Provider, Session: c.session, Turn: turn.id, Digest: digest(line)}

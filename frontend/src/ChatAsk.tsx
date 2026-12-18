@@ -64,7 +64,9 @@ function Permission({ item, ask }: { item: Item; ask: Ask }) {
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (off || !listed || event.metaKey || event.ctrlKey || event.altKey) return;
     const writing = event.target instanceof HTMLInputElement;
-    const picked = !writing && /^[1-9]$/.test(event.key) ? ask.options[Number(event.key) - 1] : undefined;
+    // A number picks the answer in that place, and a letter the answer the
+    // provider's terminal gives that letter.
+    const picked = writing ? undefined : /^[1-9]$/.test(event.key) ? ask.options[Number(event.key) - 1] : ask.options.find((option: Option) => option.key && option.key === event.key);
     if (picked) answer(picked);
     else if (event.key === "Escape" && no) void send(no.id, {}, "");
     else if (event.key === "Enter" && writing && no && text.trim()) answer(no);
@@ -85,7 +87,7 @@ function Permission({ item, ask }: { item: Item; ask: Ask }) {
       <div className={listed ? "answers" : "buttons"} role={listed ? "group" : undefined} aria-label={listed ? ask.prompt : undefined}>
         {ask.options.map((option: Option) => (
           <button type="button" key={option.id} data-option={option.id} className={listed ? (option.default ? "line usual" : "line") : option.style === "allow" ? "solid" : "line"} title={listed ? undefined : option.hint || undefined} disabled={off} onClick={() => answer(option)}>
-            <span>{option.label}</span>
+            <span>{option.label}{option.key && <kbd> ({option.key})</kbd>}</span>
             {listed && option.hint && <small>{option.hint}</small>}
           </button>
         ))}

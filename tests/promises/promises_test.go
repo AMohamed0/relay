@@ -83,7 +83,9 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/desktop/pull.go":                  1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
 		"internal/integration/cli.go":               1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"internal/providers/claude/chat.go":         1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/claude/manage.go":       1, // claude plugin and claude auth subcommands with a timeout, only when the person runs them
 		"internal/providers/antigravity/chat.go":    1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
+		"internal/providers/antigravity/parity.go":  1, // agy mcp, plugin, agent, login and /credits subcommands with a timeout, only when the person runs them
 		"internal/providers/codex/chat.go":          1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
 		"internal/providers/antigravity/earlier.go": 1, // agy acp, asked only for the list of earlier conversations
 		"internal/providers/antigravity/usage.go":   1, // agy usage --json
@@ -546,7 +548,7 @@ func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 		})
 	}
 
-	// In the window, a provider's command is sent from the message box alone.
+	// Only the composer and explicit background task buttons invoke commands.
 	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
 	if err != nil || len(window) < 10 {
 		t.Fatalf("the window's source: %d files, %v", len(window), err)
@@ -556,8 +558,18 @@ func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(data), "Chats.Slash(") && filepath.Base(path) != "Composer.tsx" {
-			t.Errorf("%s sends a provider a command. Only the message box may, when the person picks one", filepath.Base(path))
+		src := string(data)
+		count := strings.Count(src, "Chats.Slash(")
+		switch filepath.Base(path) {
+		case "Composer.tsx":
+		case "ChatItems.tsx":
+			if count != 1 || !strings.Contains(src, `CARD_COMMANDS.has(action.command)`) || !strings.Contains(src, `Chats.Slash(view, action.command, action.args ?? "")`) {
+				t.Error("a chat item may only send an allowlisted card management command on an explicit button click")
+			}
+		default:
+			if count != 0 {
+				t.Errorf("%s sends a provider a command outside the composer or task controls", filepath.Base(path))
+			}
 		}
 	}
 }

@@ -45,6 +45,7 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 	if !ok || json.Unmarshal(raw, &answer) != nil || answer.Applied.Model == "" {
 		return
 	}
+	c.mu.Lock()
 	s := &c.settings
 	s.model, s.effort = answer.Applied.Model, answer.Applied.Effort
 	current := map[string]string{}
@@ -53,6 +54,7 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 	}
 	s.update(current)
 	commands := slices.Clone(c.commands)
+	c.mu.Unlock()
 	changed := false
 	for i, cmd := range commands {
 		if cmd.Current != current[cmd.Name] {
@@ -65,6 +67,84 @@ func (c *Chat) appliedSettings(raw json.RawMessage, ok bool) {
 	}
 	// The model Claude Code runs, with its thinking level, is shown by the
 	// box, as its terminal's status line shows it.
-	around := chat.Around{Working: "esc to interrupt", Empty: "? for shortcuts", Items: []string{strings.TrimSpace(s.model + " " + s.effort)}, Rewind: rewinds}
+	c.publishAround()
+}
+
+// defaultStatusItems are the footer fields shown by default in Claude Code sessions.
+var defaultStatusItems = []string{"model", "effort", "fast", "thinking", "sandbox", "remote", "context", "goal", "tasks"}
+
+func (c *Chat) statusItemOn(name string) bool {
+	if len(c.statusItems) == 0 {
+		return slices.Contains(defaultStatusItems, name)
+	}
+	return slices.Contains(c.statusItems, name)
+}
+
+// publishAround tells the window what Claude Code's terminal shows around
+// its box: the model with its effort, active flags, goal, background tasks,
+// the context-left warning near the limit, the prompt it suggests next, and
+// its key hints.
+func (c *Chat) publishAround() {
+	c.mu.Lock()
+	var items []string
+	var modelParts []string
+	if c.statusItemOn("model") && c.settings.model != "" {
+		modelParts = append(modelParts, c.settings.model)
+	}
+	if c.statusItemOn("effort") && c.settings.effort != "" {
+		modelParts = append(modelParts, c.settings.effort)
+	}
+	if len(modelParts) > 0 {
+		items = append(items, strings.Join(modelParts, " "))
+	}
+	if c.statusItemOn("fast") && c.fastOn {
+		items = append(items, "Fast")
+	}
+	if c.statusItemOn("thinking") && c.thinkingOff {
+		items = append(items, "Thinking off")
+	}
+	if c.statusItemOn("sandbox") && c.sandbox {
+		items = append(items, "Sandbox")
+	}
+	if c.statusItemOn("remote") && c.remoteURL != "" {
+		items = append(items, "Remote control")
+	}
+	meter := ""
+	if c.statusItemOn("context") {
+		meter = c.meter
+	}
+	goal := ""
+	if c.statusItemOn("goal") {
+		goal = c.goal
+	}
+	var tasks []chat.BackgroundTask
+	if c.statusItemOn("tasks") {
+		for _, task := range c.background {
+			bt := chat.BackgroundTask{
+				ID:          task.ID,
+				Label:       strings.TrimSpace(task.Description),
+				Kind:        task.Subagent,
+				StopCommand: "tasks",
+				StopArgs:    "stop " + task.ID,
+			}
+			if bt.Label == "" {
+				bt.Label = task.ID
+			}
+			if bt.Kind == "" {
+				bt.Kind = task.Type
+			}
+			if task.Type == "local_bash" || task.Type == "local_monitor" {
+				bt.ViewCommand = "tasks"
+				bt.ViewArgs = "output " + task.ID
+			}
+			tasks = append(tasks, bt)
+		}
+	}
+	around := chat.Around{
+		Working: "esc to interrupt", Empty: "? for shortcuts", Meter: meter,
+		Suggestion: c.suggestion, Rewind: rewinds, Agents: slices.Clone(c.agents),
+		Items: items, Goal: goal, Tasks: tasks,
+	}
+	c.mu.Unlock()
 	chat.PublishAround(c.to, around)
 }

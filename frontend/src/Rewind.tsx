@@ -13,6 +13,8 @@ const ways: Record<string, string> = {
   both: "Restore code and conversation",
   conversation: "Restore conversation",
   code: "Restore code",
+  summarize_from: "Summarize from here",
+  summarize_up_to: "Summarize up to here",
 };
 
 type Box = {
@@ -56,7 +58,7 @@ export function useRewind({ conversation, view, field, offered, setText, problem
     try {
       await Chats.Rewind(view, item.id, way);
       // With the conversation taken back, the message is the person's to change and send again.
-      if (way !== "code") setText(item.text);
+      if (way !== "code" && !way.startsWith("summarize_")) setText(item.text);
     } catch (error) {
       problem(message(error));
     }

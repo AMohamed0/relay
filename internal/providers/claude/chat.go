@@ -52,8 +52,10 @@ type Chat struct {
 	// pickers are read and changed only by the reader of Claude Code's output.
 	pickers map[string][]chat.Choice
 	// session settings reported by the running program, and its skill names.
-	settings settings
-	skills   []string
+	settings   settings
+	skills     []string
+	agents     []string
+	agentInfos []agentInfo
 	// asks are the requests Claude Code waits on, by the ask item's ID.
 	asks map[string]request
 	// streamed marks the replies whose text arrived piece by piece, so the
@@ -64,8 +66,9 @@ type Chat struct {
 	reply string
 	// shown are the ask items still waiting, and steps the tool items, each
 	// kept so that its outcome can be added to it.
-	shown map[string]chat.Item
-	steps map[string]chat.Item
+	shown    map[string]chat.Item
+	steps    map[string]chat.Item
+	userText map[string]string
 	// stopping means the person asked for the turn to stop.
 	stopping bool
 	// mode is the permission mode Claude Code last said it is in.
@@ -81,6 +84,17 @@ type Chat struct {
 	exports []string
 	// background are the tasks Claude Code runs in the background.
 	background []backgroundTask
+	// extraDirs are additional working directories added via /add-dir.
+	extraDirs []string
+	// statusItems configures which footer items are shown around the box.
+	statusItems []string
+	// live session flags and indicators shown around the box.
+	sandbox, fastOn, thinkingOff, remoteAvailable bool
+	remoteURL, goal                               string
+	// compaction is the notice of a compaction under way, turnName names
+	// the turn under way, meter is the context-left warning shown by the
+	// box, and suggestion the prompt Claude Code suggests next.
+	compaction, turnName, meter, suggestion string
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -88,6 +102,8 @@ type request struct {
 	id    string
 	tool  string
 	input json.RawMessage
+	// form is the form an MCP server asked for, when the request is one.
+	form *chat.Form
 	// main says the request came from the main conversation, and labels how
 	// each remembering answer reads.
 	main   bool
@@ -112,7 +128,8 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Unlock()
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
 	c.questions = map[string]string{}
-	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
+	c.shown, c.steps, c.userText = map[string]chat.Item{}, map[string]chat.Item{}, map[string]string{}
+	c.extraDirs = slices.Clone(c.Launch.AddDirs)
 	launch := c.Launch
 	conversation := launch.Resume
 	if conversation == "" {
@@ -163,7 +180,16 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Unlock()
 	// Ask the running program for its commands before the first turn. This
 	// control request does not send a prompt or start a second Claude process.
-	if err := c.write(map[string]any{"type": "control_request", "request_id": commandRequest, "request": map[string]string{"subtype": "initialize"}}); err != nil {
+	if err := c.write(map[string]any{
+		"type": "control_request", "request_id": commandRequest,
+		"request": map[string]any{
+			"subtype":                "initialize",
+			"promptSuggestions":      true,
+			"agentProgressSummaries": true,
+			"forwardSubagentText":    true,
+			"perTaskStopAffordance":  true,
+		},
+	}); err != nil {
 		stdin.Close()
 		_ = cmd.Wait()
 		return fmt.Errorf("claude: initialize: %w", err)
@@ -222,17 +248,66 @@ func (c *Chat) write(v any) error {
 // outside Claude Code, which makes it read as plain text. That holds for
 // what Relay sends by itself too: a handoff's text can never turn into a
 // command or expand a file reference. Commands go through Slash, and only
-// when the person picks one. SendDraft carries explicit file references.
+// when the person picks one. SendDraft carries explicit file and agent references.
 func (c *Chat) Send(text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	return c.say(text, strings.HasPrefix(strings.TrimSpace(text), "/") || strings.Contains(text, "@"))
+	trimmed := strings.TrimSpace(text)
+	if strings.HasPrefix(trimmed, "/") {
+		return c.say(text, true)
+	}
+	// Let explicitly typed @agent-<name> references resolve when every "@" in
+	// the message is a valid advertised/local agent mention and not a file.
+	if strings.Contains(text, "@") {
+		return c.say(text, !c.onlyAgentMentions(text))
+	}
+	return c.say(text, false)
+}
+
+// onlyAgentMentions reports whether every @-token in text is an @agent-<name>
+// reference to a known agent whose token does not collide with a workspace path.
+func (c *Chat) onlyAgentMentions(text string) bool {
+	c.mu.Lock()
+	agents := slices.Clone(c.agents)
+	dir := c.Dir
+	c.mu.Unlock()
+	if len(agents) == 0 {
+		return false
+	}
+	found := false
+	for field := range strings.FieldsSeq(text) {
+		if !strings.Contains(field, "@") {
+			continue
+		}
+		if !strings.HasPrefix(field, "@agent-") {
+			return false
+		}
+		name := strings.TrimRight(strings.TrimPrefix(field, "@agent-"), ".,!?;:)")
+		if !slices.Contains(agents, name) {
+			return false
+		}
+		if dir != "" {
+			if _, err := os.Lstat(filepath.Join(dir, "agent-"+name)); !os.IsNotExist(err) {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
 }
 
 // say writes one user message. plain marks it as text that must not be run
 // as a command. Claude Code 2.1.347 takes the mark in its print mode.
 func (c *Chat) say(body any, plain bool) error {
+	// A suggestion is for the empty box. Once something is sent it is gone.
+	c.mu.Lock()
+	dropped := c.suggestion != ""
+	c.suggestion = ""
+	c.mu.Unlock()
+	if dropped {
+		c.publishAround()
+	}
 	message := map[string]any{
 		"type": "user", "parent_tool_use_id": nil,
 		"message": map[string]any{"role": "user", "content": body},
@@ -271,6 +346,17 @@ func (c *Chat) Answer(a chat.Command) error {
 	var response map[string]any
 	said := ""
 	switch {
+	case asked.tool == "elicitation":
+		c.mu.Lock()
+		shown := c.shown[a.Ask]
+		c.mu.Unlock()
+		var err error
+		if response, said, err = elicitAnswer(asked, shown.Ask, a); err != nil {
+			c.mu.Lock()
+			c.asks[a.Ask] = asked
+			c.mu.Unlock()
+			return err
+		}
 	case asked.tool == "AskUserQuestion" && a.Option != optionDeny:
 		var input struct {
 			Questions []struct {
@@ -411,14 +497,32 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.updateCommands(line)
 		case "background_tasks_changed":
 			c.backgrounded(line)
+		case "task_started", "task_progress", "task_updated", "task_notification":
+			c.taskEvent(m.Subtype, line)
+		case "active_goal":
+			c.goalEvent(line)
+		case "compact_boundary":
+			c.compacting("", line)
+		case "api_retry":
+			c.retrying(line)
+		case "hook_response":
+			c.hooked(line)
 		case "init", "status":
 			// Claude Code names its permission mode when it starts and
-			// whenever the mode changes.
+			// whenever the mode changes, and says when it is compacting.
 			var said struct {
-				Mode string `json:"permissionMode"`
+				Agents []string
+				Mode   string  `json:"permissionMode"`
+				Status *string `json:"status"`
 			}
 			if json.Unmarshal(line, &said) == nil {
+				if m.Subtype == "init" && m.Parent == "" && said.Agents != nil {
+					c.setAgents(said.Agents)
+				}
 				c.moded(said.Mode)
+				if said.Status != nil && *said.Status == "compacting" {
+					c.compacting("compacting", line)
+				}
 			}
 		}
 	case "user":
@@ -448,6 +552,12 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.settle(ask, "No longer needed")
 			c.to.State(chat.State{Status: chat.StatusWorking})
 		}
+	case "active_goal":
+		c.goalEvent(line)
+	case "auth_status":
+		c.authEvent(line)
+	case "prompt_suggestion":
+		c.suggested(line)
 	case "rate_limit_event":
 		c.to.Usage(limits(m.Limits, c.now()))
 	case "result":
@@ -494,6 +604,14 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 		}
 		text = strings.Join(parts, "\n")
 	}
+	c.mu.Lock()
+	if c.userText == nil {
+		c.userText = map[string]string{}
+	}
+	if m.Parent == "" && m.UUID != "" {
+		c.userText["user:"+m.UUID] = text
+	}
+	c.mu.Unlock()
 	c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: text, Done: true, Parent: m.Parent})
 	if live {
 		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: conversation, Turn: m.UUID, Digest: digest(line)})
@@ -682,7 +800,14 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		NoRule      bool              `json:"suppress_always_allow_rule"`
 		DefaultNo   bool              `json:"default_to_no"`
 	}
-	if json.Unmarshal(m.Request, &r) != nil || r.Subtype != "can_use_tool" {
+	if json.Unmarshal(m.Request, &r) != nil {
+		return
+	}
+	if r.Subtype == "elicitation" {
+		c.elicited(conversation, m, line)
+		return
+	}
+	if r.Subtype != "can_use_tool" {
 		return
 	}
 	id := "ask:" + m.RequestID
@@ -778,7 +903,12 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Lock()
 	stopped := c.stopping
-	c.stopping = false
+	c.stopping, c.turnName = false, ""
+	c.mu.Unlock()
+	// How full the context is after the turn says whether to warn that
+	// Claude Code will compact soon.
+	_ = c.write(map[string]any{"type": "control_request", "request_id": contextRequest, "request": map[string]string{"subtype": "get_context_usage", "detail": "summary"}})
+	c.mu.Lock()
 	// Whatever was still waiting or running when the turn ended is over.
 	waiting, running := c.shown, c.steps
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
@@ -841,17 +971,18 @@ func todos(name string, raw json.RawMessage) []chat.Task {
 // step says how a tool call is shown.
 func step(name string, raw json.RawMessage, dir string) chat.Tool {
 	var input struct {
-		Command     string `json:"command"`
-		File        string `json:"file_path"`
-		Notebook    string `json:"notebook_path"`
-		Old         string `json:"old_string"`
-		New         string `json:"new_string"`
-		Content     string `json:"content"`
-		Pattern     string `json:"pattern"`
-		URL         string `json:"url"`
-		Query       string `json:"query"`
-		Description string `json:"description"`
-		Edits       []struct {
+		Command      string `json:"command"`
+		File         string `json:"file_path"`
+		Notebook     string `json:"notebook_path"`
+		Old          string `json:"old_string"`
+		New          string `json:"new_string"`
+		Content      string `json:"content"`
+		Pattern      string `json:"pattern"`
+		URL          string `json:"url"`
+		Query        string `json:"query"`
+		Description  string `json:"description"`
+		SubagentType string `json:"subagent_type"`
+		Edits        []struct {
 			Old string `json:"old_string"`
 			New string `json:"new_string"`
 		} `json:"edits"`
@@ -912,7 +1043,7 @@ func step(name string, raw json.RawMessage, dir string) chat.Tool {
 	case "WebFetch":
 		tool.Verb, tool.Title = "Fetched", input.URL
 	case "Task", "Agent":
-		tool.Verb, tool.Title = "Delegated", input.Description
+		tool.Verb, tool.Title, tool.AgentType = "Delegated", input.Description, input.SubagentType
 	default:
 		tool.Verb, tool.Title = "Used", strings.ReplaceAll(strings.TrimPrefix(name, "mcp__"), "__", ": ")
 	}

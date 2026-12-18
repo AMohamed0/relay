@@ -155,6 +155,11 @@ type Launch struct {
 	// Fork carries the conversation named by Conversation on as a copy, and
 	// leaves the one it was copied from as it is.
 	Fork bool
+	// AddDirs are additional directories passed with --add-dir.
+	AddDirs []string
+	// Sandbox starts agy with --sandbox, and Agent with --agent <name>.
+	Sandbox bool
+	Agent   string
 }
 
 // efforts are the reasoning efforts Relay passes to Antigravity.
@@ -176,6 +181,14 @@ func (l Launch) Check() error {
 	}
 	if l.Conversation != "" && !events.SafeID(l.Conversation) {
 		return fmt.Errorf("antigravity: launch: %w", events.ErrUnsafeID)
+	}
+	for _, dir := range l.AddDirs {
+		if !filepath.IsAbs(dir) {
+			return errors.New("antigravity: --add-dir paths must be absolute")
+		}
+	}
+	if l.Agent != "" && !events.SafeID(l.Agent) {
+		return fmt.Errorf("antigravity: agent: %w", events.ErrUnsafeID)
 	}
 	return nil
 }

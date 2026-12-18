@@ -130,7 +130,23 @@ func (c *Chat) publish() {
 		chat.SlashCommand{Name: "status", Description: "Show the model, thinking level and mode"},
 		chat.SlashCommand{Name: "context", Description: "Show how much context is in use"},
 	)
-	chat.Publish(c.to, append(list, c.menu.commands...))
+	seen := map[string]bool{}
+	for _, cmd := range list {
+		seen[cmd.Name] = true
+	}
+	for _, cmd := range c.menu.commands {
+		if !seen[cmd.Name] {
+			seen[cmd.Name] = true
+			list = append(list, cmd)
+		}
+	}
+	for _, cmd := range hostCommands {
+		if !seen[cmd.Name] {
+			seen[cmd.Name] = true
+			list = append(list, cmd)
+		}
+	}
+	chat.Publish(c.to, list)
 	c.publishAround()
 }
 
@@ -173,6 +189,9 @@ func (c *Chat) Slash(name, args string) error {
 			c.notice("Antigravity has not reported context usage yet.", false)
 		}
 		return nil
+	}
+	if handled, err := c.hostSlash(name, args); handled {
+		return err
 	}
 	if c.menu.changing {
 		return errChanging

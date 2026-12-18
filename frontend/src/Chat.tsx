@@ -177,7 +177,7 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
   const { sought, bar } = useFind(conversation, column, scroller, focused, reveal);
 
   useEffect(() => {
-    if (!session.live) return;
+    if (!session.live || session.legacy) return;
     let open = "";
     let closed = false;
     let retry = 0;
@@ -225,7 +225,7 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
       if (open) void Chats.Close(open);
       onView("");
     };
-  }, [conversation, session.id, session.live, session.terminal, round, onView]);
+  }, [conversation, session.id, session.live, session.legacy, session.terminal, round, onView]);
 
   // A message the person just sent is theirs to see, wherever they had scrolled to.
   // What was turned down before it no longer applies.
@@ -244,9 +244,9 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
           <Finding.Provider value={sought}>
             <div className="col" ref={column}>
               <Items conversation={conversation} />
-              {session.live && <Empty conversation={conversation} name={name} />}
-              {session.live && <Opening conversation={conversation} trouble={trouble} />}
-              {session.live && <Status conversation={conversation} name={name} view={view} />}
+              {session.live && !session.legacy && <Empty conversation={conversation} name={name} />}
+              {session.live && !session.legacy && <Opening conversation={conversation} trouble={trouble} />}
+              {session.live && !session.legacy && <Status conversation={conversation} name={name} view={view} />}
               {session.live && refusal.text && (
                 <p className="problem" role="alert">
                   {refusal.text}
