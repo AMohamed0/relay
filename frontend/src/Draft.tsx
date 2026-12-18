@@ -8,7 +8,7 @@ import { message } from "./state";
 type Content = Pick<Draft, "text" | "attachments">;
 const empty: Content = { text: "", attachments: [] };
 // pastes are the long pastes a draft holds as placeholders, by placeholder.
-const drafts = new Map<string, { current: Content; history: Content[]; stash?: Content; pastes?: Map<string, string> }>();
+const drafts = new Map<string, { current: Content; history: Content[]; stash?: Content; stashPastes?: Map<string, string>; pastes?: Map<string, string> }>();
 
 // placeholder says how a provider's terminal shows a long paste in the box,
 // or nothing when the paste is short enough to show whole. n counts the
@@ -263,10 +263,16 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
     } else if (provider === "claude" && event.ctrlKey && event.key === "s") {
       if (text || attachments.length) {
         stored.stash = current;
+        stored.stashPastes = stored.pastes ? new Map(stored.pastes) : undefined;
+        stored.pastes = undefined;
         store(empty);
       } else if (stored.stash) {
+        if (stored.stashPastes?.size) {
+          stored.pastes = new Map(stored.stashPastes);
+        }
         store(stored.stash);
         stored.stash = undefined;
+        stored.stashPastes = undefined;
       }
     } else if (event.ctrlKey && !event.metaKey && !event.altKey && event.key === "r" && past.length && provider !== "antigravity") {
       // Ctrl+R searches back through the history, as in the terminals.
@@ -381,11 +387,11 @@ export function useDraft({ id, field, workspace, session = "", provider, disable
         onClick={() => filePicker.current?.click()}><Icon name="attach" /></button>
     </span>
   );
+  const refMenu = token && !disabled && !!matches.length;
   const input = {
     onPaste: paste,
     onClick: () => { if (field.current) updateToken(text, field.current.selectionStart); },
-    blur: () => setToken(undefined),
-    ...(menu ? { "aria-expanded": true, "aria-controls": menuId, "aria-activedescendant": selected } : {}),
+    ...(refMenu && !seeking ? { "aria-expanded": true, "aria-controls": menuId, "aria-activedescendant": selected } : {}),
   };
-  return { current, setText, store, sent, loading, key, menu, chips, picker, input, drop, whole };
+  return { current, setText, store, sent, loading, key, menu, chips, picker, input, blur: () => setToken(undefined), drop, whole };
 }

@@ -14,6 +14,7 @@ import { Mini, providerName } from "./App";
 
 export function Modal({ title, close, wide = false, children }: { title: string; close: () => void; wide?: boolean; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const backdropDown = useRef(false);
   // What the dialog holds is drawn once it is open. A field that asks for the
   // focus can only take it then: nothing inside a closed dialog can.
   const [shown, setShown] = useState(false);
@@ -27,8 +28,12 @@ export function Modal({ title, close, wide = false, children }: { title: string;
       className={wide ? "wide" : undefined}
       aria-labelledby="dialogTitle"
       onClose={close}
-      // A click on the backdrop lands on the dialog element itself.
-      onClick={(event) => event.target === ref.current && close()}
+      onMouseDown={(event) => { backdropDown.current = event.target === ref.current; }}
+      // Only close when both press and release landed on the backdrop itself.
+      onClick={(event) => {
+        if (backdropDown.current && event.target === ref.current) close();
+        backdropDown.current = false;
+      }}
     >
       <div className="modal">
         <div className="between">
@@ -53,7 +58,10 @@ export function WorkspaceDialog({ close }: { close: () => void }) {
   // Go works out where the request would land, so the form and the app can never disagree.
   useEffect(() => {
     let current = true;
-    void Workspaces.Preview({ folder, create, name }).then((result) => current && setPreview(result));
+    void Workspaces.Preview({ folder, create, name }).then(
+      (result) => current && setPreview(result),
+      (error) => current && setFailed(message(error)),
+    );
     return () => {
       current = false;
     };
@@ -67,8 +75,13 @@ export function WorkspaceDialog({ close }: { close: () => void }) {
   }
 
   async function choose() {
-    const picked = await Workspaces.ChooseFolder();
-    if (picked) setFolder(picked);
+    setFailed("");
+    try {
+      const picked = await Workspaces.ChooseFolder();
+      if (picked) setFolder(picked);
+    } catch (error) {
+      setFailed(message(error));
+    }
   }
 
   async function submit(event: FormEvent) {
@@ -166,11 +179,11 @@ export function SearchDialog({ s, close }: { s: State; close: () => void }) {
       >
         <input aria-label="Search sessions" placeholder="Search by task, workspace or provider" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
       </form>
-      <div>
+      <div className="resumelist">
         {matches.map((session) => (
           <button type="button" className="searchResult" key={session.id} onClick={() => pick(session)}>
             <Agent provider={session.provider} />
-            {session.title}
+            <span>{session.title}</span>
             <small>{s.workspaces.find((w) => w.id === session.workspace)?.name}</small>
           </button>
         ))}

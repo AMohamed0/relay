@@ -100,15 +100,38 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   });
   const { text, attachments } = draft.current;
   const setText = draft.setText;
+  const textRef = useRef(text);
+  textRef.current = text;
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const voice = useVoice({
     disabled: !!held || busy || !view,
     append: (spoken) => {
-      const current = field.current?.value ?? draft.current.text;
+      const current = textRef.current;
       const sep = current && !/\s$/.test(current) ? " " : "";
-      setText(current + sep + spoken);
+      const next = current + sep + spoken;
+      textRef.current = next;
+      setText(next);
     },
     problem: setProblem,
   });
+  function clearPTT() {
+    if (ptt.current !== null) {
+      window.clearTimeout(ptt.current);
+      ptt.current = null;
+    }
+    if (pttActive.current) {
+      pttActive.current = false;
+      voice.stop();
+    }
+  }
+  useEffect(() => () => {
+    if (ptt.current !== null) {
+      window.clearTimeout(ptt.current);
+      ptt.current = null;
+    }
+    pttActive.current = false;
+  }, []);
   const provider = s.providers.find((p) => p.id === session.provider);
   const controls = remote.map((cmd) => {
     if (cmd.choices?.length || cmd.name !== "model") return cmd;
@@ -145,7 +168,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     for (const alias of ["quit", "exit"]) local.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
   }
 
-  const mode = useModes({ conversation, view, provider: name, field, disabled: !!held || busy || !view, problem: setProblem, placed: around?.placeholder });
+  const mode = useModes({ conversation, view, provider: session.provider, providerName: name, field, disabled: !!held || busy || !view, problem: setProblem, placed: around?.placeholder });
 
   const rewind = useRewind({ conversation, view, field, offered: around?.rewind ?? [], setText, problem: setProblem, disabled: !!held || busy || !view });
 
@@ -427,7 +450,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     setProblem("");
     try {
       await Chats.Unqueue(view, id);
-      if (!text && !attachments.length) setText(queued);
+      if (!textRef.current && !attachmentsRef.current.length) setText(queued);
       field.current?.focus();
     } catch (error) {
       setProblem(message(error));
@@ -512,7 +535,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         spellCheck
         {...slash.input}
         {...draft.input}
-        onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
+        onBlur={() => { slash.input.onBlur(); draft.blur(); mode.blur(); clearPTT(); }}
         aria-label={`Message ${name} in ${session.title}`}
         placeholder={held || around?.suggestion || around?.placeholder || `Message ${name}`}
         disabled={!!held}
@@ -520,14 +543,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         onKeyDown={onKeyDown}
         onKeyUp={(event) => {
           if (event.key !== " ") return;
-          if (ptt.current !== null) {
-            window.clearTimeout(ptt.current);
-            ptt.current = null;
-          }
-          if (pttActive.current) {
-            pttActive.current = false;
-            voice.stop();
-          }
+          clearPTT();
         }}
       />
       {draft.chips}

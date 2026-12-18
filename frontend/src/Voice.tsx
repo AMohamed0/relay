@@ -103,7 +103,7 @@ export function useVoice({
     if (starting.current) cancelled.current = true;
     if (nativeId.current !== null) {
       setListening(false);
-      void Voice.Stop();
+      void Voice.Stop().catch(() => undefined);
     }
     if (rec.current) stopWeb();
   }
@@ -182,7 +182,7 @@ export function useVoice({
         earlyEvents.current = [];
         starting.current = false;
         if (cancelled.current) {
-          void Voice.Stop();
+          void Voice.Stop().catch(() => undefined);
           return;
         }
         nativeId.current = session;
@@ -213,7 +213,7 @@ export function useVoice({
     if (starting.current) cancelled.current = true;
     if (nativeId.current !== null) {
       nativeId.current = null;
-      void Voice.Stop();
+      void Voice.Stop().catch(() => undefined);
     }
     if (rec.current) {
       const active = rec.current;

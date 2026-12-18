@@ -88,11 +88,13 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     setBusy(true);
     setProblem("");
     try {
-      const rich = !command && (attachments.length > 0 || new TextEncoder().encode(text).length > 4000);
-      const sent = draft.current;
-      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text.trim() || attachments[0].name },
+      const typed = draft.current;
+      const sent = command ? typed : draft.whole(typed);
+      const full = command ? text : sent.text;
+      const rich = !command && (sent.attachments.length > 0 || new TextEncoder().encode(full).length > 4000);
+      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name },
         command, rich ? { ...sent, steer: false } : undefined);
-      draft.sent(sent);
+      draft.sent(sent, true, typed);
       setOnce(undefined);
     } catch (error) {
       setBusy(false);
@@ -185,7 +187,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
           <div className="prompt">
             <b>❯</b>
             <textarea ref={field} {...slash.input} {...draft.input}
-              onBlur={() => { slash.input.onBlur(); draft.input.blur(); }}
+              onBlur={() => { slash.input.onBlur(); draft.blur(); }}
               onKeyDown={(event) => {
                 if (slash.key(event) || draft.key(event)) return;
                 if (provider?.id === "claude" && event.altKey && !event.metaKey && !event.ctrlKey && event.code === "KeyP" && slash.openPicker("model")) {
