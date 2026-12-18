@@ -94,3 +94,4 @@ body.light .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
 .composer .bgtasks small{flex:none;color:var(--dim);font-size:11.5px}
 .composer .bgtasks button{flex:none;height:22px;padding:0 7px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--muted);font-size:11.5px}
 .composer .bgtasks button:hover:not(:disabled){background:var(--soft);color:var(--text)}
+.composer .between .voiceon{color:var(--orange)}

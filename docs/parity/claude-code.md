@@ -116,7 +116,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-108 | `/tui` | Terminal UI options. | None. | impossible | Terminal renderer setting with no route and no meaning in a window. |
 | CC-CMD-109 | `/terminal-setup` | Configures the terminal's key handling. | None. | impossible | Configures the terminal emulator itself; nothing to configure in a window. |
 | CC-CMD-110 | `/theme` | Syntax and colour theme picker. | Host theme. | partial | Relay `/theme` switches Relay's own theme; no syntax theme picker. |
-| CC-CMD-111 | `/voice` | Voice dictation. | Host-local or macOS dictation. | missing | |
+| CC-CMD-111 | `/voice` | Voice dictation. | Host-local or macOS dictation. | done | Starts or stops local macOS/WebKit SpeechRecognition dictation into the message box via /voice or mic button. |
 | CC-CMD-112 | `/vim` | Removed in 2.1.92; now `/config` Editor mode. | Not applicable. | done | Not in 2.1.347; nothing to match. |
 | CC-CMD-113 | `/setup-bedrock` | Bedrock provider wizard. | Env vars at launch. | missing | |
 | CC-CMD-114 | `/setup-vertex` | Vertex provider wizard. | Env vars at launch. | missing | |
@@ -180,7 +180,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-028 | Stash | Ctrl+S stashes and restores the draft. | Host-local. | done | |
 | CC-IN-029 | External editor | Ctrl+G edits the prompt in `$EDITOR`. | Host-local. | missing | |
 | CC-IN-030 | Spell check | Optional underline. | Native text box spell check. | done | |
-| CC-IN-031 | Voice dictation | Hold or tap Space. | Host-local or macOS dictation. | missing | |
+| CC-IN-031 | Voice dictation | Hold or tap Space. | Host-local or macOS dictation. | done | Hold Space on an empty box, click the mic button, or run /voice for dictation into the box. |
 | CC-IN-032 | Input length | No small fixed cap. | Not applicable. | partial | Relay caps the box at 32,768 characters. |
 
 ## Keys

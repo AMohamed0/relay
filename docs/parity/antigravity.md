@@ -55,8 +55,8 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-047 | `/memory [on, off, clear]` | Per-conversation memory toggle and clear. | None known over ACP. | missing | Seen only in binary strings; may be gated. |
 | AG-CMD-048 | `/remote-control [on, off]` | Exposes the session to web and mobile Remote Control. | `agy remote-control start, status, stop` (machine-wide daemon). | missing | |
 | AG-CMD-049 | `/credentials` (`/creds`) | Remote Agents secrets: list, delete. | None in `agy acp`. | impossible | Evidence: remote agents are not reachable from `agy acp` (no `--remote-agent`). |
-| AG-CMD-050 | `/voice` | Voice call or dictation: live, dictate, duplex, speed, volume. | Host speech-to-text into the box, or `audio` blocks. | missing | The live call part is impossible: it is a TUI-local feature with nothing in ACP. |
-| AG-CMD-051 | `/record` | Dictation into the prompt. | Host speech-to-text, or an `audio` block. | missing | |
+| AG-CMD-050 | `/voice` | Voice call or dictation: live, dictate, duplex, speed, volume. | Host speech-to-text into the box, or `audio` blocks. | partial | /voice toggles local dictation into the box; Gemini Live voice call has no ACP route. |
+| AG-CMD-051 | `/record` | Dictation into the prompt. | Host speech-to-text, or an `audio` block. | done | /record and the mic button dictate locally into the message box. |
 | AG-CMD-052 | `/codesearch` (`/cs`, `/search`) | Removed; prints a removal notice. | None. | partial | Relay answers "/codesearch is unavailable here" instead of agy's notice; Relay's `/search` finds sessions. |
 | AG-CMD-053 | `/changelog` | Release notes viewer. | `agy changelog`. | missing | |
 | AG-CMD-054 | `/help` | Help panel. | Host-side. | partial | Relay's `/help` reopens the command menu with descriptions. |

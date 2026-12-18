@@ -36,7 +36,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-028 | `/compact` | "summarize conversation to prevent hitting the context limit", with a "Compacting" indicator. | `thread/compact/start`; Relay shows a note when it finishes. | partial | No "Compacting" indicator while it runs. |
 | CX-CMD-029 | `/recap` | "summarize the current conversation now": loading row, then a recap cell. | Ephemeral `thread/start` plus `turn/start` with the recap prompt. | done | Runs an ephemeral forked recap turn and renders the Recap card. |
 | CX-CMD-030 | `/plan` | "switch to Plan mode"; with text sends the task in plan mode. | `thread/settings/update {collaborationMode}`. Relay offers `/plan`, `/plan task` and `/default`. | done | |
-| CX-CMD-031 | `/voice` | "start or stop voice; use /voice settings to choose a voice". | `thread/realtime/*`, `account/voiceSettings/*`. | missing | |
+| CX-CMD-031 | `/voice` | "start or stop voice; use /voice settings to choose a voice". | `thread/realtime/*`, `account/voiceSettings/*`. | partial | /voice and F8 toggle local dictation into the message box; Codex realtime voice calls and /voice settings remain open. |
 | CX-CMD-032 | `/goal` | "set or view the goal for a long-running task": goal menu and editor. | `thread/goal/get`, `set`, `clear`. Relay `/goal` prints notes. | done | Interactive /goal card with Pause/Resume/Clear buttons and live Goal indicator around the box. |
 | CX-CMD-033 | `/agents` | "open the agent command center". | `thread/loaded/list`, `thread/list`, `threadSection/*`. | done | Agent command center card via thread/loaded/list with Inspect actions. |
 | CX-CMD-034 | `/dot` | "open your Dot conversation" (feature off). | Separate Dot transport. | done | Not offered on a macOS release build; nothing to match. |
@@ -99,7 +99,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-015 | Fork from a point | `/fork` the whole thread or fork at a turn. | `thread/fork {lastTurnId or beforeTurnId}`. | missing | |
 | CX-IN-016 | External editor | Ctrl+G opens `$VISUAL` or `$EDITOR` on the draft. | Relay does this itself. | missing | |
 | CX-IN-017 | Prompt predictions | Not used by the 0.177.4 TUI. | `thread/prediction/request` exists. | done | Not in this CLI version; nothing to match. |
-| CX-IN-018 | Voice | `/voice`, F8 and F9; live voice strip. | `thread/realtime/*`. | missing | |
+| CX-IN-018 | Voice | `/voice`, F8 and F9; live voice strip. | `thread/realtime/*`. | partial | /voice, F8 and mic button dictate locally into the box; realtime voice strip remains open. |
 | CX-IN-019 | Audio attachments | Not a TUI feature; protocol allows audio input. | `localAudio` or `audio`. Relay accepts audio files and sends them. | partial | Relay offers what the CLI does not. |
 | CX-IN-020 | Undo and redo | Alt+Z (Cmd+Z, F7) undo, Shift for redo; kill buffer survives submit. | Native text field undo. | partial | Cmd+Z only; no Alt+Z or F7; kill buffer not kept. |
 | CX-IN-021 | Vim mode | `/vim` gives normal, insert, operator, text-object and search modes. | Relay does this itself. | missing | |
@@ -135,7 +135,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-019 | Alt+R | Toggle raw output. | No route. | impossible | Terminal scrollback mode (research 7); Relay text is always selectable. |
 | CX-KEY-020 | Ctrl+/ | Toggle the side conversation. | `thread/fork`. | missing | |
 | CX-KEY-021 | Ctrl+Space | Start transcript selection. | No route. | impossible | Terminal selection workaround; the window selects with the mouse natively. |
-| CX-KEY-022 | F8 | Toggle voice. | Realtime methods. | missing | |
+| CX-KEY-022 | F8 | Toggle voice. | Realtime methods. | done | F8 toggles voice dictation in the message box. |
 | CX-KEY-023 | F9 | Mute voice. | Realtime methods. | missing | |
 | CX-KEY-024 | Alt+, or Shift+Down | Less reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+, works; Shift+Down does not. |
 | CX-KEY-025 | Alt+. or Shift+Up | More reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+. works; Shift+Up does not. |

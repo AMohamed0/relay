@@ -15,6 +15,7 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
 import { useModes } from "./Modes";
 import { useRewind } from "./Rewind";
+import { useVoice } from "./Voice";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
@@ -35,7 +36,7 @@ const shortcuts: Record<string, [string, string][]> = {
     ["esc", "stop the turn"], ["esc esc", "clear the draft"], ["ctrl + c", "stop the turn, or clear the draft"],
     ["shift + enter", "new line"], ["option + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"], ["ctrl + s", "stash the draft"],
-    ["ctrl + u", "delete to the start of the line"], ["ctrl + w", "delete the word before"],
+    ["ctrl + u", "delete to the start of the line"], ["ctrl + w", "delete the word before"], ["hold space", "voice dictation"],
   ],
   codex: [
     ["/", "commands"], ["@", "file paths"], ["$", "skills"], ["!", "shell command"], ["shift + tab", "plan mode"],
@@ -43,7 +44,7 @@ const shortcuts: Record<string, [string, string][]> = {
     ["esc", "interrupt"], ["ctrl + c", "interrupt, or clear the draft"],
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"],
     ["up, down", "earlier prompts"], ["ctrl + r", "search earlier prompts"],
-    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"], ["f2", "warnings"],
+    ["alt + ,", "less reasoning effort"], ["alt + .", "more reasoning effort"], ["f2", "warnings"], ["f8", "toggle voice dictation"],
     ["ctrl + /", "side conversation"], ["alt + left, alt + right", "switch subagent view"],
   ],
   antigravity: [
@@ -51,7 +52,7 @@ const shortcuts: Record<string, [string, string][]> = {
     ["enter", "send"], ["alt + m", "send into the running turn"],
     ["esc", "interrupt"], ["esc esc", "clear the prompt"], ["ctrl + c", "interrupt, or clear the prompt"],
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
-    ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"],
+    ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"], ["/voice, /record", "voice dictation"],
   ],
 };
 
@@ -80,6 +81,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   // chord tracks Ctrl+X prefixes and killChord tracks double Ctrl+X Ctrl+K to stop all background tasks.
   const chord = useRef(0);
   const killChord = useRef(0);
+  // ptt tracks push-to-talk Space hold on an empty Claude Code box.
+  const ptt = useRef<number | null>(null);
+  const pttActive = useRef(false);
   const caret = useRef<number | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const name = providerName(s, session.provider);
@@ -96,6 +100,15 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   });
   const { text, attachments } = draft.current;
   const setText = draft.setText;
+  const voice = useVoice({
+    disabled: !!held || busy || !view,
+    append: (spoken) => {
+      const current = field.current?.value ?? draft.current.text;
+      const sep = current && !/\s$/.test(current) ? " " : "";
+      setText(current + sep + spoken);
+    },
+    problem: setProblem,
+  });
   const provider = s.providers.find((p) => p.id === session.provider);
   const controls = remote.map((cmd) => {
     if (cmd.choices?.length || cmd.name !== "model") return cmd;
@@ -122,6 +135,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     { name: "fork", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) },
     ...(session.provider === "codex" ? [] : [{ name: "branch", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) }]),
     { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
+    { name: "voice", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } },
+    ...(session.provider === "antigravity" ? [{ name: "record", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } }] : []),
     ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !remote.some((c) => c.name === "usage"))),
   ];
   if (session.provider === "claude") local.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
@@ -368,6 +383,19 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       void Chats.Slash(view, "subagents", event.key === "ArrowRight" ? "next" : "prev").catch((error) => setProblem(message(error)));
       return done();
     }
+    if (provider === "codex" && event.key === "F8" && bare) {
+      // F8 toggles voice dictation in Codex.
+      voice.toggle();
+      return done();
+    }
+    if (provider === "claude" && event.key === " " && bare && !text && !attachments.length && !event.repeat && !voice.listening) {
+      // Hold Space on an empty box for push-to-talk dictation.
+      ptt.current = window.setTimeout(() => {
+        ptt.current = null;
+        pttActive.current = true;
+        voice.start();
+      }, 450);
+    }
     if (provider === "codex" && event.key === "F2" && bare) {
       // F2 opens Codex's warnings.
       void Chats.Slash(view, "warnings", "").catch((error) => setProblem(message(error)));
@@ -481,6 +509,18 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         disabled={!!held}
         value={text}
         onKeyDown={onKeyDown}
+        onKeyUp={(event) => {
+          if (event.key !== " ") return;
+          if (ptt.current !== null) {
+            window.clearTimeout(ptt.current);
+            ptt.current = null;
+          }
+          if (pttActive.current) {
+            pttActive.current = false;
+            voice.stop();
+            setText(text.trimStart());
+          }
+        }}
       />
       {draft.chips}
       <div className="between">
@@ -497,7 +537,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
         <div className="right">
         {hint && <span className="around hint">{hint}</span>}
-        {shell ? <span className="shellmode">Shell mode</span> : around?.meter && <span className="around left">{around.meter}</span>}
+        {shell ? <span className="shellmode">Shell mode</span> : voice.listening ? <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span> : around?.meter && <span className="around left">{around.meter}</span>}
+        <button type="button" className={voice.listening ? "mini voiceon" : "mini"} title={voice.listening ? "Stop voice dictation" : "Voice dictation (/voice)"} aria-label={voice.listening ? "Stop voice dictation" : "Voice dictation"} aria-pressed={voice.listening} disabled={!!held || busy || !view} onClick={voice.toggle}>
+          <Icon name="mic" />
+        </button>
         {draft.picker}
         {canSteer && <button type="button" className="line steer" title={session.provider === "codex" ? "Steer the running turn (Return). Tab queues the message behind it" : "Steer the running turn (Option+M)"} disabled={cannotSend} onClick={() => void send("steer")}>Steer</button>}
         <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>
