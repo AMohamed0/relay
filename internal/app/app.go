@@ -195,8 +195,7 @@ func run(o Options) error {
 	var settleRunning, settlePending, settleStopped bool
 	var bg sync.WaitGroup
 	var appCtx context.Context
-	var settle func()
-	settle = func() {
+	settle := func() {
 		settleMu.Lock()
 		if settleStopped {
 			settleMu.Unlock()

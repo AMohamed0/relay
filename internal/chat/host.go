@@ -310,6 +310,8 @@ type Reply struct {
 // follow serves one listener until it leaves.
 func (h *Host) follow(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	one := &listener{updates: make(chan Update, backlog)}
 	h.mu.Lock()
 	if h.listeners == nil {
@@ -332,7 +334,6 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 		}
 		writing.Lock()
 		defer writing.Unlock()
-		_ = conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		_, err = conn.Write(append(line, '\n'))
 		return err
 	}
