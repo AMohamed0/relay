@@ -26,6 +26,7 @@ enum {
 @interface RelayVoiceController : NSObject
 @property (nonatomic, strong) dispatch_queue_t queue;
 @property (nonatomic, assign) int activeToken;
+@property (nonatomic, assign) int taskSeq;
 @property (nonatomic, assign) BOOL stopping;
 @property (nonatomic, strong) AVAudioEngine *engine;
 @property (nonatomic, strong) SFSpeechRecognizer *recognizer;
@@ -252,13 +253,14 @@ enum {
                 }];
 
     __block BOOL receivedAnyResult = NO;
+    int seq = ++self.taskSeq;
     self.task = [recognizer recognitionTaskWithRequest:request resultHandler:^(SFSpeechRecognitionResult *result, NSError *error) {
         RelayVoiceController *strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
         dispatch_async(strongSelf.queue, ^{
-            if (strongSelf.activeToken != token) {
+            if (strongSelf.activeToken != token || strongSelf.taskSeq != seq) {
                 return;
             }
             if (result) {

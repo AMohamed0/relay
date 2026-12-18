@@ -54,6 +54,7 @@ func (h *Host) Run(ctx context.Context, dir, session, app string) error {
 	}
 	defer os.Remove(path)
 	if err := os.Chmod(path, 0o600); err != nil {
+		_ = listener.Close()
 		return err
 	}
 

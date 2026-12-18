@@ -42,7 +42,15 @@ func Typed(from io.Reader, send func(text string)) {
 			continue
 		}
 		// Not a mark after all: the bytes held back are ordinary ones.
-		for _, c := range pending {
+		// If the newest byte itself starts the mark (e.g. \x1b\x1b[201~), keep it
+		// in pending so an immediately following mark is not missed.
+		flush := pending
+		var keep []byte
+		if len(pending) > 1 && b == mark[0] {
+			flush = pending[:len(pending)-1]
+			keep = pending[len(pending)-1:]
+		}
+		for _, c := range flush {
 			switch {
 			case pasting:
 				message = append(message, c)
@@ -55,6 +63,6 @@ func Typed(from io.Reader, send func(text string)) {
 				message = append(message, c)
 			}
 		}
-		pending = pending[:0]
+		pending = append(pending[:0], keep...)
 	}
 }

@@ -189,22 +189,56 @@ func run(o Options) error {
 		Handoffs: &handoff.Handoffs{Store: store, Launcher: backend.Launcher, Auto: true},
 	}
 	// settle lets Autopilot act, in the workspaces where it is on, and then
-	// shows the window what it did. One pass runs at a time.
-	var settling sync.Mutex
-	settle := func() {
-		if !settling.TryLock() {
+	// shows the window what it did. One pass runs at a time, and any trigger
+	// that arrives mid-pass schedules one more pass when it finishes.
+	var settleMu sync.Mutex
+	var settleRunning, settlePending, settleStopped bool
+	var bg sync.WaitGroup
+	var appCtx context.Context
+	var settle func()
+	settle = func() {
+		settleMu.Lock()
+		if settleStopped {
+			settleMu.Unlock()
 			return
 		}
-		defer settling.Unlock()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
-		if err := engine.Settle(ctx); err != nil {
-			log.Printf("autopilot: %v", err)
+		if settleRunning {
+			settlePending = true
+			settleMu.Unlock()
+			return
 		}
-		if err := desktop.TellAll(ctx, sessions); err != nil {
-			log.Printf("telling the window what Autopilot did: %v", err)
+		settleRunning = true
+		bg.Add(1)
+		settleMu.Unlock()
+		defer bg.Done()
+		for {
+			base := appCtx
+			if base == nil {
+				base = context.Background()
+			}
+			if base.Err() == nil {
+				sctx, cancel := context.WithTimeout(base, 2*time.Minute)
+				if err := engine.Settle(sctx); err != nil && base.Err() == nil {
+					log.Printf("autopilot: %v", err)
+				}
+				if err := desktop.TellAll(sctx, sessions); err != nil && base.Err() == nil {
+					log.Printf("telling the window what Autopilot did: %v", err)
+				}
+				cancel()
+				if base.Err() == nil {
+					desktop.TellInbox(backend)
+				}
+			}
+			settleMu.Lock()
+			if !settlePending || base.Err() != nil {
+				settleRunning = false
+				settlePending = false
+				settleMu.Unlock()
+				return
+			}
+			settlePending = false
+			settleMu.Unlock()
 		}
-		desktop.TellInbox(backend)
 	}
 	backend.Read = func() { go settle() }
 	options := application.Options{
@@ -224,6 +258,7 @@ func run(o Options) error {
 		options.Mac = application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory}
 	}
 	app := application.New(options)
+	appCtx = app.Context()
 	app.Menu.Set(appMenu(app))
 	backend.Emit = func(event string, data any) {
 		app.Event.Emit(event, data)
@@ -263,6 +298,7 @@ func run(o Options) error {
 	place := &placement{support: o.Support, window: window}
 	window.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) { place.changed() })
 	window.OnWindowEvent(events.Common.WindowDidResize, func(*application.WindowEvent) { place.changed() })
+	window.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { place.flush() })
 	app.OnShutdown(place.flush)
 
 	// Alerts wait while the window has focus, so the person is not told
@@ -328,7 +364,12 @@ func run(o Options) error {
 			}
 		}
 	}()
-	return app.Run()
+	err = app.Run()
+	settleMu.Lock()
+	settleStopped = true
+	settleMu.Unlock()
+	bg.Wait()
+	return err
 }
 
 // coreEnvironment is what Relay's core starts with, and so what every

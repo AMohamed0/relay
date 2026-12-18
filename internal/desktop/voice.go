@@ -43,6 +43,7 @@ type Voice struct {
 	Backend *Backend
 	driver  voiceBackend
 
+	callMu      sync.Mutex
 	mu          sync.Mutex
 	seq         int
 	active      int
@@ -69,6 +70,9 @@ func (v *Voice) Start(locale string) (int, error) {
 	if !eng.available() {
 		return 0, errors.New("Native voice dictation is only available on macOS.")
 	}
+
+	v.callMu.Lock()
+	defer v.callMu.Unlock()
 
 	var prev int
 	var flushed string
@@ -111,6 +115,8 @@ func (v *Voice) Start(locale string) (int, error) {
 
 // Stop ends the active dictation session, flushing any pending speech.
 func (v *Voice) Stop() {
+	v.callMu.Lock()
+	defer v.callMu.Unlock()
 	v.mu.Lock()
 	token := v.active
 	v.mu.Unlock()
