@@ -91,6 +91,7 @@ function remembered(): Layout {
 }
 
 let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
+let reportedActive = "";
 const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
@@ -100,6 +101,11 @@ function set(change: Partial<State>) {
     localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, still, workspace, closed, places, provider, modes }));
   } catch {
     // Storage failures must never stop the window from updating.
+  }
+  const active = state.screen === "workspace" ? (activeSession(state)?.id ?? "") : "";
+  if (active !== reportedActive) {
+    reportedActive = active;
+    void Settings.SetActiveSession(active).catch(() => undefined);
   }
   for (const listener of listeners) listener();
 }

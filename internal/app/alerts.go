@@ -11,10 +11,11 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/AMohamed0/relay/internal/desktop"
+	"github.com/AMohamed0/relay/internal/integration"
 )
 
 // alerts tells the person when a session needs them, or has finished, while
-// the window is in the background.
+// the window is in the background, and plays their chosen sound alerts.
 type alerts struct {
 	service *notifications.NotificationService
 	// ready is set once the notifications service has started. Until then,
@@ -26,33 +27,98 @@ type alerts struct {
 	// refusal is never met with a second prompt.
 	asked atomic.Bool
 
+	preferences   *integration.Preferences
+	support       string
+	activeSession func() string
+	play          func(support, id string, volume int) error
+
 	mu sync.Mutex
 	// last is what each session last said about itself, by session ID.
 	last map[string]string
 }
 
 func newAlerts() *alerts {
-	return &alerts{service: notifications.New(), last: map[string]string{}}
+	return &alerts{
+		service: notifications.New(),
+		last:    map[string]string{},
+		play:    desktop.PlaySoundID,
+	}
 }
 
 // observe is given every session picture the window is sent. A session's
 // first picture is its starting point, not news, and so is a repeat of what
 // it said before. Only a change into a state that needs the person is told.
 func (a *alerts) observe(s desktop.Session) {
-	if state, tell := a.news(s); tell {
-		go a.send(s, state)
+	state, changed := a.transition(s)
+	if !changed || state == "" {
+		return
+	}
+	soundID, vol, playSound := a.soundFor(s.ID, state)
+	if playSound && a.play != nil {
+		go func() {
+			if err := a.play(a.support, soundID, vol); err != nil {
+				log.Printf("playing notification sound: %v", err)
+			}
+		}()
+	}
+	if !a.focused.Load() && a.ready.Load() {
+		go a.send(s, state, playSound)
 	}
 }
 
-// news records what the session says now and reports whether it is worth a
-// notification.
-func (a *alerts) news(s desktop.Session) (state string, tell bool) {
+// transition records the session's current state and reports whether it moved
+// into a new noteworthy state.
+func (a *alerts) transition(s desktop.Session) (state string, changed bool) {
 	state = sessionState(s)
 	a.mu.Lock()
 	prev, seen := a.last[s.ID]
 	a.last[s.ID] = state
 	a.mu.Unlock()
-	return state, seen && state != "" && state != prev && !a.focused.Load() && a.ready.Load()
+	return state, seen && state != "" && state != prev
+}
+
+// news records what the session says now and reports whether it is worth a
+// system notification banner.
+func (a *alerts) news(s desktop.Session) (state string, tell bool) {
+	state, changed := a.transition(s)
+	return state, changed && !a.focused.Load() && a.ready.Load()
+}
+
+// soundFor decides which sound (if any) to play for a state change.
+func (a *alerts) soundFor(sessionID, state string) (id string, volume int, ok bool) {
+	if a.preferences == nil {
+		return "", 0, false
+	}
+	cfg := a.preferences.Current()
+	focused := a.focused.Load()
+	active := ""
+	if a.activeSession != nil {
+		active = a.activeSession()
+	}
+	switch cfg.SoundMode {
+	case "off":
+		return "", 0, false
+	case "background":
+		if focused {
+			return "", 0, false
+		}
+	case "background-or-inactive":
+		if focused && active == sessionID {
+			return "", 0, false
+		}
+	case "always":
+	default:
+		return "", 0, false
+	}
+	if state == "done" {
+		id = cfg.SoundDone
+	} else {
+		id = cfg.SoundInput
+	}
+	if id == "" || id == "none" {
+		return "", 0, false
+	}
+	return id, cfg.SoundVol, true
 }
 
 // sessionState names what a session is waiting for, or is empty when nothing
@@ -83,7 +149,7 @@ func describe(state string) (kind, body string) {
 	return "attention", "Needs your attention"
 }
 
-func (a *alerts) send(s desktop.Session, state string) {
+func (a *alerts) send(s desktop.Session, state string, silent bool) {
 	if !a.allowed() {
 		return
 	}
@@ -92,12 +158,16 @@ func (a *alerts) send(s desktop.Session, state string) {
 	if title == "" {
 		title = "Relay session"
 	}
-	err := a.service.SendNotification(notifications.NotificationOptions{
+	opts := notifications.NotificationOptions{
 		ID:    "relay-" + kind + "-" + s.ID,
 		Title: title,
 		Body:  body,
 		Data:  map[string]any{"session": s.ID},
-	})
+	}
+	if silent {
+		opts.Sound = &notifications.NotificationSound{Silent: true}
+	}
+	err := a.service.SendNotification(opts)
 	if err != nil {
 		log.Printf("showing a notification: %v", err)
 	}
@@ -121,16 +191,21 @@ func (a *alerts) allowed() bool {
 	return err == nil && ok
 }
 
-// respond brings the window forward when the person clicks a notification.
-func respond(window *application.WebviewWindow) func(notifications.NotificationResult) {
+// respond brings the window forward and focuses the session when the person
+// clicks a notification.
+func respond(window *application.WebviewWindow, emit func(string, any)) func(notifications.NotificationResult) {
 	return func(result notifications.NotificationResult) {
 		if result.Error != nil || result.Response.ActionIdentifier != notifications.DefaultActionIdentifier {
 			return
 		}
+		sessionID, _ := result.Response.UserInfo["session"].(string)
 		application.InvokeAsync(func() {
 			window.Show()
 			window.Focus()
 		})
+		if sessionID != "" && emit != nil {
+			emit(desktop.FocusSession, sessionID)
+		}
 	}
 }
 

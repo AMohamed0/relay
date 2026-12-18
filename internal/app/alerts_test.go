@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/desktop"
+	"github.com/AMohamed0/relay/internal/integration"
 )
 
 func TestAlertsTellOnlyNewsAndOnlyOnceNotificationsStarted(t *testing.T) {
@@ -35,5 +36,42 @@ func TestAlertsTellOnlyNewsAndOnlyOnceNotificationsStarted(t *testing.T) {
 	a.news(working)
 	if _, tell := a.news(desktop.Session{ID: "s", Status: "done"}); tell {
 		t.Error("told of a session while the window had the focus")
+	}
+}
+
+func TestAlertsSoundModes(t *testing.T) {
+	prefs := integration.Load(t.TempDir(), nil)
+	a := newAlerts()
+	a.preferences = prefs
+	active := "s1"
+	a.activeSession = func() string { return active }
+
+	// Default mode: background-or-inactive. Focused on s1 stays quiet for s1,
+	// but plays for background session s2.
+	a.focused.Store(true)
+	if _, _, ok := a.soundFor("s1", "blocked:permission"); ok {
+		t.Error("played sound for the currently focused active session")
+	}
+	if id, vol, ok := a.soundFor("s2", "blocked:permission"); !ok || id != integration.DefaultSoundInput || vol != integration.DefaultSoundVol {
+		t.Errorf("inactive session input sound = %q %d %v", id, vol, ok)
+	}
+	if id, _, ok := a.soundFor("s2", "done"); !ok || id != integration.DefaultSoundDone {
+		t.Errorf("inactive session done sound = %q %v", id, ok)
+	}
+
+	// Unfocused window plays for active session s1 too.
+	a.focused.Store(false)
+	if id, _, ok := a.soundFor("s1", "done"); !ok || id != integration.DefaultSoundDone {
+		t.Errorf("unfocused window done sound = %q %v", id, ok)
+	}
+
+	// Off mode stays silent.
+	cfg := prefs.Current()
+	cfg.SoundMode = "off"
+	if err := prefs.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := a.soundFor("s2", "blocked:question"); ok {
+		t.Error("played sound when SoundMode is off")
 	}
 }
