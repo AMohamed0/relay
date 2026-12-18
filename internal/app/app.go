@@ -181,6 +181,9 @@ func run(o Options) error {
 	}
 	services, sessions, workspaces := backend.Services()
 	alerts := newAlerts()
+	alerts.preferences = backend.Preferences
+	alerts.support = o.Support
+	alerts.activeSession = backend.ActiveSession
 	services = append(services, application.NewService(&notificationStarter{alerts: alerts}))
 	tasks := &task.Tasks{Store: store, Launcher: backend.Launcher}
 	engine := &autopilot.Engine{
@@ -271,6 +274,13 @@ func run(o Options) error {
 			CanChooseDirectories(true).CanChooseFiles(false).CanCreateDirectories(true).
 			PromptForSingleSelection()
 	}
+	backend.ChooseAudio = func() (string, error) {
+		return app.Dialog.OpenFile().
+			SetTitle("Choose a notification sound").
+			CanChooseFiles(true).CanChooseDirectories(false).
+			AddFilter("Audio Files", "*.mp3;*.m4a;*.wav;*.aiff;*.aif;*.caf").
+			PromptForSingleSelection()
+	}
 	// The window opens where it was last left, if that place is still saved.
 	saved, restore := loadFrame(o.Support)
 	windowOptions := application.WebviewWindowOptions{
@@ -305,7 +315,7 @@ func run(o Options) error {
 	alerts.focused.Store(window.IsFocused())
 	window.OnWindowEvent(events.Common.WindowFocus, func(*application.WindowEvent) { alerts.focused.Store(true) })
 	window.OnWindowEvent(events.Common.WindowLostFocus, func(*application.WindowEvent) { alerts.focused.Store(false) })
-	alerts.service.OnNotificationResponse(respond(window))
+	alerts.service.OnNotificationResponse(respond(window, func(name string, data any) { app.Event.Emit(name, data) }))
 
 	if o.Started != nil {
 		o.Started(app, window)

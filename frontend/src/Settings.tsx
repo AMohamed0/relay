@@ -6,6 +6,19 @@ import { actions, message, useRelay } from "./state";
 import type { State } from "./state";
 
 type Config = Awaited<ReturnType<typeof Settings.Get>>;
+
+const MACOS_SOUNDS = [
+  "Funk", "Glass", "Pop", "Ping", "Tink", "Bottle", "Purr",
+  "Hero", "Submarine", "Morse", "Blow", "Frog", "Sosumi", "Basso",
+];
+
+function soundLabel(id: string): string {
+  if (id === "none") return "Silent";
+  if (id.startsWith("macos:")) return id.slice(6);
+  if (id.startsWith("custom:")) return id.slice(7);
+  return id;
+}
+
 const variables: Record<string, string> = {
   anthropic: "ANTHROPIC_API_KEY",
   openai: "OPENAI_API_KEY",
@@ -124,11 +137,69 @@ export function SettingsDialog({ close }: { close: () => void }) {
   const [version, setVersion] = useState("");
   const [helper, setHelper] = useState<{ ok: boolean; text: string } | null>(null);
   const [checkingHelper, setCheckingHelper] = useState(false);
+  const [customSounds, setCustomSounds] = useState<string[]>([]);
+  const [soundStatus, setSoundStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const { update } = useRelay();
   useEffect(() => {
     void Settings.Get().then(setConfig, (error) => setProblem(message(error)));
     void Settings.Version().then(setVersion, () => setVersion(""));
+    void Settings.CustomSounds().then(setCustomSounds, () => setCustomSounds([]));
   }, []);
+
+  async function testSound(id: string) {
+    if (!config) return;
+    setSoundStatus(null);
+    if (id === "none") {
+      setSoundStatus({ ok: true, text: "Silent (no sound)." });
+      return;
+    }
+    try {
+      await Settings.PlaySound(id, config.soundVol || 75);
+    } catch (error) {
+      setSoundStatus({ ok: false, text: message(error) });
+    }
+  }
+
+  async function pickSound(which: "soundInput" | "soundDone") {
+    if (!config) return;
+    setSoundStatus(null);
+    try {
+      const chosen = await Settings.ChooseSound();
+      if (!chosen) return;
+      setConfig({ ...config, [which]: chosen });
+      setCustomSounds((prev) => (prev.includes(chosen) ? prev : [...prev, chosen].sort()));
+      setSoundStatus({ ok: true, text: `Imported “${soundLabel(chosen)}”.` });
+      void Settings.PlaySound(chosen, config.soundVol || 75).catch(() => undefined);
+    } catch (error) {
+      setSoundStatus({ ok: false, text: message(error) });
+    }
+  }
+
+  function soundChoices(selected: string) {
+    const imported = [...customSounds];
+    if (selected.startsWith("custom:") && !imported.includes(selected)) imported.push(selected);
+    return (
+      <>
+        <option value="none">Silent</option>
+        <optgroup label="macOS sounds">
+          {MACOS_SOUNDS.map((name) => (
+            <option key={name} value={"macos:" + name}>
+              {name}
+            </option>
+          ))}
+        </optgroup>
+        {imported.length > 0 && (
+          <optgroup label="Custom audio clips">
+            {imported.map((id) => (
+              <option key={id} value={id}>
+                {soundLabel(id)}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </>
+    );
+  }
 
   // checkHelper runs the helper once, so a helper that cannot run says why instead of failing quietly.
   // It checks what the dialog shows now, before anything is saved.
@@ -197,6 +268,50 @@ export function SettingsDialog({ close }: { close: () => void }) {
                 {helper.text}
               </p>
             )}
+          </section>
+          <section>
+            <h3>Notification sounds</h3>
+            <small>Play a sound when a session needs input or finishes. Pick a macOS sound or import your own MP3, M4A, WAV, or AIFF clip.</small>
+            <label>
+              Play sounds
+              <select value={config.soundMode} onChange={(e) => setConfig({ ...config, soundMode: e.target.value })}>
+                <option value="background-or-inactive">Unfocused window or inactive session</option>
+                <option value="background">Only when Relay is unfocused</option>
+                <option value="always">Always</option>
+                <option value="off">Off</option>
+              </select>
+            </label>
+            <label>
+              Volume
+              <select value={String(config.soundVol || 75)} onChange={(e) => setConfig({ ...config, soundVol: Number(e.target.value) })}>
+                <option value="25">25%</option>
+                <option value="50">50%</option>
+                <option value="75">75%</option>
+                <option value="100">100%</option>
+              </select>
+            </label>
+            <label>
+              Needs input / approval
+              <select value={config.soundInput} onChange={(e) => setConfig({ ...config, soundInput: e.target.value })}>
+                {soundChoices(config.soundInput)}
+              </select>
+            </label>
+            <div className="flex" style={{ marginTop: 8 }}>
+              <button type="button" className="line" onClick={() => void testSound(config.soundInput)}>Test</button>
+              <button type="button" className="line" onClick={() => void pickSound("soundInput")}>Choose audio file…</button>
+            </div>
+            <label>
+              Task done
+              <select value={config.soundDone} onChange={(e) => setConfig({ ...config, soundDone: e.target.value })}>
+                {soundChoices(config.soundDone)}
+              </select>
+            </label>
+            <div className="flex" style={{ marginTop: 8 }}>
+              <button type="button" className="line" onClick={() => void testSound(config.soundDone)}>Test</button>
+              <button type="button" className="line" onClick={() => void pickSound("soundDone")}>Choose audio file…</button>
+            </div>
+            {soundStatus?.ok && <small role="status" style={{ display: "block", marginTop: 8 }}>{soundStatus.text}</small>}
+            {soundStatus && !soundStatus.ok && <p className="problem" role="alert">{soundStatus.text}</p>}
           </section>
           <section>
             <h3>GitHub</h3>

@@ -25,7 +25,10 @@ func TestPreferencesKeepCredentialsAndConsentSeparate(t *testing.T) {
 	if mode, key := p.GitHub(); mode != "gh" || key != "" {
 		t.Fatalf("default GitHub access %q, %q", mode, key)
 	}
-	c := Config{GitHubMode: "api", GitHubEnv: true, Provider: "openai", UseEnv: true}
+	c := Config{
+		GitHubMode: "api", GitHubEnv: true, Provider: "openai", UseEnv: true,
+		SoundMode: DefaultSoundMode, SoundInput: DefaultSoundInput, SoundDone: DefaultSoundDone, SoundVol: DefaultSoundVol,
+	}
 	if err := p.Save(c); err != nil {
 		t.Fatal(err)
 	}

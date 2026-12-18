@@ -491,9 +491,13 @@ export const Crashes = {
   Reveal: async (_id: string) => {},
 };
 
-let preferences = { autoTitle: false, smartSummary: false, provider: "claude", useEnv: false, githubMode: "gh", githubEnv: false };
+let preferences = {
+  autoTitle: false, smartSummary: false, provider: "claude", useEnv: false, githubMode: "gh", githubEnv: false,
+  soundMode: "background-or-inactive", soundInput: "macos:Funk", soundDone: "macos:Glass", soundVol: 75,
+};
 // keys says which credentials are saved in Keychain. The preview keeps them in memory.
 const keys: Record<string, boolean> = { anthropic: false, openai: true, gemini: false, github: true };
+const customSounds: string[] = [];
 export const Settings = {
   async Get() { return preferences; },
   async Save(next: typeof preferences) { preferences = next; },
@@ -512,6 +516,10 @@ export const Settings = {
     return { current: "0.2.0", latest: "0.3.0", newer: true, url: "https://github.com/AMohamed0/relay/releases/latest" };
   },
   async Version() { return "0.2.0"; },
+  async PlaySound(_id: string, _volume: number) {},
+  async ChooseSound() { return ""; },
+  async CustomSounds() { return [...customSounds]; },
+  async SetActiveSession(_id: string) {},
 };
 
 export const Voice = {

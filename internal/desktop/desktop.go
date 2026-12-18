@@ -34,6 +34,8 @@ const (
 	// VoiceUpdated carries live speech-to-text transcripts and state from
 	// macOS Speech Recognition.
 	VoiceUpdated = "relay:voice-updated"
+	// FocusSession asks the window to select the session a notification was for.
+	FocusSession = "relay:focus-session"
 )
 
 func init() {
@@ -43,6 +45,7 @@ func init() {
 	application.RegisterEvent[application.Void](InboxChanged)
 	application.RegisterEvent[[]Allowance](UsageChanged)
 	application.RegisterEvent[VoiceEvent](VoiceUpdated)
+	application.RegisterEvent[string](FocusSession)
 }
 
 // Backend is what the services share.
@@ -59,10 +62,29 @@ type Backend struct {
 	// Read is called after the providers' limits were read afresh. The app
 	// uses it to let Autopilot act on what was read. Nil means nothing to do.
 	Read func()
+	// ChooseAudio opens the native file picker for a custom notification sound.
+	ChooseAudio func() (string, error)
 
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.
 	unread sync.Map
+
+	activeMu      sync.RWMutex
+	activeSession string
+}
+
+// SetActiveSession records which session is currently shown in the window.
+func (b *Backend) SetActiveSession(id string) {
+	b.activeMu.Lock()
+	b.activeSession = id
+	b.activeMu.Unlock()
+}
+
+// ActiveSession returns the session ID currently shown in the window.
+func (b *Backend) ActiveSession() string {
+	b.activeMu.RLock()
+	defer b.activeMu.RUnlock()
+	return b.activeSession
 }
 
 // Services is everything the window may call. The Sessions and Workspaces

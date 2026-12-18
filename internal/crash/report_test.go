@@ -151,7 +151,7 @@ func TestEverySourceFileInTheAppCanAppearInAReport(t *testing.T) {
 	// None of these is built into the Mac app: two are for other systems,
 	// and two only help tests.
 	skip := []string{
-		"internal/chat/peer_other.go", "internal/desktop/voice_other.go", "internal/integration/keychain_other.go",
+		"internal/chat/peer_other.go", "internal/desktop/sound_other.go", "internal/desktop/voice_other.go", "internal/integration/keychain_other.go",
 		"internal/session/sessiontest/sessiontest.go", "internal/terminal/coretest/coretest.go",
 	}
 	root := filepath.Join("..", "..")

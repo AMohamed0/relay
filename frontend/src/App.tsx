@@ -3,6 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Events } from "@wailsio/runtime";
+import { RelayFocusSession } from "../bindings/events";
 import { Agent, Icon, RelayMark } from "./icons";
 import type { IconName } from "./icons";
 import { actions, activeSession, placeOf, sessionsIn, useRelay } from "./state";
@@ -326,7 +327,15 @@ export function App() {
         }
       }
     });
-    return () => off();
+    const offFocus = Events.On(RelayFocusSession, (event) => {
+      const id = String(event.data ?? "");
+      const target = latest.current.sessions.find((one) => one.id === id && !one.ended);
+      if (target) actions.pick(target);
+    });
+    return () => {
+      off();
+      offFocus();
+    };
   }, []);
 
   return (

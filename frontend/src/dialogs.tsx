@@ -157,8 +157,20 @@ export function WorkspaceDialog({ close }: { close: () => void }) {
   );
 }
 
+function arrowList(root: HTMLElement | null, key: string) {
+  if (!root || (key !== "ArrowDown" && key !== "ArrowUp")) return false;
+  const items = Array.from(root.querySelectorAll<HTMLElement>("input, button.searchResult:not(:disabled)"));
+  if (!items.length) return false;
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const delta = key === "ArrowDown" ? 1 : -1;
+  const next = at < 0 ? (delta > 0 ? 0 : items.length - 1) : (at + delta + items.length) % items.length;
+  items[next].focus();
+  return true;
+}
+
 export function SearchDialog({ s, close }: { s: State; close: () => void }) {
   const [query, setQuery] = useState("");
+  const boxRef = useRef<HTMLDivElement>(null);
   const wanted = query.trim().toLowerCase();
   const matches = s.sessions.filter((session) => {
     if (session.ended) return false;
@@ -171,23 +183,25 @@ export function SearchDialog({ s, close }: { s: State; close: () => void }) {
   };
   return (
     <Modal title="Find session" close={close}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (matches[0]) pick(matches[0]);
-        }}
-      >
-        <input aria-label="Search sessions" placeholder="Search by task, workspace or provider" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
-      </form>
-      <div className="resumelist">
-        {matches.map((session) => (
-          <button type="button" className="searchResult" key={session.id} onClick={() => pick(session)}>
-            <Agent provider={session.provider} />
-            <span>{session.title}</span>
-            <small>{s.workspaces.find((w) => w.id === session.workspace)?.name}</small>
-          </button>
-        ))}
-        {matches.length === 0 && <p>{s.sessions.some((one) => !one.ended) ? "No matching sessions." : "No sessions yet."}</p>}
+      <div ref={boxRef} onKeyDown={(event) => { if (arrowList(boxRef.current, event.key)) event.preventDefault(); }}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (matches[0]) pick(matches[0]);
+          }}
+        >
+          <input aria-label="Search sessions" placeholder="Search by task, workspace or provider" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </form>
+        <div className="resumelist">
+          {matches.map((session) => (
+            <button type="button" className="searchResult" key={session.id} onClick={() => pick(session)}>
+              <Agent provider={session.provider} />
+              <span>{session.title}</span>
+              <small>{s.workspaces.find((w) => w.id === session.workspace)?.name}</small>
+            </button>
+          ))}
+          {matches.length === 0 && <p>{s.sessions.some((one) => !one.ended) ? "No matching sessions." : "No sessions yet."}</p>}
+        </div>
       </div>
     </Modal>
   );
@@ -201,6 +215,7 @@ export function ResumeDialog({ s, workspace, provider, close }: { s: State; work
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
   const name = providerName(s, provider);
   useEffect(() => {
     let closed = false;
@@ -230,24 +245,26 @@ export function ResumeDialog({ s, workspace, provider, close }: { s: State; work
   }
   return (
     <Modal title={"Resume a " + name + " conversation"} close={close}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (matches[0]) void pick(matches[0]);
-        }}
-      >
-        <input aria-label="Search conversations" placeholder="Search by how it began or what it was named" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
-      </form>
-      <div className="resumelist">
-        {matches.map((one) => (
-          <button type="button" className="searchResult" key={one.id} disabled={busy} onClick={() => void pick(one)}>
-            <Agent provider={provider} />
-            <span>{one.title}</span>
-            <small>{since(one.updatedMs, Date.now())} ago</small>
-          </button>
-        ))}
-        {earlier === null && <p>Reading {name}'s conversations…</p>}
-        {earlier !== null && matches.length === 0 && !problem && <p>{earlier.length ? "No matching conversations." : name + " has no earlier conversations in this folder."}</p>}
+      <div ref={boxRef} onKeyDown={(event) => { if (arrowList(boxRef.current, event.key)) event.preventDefault(); }}>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (matches[0]) void pick(matches[0]);
+          }}
+        >
+          <input aria-label="Search conversations" placeholder="Search by how it began or what it was named" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
+        </form>
+        <div className="resumelist">
+          {matches.map((one) => (
+            <button type="button" className="searchResult" key={one.id} disabled={busy} onClick={() => void pick(one)}>
+              <Agent provider={provider} />
+              <span>{one.title}</span>
+              <small>{since(one.updatedMs, Date.now())} ago</small>
+            </button>
+          ))}
+          {earlier === null && <p>Reading {name}'s conversations…</p>}
+          {earlier !== null && matches.length === 0 && !problem && <p>{earlier.length ? "No matching conversations." : name + " has no earlier conversations in this folder."}</p>}
+        </div>
       </div>
       {problem && (
         <p className="problem" role="alert">
