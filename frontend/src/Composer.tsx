@@ -463,12 +463,12 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
                 <span className="what" title={task.label}>{task.label}</span>
                 {task.kind && <small>{task.kind}</small>}
                 {task.viewCommand && (
-                  <button type="button" className="mini" title="View output" disabled={!view} onClick={() => void Chats.Slash(view, task.viewCommand!, task.viewArgs ?? "").catch((error) => setProblem(message(error)))}>
+                  <button type="button" className="taskbtn" title="View output" disabled={!view} onClick={() => void Chats.Slash(view, task.viewCommand!, task.viewArgs ?? "").catch((error) => setProblem(message(error)))}>
                     Output
                   </button>
                 )}
                 {task.stopCommand && (
-                  <button type="button" className="mini" title="Stop task" disabled={!view} onClick={() => void Chats.Slash(view, task.stopCommand!, task.stopArgs ?? "").catch((error) => setProblem(message(error)))}>
+                  <button type="button" className="taskbtn" title="Stop task" disabled={!view} onClick={() => void Chats.Slash(view, task.stopCommand!, task.stopArgs ?? "").catch((error) => setProblem(message(error)))}>
                     Stop
                   </button>
                 )}
