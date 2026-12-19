@@ -94,9 +94,12 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 
 // displayBlock shows the user's text, never the document contents or image
 // bytes. Claude Code also uses this block form in resumed sessions.
-func displayBlock(b content) string {
+func displayBlock(b content, imageIndex, imageTotal int) string {
 	switch b.Type {
 	case "image":
+		if imageTotal > 1 {
+			return fmt.Sprintf("[Image #%d]", imageIndex)
+		}
 		return "[Image]"
 	case "document":
 		if b.Title != "" {

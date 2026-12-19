@@ -206,4 +206,12 @@ func TestClaudeImageOnlyCaptionedUnsupportedAndSizeErrors(t *testing.T) {
 	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "huge.png", MediaType: "image/png", Data: big}}}); err == nil || typed.Len() != 0 {
 		t.Fatalf("expected size error, got %v", err)
 	}
+
+	// Multiple image blocks in a user message are numbered [Image #1], [Image #2].
+	told := &record{}
+	c2 := &Chat{to: told, stdin: &bytes.Buffer{}, asks: map[string]request{}, shown: map[string]chat.Item{}, userText: map[string]string{}}
+	c2.read("conv-1", []byte(`{"type":"user","uuid":"u-multi","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+encoded+`"}},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+encoded+`"}},{"type":"text","text":"Compare these"}]}}`))
+	if got := c2.userText["user:u-multi"]; got != "[Image #1]\n[Image #2]\nCompare these" {
+		t.Fatalf("multi-image user message = %q, want numbered images", got)
+	}
 }

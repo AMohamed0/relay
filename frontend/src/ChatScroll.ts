@@ -68,21 +68,24 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
 
   // notice takes in how far the conversation has scrolled since it was last looked at. A web view may
   // report a scroll after it reports the change of size that the scroll caused, so both ask here.
-  const notice = useCallback(() => {
+  // Returns the remaining distance to the bottom so callers avoid repeating DOM layout reads.
+  const notice = useCallback((): number => {
     const box = scroller.current;
-    if (!box) return;
-    const moved = box.scrollTop - last.current;
-    if (moved === 0) return;
+    if (!box) return 0;
+    const top = box.scrollTop;
+    const left = box.scrollHeight - top - box.clientHeight;
+    const moved = top - last.current;
+    if (moved === 0) return left;
     // Jump to latest only ever moves down, and says where it put the conversation. Any move up is someone else's.
     if (moved < 0) stop();
-    const left = box.scrollHeight - box.scrollTop - box.clientHeight;
     // Moving up means reading back. Moving down to the end, or being put there, means following again.
     // Even a one-pixel step can be the start of a trackpad gesture.
     pinned.current = left <= 0 || (moved > 0 && left <= 1);
-    last.current = box.scrollTop;
+    last.current = top;
     up.current = moved < 0;
     // The held item moved by as much as the person scrolled. Anything more is the layout's doing, and settle undoes it.
     if (held.current) held.current.top -= moved;
+    return left;
   }, [scroller, stop]);
 
   // settle runs after every change of size, before the window paints: it goes
@@ -90,12 +93,15 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
   const settle = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
-    notice();
+    let left = notice();
     const now = held.current;
     if (pinned.current) {
       held.current = null;
       // Writing scrollTop during native scrolling can interrupt momentum. Jump to latest heads for the end as it moves.
-      if (!glide.current && box.scrollHeight - box.clientHeight > box.scrollTop) box.scrollTop = box.scrollHeight;
+      if (!glide.current && left > 0) {
+        box.scrollTop = box.scrollHeight;
+        left = 0;
+      }
     } else if (now?.item.isConnected) {
       const edge = box.getBoundingClientRect().top;
       const moved = now.item.getBoundingClientRect().top - edge - now.top;
@@ -103,13 +109,14 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
         box.scrollTop += moved;
         // At either end the conversation cannot move that far. Where the item is now is where it stays.
         now.top = now.item.getBoundingClientRect().top - edge;
+        left = box.scrollHeight - box.scrollTop - box.clientHeight;
       }
     } else {
       choose(false);
     }
     // What was moved here is not the person's doing.
     last.current = box.scrollTop;
-    setAway(!pinned.current && box.scrollHeight - box.scrollTop - box.clientHeight > FAR);
+    setAway(!pinned.current && left > FAR);
   }, [scroller, notice, choose]);
 
   useEffect(() => {
@@ -117,8 +124,8 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     const inner = column.current;
     if (!box || !inner) return;
     const onScroll = () => {
-      notice();
-      setAway(!pinned.current && box.scrollHeight - box.scrollTop - box.clientHeight > FAR);
+      const left = notice();
+      setAway(!pinned.current && left > FAR);
       if (pinned.current) {
         held.current = null;
         return;

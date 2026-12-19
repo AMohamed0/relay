@@ -92,7 +92,13 @@ func (e *Engine) recoverIncidents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(incidents) == 0 {
+	var matching []storage.Incident
+	for _, inc := range incidents {
+		if inc.Kind == storage.IncidentWorkerExit || inc.Kind == storage.IncidentQuotaExhausted {
+			matching = append(matching, inc)
+		}
+	}
+	if len(matching) == 0 {
 		return nil
 	}
 	running, err := e.running(ctx)
@@ -104,10 +110,7 @@ func (e *Engine) recoverIncidents(ctx context.Context) error {
 	standings := usage.Standings(readings, now)
 
 	var errs []error
-	for _, inc := range incidents {
-		if inc.Kind != storage.IncidentWorkerExit && inc.Kind != storage.IncidentQuotaExhausted {
-			continue
-		}
+	for _, inc := range matching {
 		if err := e.recoverOne(ctx, inc, running, standings, now); err != nil {
 			errs = append(errs, err)
 		}
@@ -268,7 +271,13 @@ func (e *Engine) handlePRIncidents(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(incidents) == 0 {
+	var matching []storage.Incident
+	for _, inc := range incidents {
+		if inc.Kind == storage.IncidentPRFailing || inc.Kind == storage.IncidentPRChangesRequested {
+			matching = append(matching, inc)
+		}
+	}
+	if len(matching) == 0 {
 		return nil
 	}
 	running, err := e.running(ctx)
@@ -277,10 +286,7 @@ func (e *Engine) handlePRIncidents(ctx context.Context) error {
 	}
 	now := e.now()
 	var errs []error
-	for _, inc := range incidents {
-		if inc.Kind != storage.IncidentPRFailing && inc.Kind != storage.IncidentPRChangesRequested {
-			continue
-		}
+	for _, inc := range matching {
 		if err := e.handleOnePRIncident(ctx, inc, running, now); err != nil {
 			errs = append(errs, err)
 		}

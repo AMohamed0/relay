@@ -110,7 +110,6 @@ func (m *PullMonitor) PollDue(ctx context.Context) (int, error) {
 	}
 	now := m.now()
 	polled := 0
-	var errs []error
 	for _, pr := range openPRs {
 		if !pr.NextPoll.IsZero() && now.Before(pr.NextPoll) {
 			continue
@@ -119,7 +118,7 @@ func (m *PullMonitor) PollDue(ctx context.Context) (int, error) {
 			polled++
 		}
 	}
-	return polled, errors.Join(errs...)
+	return polled, nil
 }
 
 // PollTask polls the PR linked to one task or session immediately (used by

@@ -1464,6 +1464,7 @@ func (c *Chat) logPosition() int64 {
 		for _, file := range files {
 			if file.Type().IsRegular() && strings.HasPrefix(file.Name(), "acp-server-") && strings.HasSuffix(file.Name(), suffix) {
 				c.serverLog = filepath.Join(dir, file.Name())
+				break
 			}
 		}
 	}
@@ -1488,9 +1489,13 @@ func (c *Chat) confirmedQuota(t *turn) bool {
 	if err != nil || info.Size() <= t.logOffset {
 		return false
 	}
-	start := max(t.logOffset, info.Size()-32768)
+	const maxLogScan = 512 << 10
+	start := max(t.logOffset, info.Size()-maxLogScan)
 	lines := bufio.NewScanner(io.NewSectionReader(f, start, info.Size()-start))
-	matched := false
+	lines.Buffer(make([]byte, 0, 64<<10), maxLogScan)
+	// When the turn logged more than maxLogScan bytes, the initial send line
+	// may precede start; stay matched until a different conversation logs a send.
+	matched := start > t.logOffset
 	for lines.Scan() {
 		line := lines.Text()
 		if strings.Contains(line, "] Sending user message to conversation ") {

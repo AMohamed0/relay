@@ -37,6 +37,7 @@ static NSData *relayDropConvertToPNG(NSData *data) {
 
 @interface RelayDropView : NSView
 @property (nonatomic, strong) NSOperationQueue *promiseQueue;
+@property (nonatomic, assign) BOOL dragAccepted;
 @end
 
 @implementation RelayDropView
@@ -66,37 +67,42 @@ static NSData *relayDropConvertToPNG(NSData *data) {
     if (!pb) {
         return NO;
     }
-    NSArray *promises = [pb readObjectsForClasses:@[[NSFilePromiseReceiver class]] options:nil];
-    if (promises && promises.count > 0) {
-        return YES;
-    }
-    NSArray *urls = [pb readObjectsForClasses:@[[NSURL class]] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
-    if (urls && urls.count > 0) {
-        return YES;
-    }
     NSArray<NSPasteboardType> *types = [pb types];
-    if ([types containsObject:NSPasteboardTypePNG] || [types containsObject:NSPasteboardTypeTIFF]) {
+    if ([types containsObject:NSPasteboardTypePNG] || [types containsObject:NSPasteboardTypeTIFF] || [types containsObject:NSPasteboardTypeFileURL]) {
+        return YES;
+    }
+    if ([pb canReadObjectForClasses:@[[NSFilePromiseReceiver class]] options:nil]) {
+        return YES;
+    }
+    if ([pb canReadObjectForClasses:@[[NSURL class]] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}]) {
         return YES;
     }
     return NO;
 }
 
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-    if ([self hasSupportedContent:[sender draggingPasteboard]]) {
-        return NSDragOperationCopy;
-    }
-    return NSDragOperationNone;
+    self.dragAccepted = [self hasSupportedContent:[sender draggingPasteboard]];
+    return self.dragAccepted ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
-    if ([self hasSupportedContent:[sender draggingPasteboard]]) {
-        return NSDragOperationCopy;
-    }
-    return NSDragOperationNone;
+    (void)sender;
+    return self.dragAccepted ? NSDragOperationCopy : NSDragOperationNone;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    self.dragAccepted = NO;
+}
+
+- (void)concludeDragOperation:(id<NSDraggingInfo>)sender {
+    (void)sender;
+    self.dragAccepted = NO;
 }
 
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
-    return [self hasSupportedContent:[sender draggingPasteboard]];
+    self.dragAccepted = [self hasSupportedContent:[sender draggingPasteboard]];
+    return self.dragAccepted;
 }
 
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
@@ -121,14 +127,28 @@ static NSData *relayDropConvertToPNG(NSData *data) {
         NSLock *lock = [[NSLock alloc] init];
 
         for (NSFilePromiseReceiver *receiver in promises) {
-            dispatch_group_enter(group);
+            NSUInteger expected = receiver.fileNames.count;
+            if (expected == 0) {
+                expected = 1;
+            }
+            __block NSUInteger remaining = expected;
+            for (NSUInteger i = 0; i < expected; i++) {
+                dispatch_group_enter(group);
+            }
             [receiver receivePromisedFilesAtDestination:destURL options:@{} operationQueue:self.promiseQueue reader:^(NSURL *fileURL, NSError *errorOrNil) {
+                BOOL shouldLeave = NO;
+                [lock lock];
                 if (!errorOrNil && fileURL && fileURL.isFileURL && fileURL.path.length > 0) {
-                    [lock lock];
                     [paths addObject:fileURL.path];
-                    [lock unlock];
                 }
-                dispatch_group_leave(group);
+                if (remaining > 0) {
+                    remaining--;
+                    shouldLeave = YES;
+                }
+                [lock unlock];
+                if (shouldLeave) {
+                    dispatch_group_leave(group);
+                }
             }];
         }
 
@@ -150,21 +170,30 @@ static NSData *relayDropConvertToPNG(NSData *data) {
         }
         if (paths.count > 0) {
             NSString *joined = [paths componentsJoinedByString:@"\n"];
-            relayDropPathsCallback(x, y, joined.UTF8String ?: "", "");
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                relayDropPathsCallback(x, y, joined.UTF8String ?: "", "");
+            });
             return YES;
         }
     }
 
     // 3. Direct image data (PNG or TIFF).
     NSData *png = [pb dataForType:NSPasteboardTypePNG];
-    if (!png || png.length == 0) {
-        NSData *tiff = [pb dataForType:NSPasteboardTypeTIFF];
-        if (tiff && tiff.length > 0) {
-            png = relayDropConvertToPNG(tiff);
-        }
-    }
-    if (png && png.length > 0) {
-        relayDropImageCallback(x, y, png.bytes, png.length);
+    NSData *tiff = (!png || png.length == 0) ? [pb dataForType:NSPasteboardTypeTIFF] : nil;
+    if ((png && png.length > 0) || (tiff && tiff.length > 0)) {
+        NSData *pngCopy = png ? [png copy] : nil;
+        NSData *tiffCopy = tiff ? [tiff copy] : nil;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+                NSData *out = pngCopy;
+                if ((!out || out.length == 0) && tiffCopy && tiffCopy.length > 0) {
+                    out = relayDropConvertToPNG(tiffCopy);
+                }
+                if (out && out.length > 0) {
+                    relayDropImageCallback(x, y, out.bytes, out.length);
+                }
+            }
+        });
         return YES;
     }
 

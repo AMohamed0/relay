@@ -119,6 +119,24 @@ async function normalizeImage(file: File, mediaType: string, accepts: string[]):
   return { blob: file, mediaType, name: baseName };
 }
 
+function uniqueAttachmentName(name: string, used: Set<string>): string {
+  const base = name.trim() || "attachment";
+  if (!used.has(base)) {
+    used.add(base);
+    return base;
+  }
+  const dot = base.lastIndexOf(".");
+  const stem = dot > 0 ? base.slice(0, dot) : base;
+  const ext = dot > 0 ? base.slice(dot) : "";
+  for (let n = 2; ; n++) {
+    const candidate = `${stem}-${n}${ext}`;
+    if (!used.has(candidate)) {
+      used.add(candidate);
+      return candidate;
+    }
+  }
+}
+
 function extractTransferFiles(transfer: DataTransfer | null | undefined): File[] {
   if (!transfer) return [];
   const raw: File[] = [];
@@ -135,7 +153,7 @@ function extractTransferFiles(transfer: DataTransfer | null | undefined): File[]
   const seen = new Set<string>();
   const unique: File[] = [];
   for (const file of raw) {
-    const sig = `${file.name}:${file.size}:${file.type}`;
+    const sig = `${file.name}:${file.size}:${file.type}:${file.lastModified}`;
     if (seen.has(sig)) continue;
     seen.add(sig);
     unique.push(file);
@@ -353,7 +371,9 @@ export function useDraft({ id, field, container, workspace, session = "", provid
       if (isActive) problem("Use up to 12 attachments and 6 MB per message.");
       return false;
     }
-    const next = { ...target.current, attachments: [...existing, ...additions] };
+    const usedNames = new Set(existing.map((a) => a.name));
+    const named = additions.map((att) => ({ ...att, name: uniqueAttachmentName(att.name, usedNames) }));
+    const next = { ...target.current, attachments: [...existing, ...named] };
     target.current = next;
     if (isActive) {
       update(next);
@@ -643,13 +663,18 @@ export function useDraft({ id, field, container, workspace, session = "", provid
       </ul>
     </div>
   ));
+  const imageCount = attachments.reduce((n, file) => n + (file.kind === "image" ? 1 : 0), 0);
+  let imageOrdinal = 0;
   const chips = !!attachments.length && (
     <ul className="draftfiles" aria-label="Attachments">
       {attachments.map((file, i) => {
         const preview = file.kind === "image" && file.data && file.mediaType ? `data:${file.mediaType};base64,${file.data}` : "";
+        const ordinal = file.kind === "image" ? ++imageOrdinal : 0;
+        const badge = imageCount > 1 && ordinal > 0 ? `#${ordinal}` : "";
         return (
           <li key={file.name + i} className={preview ? "img" : undefined}>
-            {preview ? <img className="thumb" src={preview} alt={file.name} /> : <Icon name="file" />}
+            {preview ? <img className="thumb" src={preview} alt={badge ? `Image ${ordinal}: ${file.name}` : file.name} /> : <Icon name="file" />}
+            {badge && <em className="imgnum" aria-label={`Image ${ordinal}`}>{badge}</em>}
             <span title={file.name}>{file.name}</span>
             <button type="button" aria-label={"Remove " + file.name} disabled={disabled}
               onClick={() => store({ ...stored.current, attachments: attachments.filter((_, index) => i !== index) })}><Icon name="x" /></button>

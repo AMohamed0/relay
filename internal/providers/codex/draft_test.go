@@ -128,10 +128,15 @@ func TestCodexImageOnlyCaptionedUnsupportedAndSizeErrors(t *testing.T) {
 	if err != nil || !bytes.Equal(gotBytes, pngBytes) {
 		t.Fatalf("decoded image bytes mismatch")
 	}
-	// Replaying an image-only userMessage without a cached draft still shows [Image].
+	// Replaying an image-only userMessage without a cached draft still shows [Image],
+	// and multiple images are numbered [Image #1], [Image #2].
 	c.item(json.RawMessage(`{"type":"userMessage","id":"img1","content":[{"type":"image","url":"data:image/png;base64,`+encoded+`"}]}`), threadEdit, "t1", finished, nil)
 	if item := rec.item("user:img1"); item.Text != "[Image]" {
 		t.Fatalf("image-only replay = %q, want [Image]", item.Text)
+	}
+	c.item(json.RawMessage(`{"type":"userMessage","id":"img2","content":[{"type":"image","url":"data:image/png;base64,`+encoded+`"},{"type":"image","url":"data:image/png;base64,`+encoded+`"}]}`), threadEdit, "t1", finished, nil)
+	if item := rec.item("user:img2"); item.Text != "[Image #1]\n[Image #2]" {
+		t.Fatalf("multi-image replay = %q, want [Image #1]\\n[Image #2]", item.Text)
 	}
 
 	// Captioned image send delivers text + image bytes.
