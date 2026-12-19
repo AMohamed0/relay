@@ -3,8 +3,10 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/workspace"
@@ -21,10 +23,12 @@ type Workspace struct {
 	// Trusted means the person said they trust the folder. Sessions start
 	// only in a trusted workspace.
 	Trusted bool `json:"trusted"`
+	// Setup is run once in each new session folder before the agent starts.
+	Setup string `json:"setup"`
 }
 
 func shown(w storage.Workspace) Workspace {
-	return Workspace{ID: w.ID, Name: w.Name, Path: w.Path, CreatedMs: w.Created.UnixMilli(), Autopilot: w.Autopilot, Trusted: w.Trusted}
+	return Workspace{ID: w.ID, Name: w.Name, Path: w.Path, CreatedMs: w.Created.UnixMilli(), Autopilot: w.Autopilot, Trusted: w.Trusted, Setup: w.Setup}
 }
 
 // WorkspaceRequest is what the New workspace form holds.
@@ -94,6 +98,27 @@ func (w *Workspaces) Trust(ctx context.Context, id string) (Workspace, error) {
 	}
 	trusted, err := w.Backend.Store.Workspace(ctx, id)
 	return shown(trusted), err
+}
+
+// maxSetup is the longest setup command Relay keeps.
+const maxSetup = 1000
+
+// SetSetup saves the command run once in each new session folder of a
+// workspace, before its agent starts. Empty means none. Only the person sets
+// it, here: an agent cannot.
+func (w *Workspaces) SetSetup(ctx context.Context, id, command string) (Workspace, error) {
+	command = strings.TrimSpace(command)
+	if len(command) > maxSetup {
+		return Workspace{}, fmt.Errorf("Keep the setup command under %d characters.", maxSetup)
+	}
+	if strings.IndexFunc(command, unicode.IsControl) >= 0 {
+		return Workspace{}, errors.New("Write the setup command on one line. Join steps with &&.")
+	}
+	if err := w.Backend.Store.SetWorkspaceSetup(ctx, id, command); err != nil {
+		return Workspace{}, errors.New("That workspace is no longer in Relay.")
+	}
+	saved, err := w.Backend.Store.Workspace(ctx, id)
+	return shown(saved), err
 }
 
 // Remove takes a workspace out of Relay. Its folder and files are not

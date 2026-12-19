@@ -2,6 +2,8 @@ package autopilot
 
 import (
 	"context"
+	"fmt"
+	"github.com/AMohamed0/relay/internal/events"
 	"slices"
 	"strings"
 	"testing"
@@ -309,4 +311,42 @@ func TestWorkLeftOverALimitRelayCannotWatchIsNotBroughtBack(t *testing.T) {
 // usageOf is a verified weekly limit of a provider with that much left.
 func usageOf(provider string, left float64, at time.Time) usage.Reading {
 	return usage.Reading{Provider: provider, Key: usage.Week, Left: left, Verified: true, Reset: at.Add(48 * time.Hour)}
+}
+
+func TestLiveQuotaRejectionOverridesCachedAllowanceOnce(t *testing.T) {
+	ctx := t.Context()
+	b := newBench(t, ctx)
+	clock := now
+	e := b.clocked(&clock)
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	s, err := b.router.Tasks.Launcher.Start(ctx, session.Request{Workspace: "w-1", Provider: "antigravity", Title: "Quota", Mode: "accept-edits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.atRest(t, ctx, s.ID)
+	b.read(t, ctx, usage.Reading{Provider: s.Provider, Group: "Gemini Models", Key: usage.Week, Left: 5.67, Verified: true, Reset: now.Add(time.Hour)}, now)
+	for i, k := range []events.Kind{events.TurnEnded, events.TurnFailed} {
+		ev := events.Event{Provider: s.Provider, Session: "conversation", Kind: k, Turn: fmt.Sprint(i), Detail: "Individual quota reached", Digest: fmt.Sprint(i)}
+		if _, err := b.store.Record(ctx, s.ID, ev, clock); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Settle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 && b.holder(t, ctx, s.ID) != s.ID {
+			t.Fatal("quoted text triggered handoff")
+		}
+	}
+	if err := e.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := b.store.Session(ctx, b.holder(t, ctx, s.ID))
+	if err != nil || holder.Provider == "antigravity" {
+		t.Fatalf("quota rejection left work with %s: %v", holder.Provider, err)
+	}
+	if sessions, err := b.store.Sessions(ctx); err != nil || len(sessions) != 3 {
+		t.Fatalf("sessions=%d err=%v", len(sessions), err)
+	}
 }

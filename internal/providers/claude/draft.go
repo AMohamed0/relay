@@ -46,6 +46,11 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 			}
 			mentions = append(mentions, "@"+ref)
 		case "image":
+			switch a.MediaType {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+			default:
+				return fmt.Errorf("Claude Code supports PNG, JPEG, GIF and WebP images (%s is not supported)", a.Name)
+			}
 			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{
 				"type": "base64", "media_type": a.MediaType, "data": a.Data,
 			}})

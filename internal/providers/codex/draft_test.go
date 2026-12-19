@@ -1,6 +1,8 @@
 package codex
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"strings"
@@ -90,5 +92,62 @@ func TestCodexBusyDraftQueuesWithoutSteering(t *testing.T) {
 	wire, err := submitDraft(t, c, chat.Draft{Text: "Then read the notes"}, `"result":{"queuedSubmission":{"id":"q"}}`)
 	if err != nil || !strings.Contains(wire, `"method":"thread/queue/add"`) {
 		t.Errorf("sent %s, got %v", wire, err)
+	}
+}
+
+func TestCodexImageOnlyCaptionedUnsupportedAndSizeErrors(t *testing.T) {
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01")
+	encoded := base64.StdEncoding.EncodeToString(pngBytes)
+
+	// Image-only send delivers data URL with exact PNG bytes.
+	c, rec, _ := midway(threadEdit)
+	wire, err := submitDraft(t, c, chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}, `"result":{"turn":{"id":"t1"}}`)
+	if err != nil {
+		t.Fatalf("image-only send: %v", err)
+	}
+	var req struct {
+		Params struct {
+			Input []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+				URL  string `json:"url"`
+			} `json:"input"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(wire), &req); err != nil {
+		t.Fatal(err)
+	}
+	if len(req.Params.Input) != 1 || req.Params.Input[0].Type != "image" {
+		t.Fatalf("unexpected image-only input: %s", wire)
+	}
+	b64, ok := strings.CutPrefix(req.Params.Input[0].URL, "data:image/png;base64,")
+	if !ok {
+		t.Fatalf("unexpected image url: %s", req.Params.Input[0].URL)
+	}
+	gotBytes, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil || !bytes.Equal(gotBytes, pngBytes) {
+		t.Fatalf("decoded image bytes mismatch")
+	}
+	// Replaying an image-only userMessage without a cached draft still shows [Image].
+	c.item(json.RawMessage(`{"type":"userMessage","id":"img1","content":[{"type":"image","url":"data:image/png;base64,`+encoded+`"}]}`), threadEdit, "t1", finished, nil)
+	if item := rec.item("user:img1"); item.Text != "[Image]" {
+		t.Fatalf("image-only replay = %q, want [Image]", item.Text)
+	}
+
+	// Captioned image send delivers text + image bytes.
+	c2, _, _ := midway(threadEdit)
+	wire2, err := submitDraft(t, c2, chat.Draft{Text: "Look here", Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}, `"result":{"turn":{"id":"t2"}}`)
+	if err != nil || !strings.Contains(wire2, "Look here") || !strings.Contains(wire2, "data:image/png;base64,"+encoded) {
+		t.Fatalf("captioned send failed: %s (%v)", wire2, err)
+	}
+
+	// Unsupported TIFF image & oversized image rejected before writing.
+	c3, _, wrote := midway(threadEdit)
+	if err := c3.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "shot.tiff", MediaType: "image/tiff", Data: encoded}}}); err == nil || wrote.Len() != 0 {
+		t.Fatalf("expected TIFF rejection, got %v", err)
+	}
+	big := base64.StdEncoding.EncodeToString(make([]byte, chat.MaxDraftBytes+1))
+	if err := c3.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "huge.png", MediaType: "image/png", Data: big}}}); err == nil || wrote.Len() != 0 {
+		t.Fatalf("expected size rejection, got %v", err)
 	}
 }

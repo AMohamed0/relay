@@ -42,8 +42,9 @@ type Work struct {
 // HandoffRequest asks for a preview of handing a session's work to a new
 // session of a provider.
 type HandoffRequest struct {
-	Session  string `json:"session"`
-	Provider string `json:"provider"`
+	ConfirmedOpen bool   `json:"confirmedOpen"`
+	Session       string `json:"session"`
+	Provider      string `json:"provider"`
 	// Mode is how much the new session may do without asking, in the
 	// receiving provider's own terms.
 	Mode string `json:"mode"`
@@ -158,7 +159,7 @@ func (h *Handoffs) Preview(ctx context.Context, r HandoffRequest) (HandoffPrevie
 		}
 	}
 	made, err := handoffs.Preview(ctx, handoff.Request{
-		Session: r.Session, Provider: r.Provider, Mode: r.Mode, Model: r.Model, Effort: r.Effort, Title: r.Title,
+		ConfirmedOpen: r.ConfirmedOpen, Session: r.Session, Provider: r.Provider, Mode: r.Mode, Model: r.Model, Effort: r.Effort, Title: r.Title,
 	})
 	if err != nil {
 		return HandoffPreview{}, errors.New(say(err))

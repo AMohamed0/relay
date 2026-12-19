@@ -133,6 +133,13 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	if c.ready && (c.turn == nil || d.Steer) {
 		return c.dispatch(d)
 	}
+	if c.greeted {
+		for _, a := range d.Attachments {
+			if _, err := c.attachment(a); err != nil {
+				return err
+			}
+		}
+	}
 	d.Attachments = slices.Clone(d.Attachments)
 	c.queue = append(c.queue, d)
 	c.publishAround()
@@ -174,6 +181,7 @@ func (c *Chat) dispatch(d chat.Draft) error {
 }
 
 func (c *Chat) prompt(d chat.Draft, parts []block) error {
+	offset := c.logPosition()
 	err := c.call("session/prompt", struct {
 		Session string  `json:"sessionId"`
 		Prompt  []block `json:"prompt"`
@@ -183,7 +191,7 @@ func (c *Chat) prompt(d chat.Draft, parts []block) error {
 	}
 	id := rand.Text()
 	if c.turn == nil {
-		c.turn = &turn{id: id}
+		c.turn = &turn{id: id, logOffset: offset}
 		c.turns++
 		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: c.session, Turn: id, Digest: digest([]byte("prompt " + id))})
 		c.to.State(chat.State{Status: chat.StatusWorking})

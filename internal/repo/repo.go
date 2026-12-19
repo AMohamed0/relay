@@ -88,6 +88,17 @@ func (r Reader) Origin(ctx context.Context, dir string) (remote, ref string) {
 
 // Status reads the folder's branch and changed files.
 func (r Reader) Status(ctx context.Context, dir string) (State, error) {
+	return r.StatusSince(ctx, dir, "")
+}
+
+// StatusSince reads the folder's branch and the files that differ from the
+// commit since, committed or not. An empty since means the last commit. A
+// folder made for one session compares with the commit it started from, so
+// that the session's own commits stay in its changes.
+func (r Reader) StatusSince(ctx context.Context, dir, since string) (State, error) {
+	if since != "" && !Commit(since) {
+		return State{}, errors.New("repo: a starting point must be a full commit ID")
+	}
 	if inside, err := r.run(ctx, dir, "rev-parse", "--is-inside-work-tree"); err != nil || strings.TrimSpace(string(inside)) != "true" {
 		var exit *exec.ExitError
 		if err == nil || errors.As(err, &exit) {
@@ -105,6 +116,9 @@ func (r Reader) Status(ctx context.Context, dir string) (State, error) {
 		return State{}, err
 	}
 	state.Revision = revision
+	if since != "" {
+		base = since
+	}
 	// Kinds and line counts come from the same comparison, so a rename is a
 	// rename in both.
 	names, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", base)
@@ -159,6 +173,42 @@ func (r Reader) Status(ctx context.Context, dir string) (State, error) {
 		}
 	}
 	return state, nil
+}
+
+// Commit reports whether s is a full commit ID, SHA-1 or SHA-256. Only such
+// an ID is given to Git as a starting point, so it can never be read as an
+// option or a range.
+func Commit(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Head returns the full ID of the commit checked out in dir.
+func (r Reader) Head(ctx context.Context, dir string) (string, error) {
+	out, err := r.run(ctx, dir, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// MergeBase returns the newest commit that HEAD in dir shares with other.
+func (r Reader) MergeBase(ctx context.Context, dir, other string) (string, error) {
+	if !Commit(other) {
+		return "", errors.New("repo: a merge base needs a full commit ID")
+	}
+	out, err := r.run(ctx, dir, "merge-base", "HEAD", other)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // base is what the working tree is compared with: the last commit, or the
@@ -300,12 +350,24 @@ const maxDiff = 2000
 // Diff returns a changed file's lines against the last commit. A new file
 // that Git does not track yet comes back whole, as added lines.
 func (r Reader) Diff(ctx context.Context, dir, path string) ([]Line, error) {
+	return r.DiffSince(ctx, dir, "", path)
+}
+
+// DiffSince returns a changed file's lines against the commit since, or the
+// last commit when since is empty.
+func (r Reader) DiffSince(ctx context.Context, dir, since, path string) ([]Line, error) {
 	if filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
 		return nil, errors.New("repo: a diff needs a path inside the folder")
+	}
+	if since != "" && !Commit(since) {
+		return nil, errors.New("repo: a starting point must be a full commit ID")
 	}
 	base, _, err := r.base(ctx, dir)
 	if err != nil {
 		return nil, err
+	}
+	if since != "" {
+		base = since
 	}
 	out, err := r.run(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", base, "--", path)
 	if err != nil {

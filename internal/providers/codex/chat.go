@@ -1105,8 +1105,11 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 		}
 		var parts []string
 		for _, part := range m.Content {
-			if part.Type == "text" {
+			switch part.Type {
+			case "text":
 				parts = append(parts, part.Text)
+			case "image":
+				parts = append(parts, "[Image]")
 			}
 		}
 		text := strings.Join(parts, "\n")

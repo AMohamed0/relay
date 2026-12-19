@@ -216,6 +216,80 @@ var migrations = []string{
 	// asked before this column existed.
 	`ALTER TABLE workspaces ADD COLUMN trusted_ms INTEGER;
 	UPDATE workspaces SET trusted_ms = created_ms WHERE id IN (SELECT workspace FROM sessions);`,
+	// Local-only checkpoint metadata for crash recovery, durable incident identity
+	// with persisted retry limits, and GitHub pull request polling state for a
+	// task, or for a session that works in a folder of its own.
+	`ALTER TABLE checkpoints ADD COLUMN conversation TEXT NOT NULL DEFAULT '';
+	ALTER TABLE checkpoints ADD COLUMN pending_action TEXT NOT NULL DEFAULT '';
+	ALTER TABLE checkpoints ADD COLUMN uncertain_side_effects INTEGER NOT NULL DEFAULT 0;
+	CREATE TABLE incidents (
+		id TEXT PRIMARY KEY,
+		key TEXT NOT NULL UNIQUE,
+		workspace TEXT NOT NULL REFERENCES workspaces (id),
+		task TEXT NOT NULL DEFAULT '',
+		session TEXT NOT NULL DEFAULT '',
+		kind TEXT NOT NULL,
+		status TEXT NOT NULL,
+		title TEXT NOT NULL,
+		detail TEXT NOT NULL,
+		checkpoint INTEGER NOT NULL DEFAULT 0,
+		uncertain_side_effects INTEGER NOT NULL DEFAULT 0,
+		pr_repo TEXT NOT NULL DEFAULT '',
+		pr_number INTEGER NOT NULL DEFAULT 0,
+		pr_head TEXT NOT NULL DEFAULT '',
+		pr_url TEXT NOT NULL DEFAULT '',
+		attempts INTEGER NOT NULL DEFAULT 0,
+		handoff_tried INTEGER NOT NULL DEFAULT 0,
+		next_retry_ms INTEGER NOT NULL DEFAULT 0,
+		last_error TEXT NOT NULL DEFAULT '',
+		created_ms INTEGER NOT NULL,
+		updated_ms INTEGER NOT NULL,
+		read_ms INTEGER
+	);
+	CREATE INDEX incidents_by_workspace ON incidents (workspace, status, updated_ms);
+	CREATE INDEX incidents_by_task ON incidents (task, status);
+	CREATE TABLE linked_prs (
+		owner TEXT PRIMARY KEY,
+		task TEXT REFERENCES tasks (id),
+		session TEXT REFERENCES sessions (id),
+		workspace TEXT NOT NULL REFERENCES workspaces (id),
+		repo TEXT NOT NULL,
+		number INTEGER NOT NULL,
+		url TEXT NOT NULL,
+		branch TEXT NOT NULL,
+		state TEXT NOT NULL,
+		draft INTEGER NOT NULL DEFAULT 0,
+		head_sha TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL DEFAULT '',
+		review_decision TEXT NOT NULL DEFAULT '',
+		mergeable TEXT NOT NULL DEFAULT '',
+		passing INTEGER NOT NULL DEFAULT 0,
+		pending INTEGER NOT NULL DEFAULT 0,
+		failing INTEGER NOT NULL DEFAULT 0,
+		total INTEGER NOT NULL DEFAULT 0,
+		checks_json TEXT NOT NULL DEFAULT '[]',
+		reviews_json TEXT NOT NULL DEFAULT '[]',
+		last_poll_ms INTEGER NOT NULL DEFAULT 0,
+		next_poll_ms INTEGER NOT NULL DEFAULT 0,
+		backoff_ms INTEGER NOT NULL DEFAULT 0,
+		last_error TEXT NOT NULL DEFAULT '',
+		auto_fix_rounds INTEGER NOT NULL DEFAULT 0,
+		last_notified_key TEXT NOT NULL DEFAULT '',
+		created_ms INTEGER NOT NULL,
+		updated_ms INTEGER NOT NULL,
+		CHECK ((task IS NULL) <> (session IS NULL) AND owner = COALESCE(task, session))
+	);
+	CREATE UNIQUE INDEX linked_prs_by_repo_number ON linked_prs (repo, number);`,
+	// The commit a worktree was made from, so its changes are its own. Empty
+	// for a worktree made before this column existed. The workspace's setup
+	// command, and when each worktree was set up. The session a folder was
+	// made for, when that is not a task's worker, and when Relay removed it.
+	`ALTER TABLE worktrees ADD COLUMN base TEXT NOT NULL DEFAULT '';
+	ALTER TABLE worktrees ADD COLUMN setup_ms INTEGER;
+	ALTER TABLE worktrees ADD COLUMN made_for TEXT NOT NULL DEFAULT '';
+	ALTER TABLE worktrees ADD COLUMN removed_ms INTEGER;
+	ALTER TABLE workspaces ADD COLUMN setup TEXT NOT NULL DEFAULT '';
+	CREATE INDEX worktrees_by_writer ON worktrees (writer);`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

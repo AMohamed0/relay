@@ -10,6 +10,7 @@ import (
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
 )
 
@@ -155,6 +156,10 @@ type StartRequest struct {
 	// Conversation is one the person had with the provider before, from
 	// Providers.Conversations, for the session to carry on. Empty starts anew.
 	Conversation string `json:"conversation"`
+	// OwnFolder gives the session a worktree and branch of its own, made from
+	// the commit the workspace has checked out, so its changes stay apart
+	// from the checkout and from every other session.
+	OwnFolder bool `json:"ownFolder"`
 }
 
 // Start begins a new session in a workspace and returns it.
@@ -166,16 +171,24 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	// Nothing is started in a folder the person has not said they trust. A
 	// session's worker starts in its session's workspace, which is trusted
 	// by then.
-	if in, err := s.Backend.Store.Workspace(ctx, r.Workspace); err != nil {
+	in, err := s.Backend.Store.Workspace(ctx, r.Workspace)
+	if err != nil {
 		return Session{}, err
-	} else if !in.Trusted {
+	}
+	if !in.Trusted {
 		return Session{}, errors.New("Say that you trust this folder before a session starts in it.")
 	}
 	// The mode is the one the person picked in the window, after the
 	// provider's own warning where the mode has one.
+	var stored func(context.Context, storage.Session) error
+	if r.OwnFolder {
+		if stored, err = s.ownFolder(ctx, r.Workspace, title); err != nil {
+			return Session{}, err
+		}
+	}
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
 		Workspace: r.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Effort: r.Effort, Mode: r.Mode, Prompt: strings.TrimSpace(r.Prompt),
-		Open: true, Resume: r.Conversation,
+		Open: true, Resume: r.Conversation, Stored: stored,
 	})
 	if err != nil {
 		return Session{}, err
@@ -187,6 +200,97 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 		go s.suggestTitle(context.WithoutCancel(ctx), n.ID, title, r.Prompt)
 	}
 	return started, err
+}
+
+// ownFolder checks that a workspace can give a session a worktree, and
+// returns what makes it once the session is stored: a folder under Relay's
+// own, on a branch named after the session.
+func (s *Sessions) ownFolder(ctx context.Context, workspace, title string) (func(context.Context, storage.Session) error, error) {
+	w, err := s.Backend.Store.Workspace(ctx, workspace)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := (&Repositories{Backend: s.Backend}).reader()
+	if err != nil {
+		return nil, errors.New("Git isn’t installed, so this session can’t have a folder of its own. Turn off “Work in its own folder” to use the checkout.")
+	}
+	program := reader.Git
+	if _, err := reader.Head(ctx, w.Path); err != nil {
+		return nil, errors.New("This workspace has no Git commit yet, so a session can’t have a folder of its own. Commit once, or turn off “Work in its own folder”.")
+	}
+	return func(ctx context.Context, n storage.Session) error {
+		path, err := task.FolderFor(s.Backend.Launcher.Support, w.ID, n.ID)
+		if err != nil {
+			return err
+		}
+		tree := storage.Worktree{Path: path, Workspace: w.ID, Branch: branchFor(title, n.ID), Writer: n.ID, Reserved: time.Now()}
+		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
+			return err
+		}
+		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree); err != nil {
+			return errors.Join(fmt.Errorf("Relay couldn’t make this session’s folder: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
+		}
+		return nil
+	}, nil
+}
+
+// copyFolder returns what makes a forked session's folder, once the session
+// is stored: a copy of the folder its conversation was had in.
+func (s *Sessions) copyFolder(ctx context.Context, from storage.Worktree, title string) (func(context.Context, storage.Session) error, error) {
+	w, err := s.Backend.Store.Workspace(ctx, from.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	reader, err := (&Repositories{Backend: s.Backend}).reader()
+	if err != nil {
+		return nil, errors.New("Git isn’t installed, so the fork can’t have a folder of its own.")
+	}
+	return func(ctx context.Context, n storage.Session) error {
+		path, err := task.FolderFor(s.Backend.Launcher.Support, w.ID, n.ID)
+		if err != nil {
+			return err
+		}
+		tree := storage.Worktree{Path: path, Workspace: w.ID, Branch: branchFor(title, n.ID), Writer: n.ID, Reserved: time.Now()}
+		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
+			return err
+		}
+		if err := task.CopyWorktree(ctx, s.Backend.Store, reader.Git, w.Path, from, tree); err != nil {
+			return errors.Join(fmt.Errorf("Relay couldn’t copy the folder for the fork: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
+		}
+		return nil
+	}, nil
+}
+
+// branchFor names a session's own branch after its title, with the start of
+// its ID so two sessions with one title never share a branch. Only lowercase
+// letters, digits and single dashes are kept, so Git always takes the name.
+func branchFor(title, id string) string {
+	var slug strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			slug.WriteRune(r)
+			dash = false
+		case !dash && slug.Len() > 0:
+			slug.WriteByte('-')
+			dash = true
+		}
+		if slug.Len() >= 40 {
+			break
+		}
+	}
+	name := strings.Trim(slug.String(), "-")
+	if name == "" {
+		name = "session"
+	}
+	short := strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			return r
+		}
+		return -1
+	}, strings.ToLower(id))
+	return "relay/" + name + "-" + short[:min(6, len(short))]
 }
 
 // The window call ends immediately. A suggestion has its own deadline and
@@ -202,7 +306,8 @@ func (s *Sessions) suggestTitle(parent context.Context, id, original, prompt str
 
 // Fork starts a session that carries on a copy of another session's
 // conversation, as the providers' own fork and branch commands do. The
-// session it was copied from goes on as it is. The copy starts in the mode
+// session it was copied from goes on as it is. A session in a folder of its
+// own is forked into a copy of that folder. The copy starts in the mode
 // the first session was started in, unless that mode skips the provider's
 // checks: such a mode is picked for one session at a time, so the copy
 // starts in the provider's first mode that asks.
@@ -229,9 +334,22 @@ func (s *Sessions) Fork(ctx context.Context, id string) (Session, error) {
 			}
 		}
 	}
+	title := from.Title + " (fork)"
+	// A session with a folder of its own forks into a copy of that folder:
+	// two sessions never write in one folder, and the copy holds what the
+	// conversation it carries on did. The providers find a conversation by
+	// its ID from any worktree of the repository.
+	var stored func(context.Context, storage.Session) error
+	if tree, err := s.Backend.Store.SessionWorktree(ctx, id); err == nil && tree.Removed.IsZero() {
+		if stored, err = s.copyFolder(ctx, tree, title); err != nil {
+			return Session{}, err
+		}
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return Session{}, err
+	}
 	n, err := s.Backend.Launcher.Start(ctx, session.Request{
-		Workspace: from.Workspace, Provider: from.Provider, Title: from.Title + " (fork)", Model: from.Model, Effort: from.Effort, Mode: mode,
-		Resume: conversation, Fork: true,
+		Workspace: from.Workspace, Provider: from.Provider, Title: title, Model: from.Model, Effort: from.Effort, Mode: mode,
+		Resume: conversation, Fork: true, Stored: stored,
 	})
 	if err != nil {
 		return Session{}, err
@@ -242,6 +360,9 @@ func (s *Sessions) Fork(ctx context.Context, id string) (Session, error) {
 // Resume starts the provider again for a session whose program has gone.
 func (s *Sessions) Resume(ctx context.Context, id string) (Session, error) {
 	if err := s.Backend.Launcher.Resume(ctx, id); err != nil {
+		if errors.Is(err, session.ErrFolderRemoved) {
+			return Session{}, errors.New(plain(err))
+		}
 		return Session{}, err
 	}
 	return s.current(ctx, id)
@@ -362,6 +483,15 @@ func (s *Sessions) reported(ctx context.Context, one *Session) error {
 func (s *Sessions) delegated(ctx context.Context, one *Session) error {
 	attempt, err := s.Backend.Store.WorkerAttempt(ctx, one.ID)
 	if errors.Is(err, storage.ErrNotFound) {
+		// A session started on its own may have a folder of its own.
+		tree, err := s.Backend.Store.SessionWorktree(ctx, one.ID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		one.Worktree, one.Branch = tree.Path, tree.Branch
 		return nil
 	}
 	if err != nil {
@@ -434,6 +564,9 @@ func Watch(ctx context.Context, s *Sessions) error {
 			return fmt.Errorf("desktop: watch sessions: %w", err)
 		}
 	}
+	if s.Backend.OnCoreExit != nil {
+		s.Backend.OnCoreExit()
+	}
 	for {
 		event, err := watch.Next(ctx)
 		if err != nil {
@@ -449,11 +582,20 @@ func Watch(ctx context.Context, s *Sessions) error {
 			for _, session := range all {
 				s.Backend.Emit(SessionChanged, session)
 			}
+			if s.Backend.OnCoreExit != nil {
+				s.Backend.OnCoreExit()
+			}
 		case terminal.EventRemoved:
-			// The terminal's record is gone. The session's history is Relay's own.
+			// The terminal's record is gone. Reconcile any active task that lost its worker.
+			if s.Backend.OnCoreExit != nil {
+				s.Backend.OnCoreExit()
+			}
 		default:
 			if err := s.changed(ctx, event.Terminal); err != nil {
 				return fmt.Errorf("desktop: watch sessions: %w", err)
+			}
+			if event.Type == terminal.EventFinished && s.Backend.OnCoreExit != nil {
+				s.Backend.OnCoreExit()
 			}
 		}
 	}

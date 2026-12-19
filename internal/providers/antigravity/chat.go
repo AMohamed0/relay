@@ -39,7 +39,9 @@ type Chat struct {
 	// Env is the environment it runs with. Nil means Relay's own.
 	Env []string
 	// Home is the person's home folder, where agy keeps its settings.
-	Home string
+	Home      string
+	serverPID int
+	serverLog string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
@@ -102,7 +104,8 @@ type Chat struct {
 
 // turn is one prompt and what agy makes of it.
 type turn struct {
-	id string
+	logOffset int64
+	id        string
 	// Each steering prompt has its own reply, all within this turn.
 	pending int
 	// said is the last message agy wrote in the turn.
@@ -230,6 +233,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	c.mu.Lock()
 	c.running = ctx
+	c.serverPID = cmd.Process.Pid
 	c.mu.Unlock()
 	c.mu.Lock()
 	c.broken = c.start(to, stdin)
@@ -1381,6 +1385,12 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: "Stopped.", Done: true})
 		event.Kind, event.Turn, event.Detail = events.Interrupted, "", "stopped by the person"
 		c.to.Report(event)
+	case failed == nil && !turn.stopping && c.confirmedQuota(turn):
+		// agy already displayed its warning as the final assistant message.
+		event.Kind, event.Detail = events.TurnFailed, "Individual quota reached"
+		c.to.Report(event)
+		c.to.State(chat.State{Status: chat.StatusDone})
+		return
 	case failed != nil || text != "":
 		if failed != nil {
 			text = strings.TrimSpace(failed.Message)
@@ -1391,6 +1401,10 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 		event.Kind, event.Detail = events.TurnFailed, text
 		c.to.Report(event)
+		if event.QuotaRejected() {
+			c.to.State(chat.State{Status: chat.StatusDone})
+			return
+		}
 		if failed != nil && unsigned(failed) {
 			c.unsent()
 			return
@@ -1407,4 +1421,60 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 func digest(line []byte) string {
 	sum := sha256.Sum256(line)
 	return hex.EncodeToString(sum[:])
+}
+
+// agy can end a rejected prompt successfully and put its 429 warning in
+// ordinary assistant text. Only trust a matching error from this process
+// after the current prompt. Never copy the provider log into Relay.
+func (c *Chat) logPosition() int64 {
+	if c.serverPID <= 0 || c.Home == "" {
+		return -1
+	}
+	if c.serverLog == "" {
+		dir := filepath.Join(c.Home, ".gemini", "antigravity-cli", "log")
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			return -1
+		}
+		suffix := "-" + strconv.Itoa(c.serverPID) + ".log"
+		for _, file := range files {
+			if file.Type().IsRegular() && strings.HasPrefix(file.Name(), "acp-server-") && strings.HasSuffix(file.Name(), suffix) {
+				c.serverLog = filepath.Join(dir, file.Name())
+			}
+		}
+	}
+	info, err := os.Stat(c.serverLog)
+	if err != nil || !info.Mode().IsRegular() {
+		return -1
+	}
+	return info.Size()
+}
+
+func (c *Chat) confirmedQuota(t *turn) bool {
+	warning, ok := strings.CutPrefix(strings.TrimSpace(t.said), "⚠ ")
+	if !ok || t.logOffset < 0 || !strings.HasPrefix(warning, "Individual quota reached.") || len(warning) > 512 || strings.ContainsAny(warning, "\r\n") {
+		return false
+	}
+	f, err := os.Open(c.serverLog)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= t.logOffset {
+		return false
+	}
+	start := max(t.logOffset, info.Size()-32768)
+	lines := bufio.NewScanner(io.NewSectionReader(f, start, info.Size()-start))
+	matched := false
+	for lines.Scan() {
+		line := lines.Text()
+		if strings.Contains(line, "] Sending user message to conversation ") {
+			matched = strings.Contains(line, "] Sending user message to conversation "+c.session+" ")
+		}
+		if matched && strings.HasPrefix(line, "E") && strings.Contains(line, " errorreport.go:") && strings.Contains(line, "transport error (ResourceExhausted, HTTP 429): "+warning) {
+			return true
+		}
+	}
+	return false
 }

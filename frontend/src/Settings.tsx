@@ -139,7 +139,9 @@ export function SettingsDialog({ close }: { close: () => void }) {
   const [checkingHelper, setCheckingHelper] = useState(false);
   const [customSounds, setCustomSounds] = useState<string[]>([]);
   const [soundStatus, setSoundStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const { update } = useRelay();
+  const { update, workspaces } = useRelay();
+  // setups holds each workspace's setup command as edited here, by workspace ID.
+  const [setups, setSetups] = useState<Record<string, string>>(() => Object.fromEntries(workspaces.map((w) => [w.id, w.setup])));
   useEffect(() => {
     void Settings.Get().then(setConfig, (error) => setProblem(message(error)));
     void Settings.Version().then(setVersion, () => setVersion(""));
@@ -220,6 +222,10 @@ export function SettingsDialog({ close }: { close: () => void }) {
     setBusy(true);
     try {
       await Settings.Save(config);
+      for (const one of workspaces) {
+        const command = (setups[one.id] ?? "").trim();
+        if (command !== one.setup) await actions.setSetup(one.id, command);
+      }
       window.dispatchEvent(new Event("relay:settings-changed"));
       close();
     } catch (error) {
@@ -313,6 +319,28 @@ export function SettingsDialog({ close }: { close: () => void }) {
             {soundStatus?.ok && <small role="status" style={{ display: "block", marginTop: 8 }}>{soundStatus.text}</small>}
             {soundStatus && !soundStatus.ok && <p className="problem" role="alert">{soundStatus.text}</p>}
           </section>
+          {workspaces.length > 0 && (
+            <section>
+              <h3>New session folders</h3>
+              <small>Runs once in each new session folder before the agent starts, for example npm ci. Leave empty to skip.</small>
+              {workspaces.map((one) => (
+                <label key={one.id}>
+                  {one.name}
+                  <input
+                    type="text"
+                    className="code"
+                    spellCheck={false}
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    placeholder="No setup command"
+                    maxLength={1000}
+                    value={setups[one.id] ?? ""}
+                    onChange={(e) => setSetups({ ...setups, [one.id]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </section>
+          )}
           <section>
             <h3>GitHub</h3>
             <small>Check the active branch for a pull request and CI results.</small>

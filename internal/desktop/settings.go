@@ -18,10 +18,22 @@ import (
 // Settings exposes preferences and credential management, never credential reads.
 type Settings struct{ Backend *Backend }
 
-func (s *Settings) Get() integration.Config         { return s.Backend.Preferences.Current() }
-func (s *Settings) Save(c integration.Config) error { return s.Backend.Preferences.Save(c) }
+func (s *Settings) Get() integration.Config { return s.Backend.Preferences.Current() }
+func (s *Settings) Save(c integration.Config) error {
+	if err := s.Backend.Preferences.Save(c); err != nil {
+		return err
+	}
+	if s.Backend.SettingsChanged != nil {
+		s.Backend.SettingsChanged()
+	}
+	return nil
+}
 func (s *Settings) EditKey(account string, remove bool) (bool, error) {
-	return application.InvokeSyncWithResultAndError(func() (bool, error) { return integration.EditKey(account, remove) })
+	ok, err := application.InvokeSyncWithResultAndError(func() (bool, error) { return integration.EditKey(account, remove) })
+	if err == nil && s.Backend.SettingsChanged != nil {
+		s.Backend.SettingsChanged()
+	}
+	return ok, err
 }
 
 // KeyStatus says which credentials have a saved Keychain item. It is only

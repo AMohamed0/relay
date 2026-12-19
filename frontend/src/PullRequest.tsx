@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
-import { Browser } from "@wailsio/runtime";
+import { Browser, Events } from "@wailsio/runtime";
+import { RelayPullChanged } from "../bindings/events";
 import { Repositories } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import type { PullState } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { PullState, PullUpdate } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Icon } from "./icons";
 import { Mini } from "./App";
-import { message } from "./state";
+import { actions, message, type Session } from "./state";
 import "./pull.css";
 
-// The inspector owns the refresh. Leaving it, switching branches or changing
-// credentials cancels the previous read, even if GitHub is slow to respond.
-// retry asks again at once, from the refresh button or Try again.
-function usePull(workspace: string, task: string) {
+// Go owns linked PR polling (one stream per PR) and pushes RelayPullChanged.
+// The inspector reads the shared cached snapshot on open, runs on-demand
+// discovery for unlinked branches, and triggers a single refresh on click.
+// own names a session that works in a folder of its own without a task: a PR
+// from that folder's own branch is linked to it and watched like a task's.
+function usePull(workspace: string, task: string, own: string) {
   const [read, setRead] = useState<PullState | undefined>(undefined);
   const [round, setRound] = useState(0);
   useEffect(() => {
@@ -19,10 +22,13 @@ function usePull(workspace: string, task: string) {
       void request?.cancel?.();
       request = undefined;
     }
-    function load() {
+    function load(force = false) {
       cancel();
-      if (document.hidden) return;
-      const pending = Repositories.PullRequest(workspace, task);
+      const pending = own
+        ? Repositories.SessionPullRequest(own, force)
+        : force
+          ? Repositories.RefreshPullRequest(workspace, task)
+          : Repositories.PullRequest(workspace, task);
       request = pending;
       pending.then(
         (result) => {
@@ -35,20 +41,25 @@ function usePull(workspace: string, task: string) {
     }
     function changed() {
       setRead(undefined);
-      load();
+      load(false);
     }
-    const initial = window.setTimeout(load, 150);
-    const refresh = window.setInterval(load, 60_000);
-    document.addEventListener("visibilitychange", load);
+    const initial = window.setTimeout(() => load(round > 0), round > 0 ? 0 : 150);
+    const stopPull = Events.On(RelayPullChanged, (event) => {
+      const update = event.data as PullUpdate | undefined;
+      if (!update || update.workspace !== workspace) return;
+      // A session's PR is linked to the session its folder was made for,
+      // which after a handoff is not this one: read it again from Go.
+      if (own && update.session) load(false);
+      else if (!own && update.task === task) setRead(update.state);
+    });
     window.addEventListener("relay:settings-changed", changed);
     return () => {
       window.clearTimeout(initial);
-      window.clearInterval(refresh);
-      document.removeEventListener("visibilitychange", load);
+      stopPull();
       window.removeEventListener("relay:settings-changed", changed);
       cancel();
     };
-  }, [workspace, task, round]);
+  }, [workspace, task, own, round]);
   return { read, retry: () => setRound((n) => n + 1) };
 }
 
@@ -56,11 +67,24 @@ function label(state: string) {
   return state.slice(0, 1) + state.slice(1).toLowerCase().replaceAll("_", " ");
 }
 
-export function PullRequestCard({ workspace, task }: { workspace: string; task: string }) {
-  const { read, retry } = usePull(workspace, task);
+export function PullRequestCard({ workspace, task, own = "", sessions }: { workspace: string; task: string; own?: string; sessions: Session[] }) {
+  const { read, retry } = usePull(workspace, task, own);
+  const [linkError, setLinkError] = useState("");
+  const [linking, setLinking] = useState(false);
   const [failed, setFailed] = useState("");
   if (!read) return null;
   const pull = read.pull;
+
+  if (pull?.ownerTask && !pull.linked) {
+    const owner = sessions.find((s) => s.task === pull.ownerTask) ?? sessions.find((s) => s.id === pull.ownerTask);
+    return <section className="card pull">
+      <details>
+        <summary>PR #{pull.number} · Linked to {owner && !owner.task ? "another session" : "another task"}</summary>
+        <p>{pull.title}</p>
+        {owner && <button className="line" type="button" onClick={() => actions.pick(owner)}>Open {owner.title}</button>}
+      </details>
+    </section>;
+  }
 
   function openLink(url: string) {
     void Browser.OpenURL(url).then(
@@ -69,18 +93,36 @@ export function PullRequestCard({ workspace, task }: { workspace: string; task: 
     );
   }
 
+  const badgeText = !pull ? "" : pull.state === "MERGED" ? "Merged" : pull.state === "CLOSED" ? "Closed" : pull.draft ? "Draft" : "Open";
+  const badgeClass = !pull ? "role" : pull.state === "MERGED" || (!pull.draft && pull.state !== "CLOSED") ? "role green" : "role";
+
   return (
     <section className="card pull">
       <div className="between">
         <h3>{pull ? `Pull request #${pull.number}` : "Pull request"}</h3>
         <div className="flex">
-          {pull && <span className={pull.draft ? "role" : "role green"}>{pull.draft ? "Draft" : "Open"}</span>}
+          {pull && <span className={badgeClass}>{badgeText}</span>}
           <Mini icon="restart" label="Refresh pull request" onClick={retry} />
         </div>
       </div>
       {pull ? (
         <>
           <p>{pull.title}</p>
+          {task && !pull.linked && pull.state === "OPEN" && (
+            <button type="button" className="line" disabled={linking} onClick={async () => {
+              setLinking(true);
+              setLinkError("");
+              try {
+                await Repositories.LinkPullRequest(workspace, task, pull.repo, pull.number);
+                retry();
+              } catch (error) {
+                setLinkError(message(error));
+              } finally {
+                setLinking(false);
+              }
+            }}>Link to this task</button>
+          )}
+          {linkError && <p className="problem" role="alert">{linkError}</p>}
           <div className="owner">
             <Icon name="eye" />
             {pull.review ? label(pull.review) : "No review decision"}

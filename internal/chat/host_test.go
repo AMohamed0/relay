@@ -349,7 +349,10 @@ func TestTheModeFollowsTheSessionAndAPickReachesTheProvider(t *testing.T) {
 	first.do(t, Command{Op: OpMode, Name: "plan"})
 	// A shell command the person typed reaches the provider's driver as typed.
 	first.do(t, Command{Op: OpShell, Text: "git status"})
-	follow(t, path).next(t)
+	// The connection's commands are handled in order but not at once.
+	for deadline := time.Now().Add(5 * time.Second); len(d.seen()) < 2 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if got := d.seen(); len(got) != 2 || got[0].Op != OpMode || got[0].Name != "plan" || got[1].Op != OpShell || got[1].Text != "git status" {
 		t.Fatalf("driver received %v", got)
 	}

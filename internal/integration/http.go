@@ -8,8 +8,39 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 )
+
+// HTTPStatusError reports a non-200 HTTP status with an optional numeric retry
+// delay parsed from standard rate-limit headers. No error body or raw header
+// text is ever exposed.
+type HTTPStatusError struct {
+	Status     int
+	RetryAfter time.Duration
+}
+
+func (e *HTTPStatusError) Error() string {
+	return "request declined"
+}
+
+func parseRetryAfter(h http.Header) time.Duration {
+	if raw := h.Get("Retry-After"); raw != "" {
+		if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	if h.Get("X-RateLimit-Remaining") == "0" {
+		if raw := h.Get("X-RateLimit-Reset"); raw != "" {
+			if epoch, err := strconv.ParseInt(raw, 10, 64); err == nil {
+				if wait := time.Until(time.Unix(epoch, 0)); wait > 0 {
+					return wait
+				}
+			}
+		}
+	}
+	return 0
+}
 
 const (
 	GitHubURL    = "https://api.github.com/graphql"
@@ -65,7 +96,7 @@ func send(ctx context.Context, method, endpoint string, headers map[string]strin
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return errors.New("request declined")
+		return &HTTPStatusError{Status: response.StatusCode, RetryAfter: parseRetryAfter(response.Header)}
 	}
 	const limit = 1 << 20
 	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))

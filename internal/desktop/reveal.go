@@ -17,6 +17,19 @@ func (w *Workspaces) Reveal(ctx context.Context, id, task string) error {
 	return revealInFinder(folder)
 }
 
+// RevealSession shows in Finder the folder a session works in: its own
+// folder while that is there, and its workspace's otherwise.
+func (w *Workspaces) RevealSession(ctx context.Context, session string) error {
+	n, err := w.Backend.Store.Session(ctx, session)
+	if err != nil {
+		return errors.New("That session is no longer in Relay.")
+	}
+	if tree, err := w.Backend.Store.SessionWorktree(ctx, session); err == nil && tree.Removed.IsZero() {
+		return revealInFinder(tree.Path)
+	}
+	return w.Reveal(ctx, n.Workspace, "")
+}
+
 // folder is where a session of the workspace works. A task names the worker's
 // worktree, when it has one. Only a task of this workspace is accepted.
 func (w *Workspaces) folder(ctx context.Context, id, task string) (string, error) {

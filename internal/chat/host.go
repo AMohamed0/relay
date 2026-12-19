@@ -29,8 +29,9 @@ type Host struct {
 	Terminal io.Writer
 	// Record stores a report for Relay's own account of the session, and
 	// Limits stores subscription limits. Either may be nil.
-	Record func(events.Event)
-	Limits func([]usage.Reading)
+	Record      func(events.Event)
+	ActiveModel func(string)
+	Limits      func([]usage.Reading)
 	// Allow says whether a connection may follow the conversation and act
 	// in it. An answer to an ask is the person's alone to give, so the app
 	// lets in the window and nothing else: least of all the provider, which
@@ -38,8 +39,12 @@ type Host struct {
 	Allow func(net.Conn) bool
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// Setup runs before the provider starts, when the session's folder is
+	// new and its workspace has a setup command. Nil means none.
+	Setup *Setup
 
 	mu        sync.Mutex
+	setup     *setupState
 	termMu    sync.Mutex
 	items     []Item
 	commands  []SlashCommand
@@ -252,6 +257,14 @@ func (h *Host) Modes(modes Modes) {
 
 // Commands updates the menu for current listeners and anyone reconnecting.
 func (h *Host) Commands(commands []SlashCommand) {
+	if h.ActiveModel != nil {
+		for _, cmd := range commands {
+			if cmd.Name == "model" && cmd.Current != "" {
+				h.ActiveModel(cmd.Current)
+				break
+			}
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.commands = append([]SlashCommand{}, commands...)
@@ -389,6 +402,9 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 
 // Do carries out one command from the person.
 func (h *Host) Do(c Command) error {
+	if handled, err := h.setupCommand(c); handled {
+		return err
+	}
 	switch c.Op {
 	case OpSend:
 		return h.Driver.Send(c.Text)

@@ -217,6 +217,13 @@ export function ResumeDialog({ s, workspace, provider, close }: { s: State; work
   const [busy, setBusy] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
   const name = providerName(s, provider);
+  // As in a new session, the conversation goes on in a folder of its own
+  // unless the mode only reads. The providers find it by its ID from there.
+  const startModes = s.providers.find((p) => p.id === provider)?.modes.filter((m) => !m.open) ?? [];
+  const startMode = startModes.find((m) => m.id === s.modes[provider]) ?? startModes[0];
+  const repository = Boolean(s.repos[workspace]?.repository);
+  const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
+  const ownFolder = repository && (ownChoice ?? !(startMode?.id === "plan" || startMode?.id === "read-only"));
   useEffect(() => {
     let closed = false;
     Providers.Conversations(workspace, provider).then((list) => {
@@ -233,10 +240,8 @@ export function ResumeDialog({ s, workspace, provider, close }: { s: State; work
     setBusy(true);
     setProblem("");
     // The session starts in the mode new sessions start in. A mode that skips the provider's checks is never that mode.
-    const modes = s.providers.find((p) => p.id === provider)?.modes.filter((m) => !m.open) ?? [];
-    const mode = modes.find((m) => m.id === s.modes[provider]) ?? modes[0];
     try {
-      await actions.start({ workspace, provider, mode: mode?.id ?? "", model: "", effort: "", prompt: "", conversation: one.id, title: one.title });
+      await actions.start({ workspace, provider, mode: startMode?.id ?? "", model: "", effort: "", prompt: "", conversation: one.id, title: one.title, ownFolder });
       close();
     } catch (error) {
       setProblem(message(error));
@@ -254,6 +259,15 @@ export function ResumeDialog({ s, workspace, provider, close }: { s: State; work
         >
           <input aria-label="Search conversations" placeholder="Search by how it began or what it was named" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
         </form>
+        {repository && (
+          <label className="ownfolder">
+            <input type="checkbox" checked={ownFolder} disabled={busy} onChange={(event) => setOwnChoice(event.target.checked)} />
+            <span>
+              Carry it on in its own folder
+              <small>{ownFolder ? "A new folder and branch made from your last commit. Edits you haven’t committed stay in your checkout." : "It carries on in your checkout, alongside anything already there."}</small>
+            </span>
+          </label>
+        )}
         <div className="resumelist">
           {matches.map((one) => (
             <button type="button" className="searchResult" key={one.id} disabled={busy} onClick={() => void pick(one)}>
@@ -419,19 +433,20 @@ export function ForgetDialog({ s, workspace, close }: { s: State; workspace: Wor
   );
 }
 
-export function DiffDialog({ workspace, path, close }: { workspace: string; path: string; close: () => void }) {
+// A session with a worktree of its own is compared with the commit it started from.
+export function DiffDialog({ workspace, path, session, close }: { workspace: string; path: string; session?: string; close: () => void }) {
   const [lines, setLines] = useState<DiffLine[] | null>(null);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     let current = true;
-    Repositories.Diff(workspace, path).then(
+    (session ? Repositories.SessionDiff(session, path) : Repositories.Diff(workspace, path)).then(
       (result) => current && setLines(result),
       (error) => current && setProblem(message(error)),
     );
     return () => {
       current = false;
     };
-  }, [workspace, path]);
+  }, [workspace, path, session]);
   return (
     <Modal title={path} close={close} wide>
       {problem && (

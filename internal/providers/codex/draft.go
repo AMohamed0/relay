@@ -142,7 +142,14 @@ func draftInput(d chat.Draft, root string, skills []skill) ([]part, error) {
 			}
 			mark(inside)
 			items = append(items, part{"type": "mention", "name": a.Name, "path": a.Path})
-		case a.Kind == "image", a.Kind == "audio":
+		case a.Kind == "image":
+			switch a.MediaType {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+			default:
+				return nil, errors.New("Codex supports PNG, JPEG, GIF and WebP images")
+			}
+			items = append(items, part{"type": a.Kind, "url": "data:" + a.MediaType + ";base64," + a.Data})
+		case a.Kind == "audio":
 			items = append(items, part{"type": a.Kind, "url": "data:" + a.MediaType + ";base64," + a.Data})
 		case a.Kind == "file" && a.MediaType == "text/plain":
 			content, err := base64.StdEncoding.Strict().DecodeString(a.Data)

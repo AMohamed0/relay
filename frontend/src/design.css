@@ -138,7 +138,7 @@ body:not(.light) .surface:before{content:"";position:absolute;inset:0;pointer-ev
 .separator{height:18px;width:1px;background:var(--line2);margin:0 3px}
 .workspace,.panes{display:flex;min-height:0;flex:1;position:relative}
 main{min-width:0;flex:1;overflow:auto}
-.pane{display:flex;flex-direction:column;flex:1;min-width:0;--gutter:clamp(18px,2.4vw,32px)}
+.pane{display:flex;flex-direction:column;flex:1;min-width:0;--gutter:clamp(18px,2.4vw,32px);--column:720px}
 .pane+.pane{border-left:1px solid var(--line)}
 .panehead{padding:20px var(--gutter) 12px;font-size:14px;gap:9px}
 .panehead strong{font-size:14.5px;font-weight:650}
@@ -161,10 +161,10 @@ main{min-width:0;flex:1;overflow:auto}
 .callout.approval{border-color:color-mix(in srgb,var(--orange) 45%,var(--card-line))}.callout.approval h4{color:var(--orange)}
 .callout.block{border-color:color-mix(in srgb,var(--red) 50%,var(--card-line))}.callout.block h4{color:var(--red)}
 .callout.auto{border-color:color-mix(in srgb,var(--blue) 45%,var(--card-line))}.callout.auto h4{color:var(--blue)}
-.pane>.callout{margin:10px var(--gutter) 0;max-width:760px;flex:none}
+.pane>.callout{margin:10px var(--gutter) 0;max-width:var(--column);flex:none}
 
 /* Prompt */
-.composer{margin:10px var(--gutter) 16px;max-width:760px;border-radius:13px;background:var(--card);border:1px solid var(--card-line);box-shadow:var(--card-glow);padding:10px 12px 9px 15px;color:var(--muted);flex:none}
+.composer{margin:10px var(--gutter) 16px;max-width:var(--column);border-radius:13px;background:var(--card);border:1px solid var(--card-line);box-shadow:var(--card-glow);padding:10px 12px 9px 15px;color:var(--muted);flex:none}
 .composer:focus-within{border-color:var(--brand)}
 .prompt{display:flex;gap:11px;align-items:center;font:13px var(--code);color:var(--text)}
 .prompt b{color:var(--muted);font-weight:400}
@@ -287,6 +287,10 @@ table.rows .amber{color:var(--orange)}table.rows .red{color:var(--red)}
 .start .path{display:flex;align-items:center;gap:8px;color:var(--muted);font:12.5px var(--code);margin:10px 0 20px}
 .start .composer{margin:18px 0 12px}
 .start>p{color:var(--muted);max-width:52ch;font-size:13.5px}
+.ownfolder{display:flex;align-items:flex-start;gap:9px;margin:0 0 14px;font-size:13.5px;cursor:pointer}
+.ownfolder input{margin:3px 0 0}
+.ownfolder small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
+.modal .ownfolder{margin:12px 0 4px}
 .seg .agent{width:14px;height:14px}
 
 /* Dialogs */
@@ -305,7 +309,7 @@ dialog::backdrop{background:#07080ea6}
 .snapshot{border-block:1px solid var(--line);padding:9px 0;margin:14px 0}
 .snapshot p{font-size:13px;margin:7px 0}
 .snapshot .between{margin:9px 0}
-.modal label:not(.accept){display:block;color:var(--fg);font-size:13px;margin:14px 0 0}
+.modal label:not(.accept,.ownfolder){display:block;color:var(--fg);font-size:13px;margin:14px 0 0}
 .modal label[hidden]{display:none!important}
 .accept{display:flex;align-items:start;gap:9px;font-size:13px;color:var(--fg);margin-top:15px}
 .accept input{flex:none;width:15px;height:15px;margin:2px 0 0;accent-color:var(--focus)}
@@ -332,7 +336,7 @@ dialog::backdrop{background:#07080ea6}
 .keyline{display:flex;align-items:center;gap:14px;margin-block:14px}
 .keyline strong{font-size:14px;font-weight:550}
 .keyline small{margin-left:auto;text-align:right}
-.reminder{margin:0 var(--gutter) 12px;max-width:760px;display:flex;gap:12px;padding:14px 16px;border-radius:13px;background:var(--card);border:1px solid color-mix(in srgb,var(--green) 40%,var(--card-line));box-shadow:var(--card-glow);flex:none}
+.reminder{margin:0 var(--gutter) 12px;max-width:var(--column);display:flex;gap:12px;padding:14px 16px;border-radius:13px;background:var(--card);border:1px solid color-mix(in srgb,var(--green) 40%,var(--card-line));box-shadow:var(--card-glow);flex:none}
 .reminder img{width:30px;height:30px}
 .reminder strong{display:inline-block;margin:2px 0;font:650 15px var(--display);letter-spacing:-.02em}
 .reminder p{font-size:13px;color:var(--fg)}

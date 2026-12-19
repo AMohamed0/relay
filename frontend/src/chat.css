@@ -11,8 +11,10 @@
    items: each scrolled frame then held the window for 70 to 140 ms, against
    under 15 ms with everything laid out. */
 .chatbox{position:relative;flex:1;min-height:0;display:flex}
-.chat{position:relative;flex:1;min-width:0;overflow:hidden auto;overflow-anchor:none;overscroll-behavior:contain;padding:2px var(--gutter) 10px;font-size:14px;line-height:1.55;color:var(--fg)}
-.chat .col{max-width:760px}
+/* Long answers are read for minutes at a time: a size and line spacing made for reading, and a measure of
+   about 90 characters a line, which the eye can follow back to the start of the next line without hunting. */
+.chat{position:relative;flex:1;min-width:0;overflow:hidden auto;overflow-anchor:none;overscroll-behavior:contain;padding:2px var(--gutter) 10px;font-size:16px;line-height:1.6;color:var(--fg)}
+.chat .col{max-width:var(--column)}
 .chatbox .sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;white-space:nowrap}
 
 .chat .item{margin-top:14px;min-width:0}
@@ -30,8 +32,8 @@
 .chat .md{overflow-wrap:break-word}
 .chat .md>*{margin:0}
 .chat .md>*+*{margin-top:10px}
-.chat .md :is(h1,h2,h3,h4,h5,h6){font:650 15px/1.35 var(--sans);letter-spacing:-.01em;color:var(--text)}
-.chat .md h1{font-size:17px}.chat .md h2{font-size:16px}
+.chat .md :is(h1,h2,h3,h4,h5,h6){font:650 16px/1.35 var(--sans);letter-spacing:-.01em;color:var(--text)}
+.chat .md h1{font-size:19px}.chat .md h2{font-size:17.5px}
 .chat .md>*+:is(h1,h2,h3,h4,h5,h6){margin-top:18px}
 .chat .md :is(ul,ol){padding-left:22px}
 .chat .md li+li,.chat .md li>:is(ul,ol){margin-top:3px}
@@ -39,12 +41,13 @@
 .chat .md li::marker{color:var(--dim)}
 .chat .md .contains-task-list{list-style:none;padding-left:2px}
 .chat .md .task-list-item input{margin:0 8px 0 0;vertical-align:-1px;accent-color:var(--focus)}
-.chat .md strong{font-weight:600;color:var(--text)}
+/* Bold stands out by its weight. At full brightness on a dark ground it would glare. */
+.chat .md strong{font-weight:600;color:color-mix(in srgb,var(--text) 50%,var(--fg))}
 .chat .md a{color:var(--blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--blue) 45%,transparent);text-underline-offset:3px;border-radius:3px;cursor:pointer}
 .chat .md a:hover{text-decoration-color:currentColor}
 .chat .md .unopened{color:var(--red);font-size:12.5px}
-.chat .md code{display:inline;margin:0;padding:1px 5px;border:0;border-radius:5px;background:var(--soft);font:12.5px var(--code);color:var(--text)}
-.chat .md pre{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--side);overflow-x:auto;font:12.5px/1.6 var(--code);color:var(--text);tab-size:4}
+.chat .md code{display:inline;margin:0;padding:1px 5px;border:0;border-radius:5px;background:var(--soft);font:13.5px var(--code);color:var(--text)}
+.chat .md pre{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--side);overflow-x:auto;font:13px/1.6 var(--code);color:var(--text);tab-size:4}
 .chat .md pre code{padding:0;border-radius:0;background:none;font:inherit}
 .chat .md blockquote{padding-left:12px;border-left:2px solid var(--line2);color:var(--muted)}
 .chat .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
@@ -96,7 +99,9 @@
 .chat .ask fieldset{min-width:0;margin:12px 0 0;padding:0;border:0}
 .chat .ask legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:0;margin-bottom:2px;font-weight:550;color:var(--text)}
 .chat .pick{display:flex;align-items:flex-start;gap:10px;margin:4px -9px 0;padding:6px 9px;border-radius:8px;font-size:13.5px;color:var(--fg)}
-.chat .pick:hover,.chat .pick:has(:checked),.chat .pick:has(:focus-visible){background:var(--soft)}
+.chat .pick:hover,.chat .pick:has(:checked){background:var(--soft)}
+/* A pick-one list lights one row at a time: the one under the pointer, otherwise the one picked. */
+.chat fieldset:has(.pick:hover) .pick:has(input[type=radio]):not(:hover){background:none}
 .chat .pick:has(:checked){color:var(--text)}
 .chat .pick input{appearance:none;-webkit-appearance:none;flex:none;width:15px;height:15px;margin:3px 0 0;border:1px solid var(--line2);border-radius:4px;background:var(--tab) center/11px 11px no-repeat;cursor:pointer}
 .chat .pick input[type=radio]{border-radius:50%}
@@ -138,7 +143,7 @@
 .chat .gone .callout{margin:0}
 
 /* The way back to the end floats over the conversation, hence its shadow. */
-.latest{position:absolute;left:var(--gutter);bottom:12px;z-index:2;display:flex;justify-content:center;width:min(760px,calc(100% - 2*var(--gutter)));pointer-events:none}
+.latest{position:absolute;left:var(--gutter);bottom:12px;z-index:2;display:flex;justify-content:center;width:min(var(--column),calc(100% - 2*var(--gutter)));pointer-events:none}
 .latest button,.latest button:enabled:hover{height:30px;padding:0 13px 0 9px;gap:6px;border-radius:999px;background:var(--tab);font-size:12.5px;color:var(--text);pointer-events:auto;box-shadow:0 8px 24px rgba(0,0,0,.28)}
 .latest button:enabled:hover{border-color:var(--dim)}
 body.light .latest button{box-shadow:0 6px 18px rgba(32,32,30,.12)}
@@ -168,7 +173,7 @@ body.light ::highlight(relay-find-current){background-color:#a55112;color:#fff}
  /* The line that says the conversation is opening shows only if opening takes a while. */
  .chat .opening:not(.problem){animation:appear 200ms 500ms both}
 }
-@media(max-width:1150px){.chat{font-size:13.5px}}
+@media(max-width:1150px){.chat{font-size:15px}}
 @media(max-width:800px){.find input{width:130px}.find .count{min-width:66px}}
 .chat .approval.listed{outline:0}
 .chat .approval .askhead{margin:8px 0 -3px;font-weight:600;color:var(--text)}

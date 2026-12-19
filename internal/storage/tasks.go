@@ -89,6 +89,17 @@ type Worktree struct {
 	// Writer is the session that owns the worktree.
 	Writer   string
 	Reserved time.Time
+	// Base is the full ID of the commit the worktree was made from. It is
+	// empty until the folder exists, and for folders older than this field.
+	Base string
+	// SetUp is when the workspace's setup command finished in the folder, or
+	// the person chose to start without it. Zero means not yet.
+	SetUp time.Time
+	// MadeFor is the session the folder was made for, when that session is
+	// not a delegated task's worker. It stays the same across handoffs.
+	MadeFor string
+	// Removed is when Relay removed the folder. Zero means it is still there.
+	Removed time.Time
 }
 
 // ReportKind is what a worker can say about its task.
@@ -385,8 +396,9 @@ func (s *Store) AttemptNotStarted(ctx context.Context, id string, at time.Time) 
 func (s *Store) Worktree(ctx context.Context, path string) (Worktree, error) {
 	w := Worktree{Path: path}
 	var reserved int64
-	err := s.db.QueryRowContext(ctx, `SELECT workspace, branch, writer, reserved_ms FROM worktrees WHERE path = ?`, path).
-		Scan(&w.Workspace, &w.Branch, &w.Writer, &reserved)
+	var setUp, removed sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT workspace, branch, writer, reserved_ms, base, setup_ms, made_for, removed_ms FROM worktrees WHERE path = ?`, path).
+		Scan(&w.Workspace, &w.Branch, &w.Writer, &reserved, &w.Base, &setUp, &w.MadeFor, &removed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Worktree{}, fmt.Errorf("storage: worktree %s: %w", path, ErrNotFound)
 	}
@@ -394,7 +406,157 @@ func (s *Store) Worktree(ctx context.Context, path string) (Worktree, error) {
 		return Worktree{}, fmt.Errorf("storage: worktree: %w", err)
 	}
 	w.Reserved = time.UnixMilli(reserved)
+	if setUp.Valid {
+		w.SetUp = time.UnixMilli(setUp.Int64)
+	}
+	if removed.Valid {
+		w.Removed = time.UnixMilli(removed.Int64)
+	}
 	return w, nil
+}
+
+// SessionWorktree returns the worktree a session writes in: the folder a
+// session started on its own was given, or a delegated worker's, including
+// an earlier attempt's whose task has moved on. A session that writes in its
+// workspace's checkout gets ErrNotFound. A session that handed its folder on
+// still gets it, with another Writer.
+func (s *Store) SessionWorktree(ctx context.Context, session string) (Worktree, error) {
+	var path string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT path FROM worktrees WHERE writer = ?
+		 UNION ALL
+		 SELECT path FROM worktrees WHERE made_for = ?
+		 UNION ALL
+		 SELECT t.worktree FROM attempts a JOIN tasks t ON t.id = a.task WHERE a.session = ? AND t.worktree != ''
+		 LIMIT 1`, session, session, session).Scan(&path)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Worktree{}, fmt.Errorf("storage: worktree of %s: %w", session, ErrNotFound)
+	}
+	if err != nil {
+		return Worktree{}, fmt.Errorf("storage: worktree of session: %w", err)
+	}
+	return s.Worktree(ctx, path)
+}
+
+// CreateWorktree reserves a folder for a session that is not a delegated
+// task's worker. A path that is already reserved is refused.
+func (s *Store) CreateWorktree(ctx context.Context, w Worktree) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO worktrees (path, workspace, branch, writer, reserved_ms, made_for) VALUES (?, ?, ?, ?, ?, ?)`,
+		w.Path, w.Workspace, w.Branch, w.Writer, w.Reserved.UnixMilli(), w.Writer)
+	if err != nil {
+		return fmt.Errorf("storage: reserve %s: %w", w.Path, errors.Join(ErrOwned, err))
+	}
+	return nil
+}
+
+// ForgetWorktree drops the record of a folder that was never made.
+func (s *Store) ForgetWorktree(ctx context.Context, path string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM worktrees WHERE path = ? AND path NOT IN (SELECT worktree FROM tasks)`, path); err != nil {
+		return fmt.Errorf("storage: forget worktree: %w", err)
+	}
+	return nil
+}
+
+// WorktreeRemoved records that a worktree's folder is gone. The record stays,
+// so its session and pull request still say where the work was.
+func (s *Store) WorktreeRemoved(ctx context.Context, path string, at time.Time) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE worktrees SET removed_ms = COALESCE(removed_ms, ?) WHERE path = ?`, at.UnixMilli(), path); err != nil {
+		return fmt.Errorf("storage: worktree removed: %w", err)
+	}
+	return nil
+}
+
+// FolderWork is a worktree that is still there, with whose it is: the task
+// it was made for, or the session.
+type FolderWork struct {
+	Worktree
+	Task string
+}
+
+// Owner is the task or session the folder's work belongs to.
+func (f FolderWork) Owner() string {
+	if f.Task != "" {
+		return f.Task
+	}
+	return f.MadeFor
+}
+
+// WorktreeTask returns the task a worktree was made for, or "" when none.
+func (s *Store) WorktreeTask(ctx context.Context, path string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM tasks WHERE worktree = ? LIMIT 1`, path).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("storage: worktree task: %w", err)
+	}
+	return id, nil
+}
+
+// Folders returns every worktree Relay reserved that it has not removed,
+// oldest first, for a task or for a session started with a folder of its own.
+func (s *Store) Folders(ctx context.Context) ([]FolderWork, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT w.path, COALESCE((SELECT t.id FROM tasks t WHERE t.worktree = w.path LIMIT 1), '')
+		 FROM worktrees w
+		 WHERE w.removed_ms IS NULL AND (w.made_for != '' OR w.path IN (SELECT worktree FROM tasks))
+		 ORDER BY w.reserved_ms, w.path`)
+	if err != nil {
+		return nil, fmt.Errorf("storage: folders: %w", err)
+	}
+	type row struct{ path, task string }
+	var found []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.path, &r.task); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("storage: folders: %w", err)
+		}
+		found = append(found, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("storage: folders: %w", err)
+	}
+	out := make([]FolderWork, 0, len(found))
+	for _, r := range found {
+		tree, err := s.Worktree(ctx, r.path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, FolderWork{Worktree: tree, Task: r.task})
+	}
+	return out, nil
+}
+
+// WorktreeSetUp records that a worktree's setup is over, so it never runs
+// there again.
+func (s *Store) WorktreeSetUp(ctx context.Context, path string, at time.Time) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE worktrees SET setup_ms = COALESCE(setup_ms, ?) WHERE path = ?`, at.UnixMilli(), path)
+	if err != nil {
+		return fmt.Errorf("storage: worktree setup: %w", err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return fmt.Errorf("storage: worktree %s: %w", path, errors.Join(ErrNotFound, err))
+	}
+	return nil
+}
+
+// SetWorktreeBase records the commit a worktree was made from. It is set
+// once: a folder keeps the starting point it was made with.
+func (s *Store) SetWorktreeBase(ctx context.Context, path, base string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE worktrees SET base = ? WHERE path = ? AND base = ''`, base, path)
+	if err != nil {
+		return fmt.Errorf("storage: worktree base: %w", err)
+	}
+	if n, err := result.RowsAffected(); err == nil && n == 0 {
+		if _, err := s.Worktree(ctx, path); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // outcomes maps each kind of report to the state it leaves its task in.

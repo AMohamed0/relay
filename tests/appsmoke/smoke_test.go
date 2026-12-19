@@ -614,13 +614,34 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("the workspace's files offered", `[...document.querySelectorAll(".pane .slash.references li")].some((row) => row.textContent.trim() === "notes.txt")`)
 	p.do(`[...document.querySelectorAll(".pane .slash.references li")].find((row) => row.textContent.trim() === "notes.txt").click()`)
 	p.until("the file attached to the draft", `smoke.text(".pane .draftfiles li span").join() === "notes.txt"`)
-	// A pasted picture is attached too.
+	// A pasted picture is attached too, showing a removable thumbnail preview and
+	// keeping existing typed text even when the clipboard echoes the filename.
 	p.do(`(() => {
   const data = new DataTransfer();
   data.items.add(new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0))], "shot.png", { type: "image/png" }));
+  data.setData("text/plain", "shot.png");
   ` + box + `.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
 })()`)
-	p.until("the picture attached to the draft", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png"`)
+	p.until("the picture attached to the draft with thumbnail", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png" && !!document.querySelector(".pane .draftfiles img.thumb")`)
+	if kept := p.read(box + `.value`); kept != `"read "` {
+		t.Errorf("clipboard filename echo changed draft text to %s, want \"read \"", kept)
+	}
+	// Dropping an image attaches once and can be removed cleanly before sending.
+	p.do(`(() => {
+  const data = new DataTransfer();
+  data.items.add(new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0))], "drop.png", { type: "image/png" }));
+  const form = document.querySelector(".pane .composer");
+  form.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
+  form.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+})()`)
+	p.until("dropped image attached", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png,drop.png"`)
+	p.do(`document.querySelector('.pane .draftfiles button[aria-label="Remove drop.png"]').click()`)
+	p.until("dropped image removed", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png"`)
+	// On macOS, Add attachments offers Take screenshot without sending automatically.
+	p.do(`document.querySelector('.pane .composer button[aria-label="Add attachments"]').click()`)
+	p.until("Take screenshot menu item offered", `[...document.querySelectorAll(".pane .attachmenu button")].some((b) => b.textContent.includes("Take screenshot"))`)
+	p.do(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
+	p.until("attachment menu closed", `!document.querySelector(".pane .attachmenu")`)
 	p.do(`smoke.submit(` + box + `)`)
 	p.until("the message sent with both", `smoke.screen().includes("heard draft read +mention:notes.txt +image:shot.png")`)
 	if left := p.read(`document.querySelectorAll(".pane .draftfiles li").length + "|" + ` + box + `.value`); left != `"0|"` {
@@ -691,6 +712,22 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("the paste held as a placeholder", box+`.value === "[Pasted text #1 +3 lines]"`)
 	p.do(`smoke.submit(` + box + `)`)
 	p.until("the paste sent whole", `[...document.querySelectorAll(".pane .chat .item.user")].some((item) => item.innerText.includes("fourth pasted line"))`)
+
+	// Small trackpad steps must accumulate even when they start at the very bottom.
+	p.until("a scrollable conversation", `document.querySelector(".pane .chat").scrollTop > 10`)
+	if moved := p.read(`(async () => {
+  const chat = document.querySelector(".pane .chat");
+  const start = chat.scrollTop;
+  for (let i = 0; i < 3; i++) {
+    chat.scrollBy(0, -2);
+    await new Promise(resolve => setTimeout(resolve, 80));
+  }
+  const distance = start - chat.scrollTop;
+  chat.scrollTop = chat.scrollHeight;
+  return distance;
+})()`); moved != "6" {
+		t.Errorf("three small steps moved the conversation %s pixels, want 6", moved)
+	}
 
 	// What was sent from Relay is in Claude Code's own history, for its terminal to recall.
 	if kept, err := os.ReadFile(typed); err != nil || !strings.Contains(string(kept), `"display":"check the reconnect test"`) || !strings.Contains(string(kept), `"display":"edit the notes"`) {
@@ -863,6 +900,11 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("Claude Code chosen", `document.querySelector('[aria-label="What should Claude Code work on?"]')`)
 	// Each workspace is trusted by itself: trusting Atlas said nothing about this folder.
 	p.trust()
+	// A session that may write gets a folder of its own unless the person
+	// says otherwise. This one works in the checkout, beside the person's edit.
+	p.until("its own folder offered and on", `document.querySelector(".start .ownfolder input")?.checked === true`)
+	p.do(`document.querySelector(".start .ownfolder input").click()`)
+	p.until("its own folder turned off", `document.querySelector(".start .ownfolder input")?.checked === false && smoke.text(".start .ownfolder small").some((line) => line.startsWith("Edits land in your checkout"))`)
 	p.do(`smoke.fill("What should Claude Code work on?", "tidy the plan"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the session with its branch", `smoke.text(".session.on small").some((line) => line.startsWith("feat/import ·"))`)
 	p.until("the changed file in the inspector", `smoke.text(".inspect button.file").some((line) => line.includes("plan.md") && line.includes("+1") && line.includes("−1"))`)
@@ -1559,7 +1601,10 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	if chosen := p.read(`[...document.querySelectorAll("dialog[open] .seg button")].find((b) => b.getAttribute("aria-pressed") === "true").textContent.trim()`); chosen != `"Codex"` {
 		t.Errorf("the handoff form starts on %s, want the other provider", chosen)
 	}
+	p.do(`(() => {const select=document.querySelector("dialog[open] select"); select.value=[...select.options].find(o=>o.textContent==="Full Access").value; select.dispatchEvent(new Event("change",{bubbles:true}));})()`)
 	p.do(`smoke.click("Preview handoff")`)
+	p.until("manual full access confirmation", `document.querySelector("dialog[open] .modewarn")?.getBoundingClientRect().top > 0 && !document.querySelector(".packet")`)
+	p.do(`document.querySelector("dialog[open] .modewarn .danger").click()`)
 	// The person is shown exactly what would be sent, and nothing moves until they tick the box.
 	p.until("the exact text", `document.querySelector("dialog[open] .packet")?.textContent.includes("plan.md") && smoke.button("Continue in Codex")`)
 	if state := p.read(`smoke.button("Continue in Codex").disabled + "|" + smoke.text(".session b").length`); state != `"true|1"` {
@@ -1603,6 +1648,9 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	sessions, err := store.Sessions(ctx)
 	if err != nil || len(sessions) != 2 {
 		t.Fatalf("sessions = %+v, %v; want the two", sessions, err)
+	}
+	if sessions[1].Mode != "danger-full-access" {
+		t.Errorf("handoff receiver started in %q", sessions[1].Mode)
 	}
 	work, err := store.Work(ctx, sessions[0].ID)
 	if err != nil || work.Holder != sessions[0].ID || work.Checkpoint < 1 {

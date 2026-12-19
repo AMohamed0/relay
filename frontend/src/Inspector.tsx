@@ -1,8 +1,8 @@
 // The panel beside a session: what it is working on and what it changed.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Icon } from "./icons";
-import { message } from "./state";
+import { actions, message } from "./state";
 import type { Session, State } from "./state";
 import { since, useNow } from "./status";
 import { providerName } from "./App";
@@ -32,14 +32,34 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
   const mode = provider?.modes.find((m) => m.id === session.mode)?.label ?? session.mode;
   const readOnly = session.mode === "plan" || session.mode === "read-only";
   const repo = s.repos[session.workspace];
-  // A worker that writes does so in a worktree of its own, which the workspace's status does not cover.
-  const files = session.worktree ? [] : (repo?.files ?? []);
+  // A session with a worktree of its own shows that folder's changes since it started, never the checkout's.
+  const folder = session.worktree ? s.folders[session.id] : undefined;
+  const files = (session.worktree ? folder?.files : repo?.files) ?? [];
+  useEffect(() => {
+    if (session.worktree) void actions.refreshFolder(session.id);
+  }, [session.id, session.worktree]);
   const [problem, setProblem] = useState("");
+  const [discarding, setDiscarding] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  async function remove() {
+    setProblem("");
+    setRemoving(true);
+    try {
+      await actions.removeFolder(session.id, discarding);
+      setDiscarding(false);
+    } catch (error) {
+      const text = message(error);
+      if (text.includes("Remove it anyway")) setDiscarding(true);
+      setProblem(text);
+    }
+    setRemoving(false);
+  }
   async function reveal() {
     setProblem("");
     try {
       // A worker that writes is shown its own worktree, the folder named above the button.
-      await Workspaces.Reveal(session.workspace, session.worktree ? session.task : "");
+      if (session.worktree && !session.task) await Workspaces.RevealSession(session.id);
+      else await Workspaces.Reveal(session.workspace, session.worktree ? session.task : "");
     } catch (error) {
       setProblem(message(error));
     }
@@ -69,18 +89,20 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
       </section>
       <section className="card">
         <div className="between">
-          <h3>Changes</h3>
+          <h3>{session.worktree ? "Changes" : "Shared checkout changes"}</h3>
           <small>{files.length ? files.length + (files.length === 1 ? " file" : " files") : ""}</small>
         </div>
-        {session.worktree ? (
-          <p>This delegation writes in a worktree of its own. Its changes are not listed here.</p>
-        ) : !repo?.repository ? (
+        {session.worktree && folder === undefined ? (
+          <p>Reading this session’s folder.</p>
+        ) : session.worktree && folder === null ? (
+          <p>This session’s folder can’t be read. It may have been moved or removed.</p>
+        ) : !session.worktree && !repo?.repository ? (
           <p>This folder is not a Git repository, so changes are not tracked.</p>
         ) : files.length === 0 ? (
           <p>No files changed.</p>
         ) : (
           files.map((file) => (
-            <button type="button" className="file" key={file.path} title={"Show changes in " + file.path} onClick={() => open({ kind: "diff", workspace: session.workspace, path: file.path })}>
+            <button type="button" className="file" key={file.path} title={"Show changes in " + file.path} onClick={() => open({ kind: "diff", workspace: session.workspace, path: file.path, session: session.worktree ? session.id : undefined })}>
               <Icon name="file" />
               <span className="name">{file.path}</span>
               <span className="gap" />
@@ -92,7 +114,7 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
         )}
       </section>
       {(session.worktree || repo?.branch) && (
-        <PullRequestCard key={session.worktree || session.workspace + "/" + repo.branch} workspace={session.workspace} task={session.worktree ? session.task : ""} />
+        <PullRequestCard key={session.id + "/" + (session.branch || repo?.branch)} workspace={session.workspace} task={session.task} own={session.worktree && !session.task ? session.id : ""} sessions={s.sessions} />
       )}
       <section className="card">
         <div className="between">
@@ -112,6 +134,11 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <button type="button" className="line" onClick={() => void reveal()}>
             Reveal in Finder
           </button>
+          {session.worktree && !session.task && folder && (
+            <button type="button" className="line deny" disabled={removing} onClick={() => void remove()}>
+              {discarding ? "Remove and discard changes" : "Remove folder"}
+            </button>
+          )}
         </div>
         {problem && (
           <p role="alert" className="problem">

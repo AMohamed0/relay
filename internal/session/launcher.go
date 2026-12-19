@@ -31,6 +31,10 @@ var ErrNoConversation = errors.New("session: the provider never named a conversa
 // belongs to another session. A worktree has one writer.
 var ErrNotWriter = errors.New("session: another session writes in this worktree now")
 
+// ErrFolderRemoved means the folder a session worked in was removed, so it
+// has nowhere to go on.
+var ErrFolderRemoved = errors.New("session: its folder was removed")
+
 // Launcher starts and ends sessions.
 type Launcher struct {
 	Store *storage.Store
@@ -97,6 +101,10 @@ type Request struct {
 	// window. A mode in which the provider asks for nothing is started for
 	// no other request: Relay never puts a session in one by itself.
 	Open bool
+	// Stored runs once the session is stored and before its program starts,
+	// to make what it needs, such as a folder of its own. An error ends the
+	// session before anything runs.
+	Stored func(context.Context, storage.Session) error
 }
 
 // ErrOpen is returned for a mode that skips the provider's checks when the
@@ -125,6 +133,11 @@ func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error
 	// Stored first: a program that starts and is then forgotten would run unseen.
 	if err := l.Store.CreateSession(ctx, n); err != nil {
 		return storage.Session{}, err
+	}
+	if r.Stored != nil {
+		if err := r.Stored(ctx, n); err != nil {
+			return storage.Session{}, errors.Join(err, l.Store.EndSession(ctx, n.ID, l.now()))
+		}
 	}
 	if err := l.launch(ctx, n, r.Resume, r.Fork); err != nil {
 		// A session that never started is over. If that cannot be stored
@@ -360,7 +373,24 @@ func (l *Launcher) place(ctx context.Context, n storage.Session, workspace stora
 	}
 	attempt, err := l.Store.WorkerAttempt(ctx, n.ID)
 	if errors.Is(err, storage.ErrNotFound) {
-		return workspace.Path, env, nil
+		// A session started on its own writes in a folder of its own when it
+		// was given one, and in the workspace's checkout otherwise.
+		tree, err := l.Store.SessionWorktree(ctx, n.ID)
+		if errors.Is(err, storage.ErrNotFound) {
+			return workspace.Path, env, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		// A session that handed its folder on must not write there beside
+		// the session that has it now.
+		if tree.Writer != n.ID {
+			return "", nil, fmt.Errorf("session %s in %s: %w", n.ID, tree.Path, ErrNotWriter)
+		}
+		if !tree.Removed.IsZero() {
+			return "", nil, fmt.Errorf("session %s in %s: %w", n.ID, tree.Path, ErrFolderRemoved)
+		}
+		return tree.Path, env, nil
 	}
 	if err != nil {
 		return "", nil, err

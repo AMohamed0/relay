@@ -3,7 +3,10 @@
 // the rest of Relay never depends on one provider's wording.
 package events
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // ErrUnsafeID means a report named its conversation with an ID Relay will not
 // keep, because it could be read as something else on a command line.
@@ -90,4 +93,18 @@ func (e Event) Key() string {
 		}
 	}
 	return ""
+}
+
+// QuotaRejected accepts provider failures only. Never scan chat or tool output.
+func (e Event) QuotaRejected() bool {
+	if e.Kind != TurnFailed {
+		return false
+	}
+	message := strings.ToLower(strings.TrimSpace(e.Detail))
+	for _, prefix := range []string{"individual quota reached", "quota exceeded", "you've hit your limit", "you’ve hit your limit", "you've hit your usage limit", "you’ve hit your usage limit", "usage limit reached", "rate limit exceeded", "you have exhausted your capacity", "api error: 429"} {
+		if strings.HasPrefix(message, prefix) {
+			return true
+		}
+	}
+	return false
 }

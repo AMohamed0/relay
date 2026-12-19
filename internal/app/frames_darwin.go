@@ -1,0 +1,74 @@
+//go:build darwin && cgo
+
+package app
+
+/*
+#cgo CFLAGS: -x objective-c -fobjc-arc
+#cgo LDFLAGS: -framework Foundation -framework AppKit -framework WebKit
+#import <AppKit/AppKit.h>
+#import <WebKit/WebKit.h>
+
+// WebKit's own switches. Safari shows them as feature flags.
+@interface WKPreferences (RelayFeatures)
++ (NSArray *)_features;
+- (void)_setEnabled:(BOOL)enabled forFeature:(id)feature;
+@end
+
+static WKWebView *relayFindWebView(NSView *view) {
+    if ([view isKindOfClass:[WKWebView class]]) {
+        return (WKWebView *)view;
+    }
+    for (NSView *sub in view.subviews) {
+        WKWebView *found = relayFindWebView(sub);
+        if (found) {
+            return found;
+        }
+    }
+    return nil;
+}
+
+// WebKit keeps a page's own drawing near 60 frames a second unless told
+// otherwise, even on a display that shows 120. Scrolling by hand is drawn
+// apart from the page and is not held back, but text arriving, animations
+// and scrolling the page does itself are. Without the switch, the page draws
+// at the display's rate, and only while something on it changes.
+static void relayAllowFullFrameRate(void *nsWindowPtr) {
+    if (!nsWindowPtr) {
+        return;
+    }
+    NSWindow *win = (__bridge NSWindow *)nsWindowPtr;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        WKWebView *web = relayFindWebView(win.contentView);
+        WKPreferences *preferences = web.configuration.preferences;
+        if (!preferences || ![WKPreferences respondsToSelector:@selector(_features)] ||
+            ![preferences respondsToSelector:@selector(_setEnabled:forFeature:)]) {
+            return;
+        }
+        for (id feature in [WKPreferences _features]) {
+            id key = nil;
+            @try {
+                key = [feature valueForKey:@"key"];
+            } @catch (__unused NSException *e) {
+                continue;
+            }
+            if ([key isEqual:@"PreferPageRenderingUpdatesNear60FPSEnabled"]) {
+                [preferences _setEnabled:NO forFeature:feature];
+            }
+        }
+    });
+}
+*/
+import "C"
+
+import "github.com/wailsapp/wails/v3/pkg/application"
+
+// allowFullFrameRate lets the window's page draw as often as its display
+// refreshes, up to 120 times a second on a ProMotion display.
+func allowFullFrameRate(window *application.WebviewWindow) {
+	if window == nil {
+		return
+	}
+	if native := window.NativeWindow(); native != nil {
+		C.relayAllowFullFrameRate(native)
+	}
+}

@@ -30,7 +30,7 @@ export type Dialog =
   | { kind: "status" }
   | { kind: "rename"; session: Session }
   | { kind: "end"; session: Session }
-  | { kind: "diff"; workspace: string; path: string }
+  | { kind: "diff"; workspace: string; path: string; session?: string }
   | { kind: "history"; session: Session }
   | { kind: "handoff"; session: Session; back?: boolean }
   | { kind: "delegate"; session: Session }
@@ -356,7 +356,7 @@ export function App() {
       {dialog?.kind === "rename" && <RenameDialog session={dialog.session} close={close} />}
       {dialog?.kind === "end" && <EndDialog session={dialog.session} close={close} />}
       {dialog?.kind === "forget" && <ForgetDialog s={s} workspace={dialog.workspace} close={close} />}
-      {dialog?.kind === "diff" && <DiffDialog workspace={dialog.workspace} path={dialog.path} close={close} />}
+      {dialog?.kind === "diff" && <DiffDialog workspace={dialog.workspace} path={dialog.path} session={dialog.session} close={close} />}
       {dialog?.kind === "history" && <HistoryDialog s={s} session={dialog.session} close={close} />}
       {dialog?.kind === "handoff" && <HandoffDialog s={s} session={dialog.session} back={dialog.back ?? false} close={close} />}
       {dialog?.kind === "delegate" && <DelegateDialog s={s} session={dialog.session} close={close} />}

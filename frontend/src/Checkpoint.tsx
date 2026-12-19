@@ -10,6 +10,7 @@ import { actions, message } from "./state";
 import type { Session, State } from "./state";
 import { Mini, providerName } from "./App";
 import type { Dialog } from "./App";
+import { Warning } from "./Modes";
 import { Modal } from "./dialogs";
 
 // workChanged asks every card and history on screen to read the work again.
@@ -218,16 +219,17 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
-  // Work is never handed on in a mode that skips the provider's checks.
-  const modes = chosen?.modes.filter((m) => !m.open) ?? [];
-  const pickedMode = modes.find((m) => m.id === (mode || s.modes[provider])) ?? modes[0];
+  const [warning, setWarning] = useState(false);
+  const modes = chosen?.modes.filter((m) => !m.open || provider === "codex") ?? [];
+  const pickedMode = modes.find((m) => m.id === mode || (!mode && !m.open && m.id === s.modes[provider])) ?? modes[0];
 
-  async function read() {
+  async function read(confirmedOpen = false) {
+    if (!back && pickedMode?.open && !confirmedOpen) { setWarning(true); return; }
     setBusy(true);
     setProblem("");
     setAgreed(false);
     try {
-      setPreview(back ? await Handoffs.PreviewReturn(session.id) : await Handoffs.Preview({ session: session.id, provider, mode: pickedMode?.id ?? "", model, effort, title: title.trim() }));
+      setPreview(back ? await Handoffs.PreviewReturn(session.id) : await Handoffs.Preview({ confirmedOpen, session: session.id, provider, mode: pickedMode?.id ?? "", model, effort, title: title.trim() }));
     } catch (error) {
       setPreview(null);
       setProblem(message(error));
@@ -265,7 +267,8 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
       <p>
         {workspace?.name} / {session.title}
       </p>
-      {!back && !preview && (
+      {warning && pickedMode?.confirm && <Warning mode={pickedMode} onCancel={() => setWarning(false)} onAccept={() => { setWarning(false); void read(true); }} />}
+      {!back && !preview && !warning && (
         <>
           <div className="seg" role="group" aria-label="Hand off to">
             {choices.map((p) => (
@@ -355,7 +358,7 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
           <pre className="packet" tabIndex={0} aria-label="What will be sent">
             {preview.text}
           </pre>
-          <p>Only this text is sent. {to} works in the same folder under its own permissions.</p>
+          <p>Only this text is sent. {to} works in the same folder{!back && pickedMode ? " with " + pickedMode.label : ""}.</p>
           <label className="accept">
             <input type="checkbox" checked={agreed} onChange={(event) => setAgreed(event.target.checked)} />
             <span>
@@ -387,7 +390,7 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
           </>
         ) : (
           !back && (
-            <button type="button" className="solid" autoFocus disabled={busy || !chosen} onClick={() => void read()}>
+            <button type="button" className="solid" autoFocus disabled={busy || !chosen || warning} onClick={() => void read()}>
               Preview handoff
             </button>
           )

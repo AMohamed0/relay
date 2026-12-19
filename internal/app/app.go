@@ -169,27 +169,35 @@ func run(o Options) error {
 			Executable: o.Executable,
 		},
 	}
+	ho := &handoff.Handoffs{Store: store, Launcher: backend.Launcher, Auto: true}
+	tasks := &task.Tasks{Store: store, Launcher: backend.Launcher, Checkpoint: ho.SnapshotLocal}
 	// A delegation whose launch was cut short, by a crash or a quit, is
 	// settled before anything else starts: its worker is adopted if it runs,
 	// and marked as not started if it does not.
-	if err := (&task.Tasks{Store: store, Launcher: backend.Launcher}).Reconcile(ctx); err != nil {
+	if err := tasks.Reconcile(ctx); err != nil {
 		log.Printf("settling unfinished delegations: %v", err)
+	}
+	if _, err := tasks.ReconcileExits(ctx); err != nil {
+		log.Printf("reconciling worker exits: %v", err)
 	}
 	// A review that was being started when the app last stopped is started again.
 	if _, err := store.ReleaseReviewClaims(ctx); err != nil {
 		log.Printf("freeing unfinished review starts: %v", err)
 	}
+	pullMonitor := desktop.NewPullMonitor(backend)
+	backend.PullMonitor = pullMonitor
 	services, sessions, workspaces := backend.Services()
-	alerts := newAlerts()
-	alerts.preferences = backend.Preferences
+	alerts := o.sessionAlerts(backend.Preferences)
 	alerts.support = o.Support
 	alerts.activeSession = backend.ActiveSession
-	services = append(services, application.NewService(&notificationStarter{alerts: alerts}))
-	tasks := &task.Tasks{Store: store, Launcher: backend.Launcher}
+	if !o.Hidden {
+		services = append(services, application.NewService(&notificationStarter{alerts: alerts}))
+	}
 	engine := &autopilot.Engine{
 		Store: store, Socket: o.Socket,
-		Router:   &autopilot.Router{Store: store, Tasks: tasks},
-		Handoffs: &handoff.Handoffs{Store: store, Launcher: backend.Launcher, Auto: true},
+		Router:    &autopilot.Router{Store: store, Tasks: tasks},
+		Handoffs:  ho,
+		CheckPull: pullMonitor.Actionable,
 	}
 	// settle lets Autopilot act, in the workspaces where it is on, and then
 	// shows the window what it did. One pass runs at a time, and any trigger
@@ -243,6 +251,30 @@ func run(o Options) error {
 		}
 	}
 	backend.Read = func() { go settle() }
+	backend.SettingsChanged = func() {
+		pullMonitor.NotifyChanged()
+		go settle()
+	}
+	backend.OnCoreExit = func() {
+		go func() {
+			base := appCtx
+			if base == nil || base.Err() != nil {
+				return
+			}
+			rctx, cancel := context.WithTimeout(base, 15*time.Second)
+			created, err := tasks.ReconcileExits(rctx)
+			cancel()
+			if err != nil {
+				return
+			}
+			if created > 0 && base.Err() == nil {
+				desktop.TellInbox(backend)
+			}
+			if base.Err() == nil {
+				settle()
+			}
+		}()
+	}
 	options := application.Options{
 		// Wails recovers panics in bound methods before the Go runtime
 		// can report them. Keep the stack locations without the error value.
@@ -303,6 +335,8 @@ func run(o Options) error {
 			window.SetSize(defaultWidth, defaultHeight)
 			window.Center()
 		}
+		installNativeDrop(window, backend.Emit)
+		allowFullFrameRate(window)
 	})
 	place := &placement{support: o.Support, window: window}
 	window.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) { place.changed() })
@@ -334,6 +368,15 @@ func run(o Options) error {
 				go settle()
 				return
 			}
+			if id == notify.Quota {
+				go settle()
+				go func() {
+					if err := desktop.RefreshUsage(app.Context(), backend, desktop.Readers); err != nil {
+						log.Printf("refresh after quota rejection: %v", err)
+					}
+				}()
+				return
+			}
 			if id == notify.Usage {
 				if err := desktop.TellUsage(app.Context(), backend); err != nil {
 					log.Printf("telling the window about usage limits: %v", err)
@@ -357,6 +400,38 @@ func run(o Options) error {
 	go desktop.WatchUsage(app.Context(), backend, desktop.Readers, func(err error) {
 		log.Printf("reading usage limits: %v", err)
 	})
+
+	// Poll task-linked GitHub PRs in Go (one stream per PR, silent when GitHub is off).
+	go pullMonitor.Watch(app.Context())
+
+	// Periodic local checkpointing, exit reconciliation after sleep, and
+	// recovery backoff wakeup without busy polling.
+	go func() {
+		backoffTick := time.NewTicker(15 * time.Second)
+		checkpointTick := time.NewTicker(2 * time.Minute)
+		defer backoffTick.Stop()
+		defer checkpointTick.Stop()
+		for {
+			select {
+			case <-app.Context().Done():
+				return
+			case <-backoffTick.C:
+				nextRetry, err := store.NextIncidentRetry(app.Context())
+				if err == nil && !nextRetry.IsZero() && !time.Now().Before(nextRetry) {
+					go settle()
+				}
+			case <-checkpointTick.C:
+				cctx, cancel := context.WithTimeout(app.Context(), 15*time.Second)
+				_ = tasks.CheckpointActiveTasks(cctx)
+				created, _ := tasks.ReconcileExits(cctx)
+				cancel()
+				if created > 0 && app.Context().Err() == nil {
+					desktop.TellInbox(backend)
+					go settle()
+				}
+			}
+		}
+	}()
 
 	// Follow the core for as long as the app runs. A lost stream is opened
 	// again, and the window is told of every session afresh.

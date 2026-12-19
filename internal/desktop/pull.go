@@ -13,24 +13,41 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/integration"
+	"github.com/AMohamed0/relay/internal/storage"
 )
 
-// PullState is the open PR for a checked-out branch. When there is none, Pull
-// is nil and Problem says why in one plain sentence.
+// PullState is the PR for a checked-out branch or linked task. When there is
+// none, Pull is nil and Problem says why in one plain sentence.
 type PullState struct {
 	Pull    *PullRequest `json:"pull"`
 	Problem string       `json:"problem"`
 }
 
-// PullRequest is the open PR for a checked-out branch. Counts include checks
-// beyond the first hundred shown in the inspector.
+// PullUpdate notifies the inspector when Go's PR poller updates a linked PR.
+// Task names the task the PR is linked to, or Session the session whose own
+// folder it came from.
+type PullUpdate struct {
+	Workspace string    `json:"workspace"`
+	Task      string    `json:"task"`
+	Session   string    `json:"session"`
+	State     PullState `json:"state"`
+}
+
+// PullRequest is the PR for a checked-out branch or linked task. Counts include
+// checks beyond the first hundred shown in the inspector.
 type PullRequest struct {
 	Number int    `json:"number"`
 	Title  string `json:"title"`
+	State  string `json:"state"`
 	Draft  bool   `json:"draft"`
 	Review string `json:"review"`
 	// Mergeable is GitHub's view of merging: MERGEABLE, CONFLICTING or UNKNOWN.
-	Mergeable string  `json:"mergeable"`
+	Mergeable string `json:"mergeable"`
+	HeadSHA   string `json:"headSha"`
+	Repo      string `json:"repo"`
+	Linked    bool   `json:"linked"`
+	// OwnerTask is the task, or the session, the PR is linked to.
+	OwnerTask string  `json:"ownerTask,omitempty"`
 	URL       string  `json:"url"`
 	Passing   int     `json:"passing"`
 	Pending   int     `json:"pending"`
@@ -62,13 +79,53 @@ const (
 	problemNoAnswer = "GitHub did not answer. Try again"
 )
 
-// PullRequest reads only the visible checkout, independently of the local
-// file refresh. A missing tool, a sign-in or a network failure is reported
-// as a Problem, not as an error.
+// PullRequest returns the shared PR state for a linked task (from Go's poller)
+// or performs on-demand branch discovery for an unlinked checkout.
 func (r *Repositories) PullRequest(ctx context.Context, workspace, task string) PullState {
 	if r.Backend.Preferences.Current().GitHubMode == "off" {
 		return PullState{Problem: problemOff}
 	}
+	if task != "" && r.Backend.Store != nil {
+		if linked, err := r.Backend.Store.LinkedPRByTask(ctx, task); err == nil && linked.Workspace == workspace {
+			return linkedPRToState(linked)
+		}
+	}
+	return r.discoverPullRequest(ctx, workspace, task, "", 0)
+}
+
+// RefreshPullRequest forces an immediate refresh: for a linked task it goes
+// through the shared Go PullMonitor (one stream per PR); for an unlinked branch
+// it performs discovery without changing ownership.
+func (r *Repositories) RefreshPullRequest(ctx context.Context, workspace, task string) PullState {
+	if r.Backend.Preferences.Current().GitHubMode == "off" {
+		return PullState{Problem: problemOff}
+	}
+	if task != "" && r.Backend.Store != nil {
+		if linked, err := r.Backend.Store.LinkedPRByTask(ctx, task); err == nil && linked.Workspace == workspace {
+			if r.Backend.PullMonitor != nil {
+				if state, ok := r.Backend.PullMonitor.PollTask(ctx, task); ok {
+					return state
+				}
+			}
+			return linkedPRToState(linked)
+		}
+	}
+	return r.discoverPullRequest(ctx, workspace, task, "", 0)
+}
+
+// LinkPullRequest repeats discovery so a branch switch cannot link an unseen PR.
+func (r *Repositories) LinkPullRequest(ctx context.Context, workspace, task, repo string, number int) (PullState, error) {
+	if task == "" || !githubRepo.MatchString(repo) || number <= 0 || r.Backend.Preferences.Current().GitHubMode == "off" {
+		return PullState{}, errors.New("Select a task and enable GitHub before linking")
+	}
+	state := r.discoverPullRequest(ctx, workspace, task, repo, number)
+	if state.Pull == nil || !state.Pull.Linked {
+		return PullState{}, errors.New("Could not link this pull request. Refresh and check the branch and owner.")
+	}
+	return state, nil
+}
+
+func (r *Repositories) discoverPullRequest(ctx context.Context, workspace, task, expectedRepo string, expectedNumber int) PullState {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	w, err := r.Backend.Store.Workspace(ctx, workspace)
@@ -76,6 +133,9 @@ func (r *Repositories) PullRequest(ctx context.Context, workspace, task string) 
 		return PullState{Problem: problemNoRemote}
 	}
 	folder := w.Path
+	// ownRef is the branch only this task's worktree is on. A pull request
+	// from it can belong to no other task, so it is linked without asking.
+	ownRef := ""
 	if task != "" {
 		t, err := r.Backend.Store.Task(ctx, task)
 		if err != nil || t.Workspace != workspace {
@@ -83,8 +143,68 @@ func (r *Repositories) PullRequest(ctx context.Context, workspace, task string) 
 		}
 		if t.Worktree != "" {
 			folder = t.Worktree
+			if tree, err := r.Backend.Store.Worktree(ctx, t.Worktree); err == nil && tree.Branch != "" {
+				ownRef = "refs/heads/" + tree.Branch
+			}
 		}
 	}
+	return r.discoverIn(ctx, workspace, pullOwner{task: task}, folder, ownRef, expectedRepo, expectedNumber)
+}
+
+// pullOwner is whose a pull request would be once linked: a task's, or the
+// session's whose own folder it came from. At most one is set.
+type pullOwner struct{ task, session string }
+
+func (o pullOwner) id() string {
+	if o.task != "" {
+		return o.task
+	}
+	return o.session
+}
+
+// SessionPullRequest returns the pull request of a session that works in a
+// folder of its own and is not a delegated task. A pull request from the
+// folder's own branch is linked to the session the folder was made for, and
+// watched from then on like a task's. refresh asks GitHub now.
+func (r *Repositories) SessionPullRequest(ctx context.Context, session string, refresh bool) PullState {
+	if r.Backend.Preferences.Current().GitHubMode == "off" {
+		return PullState{Problem: problemOff}
+	}
+	tree, err := r.Backend.Store.SessionWorktree(ctx, session)
+	if err != nil || tree.MadeFor == "" {
+		return PullState{Problem: problemNoRemote}
+	}
+	if linked, err := r.Backend.Store.LinkedPRFor(ctx, tree.MadeFor); err == nil {
+		if refresh && r.Backend.PullMonitor != nil {
+			if state, ok := r.Backend.PullMonitor.PollTask(ctx, tree.MadeFor); ok {
+				return state
+			}
+		}
+		return linkedPRToState(linked)
+	}
+	if !tree.Removed.IsZero() {
+		return PullState{Problem: problemNoPR}
+	}
+	return r.discoverFolder(ctx, storage.FolderWork{Worktree: tree})
+}
+
+// discoverFolder looks for a pull request from a folder's own branch, and
+// links it to the folder's task or session when there is one.
+func (r *Repositories) discoverFolder(ctx context.Context, folder storage.FolderWork) PullState {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	owner := pullOwner{task: folder.Task}
+	if folder.Task == "" {
+		owner.session = folder.MadeFor
+	}
+	ownRef := ""
+	if folder.Branch != "" {
+		ownRef = "refs/heads/" + folder.Branch
+	}
+	return r.discoverIn(ctx, folder.Workspace, owner, folder.Path, ownRef, "", 0)
+}
+
+func (r *Repositories) discoverIn(ctx context.Context, workspace string, who pullOwner, folder, ownRef, expectedRepo string, expectedNumber int) PullState {
 	reader, err := r.reader()
 	if err != nil {
 		return PullState{Problem: problemNoRemote}
@@ -102,40 +222,103 @@ func (r *Repositories) PullRequest(ctx context.Context, workspace, task string) 
 		"query":     pullQuery,
 		"variables": map[string]string{"owner": match[1], "name": name, "ref": ref},
 	}
-	mode, token := r.Backend.Preferences.GitHub()
 	var result pullResponse
+	if problem, err := r.executeGraphQL(ctx, request, &result); err != nil || problem != "" {
+		return PullState{Problem: problem}
+	}
+	pull, reviews, problem := result.pullWithReviews()
+	if pull != nil && r.Backend.Store != nil {
+		owner, err := r.Backend.Store.PullOwner(ctx, pull.Repo, pull.Number)
+		if err != nil {
+			return PullState{Problem: "Could not check pull request ownership"}
+		}
+		pull.OwnerTask = owner
+		if owner != "" {
+			pull.Linked = owner == who.id()
+			return PullState{Pull: pull}
+		}
+	}
+	confirmed := expectedNumber > 0 && pull != nil && pull.Repo == expectedRepo && pull.Number == expectedNumber
+	own := ownRef != "" && ref == ownRef
+	if pull != nil && who.id() != "" && (confirmed || own) && pull.State == "OPEN" && pull.HeadSHA != "" {
+		now := time.Now()
+		linked := pullToLinkedPR(who.task, who.session, workspace, ref, pull, reviews, now)
+		if saved, err := r.Backend.Store.LinkPR(ctx, linked); err == nil {
+			pull.Linked = true
+			if r.Backend.PullMonitor != nil {
+				r.Backend.PullMonitor.NotifyChanged()
+			}
+			return linkedPRToState(saved)
+		}
+	}
+	return PullState{Pull: pull, Problem: problem}
+}
+
+func (r *Repositories) executeGraphQL(ctx context.Context, request map[string]any, result any) (string, error) {
+	mode, token := r.Backend.Preferences.GitHub()
 	switch mode {
 	case "gh":
 		gh, err := r.Backend.Launcher.Executable("gh")
 		if err != nil {
-			return PullState{Problem: "Install the GitHub CLI (gh) to see pull requests"}
+			return "Install the GitHub CLI (gh) to see pull requests", err
 		}
-		if err := readPull(ctx, gh, request, &result); err != nil {
+		if err := readPull(ctx, gh, request, result); err != nil {
 			var exited *exec.ExitError
 			if errors.As(err, &exited) && exited.ExitCode() == 4 {
-				return PullState{Problem: "Sign in with gh auth login to see pull requests"}
+				return "Sign in with gh auth login to see pull requests", err
 			}
-			return PullState{Problem: problemNoAnswer}
+			return problemNoAnswer, err
 		}
+		return "", nil
 	case "api":
 		if token == "" {
-			return PullState{Problem: "Add a GitHub token in Settings to see pull requests"}
+			return "Add a GitHub token in Settings to see pull requests", errors.New("missing github token")
 		}
 		headers := map[string]string{"Authorization": "Bearer " + token}
-		if integration.Post(ctx, integration.GitHubURL, headers, request, &result) != nil {
-			return PullState{Problem: problemNoAnswer}
+		if err := integration.Post(ctx, integration.GitHubURL, headers, request, result); err != nil {
+			return problemNoAnswer, err
 		}
+		return "", nil
 	default:
-		return PullState{Problem: problemOff}
+		return problemOff, errors.New("github off")
 	}
-	pull, problem := result.pull()
-	return PullState{Pull: pull, Problem: problem}
+}
+
+// fetchLinkedPR queries GitHub for a specific repository + PR number across
+// OPEN, MERGED and CLOSED states so monitoring survives local branch switches.
+func (r *Repositories) fetchLinkedPR(ctx context.Context, repoName string, number int) (*PullSnapshot, error) {
+	owner, name, ok := strings.Cut(repoName, "/")
+	if !ok || !githubRepo.MatchString(repoName) || number <= 0 {
+		return nil, errors.New("invalid github pull request reference")
+	}
+	request := map[string]any{
+		"query":     pullByNumberQuery,
+		"variables": map[string]any{"owner": owner, "name": name, "number": number},
+	}
+	var result pullByNumberResponse
+	if _, err := r.executeGraphQL(ctx, request, &result); err != nil {
+		return nil, err
+	}
+	if len(result.Errors) > 0 {
+		for _, raw := range result.Errors {
+			if strings.Contains(strings.ToLower(string(raw)), "rate limit") {
+				return nil, &integration.HTTPStatusError{Status: 429, RetryAfter: 2 * time.Minute}
+			}
+		}
+		return nil, errors.New(problemNoAnswer)
+	}
+	pr := result.Data.Repository.PullRequest
+	if pr.Number <= 0 || !githubRepo.MatchString(pr.Repository.NameWithOwner) {
+		return nil, errors.New(problemNoPR)
+	}
+	pull, reviews := pr.toPull()
+	return &PullSnapshot{Pull: pull, Reviews: reviews}, nil
 }
 
 // stdin keeps the branch out of flags and gh's placeholder expansion.
 // Use gh's own sign-in even if Relay inherited tokens or GH_HOST. Exit code 4
 // from gh means it has no sign-in for GitHub.
-func readPull(ctx context.Context, gh string, request map[string]any, result *pullResponse) error {
+func readPull(ctx context.Context, gh string, request map[string]any, result any) error {
 	body, err := json.Marshal(request)
 	if err != nil {
 		return err
@@ -163,11 +346,15 @@ const pullQuery = `query RelayPull($owner: String!, $name: String!, $ref: String
     ref(qualifiedName: $ref) {
       associatedPullRequests(first: 1, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) {
         nodes {
-          number title isDraft reviewDecision mergeable
+          number title state isDraft reviewDecision mergeable headRefOid
           repository { nameWithOwner }
+          latestReviews(last: 10) {
+            nodes { id state body submittedAt authorAssociation author { login } commit { oid } }
+          }
           commits(last: 1) {
             nodes {
               commit {
+                oid
                 statusCheckRollup {
                   contexts(first: 100) {
                     checkRunCountsByState { count state }
@@ -177,6 +364,35 @@ const pullQuery = `query RelayPull($owner: String!, $name: String!, $ref: String
                       ... on StatusContext { context state targetUrl }
                     }
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
+
+const pullByNumberQuery = `query RelayLinkedPull($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      number title state isDraft reviewDecision mergeable headRefOid
+      repository { nameWithOwner }
+      latestReviews(last: 10) {
+        nodes { id state body submittedAt authorAssociation author { login } commit { oid } }
+      }
+      commits(last: 1) {
+        nodes {
+          commit {
+            oid
+            statusCheckRollup {
+              contexts(first: 100) {
+                checkRunCountsByState { count state }
+                statusContextCountsByState { count state }
+                nodes {
+                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on StatusContext { context state targetUrl }
                 }
               }
             }
@@ -200,14 +416,36 @@ type pullResponse struct {
 	}
 }
 
+type pullByNumberResponse struct {
+	Errors []json.RawMessage
+	Data   struct {
+		Repository struct {
+			PullRequest openPull
+		}
+	}
+}
+
 type openPull struct {
-	Number                           int
-	Title, ReviewDecision, Mergeable string
-	IsDraft                          bool
-	Repository                       struct{ NameWithOwner string }
-	Commits                          struct {
+	Number                                        int
+	Title, State, ReviewDecision, Mergeable, Head string
+	HeadRefOid                                    string
+	IsDraft                                       bool
+	Repository                                    struct{ NameWithOwner string }
+	LatestReviews                                 struct {
+		Nodes []struct {
+			ID                string
+			State             string
+			Body              string
+			SubmittedAt       string
+			AuthorAssociation string
+			Author            struct{ Login string }
+			Commit            struct{ Oid string }
+		}
+	}
+	Commits struct {
 		Nodes []struct {
 			Commit struct {
+				Oid               string
 				StatusCheckRollup struct{ Contexts checkContexts }
 			}
 		}
@@ -229,25 +467,57 @@ type checkContexts struct {
 
 // pull returns the open PR, or nil with the reason it cannot be shown.
 func (r pullResponse) pull() (*PullRequest, string) {
+	pr, _, problem := r.pullWithReviews()
+	return pr, problem
+}
+
+func (r pullResponse) pullWithReviews() (*PullRequest, []storage.PRReview, string) {
 	if len(r.Errors) > 0 {
-		return nil, problemNoAnswer
+		return nil, nil, problemNoAnswer
 	}
 	nodes := r.Data.Repository.Ref.AssociatedPullRequests.Nodes
 	if len(nodes) == 0 {
-		return nil, problemNoPR
+		return nil, nil, problemNoPR
 	}
 	pr := nodes[0]
 	if pr.Number <= 0 || !githubRepo.MatchString(pr.Repository.NameWithOwner) {
-		return nil, problemNoAnswer
+		return nil, nil, problemNoAnswer
+	}
+	out, reviews := pr.toPull()
+	return out, reviews, ""
+}
+
+func (pr openPull) toPull() (*PullRequest, []storage.PRReview) {
+	state := pr.State
+	if state == "" {
+		state = "OPEN"
+	}
+	head := pr.HeadRefOid
+	if head == "" && len(pr.Commits.Nodes) > 0 {
+		head = pr.Commits.Nodes[0].Commit.Oid
 	}
 	out := &PullRequest{
-		Number: pr.Number, Title: pr.Title, Draft: pr.IsDraft, Review: pr.ReviewDecision,
+		Number: pr.Number, Title: pr.Title, State: state, Draft: pr.IsDraft, Review: pr.ReviewDecision,
 		Mergeable: mergeableState(pr.Mergeable),
+		HeadSHA:   head,
+		Repo:      pr.Repository.NameWithOwner,
 		URL:       fmt.Sprintf("https://github.com/%s/pull/%d", pr.Repository.NameWithOwner, pr.Number),
 		Checks:    []Check{},
 	}
+	reviews := make([]storage.PRReview, 0, len(pr.LatestReviews.Nodes))
+	for _, rev := range pr.LatestReviews.Nodes {
+		reviews = append(reviews, storage.PRReview{
+			ID:          rev.ID,
+			State:       rev.State,
+			Author:      rev.Author.Login,
+			Association: rev.AuthorAssociation,
+			Body:        rev.Body,
+			SubmittedAt: rev.SubmittedAt,
+			CommitOID:   rev.Commit.Oid,
+		})
+	}
 	if len(pr.Commits.Nodes) == 0 {
-		return out, ""
+		return out, reviews
 	}
 	checks := pr.Commits.Nodes[0].Commit.StatusCheckRollup.Contexts
 	for _, count := range append(checks.CheckRunCountsByState, checks.StatusContextCountsByState...) {
@@ -272,7 +542,7 @@ func (r pullResponse) pull() (*PullRequest, string) {
 		}
 		out.Checks = append(out.Checks, check)
 	}
-	return out, ""
+	return out, reviews
 }
 
 // mergeableState keeps only the three values GitHub defines.

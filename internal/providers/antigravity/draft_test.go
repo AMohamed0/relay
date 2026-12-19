@@ -1,6 +1,8 @@
 package antigravity
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -116,4 +118,63 @@ func TestSteeringDoesNotFinishOrFlushAnActiveTurn(t *testing.T) {
 	c.read([]byte(`{"id":6,"result":{"stopReason":"end_turn"}}`))
 	same(t, "after final reply", written(typed), []string{prompt(5, "first"), allowed, prompt(6, "steer"), prompt(7, "queued")})
 	same(t, "reports", told.kinds(), []events.Kind{events.PromptSubmitted, events.ToolStarted, events.ApprovalRequested, events.ToolFinished, events.TurnEnded, events.PromptSubmitted})
+}
+
+func TestAntigravityImageOnlyCaptionedAndOversizedDrafts(t *testing.T) {
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01")
+	encoded := base64.StdEncoding.EncodeToString(pngBytes)
+
+	// Image-only send carries exact image bytes and no text block.
+	c, _, typed := commandSession(t)
+	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}); err != nil {
+		t.Fatalf("image-only send: %v", err)
+	}
+	var sent struct {
+		Params struct {
+			Prompt []struct {
+				Type      string `json:"type"`
+				Text      string `json:"text"`
+				MediaType string `json:"mimeType"`
+				Data      string `json:"data"`
+			} `json:"prompt"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal(typed.Bytes(), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Params.Prompt) != 1 || sent.Params.Prompt[0].Type != "image" || sent.Params.Prompt[0].MediaType != "image/png" {
+		t.Fatalf("unexpected image-only prompt: %s", typed.String())
+	}
+	gotBytes, err := base64.StdEncoding.DecodeString(sent.Params.Prompt[0].Data)
+	if err != nil || !bytes.Equal(gotBytes, pngBytes) {
+		t.Fatalf("decoded image bytes mismatch")
+	}
+
+	// Captioned image send carries text + exact image bytes.
+	typed.Reset()
+	c.turn = nil
+	if err := c.SendDraft(chat.Draft{Text: "Explain this bug", Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}); err != nil {
+		t.Fatalf("captioned send: %v", err)
+	}
+	sent.Params.Prompt = nil
+	if err := json.Unmarshal(typed.Bytes(), &sent); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent.Params.Prompt) != 2 || sent.Params.Prompt[0].Text != "Explain this bug" || sent.Params.Prompt[1].Data != encoded {
+		t.Fatalf("unexpected captioned prompt: %s", typed.String())
+	}
+
+	// Oversized image (> 6 MiB) fails validation before touching stdin.
+	typed.Reset()
+	big := base64.StdEncoding.EncodeToString(make([]byte, chat.MaxDraftBytes+1))
+	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "huge.png", MediaType: "image/png", Data: big}}}); err == nil || typed.Len() != 0 {
+		t.Fatalf("expected size error, got %v", err)
+	}
+
+	// Unsupported media while busy fails upfront instead of queuing.
+	c2, _, typed2 := resting(t, 4)
+	c2.turn = &turn{id: "busy"}
+	if err := c2.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}); err == nil || len(c2.queue) != 0 || typed2.Len() != 0 {
+		t.Fatalf("expected upfront rejection when image input unsupported, got err=%v queue=%d", err, len(c2.queue))
+	}
 }

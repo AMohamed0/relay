@@ -1,15 +1,19 @@
-// The Inbox page: what delegations reported. A result, a review's findings,
-// a question or a failure arrives once and stays until it is read.
+// The Inbox page: delegation proposals, worker reports, recovery incidents
+// and pull request alerts. Each arrives once and stays until read.
 import { useState } from "react";
+import { Browser } from "@wailsio/runtime";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
-import type { InboxItem, Proposal, State } from "./state";
+import type { InboxItem, IncidentItem, Proposal, State } from "./state";
 import { since, useNow } from "./status";
 import { providerName } from "./App";
+import type { Dialog } from "./App";
 
 // The count beside Inbox in the sidebar: what is unread, and what waits for a yes.
 export function unreadCount(s: State): number {
-  return s.inbox.filter((item) => !item.read).length + s.proposals.length;
+  return s.inbox.filter((item) => !item.read).length
+    + s.incidents.filter((item) => !item.read).length
+    + s.proposals.length;
 }
 
 // A delegation a session asked for. Nothing starts until the person says yes.
@@ -134,12 +138,142 @@ function Entry({ s, item, now }: { s: State; item: InboxItem; now: number }) {
   );
 }
 
-export function Inbox({ s }: { s: State }) {
+function IncidentCard({ s, item, now, open }: { s: State; item: IncidentItem; now: number; open: (dialog: Dialog) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [discarding, setDiscarding] = useState(false);
+  const [problem, setProblem] = useState("");
+  const worker = s.sessions.find((one) => one.id === item.session);
+  const parent = s.sessions.find((one) => one.id === item.parent);
+  const workspace = s.workspaces.find((w) => w.id === item.workspace);
+  const from = [workspace?.name, parent?.title].filter(Boolean).join(" / ");
+  const meta = [
+    from,
+    item.provider ? providerName(s, item.provider) : "",
+    item.checkpoint > 0 ? `Checkpoint #${item.checkpoint}` : "",
+    item.attempts > 0 ? `${item.attempts} recovery ${item.attempts === 1 ? "attempt" : "attempts"}` : "",
+    since(item.createdMs, now) + " ago",
+    item.read ? "" : "Unread",
+  ].filter(Boolean).join(" · ");
+
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await work();
+      setConfirming(false);
+    } catch (error) {
+      setProblem(message(error));
+    }
+    setBusy(false);
+  }
+
+  return (
+    <article className="card event">
+      {item.provider ? <Agent provider={item.provider} /> : <Icon name="branch" />}
+      <div>
+        <h3>{item.title}</h3>
+        <p>{item.detail}</p>
+        <small>{meta}</small>
+        {confirming && (
+          <p className="problem" role="status">
+            {item.uncertainSideEffects
+              ? "An external action (such as push or deploy) may have already run before the worker exited. Confirm before resuming."
+              : "No saved provider conversation was found. Confirm to start a fresh worker attempt from the last local checkpoint."}
+          </p>
+        )}
+        <div className="buttons">
+          {item.canResume && !confirming && (
+            <button
+              type="button"
+              className="solid"
+              disabled={busy}
+              onClick={() => {
+                if (item.requiresConfirm) setConfirming(true);
+                else void run(() => actions.resumeIncident(item.id, false));
+              }}
+            >
+              Resume
+            </button>
+          )}
+          {item.canResume && confirming && (
+            <>
+              <button type="button" className="solid" disabled={busy} onClick={() => void run(() => actions.resumeIncident(item.id, true))}>
+                {item.missingHistory ? "Confirm & start fresh" : "Confirm & resume"}
+              </button>
+              <button type="button" className="line" disabled={busy} onClick={() => setConfirming(false)}>
+                Cancel
+              </button>
+            </>
+          )}
+          {item.canFix && (
+            <button type="button" className="solid" disabled={busy} onClick={() => void run(() => actions.fixPRIncident(item.id))}>
+              Fix
+            </button>
+          )}
+          {item.canAddressFeedback && (
+            <button type="button" className="solid" disabled={busy} onClick={() => void run(() => actions.addressPRFeedback(item.id))}>
+              Address feedback
+            </button>
+          )}
+          {item.canHandoff && worker && !worker.ended && (
+            <button type="button" className="line" disabled={busy} onClick={() => open({ kind: "handoff", session: worker })}>
+              Hand off
+            </button>
+          )}
+          {item.prUrl && (
+            <button type="button" className="line" onClick={() => void Browser.OpenURL(item.prUrl).catch(() => setProblem("Could not open " + item.prUrl))}>
+              Open PR <Icon name="arrow" />
+            </button>
+          )}
+          {worker && !worker.ended && (
+            <button type="button" className="line" onClick={() => {
+              if (!item.read) void actions.markIncidentRead(item.id).catch(() => undefined);
+              actions.pick(worker);
+            }}>
+              Open session
+            </button>
+          )}
+          {item.canRemoveFolder && (
+            <button type="button" className="line" disabled={busy} onClick={() => void run(async () => {
+              try {
+                await actions.removeIncidentFolder(item.id, discarding);
+                setDiscarding(false);
+              } catch (error) {
+                if (!discarding && message(error).includes("Remove it anyway")) setDiscarding(true);
+                throw error;
+              }
+            })}>
+              {discarding ? "Remove and discard changes" : "Remove folder"}
+            </button>
+          )}
+          {item.canDecideClosed && (
+            <button type="button" className="line" disabled={busy} onClick={() => void run(() => actions.resolveIncident(item.id))}>
+              {item.canRemoveFolder ? "Keep folder" : "Dismiss"}
+            </button>
+          )}
+          {!item.read && (
+            <button type="button" disabled={busy} onClick={() => void run(() => actions.markIncidentRead(item.id))}>
+              Mark read
+            </button>
+          )}
+        </div>
+        {problem && (
+          <p className="problem" role="alert">
+            {problem}
+          </p>
+        )}
+      </div>
+    </article>
+  );
+}
+
+export function Inbox({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const now = useNow();
   const [problem, setProblem] = useState("");
-  const count = s.inbox.filter((item) => !item.read).length;
+  const count = s.inbox.filter((item) => !item.read).length + s.incidents.filter((item) => !item.read).length;
   const waiting = s.proposals.length;
-  const empty = s.inbox.length === 0 && waiting === 0;
+  const empty = s.inbox.length === 0 && s.incidents.length === 0 && waiting === 0;
   const summary = [waiting ? waiting + " to approve" : "", count ? count + " unread" : ""].filter(Boolean).join(", ");
   return (
     <main>
@@ -149,14 +283,14 @@ export function Inbox({ s }: { s: State }) {
             Inbox <span>{empty ? "empty" : summary || "all read"}</span>
           </h1>
           <span className="gap" />
-          {s.inbox.length > 0 && (
+          {(s.inbox.length > 0 || s.incidents.length > 0) && (
             <button type="button" className="line" disabled={!count} onClick={() => void actions.markAllRead().then(() => setProblem(""), (error) => setProblem(message(error)))}>
               <Icon name="check" />
               {count ? "Mark all read" : "All read"}
             </button>
           )}
         </div>
-        <p>Requests to delegate, and the results, questions and failures of your delegations. Each arrives once.</p>
+        <p>Delegation requests, worker reports, crash recovery alerts and pull request updates. Each arrives once.</p>
         {problem && (
           <p className="problem" role="alert">
             {problem}
@@ -168,6 +302,9 @@ export function Inbox({ s }: { s: State }) {
           <div className="inbox">
             {s.proposals.map((proposal) => (
               <Request key={"p" + proposal.id} s={s} proposal={proposal} now={now} />
+            ))}
+            {s.incidents.map((item) => (
+              <IncidentCard key={"i" + item.id} s={s} item={item} now={now} open={open} />
             ))}
             {s.inbox.map((item) => (
               <Entry key={item.id} s={s} item={item} now={now} />
