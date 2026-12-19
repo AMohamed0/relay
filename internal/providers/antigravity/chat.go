@@ -100,6 +100,9 @@ type Chat struct {
 	closedSessions map[string]bool
 	extraDirs      []string
 	sandbox        bool
+	// skipping auto-approves incoming tool permission requests when the person
+	// switched this running session into Skip permissions.
+	skipping bool
 }
 
 // turn is one prompt and what agy makes of it.
@@ -124,7 +127,10 @@ type approval struct {
 	form *chat.Form
 	id   json.RawMessage
 	tool string
-	item chat.Item
+	// allow is agy's allow_once (or allow_always) option ID for tool permission
+	// requests that can be auto-approved if the person switches to Skip permissions.
+	allow string
+	item  chat.Item
 	// kept are the answers Relay added, as agy's terminal offers them.
 	kept map[string]remembered
 }
@@ -1176,6 +1182,24 @@ func (c *Chat) asked(m message, line []byte) {
 		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Invalid params"}})
 		return
 	}
+	autoAllow := ""
+	if r.Tool.Kind != "switch_mode" {
+		for _, o := range r.Options {
+			if o.Kind == "allow_once" {
+				autoAllow = o.ID
+				break
+			}
+			if o.Kind == "allow_always" && autoAllow == "" {
+				autoAllow = o.ID
+			}
+		}
+	}
+	if c.skipping && autoAllow != "" {
+		var chosen decision
+		chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", autoAllow
+		_ = c.write(frame{ID: m.ID, Result: chosen})
+		return
+	}
 	c.close()
 	// The step is usually known already, and the request tells it again.
 	step := r.Tool
@@ -1281,7 +1305,7 @@ func (c *Chat) asked(m message, line []byte) {
 		ask.Options[0].Default = true
 	}
 	item := chat.Item{ID: "ask:" + strings.Trim(string(m.ID), `"`), Kind: chat.KindAsk, Ask: &ask}
-	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, item: item, kept: kept}
+	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, allow: autoAllow, item: item, kept: kept}
 	c.to.Put(item)
 	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: c.session, Tool: step.Name, ToolUse: r.Tool.ID, Detail: ask.Detail, Digest: digest(line)})
 	c.to.State(chat.State{Status: chat.StatusBlocked, Kind: "permission"})

@@ -3,6 +3,7 @@ package antigravity
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,6 +73,20 @@ func (m *menu) offered(raw json.RawMessage) {
 	}
 }
 
+// liveSkipMode is the Skip permissions option offered inside a running session
+// that was not started with --dangerously-skip-permissions.
+var liveSkipMode = chat.Mode{
+	ID:          proceeding,
+	Label:       "Skip permissions",
+	Description: "Auto-approve all tool permission requests",
+	Open:        true,
+	Confirm: &chat.Confirm{
+		Title:  "Skip permissions?",
+		Body:   "This auto-approves all tool permission requests in this session, including file writes and command execution. Prefer scoped permission rules unless you fully trust the prompt and environment.",
+		Accept: "Skip permission checks", Cancel: "Cancel",
+	},
+}
+
 // publishModes tells the window the mode agy is in and the modes it offers.
 // The caller holds the lock.
 func (c *Chat) publishModes() {
@@ -86,18 +101,46 @@ func (c *Chat) publishModes() {
 	}
 	if Open(c.Launch.Mode) {
 		out.Flag = "always-proceed (turbo)"
+	} else {
+		out.Options = append(out.Options, liveSkipMode)
+		if c.skipping {
+			out.Current = proceeding
+		}
 	}
 	chat.PublishModes(c.to, out)
 	c.publishAround()
 }
 
 // SetMode changes agy's mode to one the person picked, among those agy
-// offers. agy says which mode it is in afterwards, and that is what the
-// window shows.
+// offers, or toggles Skip permissions for this running session. agy says which
+// mode it is in afterwards, and that is what the window shows.
 func (c *Chat) SetMode(id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.setMode(id)
+}
+
+// approvePending auto-approves any waiting tool permission asks once the
+// person switches a running session into Skip permissions. The caller holds
+// the lock.
+func (c *Chat) approvePending() {
+	settled := false
+	for _, id := range slices.Sorted(maps.Keys(c.asks)) {
+		req := c.asks[id]
+		if req.form != nil || req.allow == "" {
+			continue
+		}
+		var chosen decision
+		chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", req.allow
+		if c.write(frame{ID: req.id, Result: chosen}) != nil {
+			continue
+		}
+		c.settle(id, "Allowed (Skip permissions)")
+		settled = true
+	}
+	if settled && len(c.asks) == 0 {
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
 }
 
 // setMode asks agy for a mode. The caller holds the lock.
@@ -109,17 +152,45 @@ func (c *Chat) setMode(id string) error {
 		return errors.New("wait for Antigravity to finish opening this session")
 	case c.menu.changing:
 		return errChanging
+	case id == proceeding && !Open(c.Launch.Mode):
+		if !c.skipping {
+			c.skipping = true
+			c.approvePending()
+			c.publishModes()
+		}
+		return nil
 	case !slices.ContainsFunc(c.menu.modes, func(m chat.Mode) bool { return m.ID == id }):
 		return errors.New("Antigravity offers no mode named " + id + " here")
+	}
+	wasSkipping := c.skipping
+	if !Open(c.Launch.Mode) {
+		c.skipping = false
+	}
+	if id == c.menu.mode {
+		if wasSkipping {
+			c.publishModes()
+		}
+		return nil
 	}
 	err := c.call("session/set_config_option", option{c.session, "mode", id}, func(result json.RawMessage, failed *problem, _ []byte) {
 		c.menu.changing = false
 		if failed != nil {
+			if wasSkipping && !Open(c.Launch.Mode) {
+				c.skipping = true
+				c.publishModes()
+			}
 			c.notice("Antigravity could not change the mode. "+failed.Message, true)
 			return
 		}
+		before := c.menu.mode
 		c.took(result)
+		if wasSkipping && c.menu.mode == before {
+			c.publishModes()
+		}
 	})
+	if err != nil && wasSkipping && !Open(c.Launch.Mode) {
+		c.skipping = true
+	}
 	c.menu.changing = err == nil
 	return err
 }
@@ -147,9 +218,13 @@ func (c *Chat) publishAround() {
 	for i, waiting := range c.queue {
 		around.Queue = append(around.Queue, chat.Queued{ID: "q" + strconv.Itoa(i), Text: chat.Brief(waiting.Display())})
 	}
-	for _, m := range c.menu.modes {
-		if m.ID == c.menu.mode {
-			around.Placeholder = m.Hint
+	if c.skipping && !Open(c.Launch.Mode) {
+		around.Placeholder = "Skip permissions: all tool calls auto-approved (shift+tab to cycle)"
+	} else {
+		for _, m := range c.menu.modes {
+			if m.ID == c.menu.mode {
+				around.Placeholder = m.Hint
+			}
 		}
 	}
 	model := c.menu.model
