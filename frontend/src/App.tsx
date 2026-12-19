@@ -38,9 +38,24 @@ export type Dialog =
   | { kind: "about" }
   | null;
 
-export function Mini({ icon, label, on = false, onClick }: { icon: IconName; label: string; on?: boolean; onClick: () => void }) {
+export function Mini({
+  icon,
+  label,
+  on = false,
+  disabled = false,
+  spinning = false,
+  onClick,
+}: {
+  icon: IconName;
+  label: string;
+  on?: boolean;
+  disabled?: boolean;
+  spinning?: boolean;
+  onClick: () => void;
+}) {
+  const classes = ["mini", on ? "on" : "", spinning ? "spinning" : ""].filter(Boolean).join(" ");
   return (
-    <button type="button" className={"mini" + (on ? " on" : "")} aria-label={label} title={label} aria-pressed={on || undefined} onClick={() => onClick()}>
+    <button type="button" className={classes} disabled={disabled} aria-busy={spinning || undefined} aria-label={label} title={label} aria-pressed={on || undefined} onClick={() => onClick()}>
       <Icon name={icon} />
     </button>
   );
@@ -206,6 +221,39 @@ function Welcome({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function RetryStart() {
+  const [retrying, setRetrying] = useState(false);
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+  async function retry() {
+    if (retrying) return;
+    setRetrying(true);
+    const started = Date.now();
+    try {
+      await actions.reload();
+    } finally {
+      const wait = Math.max(0, 340 - (Date.now() - started));
+      if (wait > 0) await new Promise((resolve) => window.setTimeout(resolve, wait));
+      if (mounted.current) setRetrying(false);
+    }
+  }
+  return (
+    <button type="button" className="solid" disabled={retrying} onClick={() => void retry()}>
+      {retrying && (
+        <span className="btn-spin" aria-hidden="true">
+          <Icon name="restart" />
+        </span>
+      )}
+      {retrying ? "Trying again…" : "Try again"}
+    </button>
+  );
+}
+
 function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   if (!s.loaded) {
     return (
@@ -218,9 +266,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
     return (
       <Welcome title="Relay could not start">
         <p role="alert">{s.problem}</p>
-        <button type="button" className="solid" onClick={() => void actions.reload()}>
-          Try again
-        </button>
+        <RetryStart />
       </Welcome>
     );
   }

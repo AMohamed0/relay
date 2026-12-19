@@ -1,7 +1,12 @@
 .inspect .pull{container-type:inline-size;overflow-wrap:anywhere}
 .pull .role.green{color:var(--green);border-color:color-mix(in srgb,var(--green) 40%,var(--card-line))}
 .pull .owner{margin-top:5px}
-.pull .actions .icon{width:14px;height:14px;transform:rotate(-45deg)}
+.pull .actions>button>.icon{width:14px;height:14px;transform:rotate(-45deg)}
+.pull .actions .checked{margin-left:2px;color:var(--dim)}
+@media(prefers-reduced-motion:no-preference){
+ html:not(.still) .pull .actions .checked{animation:pr-checked 900ms var(--ease)}
+}
+@keyframes pr-checked{from{color:var(--text)}to{color:var(--dim)}}
 .pull details{margin-top:8px;color:var(--muted);font-size:12px}
 .pull summary{display:flex;align-items:center;justify-content:space-between;gap:5px;padding:4px 6px;margin-inline:-6px;border-radius:6px}
 .pull summary::-webkit-details-marker{display:none}
@@ -12,6 +17,7 @@
 .pull li>:first-child{color:var(--fg);min-width:0;overflow-wrap:anywhere}
 .pull .checkLink{padding:0;height:auto;min-width:0;justify-content:flex-start;text-align:left;white-space:normal;color:var(--fg);text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
 .pull .checkLink:enabled:hover{background:none;color:var(--text);text-decoration-color:currentColor}
+.pull .checkLink:enabled:active{background:none;opacity:.75}
 .pull li span+span{text-align:right;flex:none}
 .pull summary span{white-space:nowrap}
 .pull summary b{font-weight:600}

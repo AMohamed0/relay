@@ -13,45 +13,60 @@ import "./pull.css";
 // discovery for unlinked branches, and triggers a single refresh on click.
 // own names a session that works in a folder of its own without a task: a PR
 // from that folder's own branch is linked to it and watched like a task's.
+const RETRY_DWELL_MS = 340;
+
+function formatCheckTime(at: Date) {
+  return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
 function usePull(workspace: string, task: string, own: string) {
   const [read, setRead] = useState<PullState | undefined>(undefined);
   const [loading, setLoading] = useState(false);
+  const [checked, setChecked] = useState<{ count: number; at: string } | null>(null);
   const [round, setRound] = useState(0);
   useEffect(() => {
     let request: ReturnType<typeof Repositories.PullRequest> | undefined;
+    let dwell = 0;
     function cancel() {
+      window.clearTimeout(dwell);
+      dwell = 0;
       void request?.cancel?.();
       request = undefined;
     }
     function load(force = false) {
       cancel();
       setLoading(true);
+      const started = Date.now();
       const pending = own
         ? Repositories.SessionPullRequest(own, force)
         : force
           ? Repositories.RefreshPullRequest(workspace, task)
           : Repositories.PullRequest(workspace, task);
       request = pending;
+      function finish(next: PullState) {
+        if (pending !== request) return;
+        const apply = () => {
+          if (pending !== request) return;
+          setRead(next);
+          setLoading(false);
+          if (force) setChecked((prev) => ({ count: (prev?.count ?? 0) + 1, at: formatCheckTime(new Date()) }));
+        };
+        const remaining = force ? Math.max(0, RETRY_DWELL_MS - (Date.now() - started)) : 0;
+        if (remaining > 0) dwell = window.setTimeout(apply, remaining);
+        else apply();
+      }
       pending.then(
-        (result) => {
-          if (pending === request) {
-            setRead(result);
-            setLoading(false);
-          }
-        },
-        (error) => {
-          if (pending === request) {
-            setRead({ pull: null, problem: message(error) });
-            setLoading(false);
-          }
-        },
+        (result) => finish(result),
+        (error) => finish({ pull: null, problem: message(error) }),
       );
     }
     function changed() {
       setRead(undefined);
       load(false);
     }
-    const initial = window.setTimeout(() => load(round > 0), round > 0 ? 0 : 150);
+    let initial = 0;
+    if (round > 0) load(true);
+    else initial = window.setTimeout(() => load(false), 150);
     const stopPull = Events.On(RelayPullChanged, (event) => {
       const update = event.data as PullUpdate | undefined;
       if (!update || update.workspace !== workspace) return;
@@ -68,7 +83,7 @@ function usePull(workspace: string, task: string, own: string) {
       cancel();
     };
   }, [workspace, task, own, round]);
-  return { read, loading, retry: () => setRound((n) => n + 1) };
+  return { read, loading, checked, retry: () => setRound((n) => n + 1) };
 }
 
 function label(state: string) {
@@ -76,7 +91,7 @@ function label(state: string) {
 }
 
 export function PullRequestCard({ workspace, task, own = "", sessions }: { workspace: string; task: string; own?: string; sessions: Session[] }) {
-  const { read, loading, retry } = usePull(workspace, task, own);
+  const { read, loading, checked, retry } = usePull(workspace, task, own);
   const [linkError, setLinkError] = useState("");
   const [linking, setLinking] = useState(false);
   const [failed, setFailed] = useState("");
@@ -110,7 +125,7 @@ export function PullRequestCard({ workspace, task, own = "", sessions }: { works
         <h3>{pull ? `Pull request #${pull.number}` : "Pull request"}</h3>
         <div className="flex">
           {pull && <span className={badgeClass}>{badgeText}</span>}
-          <Mini icon="restart" label="Refresh pull request" onClick={retry} />
+          <Mini icon="restart" label="Refresh pull request" disabled={loading} spinning={loading} onClick={retry} />
         </div>
       </div>
       {pull ? (
@@ -191,8 +206,18 @@ export function PullRequestCard({ workspace, task, own = "", sessions }: { works
           <p className="muted">{read.problem || "No pull request for this branch."}</p>
           <div className="actions">
             <button type="button" className="line" disabled={loading} onClick={retry}>
+              {loading && (
+                <span className="btn-spin" aria-hidden="true">
+                  <Icon name="restart" />
+                </span>
+              )}
               {loading ? "Checking…" : "Try again"}
             </button>
+            {!loading && checked && (
+              <small key={checked.count} className="checked" role="status">
+                Checked {checked.at}
+              </small>
+            )}
           </div>
         </>
       )}
