@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/providers/codex"
+	"github.com/AMohamed0/relay/internal/repo"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -95,6 +97,9 @@ type Tasks struct {
 	// Launcher starts the workers. Taking in reports and reading the inbox
 	// work without one.
 	Launcher *session.Launcher
+	// Checkpoint saves a local-metadata checkpoint for a session without calling
+	// any model. Optional; when nil, ReconcileExits saves minimal local metadata.
+	Checkpoint func(ctx context.Context, session, pending string) (storage.Checkpoint, error)
 }
 
 // Request describes a task to delegate.
@@ -355,16 +360,22 @@ func (t *Tasks) reserve(ctx context.Context, workspace storage.Workspace, task s
 	if err != nil {
 		return "", err
 	}
-	// Symbolic links are resolved so that one folder has one name, and with
-	// it one owner.
-	dir := filepath.Join(t.Launcher.Support, "worktrees", workspace.ID)
+	return FolderFor(t.Launcher.Support, workspace.ID, task)
+}
+
+// FolderFor is where a worktree named name of a workspace goes: under
+// Relay's own folder, where nothing else can name it. Symbolic links are
+// resolved so that one folder has one name, and with it one owner.
+func FolderFor(support, workspace, name string) (string, error) {
+	dir := filepath.Join(support, "worktrees", workspace)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("task: %w", err)
 	}
-	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
 		return "", fmt.Errorf("task: %w", err)
 	}
-	return filepath.Join(dir, task), nil
+	return filepath.Join(dir, name), nil
 }
 
 // worktree makes a writing task's folder on a branch of its own, unless an
@@ -388,8 +399,115 @@ func (t *Tasks) worktree(ctx context.Context, task storage.Task) error {
 	if err != nil {
 		return err
 	}
-	_, err = git(ctx, program, workspace.Path, "worktree", "add", "-b", tree.Branch, tree.Path)
-	return err
+	return MakeWorktree(ctx, t.Store, program, workspace.Path, tree)
+}
+
+// MakeWorktree makes a reserved worktree's folder, on its own new branch,
+// from the commit checked out in the workspace now, and records that commit
+// so the folder's changes are only its own. program is the git program.
+func MakeWorktree(ctx context.Context, store *storage.Store, program, checkout string, tree storage.Worktree) error {
+	// The folder starts from the commit by its ID, so the commit recorded is
+	// the one it was made from even if the checkout moves meanwhile.
+	head, err := git(ctx, program, checkout, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	if err != nil || !repo.Commit(head) {
+		// A repository with no commit yet has nothing to start from.
+		_, err = git(ctx, program, checkout, "worktree", "add", "-b", tree.Branch, tree.Path)
+		return err
+	}
+	if _, err := git(ctx, program, checkout, "worktree", "add", "-b", tree.Branch, tree.Path, head); err != nil {
+		return err
+	}
+	return store.SetWorktreeBase(ctx, tree.Path, head)
+}
+
+// CopyWorktree makes a reserved worktree's folder as a copy of another
+// worktree's: from the same commit, on its own new branch, with the other
+// folder's changes that are not committed, and its untracked files, carried
+// over. The other folder is only read: "stash create" writes a commit object
+// of its changes and touches neither its files nor its refs. The copy keeps
+// the other folder's starting point, so its changes include the work the
+// conversation it carries on did.
+func CopyWorktree(ctx context.Context, store *storage.Store, program, checkout string, from, tree storage.Worktree) error {
+	head, err := git(ctx, program, from.Path, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	if err != nil || !repo.Commit(head) {
+		return fmt.Errorf("task: the folder to copy has no commit: %w", err)
+	}
+	if _, err := git(ctx, program, checkout, "worktree", "add", "-b", tree.Branch, tree.Path, head); err != nil {
+		return err
+	}
+	base := from.Base
+	if !repo.Commit(base) {
+		base = head
+	}
+	if err := store.SetWorktreeBase(ctx, tree.Path, base); err != nil {
+		return err
+	}
+	changes, err := git(ctx, program, from.Path, "stash", "create")
+	if err != nil {
+		return err
+	}
+	if repo.Commit(changes) {
+		// --index keeps what was staged staged. A stash whose index cannot
+		// be restored as it was still carries every change.
+		if _, err := git(ctx, program, tree.Path, "stash", "apply", "--index", changes); err != nil {
+			if _, err := git(ctx, program, tree.Path, "stash", "apply", changes); err != nil {
+				return err
+			}
+		}
+	}
+	untracked, err := git(ctx, program, from.Path, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return err
+	}
+	for _, name := range strings.Split(untracked, "\x00") {
+		if name == "" {
+			continue
+		}
+		if err := copyFile(from.Path, tree.Path, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyFile copies one file, or symbolic link, from one folder to the same
+// place in another. A name that would leave the folder is refused.
+func copyFile(from, to, name string) error {
+	if !filepath.IsLocal(name) {
+		return fmt.Errorf("task: %q is not inside the folder", name)
+	}
+	source, target := filepath.Join(from, name), filepath.Join(to, name)
+	info, err := os.Lstat(source)
+	if err != nil {
+		return fmt.Errorf("task: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+		return fmt.Errorf("task: %w", err)
+	}
+	switch {
+	case info.Mode()&os.ModeSymlink != 0:
+		link, err := os.Readlink(source)
+		if err != nil {
+			return fmt.Errorf("task: %w", err)
+		}
+		return os.Symlink(link, target)
+	case info.Mode().IsRegular():
+		in, err := os.Open(source)
+		if err != nil {
+			return fmt.Errorf("task: %w", err)
+		}
+		defer in.Close()
+		out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+		if err != nil {
+			return fmt.Errorf("task: %w", err)
+		}
+		if _, err := io.Copy(out, in); err != nil {
+			out.Close()
+			return fmt.Errorf("task: %w", err)
+		}
+		return out.Close()
+	}
+	return nil
 }
 
 // git runs one Git command in a folder and returns what it printed. The
@@ -404,7 +522,8 @@ func git(ctx context.Context, program, dir string, args ...string) (string, erro
 	if err != nil {
 		return "", fmt.Errorf("task: git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(string(out)), nil
+	// Only the line ends Git adds go: a file name may start with a space.
+	return strings.TrimRight(string(out), "\n"), nil
 }
 
 // Brief is the first message a worker receives: the task, then how to report
@@ -509,4 +628,45 @@ func newID() (string, error) {
 		return "", fmt.Errorf("task: %w", err)
 	}
 	return hex.EncodeToString(b[:]), nil
+}
+
+// RemoveWorktree removes a worktree's folder once its work is safe elsewhere:
+// the folder holds nothing beyond merged, the given commit of its merged pull
+// request, and has no change that is not committed. Git itself refuses a
+// folder with changes or untracked files. The branch goes too when Git agrees
+// its commits are merged; otherwise it stays. discard removes the folder even
+// with changes, for when the person asked for that. It reports whether the
+// folder is gone.
+func RemoveWorktree(ctx context.Context, program, checkout string, tree storage.Worktree, merged string, discard bool) (bool, error) {
+	if _, err := os.Stat(tree.Path); errors.Is(err, os.ErrNotExist) {
+		// Removed by hand: Git forgets its record of it.
+		_, err := git(ctx, program, checkout, "worktree", "prune")
+		return err == nil, err
+	}
+	if !discard {
+		head, err := git(ctx, program, tree.Path, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+		if err != nil || !repo.Commit(head) || !repo.Commit(merged) {
+			return false, err
+		}
+		// Git refusing is the answer here, not a failure: the folder stays.
+		if head != merged {
+			_, outside := git(ctx, program, tree.Path, "merge-base", "--is-ancestor", head, merged)
+			if contained := outside == nil; !contained {
+				// Commits that were never in the pull request.
+				return false, nil
+			}
+		}
+		_, refused := git(ctx, program, checkout, "worktree", "remove", tree.Path)
+		if removed := refused == nil; !removed {
+			// Changes that are not committed, or files Git does not track.
+			return false, nil
+		}
+	} else if _, err := git(ctx, program, checkout, "worktree", "remove", "--force", tree.Path); err != nil {
+		return false, err
+	}
+	if tree.Branch != "" {
+		// -d, never -D: Git keeps a branch whose commits are not merged.
+		_, _ = git(ctx, program, checkout, "branch", "-d", tree.Branch)
+	}
+	return true, nil
 }

@@ -382,7 +382,7 @@ func TestAnEarlierConversationIsShownFromClaudeCodesOwnHistory(t *testing.T) {
 func TestClaudeCodeIsStartedWithoutItsScreenAndAsksThroughRelay(t *testing.T) {
 	argv, err := Launch{Executable: "/opt/homebrew/bin/claude", Settings: "/tmp/s.json", Mode: "manual", Model: "haiku", Resume: "c1"}.ChatArgv()
 	want := []string{"/opt/homebrew/bin/claude", "--print", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json",
-		"--include-partial-messages", "--replay-user-messages", "--include-hook-events", "--prompt-suggestions", "--forward-subagent-text", "--permission-prompt-tool", "stdio",
+		"--include-partial-messages", "--replay-user-messages", "--include-hook-events", "--prompt-suggestions", "--forward-subagent-text", "--permission-prompt-tool", "stdio", allowSkippingFlag,
 		"--settings", "/tmp/s.json", "--permission-mode", "manual", "--model", "haiku", "--resume", "c1"}
 	if err != nil || !slices.Equal(argv, want) {
 		t.Errorf("started with %q, %v\nwant %q", argv, err, want)

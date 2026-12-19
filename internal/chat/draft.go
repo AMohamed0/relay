@@ -3,6 +3,7 @@ package chat
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 )
@@ -105,17 +106,29 @@ func validMedia(kind, mediaType string) bool {
 }
 
 // Display describes the submitted draft without exposing attachment bytes or
-// full paths in the transcript. A provider can use its own display instead.
+// full paths in the transcript. Duplicate basenames are numbered so multiple
+// images or files stay distinct. A provider can use its own display instead.
 func (d Draft) Display() string {
 	if len(d.Attachments) == 0 {
 		return d.Text
 	}
+	counts := make(map[string]int, len(d.Attachments))
+	for _, a := range d.Attachments {
+		counts[filepath.Base(a.Name)]++
+	}
+	seen := make(map[string]int, len(counts))
 	parts := make([]string, 0, 1+len(d.Attachments))
 	if d.Text != "" {
 		parts = append(parts, d.Text)
 	}
 	for _, a := range d.Attachments {
-		parts = append(parts, "["+filepath.Base(a.Name)+"]")
+		base := filepath.Base(a.Name)
+		seen[base]++
+		if counts[base] > 1 {
+			parts = append(parts, fmt.Sprintf("[%s #%d]", base, seen[base]))
+		} else {
+			parts = append(parts, "["+base+"]")
+		}
 	}
 	return strings.Join(parts, "\n")
 }

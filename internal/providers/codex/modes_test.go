@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -282,5 +283,28 @@ func TestInitSendsCodexsOwnPrompt(t *testing.T) {
 	if json.Unmarshal(wrote.Bytes(), &sent) != nil || sent.Method != "turn/start" || len(sent.Params.Input) != 1 ||
 		!strings.HasPrefix(sent.Params.Input[0].Text, "Generate a file named AGENTS.md that serves as a contributor guide for this repository.") {
 		t.Errorf("wrote %.300s", wrote.String())
+	}
+}
+
+// Switching a running Codex session to Full Access auto-approves any waiting
+// permission ask while leaving user questions alone.
+func TestFullAccessAutoApprovesPendingPermissionAsk(t *testing.T) {
+	c, _, wrote := midway(threadEdit)
+	c.read([]byte(`{"method":"item/commandExecution/requestApproval","id":30,"params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"c1","command":"rm -rf tmp"}}`))
+	if len(c.asks) != 1 {
+		t.Fatalf("expected 1 pending ask, got %d", len(c.asks))
+	}
+	wrote.Reset()
+	if err := c.SetMode(fullAccess); err != nil {
+		t.Fatal(err)
+	}
+	var call struct{ ID int }
+	if err := json.Unmarshal(wrote.Bytes(), &call); err != nil {
+		t.Fatal(err)
+	}
+	wrote.Reset()
+	c.read([]byte(`{"id":` + strconv.Itoa(call.ID) + `,"result":{}}`))
+	if len(c.asks) != 0 || !strings.Contains(wrote.String(), `"id":30`) || !strings.Contains(wrote.String(), `"decision":"accept"`) {
+		t.Fatalf("pending ask was not auto-approved on Full Access: asks=%d wrote=%q", len(c.asks), wrote.String())
 	}
 }

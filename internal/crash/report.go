@@ -22,13 +22,13 @@ import (
 // arguments, environment values, credentials, prompts and code all drop
 // out. Only known Relay source locations can cross this boundary.
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
-	`app/(?:alerts|app|menu|window)|autopilot/(?:engine|returns|review|router|routing)|` +
-	`chat/(?:chat|draft|earlier|form|host|peer_darwin|run|shell|typed)|crash/(?:monitor|report)|` +
-	`desktop/(?:autopilot|chat_files|chats|crashes|desktop|handoffs|providers|pull|repositories|reveal|sessions|settings|skills|sound|sound_darwin|tasks|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
-	`events/events|handoff/(?:checkpoint|handoff|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
+	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|window)|autopilot/(?:engine|recovery|returns|review|router|routing)|` +
+	`chat/(?:chat|draft|earlier|form|host|peer_darwin|run|setup|shell|typed)|crash/(?:monitor|report)|` +
+	`desktop/(?:autopilot|capture|capture_darwin|capture_other|chat_files|chats|crashes|desktop|folders|handoffs|incidents|providers|pull|pull_monitor|repositories|reveal|sessions|settings|skills|sound|sound_darwin|tasks|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
+	`events/events|handoff/(?:checkpoint|handoff|local|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|` +
 	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|earlier|form|modes|parity|rules|shell|usage)|claude/(?:ask|cards|chat|commands|controls|draft|earlier|elicit|extras|launch|manage|modes|notices|rewind|settings|shell)|codex/(?:ask|chat|codex|draft|earlier|modes|parity|shell|slash|usage))|` +
-	`repo/repo|session/(?:deliver|environment|launcher)|storage/(?:autopilot|checkpoints|handoffs|proposals|store|tasks|usage|workspaces)|` +
-	`task/(?:proposal|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|workspace/workspace` +
+	`repo/repo|session/(?:deliver|environment|launcher|tell)|storage/(?:autopilot|checkpoints|handoffs|incidents|proposals|pulls|store|tasks|usage|workspaces)|` +
+	`task/(?:proposal|reconcile|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|workspace/workspace` +
 	`))\.go:[1-9][0-9]{0,5}`
 
 var (

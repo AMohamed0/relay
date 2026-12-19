@@ -25,3 +25,18 @@ func TestSafeIDAcceptsOnlyWhatCanBeNothingButAName(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaRequiresProviderRejection(t *testing.T) {
+	for provider, detail := range map[string]string{"antigravity": "Individual quota reached", "claude": "You've hit your limit · resets at 2pm", "codex": "You've hit your usage limit. Try again later."} {
+		for _, kind := range []Kind{TurnEnded, ToolStarted, ToolFinished, PromptSubmitted, TurnFailed} {
+			e := Event{Provider: provider, Kind: kind, Detail: detail}
+			if e.QuotaRejected() != (kind == TurnFailed) {
+				t.Errorf("%s %s", provider, kind)
+			}
+			e.Detail = "quoted: " + detail
+			if e.QuotaRejected() {
+				t.Error("matched quotation")
+			}
+		}
+	}
+}

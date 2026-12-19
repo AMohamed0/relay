@@ -86,6 +86,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const pttActive = useRef(false);
   const caret = useRef<number | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLFormElement>(null);
   const name = providerName(s, session.provider);
   const held = hold(session);
   const workspace = s.workspaces.find((w) => w.id === session.workspace);
@@ -94,7 +95,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const remote = useCommands(conversation);
   const doing = useDoing(conversation);
   const around = useAround(conversation);
-  const draft = useDraft({ id: "session:" + session.id, field, workspace: session.workspace, session: session.id, provider: session.provider, disabled: !!held || busy || !view, problem: setProblem,
+  const draft = useDraft({ id: "session:" + session.id, field, container: composerRef, workspace: session.workspace, session: session.id, provider: session.provider, disabled: !!held || busy || !view, problem: setProblem,
     agents: around?.agents,
     skills: useMemo(() => remote.filter((cmd) => cmd.category === "skill").map((cmd) => cmd.name), [remote]),
   });
@@ -477,9 +478,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const cannotSend = !!held || busy || !view || draft.loading || (!text.trim() && !attachments.length) || (shell && text.trim() === "!");
   return (
     <form
-      className="composer"
-      onDragOver={(event) => { if (event.dataTransfer.types.includes("Files") && !held) event.preventDefault(); }}
-      onDrop={draft.drop}
+      ref={composerRef}
+      className={draft.dropping ? "composer dropping" : "composer"}
+      {...draft.dragProps}
       onSubmit={(event) => {
         event.preventDefault();
         void send();

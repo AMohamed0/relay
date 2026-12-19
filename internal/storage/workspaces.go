@@ -31,6 +31,9 @@ type Workspace struct {
 	// Trusted means the person said they trust the folder, so sessions may
 	// be started in it. A provider run without its screen never asks.
 	Trusted bool
+	// Setup is the person's command for a new worktree of this workspace,
+	// run once before its session starts. Empty means none.
+	Setup string
 }
 
 // Session is one conversation with a provider in a workspace. Its ID is
@@ -120,7 +123,7 @@ func (s *Store) RemoveWorkspace(ctx context.Context, id string, now time.Time) e
 
 // Workspaces returns every workspace that has not been removed, oldest first.
 func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot, trusted_ms IS NOT NULL FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot, trusted_ms IS NOT NULL, setup FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
 	if err != nil {
 		return nil, fmt.Errorf("storage: workspaces: %w", err)
 	}
@@ -129,7 +132,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
 	for rows.Next() {
 		var w Workspace
 		var created int64
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted, &w.Setup); err != nil {
 			return nil, fmt.Errorf("storage: workspaces: %w", err)
 		}
 		w.Created = time.UnixMilli(created)
@@ -145,7 +148,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
 func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
 	w := Workspace{ID: id}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot, trusted_ms IS NOT NULL FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted)
+	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot, trusted_ms IS NOT NULL, setup FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted, &w.Setup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Workspace{}, fmt.Errorf("storage: workspace %s: %w", id, ErrNotFound)
 	}
@@ -154,6 +157,19 @@ func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
 	}
 	w.Created = time.UnixMilli(created)
 	return w, nil
+}
+
+// SetWorkspaceSetup records the command run once in each new worktree of a
+// workspace. Empty removes it.
+func (s *Store) SetWorkspaceSetup(ctx context.Context, id, command string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE workspaces SET setup = ? WHERE id = ? AND removed_ms IS NULL`, command, id)
+	if err != nil {
+		return fmt.Errorf("storage: workspace setup: %w", err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return fmt.Errorf("storage: workspace %s: %w", id, errors.Join(ErrNotFound, err))
+	}
+	return nil
 }
 
 // TrustWorkspace records that the person said they trust a workspace's folder.
@@ -281,6 +297,25 @@ func (s *Store) RestorePrompt(ctx context.Context, id, prompt string) error {
 	return s.changeSession(ctx, id, `UPDATE sessions SET prompt = ? WHERE id = ?`, prompt, id)
 }
 
+// LeavePrompt leaves a message waiting for a session that has none waiting.
+// It reports false, changing nothing, when one is already waiting.
+func (s *Store) LeavePrompt(ctx context.Context, id, prompt string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET prompt = ? WHERE id = ? AND prompt = ''`, prompt, id)
+	if err != nil {
+		return false, fmt.Errorf("storage: session %s: %w", id, err)
+	}
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("storage: session %s: %w", id, err)
+	}
+	if changed == 0 {
+		if _, err := s.Session(ctx, id); err != nil {
+			return false, err
+		}
+	}
+	return changed == 1, nil
+}
+
 // EndSession records that a session is over. The first time is the one kept.
 func (s *Store) EndSession(ctx context.Context, id string, at time.Time) error {
 	return s.changeSession(ctx, id, `UPDATE sessions SET ended_ms = COALESCE(ended_ms, ?) WHERE id = ?`, at.UnixMilli(), id)
@@ -310,4 +345,10 @@ func (s *Store) Conversation(ctx context.Context, session string) (string, error
 		return "", fmt.Errorf("storage: conversation: %w", err)
 	}
 	return conversation, nil
+}
+
+// SetActiveModel records the provider's resolved choice for routing and resume.
+func (s *Store) SetActiveModel(ctx context.Context, id, model string) error {
+	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET model = ? WHERE id = ? AND model <> ? AND ended_ms IS NULL", model, id, model)
+	return err
 }

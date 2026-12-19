@@ -867,3 +867,80 @@ func TestOnlyManualPreviewsIncludeGeneratedSummaries(t *testing.T) {
 		t.Fatalf("unreviewed summary in automatic handoff: %v", err)
 	}
 }
+
+func TestCodexFullAccessRequiresManualConfirmation(t *testing.T) {
+	ctx := t.Context()
+	b := newBench(t, ctx)
+	main := b.start(t, ctx, "claude", "Permissions")
+	if _, err := b.handoffs.Assemble(ctx, main.ID); err != nil {
+		t.Fatal(err)
+	}
+	request := Request{Session: main.ID, Provider: "codex", Mode: "danger-full-access"}
+	if _, err := b.handoffs.Preview(ctx, request); err == nil {
+		t.Fatal("unconfirmed full access")
+	}
+	request.ConfirmedOpen = true
+	b.handoffs.Auto = true
+	if _, err := b.handoffs.Preview(ctx, request); err == nil {
+		t.Fatal("automatic full access")
+	}
+	b.handoffs.Auto = false
+	p, err := b.handoffs.Preview(ctx, request)
+	if err != nil || p.Mode != request.Mode {
+		t.Fatalf("confirmed mode=%q err=%v", p.Mode, err)
+	}
+}
+
+// A session started with a folder of its own hands that folder on with its
+// work. The receiver runs there as its one writer, and the sender can no
+// longer be started in it.
+func TestAHandoffCarriesASessionsOwnFolder(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	var folder string
+	first, err := b.handoffs.Launcher.Start(ctx, session.Request{
+		Workspace: b.workspace.ID, Provider: "claude", Title: "Own folder", Mode: "acceptEdits",
+		Stored: func(ctx context.Context, n storage.Session) error {
+			path, err := task.FolderFor(b.handoffs.Launcher.Support, b.workspace.ID, n.ID)
+			if err != nil {
+				return err
+			}
+			folder = path
+			tree := storage.Worktree{Path: path, Workspace: b.workspace.ID, Branch: "relay/own-folder", Writer: n.ID, Reserved: clock}
+			if err := b.store.CreateWorktree(ctx, tree); err != nil {
+				return err
+			}
+			return task.MakeWorktree(ctx, b.store, b.git, b.workspace.Path, tree)
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sender := b.live(t, ctx, first.ID); sender.Cwd != folder {
+		t.Fatalf("the session runs in %s, want its own folder %s", sender.Cwd, folder)
+	}
+	b.reports(t, ctx, first.ID, "idle")
+	b.write(t, folder, "own.go", "package session\n")
+	if _, err := b.handoffs.Save(ctx, first.ID, milestone("Finish it.")); err != nil {
+		t.Fatal(err)
+	}
+	preview, err := b.handoffs.Preview(ctx, Request{Session: first.ID, Provider: "codex", Mode: "workspace-write", Title: "Own folder, carried on"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := b.handoffs.Approve(ctx, preview.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receiver := b.live(t, ctx, done.Receiver); receiver.Cwd != folder {
+		t.Errorf("the receiver runs in %s, want the sender's folder %s", receiver.Cwd, folder)
+	}
+	if tree, err := b.store.SessionWorktree(ctx, done.Receiver); err != nil || tree.Path != folder || tree.Writer != done.Receiver {
+		t.Errorf("the receiver's folder = %+v, %v; want it as the one writer", tree, err)
+	}
+	b.kill(t, ctx, first.ID)
+	if err := b.handoffs.Launcher.Restart(ctx, first.ID); !errors.Is(err, session.ErrNotWriter) {
+		t.Errorf("starting the sender again: %v, want ErrNotWriter", err)
+	}
+}

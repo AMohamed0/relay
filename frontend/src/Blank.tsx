@@ -8,7 +8,7 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import { accept, accepted, Warning } from "./Modes";
 import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
-import { maxDraftText, useDraft } from "./Draft";
+import { acceptedTypes, maxDraftText, useDraft } from "./Draft";
 import { useVoice } from "./Voice";
 import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
@@ -17,6 +17,7 @@ import type { State, Workspace } from "./state";
 
 export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
   const ptt = useRef<number | null>(null);
   const pttActive = useRef(false);
   const [skills, setSkills] = useState<string[]>([]);
@@ -69,6 +70,13 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     else setWarning(wanted);
   }
 
+  // A session that may write gets a folder of its own unless the person says otherwise.
+  // One that only reads changes nothing, so it starts in the checkout.
+  const repository = s.repos[workspace.id]?.repository ?? false;
+  const readOnly = mode?.id === "plan" || mode?.id === "read-only";
+  const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
+  const ownFolder = repository && (ownChoice ?? !readOnly);
+
   const tool = provider?.id;
   useEffect(() => {
     setSkills([]);
@@ -82,7 +90,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     return () => { closed = true; };
   }, [tool, workspace.id, workspace.trusted]);
 
-  const draft = useDraft({ id: "workspace:" + workspace.id, field, workspace: workspace.id, provider: tool ?? "", disabled: !workspace.trusted || !provider || busy, problem: setProblem, skills });
+  const draft = useDraft({ id: "workspace:" + workspace.id, field, container: composerRef, workspace: workspace.id, provider: tool ?? "", disabled: !workspace.trusted || !provider || busy, problem: setProblem, skills });
   const { text: prompt, attachments } = draft.current;
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
@@ -118,6 +126,9 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   async function start(text: string, command?: FirstCommand) {
     if (!provider || !mode || (!text.trim() && !attachments.length) || busy || draft.loading) return;
     if (!workspace.trusted) throw new Error("Trust this folder before starting a session.");
+    const allowed = acceptedTypes(provider.id);
+    const bad = attachments.find((a) => a.mediaType && !allowed.includes(a.mediaType));
+    if (bad) throw new Error(bad.name + " is not supported by " + provider.name + ".");
     setBusy(true);
     setProblem("");
     try {
@@ -125,7 +136,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
       const sent = command ? typed : draft.whole(typed);
       const full = command ? text : sent.text;
       const rich = !command && (sent.attachments.length > 0 || new TextEncoder().encode(full).length > 4000);
-      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name },
+      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name, ownFolder },
         command, rich ? { ...sent, steer: false } : undefined);
       draft.sent(sent, true, typed);
       setOnce(undefined);
@@ -218,7 +229,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             </div>
           </div>
         )}
-        <div className="composer" onDragOver={(event) => { if (workspace.trusted && event.dataTransfer.types.includes("Files")) event.preventDefault(); }} onDrop={draft.drop}>
+        <div ref={composerRef} className={draft.dropping ? "composer dropping" : "composer"} {...draft.dragProps}>
           <div className="prompt">
             <b>❯</b>
             <textarea ref={field} {...slash.input} {...draft.input}
@@ -323,6 +334,15 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             </p>
           )}
         </div>
+        {repository && (
+          <label className="ownfolder">
+            <input type="checkbox" checked={ownFolder} disabled={busy} onChange={(event) => setOwnChoice(event.target.checked)} />
+            <span>
+              Work in its own folder
+              <small>{ownFolder ? "Keeps this session’s edits apart from your checkout and other sessions, on a branch of its own." : "Edits land in your checkout, alongside anything already there."}</small>
+            </span>
+          </label>
+        )}
         <p>Opening a folder never attaches to an agent that is already running. This starts a new session you can leave and come back to.</p>
         {provider?.hooked && (
           <div className="connect">

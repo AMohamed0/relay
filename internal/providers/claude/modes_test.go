@@ -66,25 +66,41 @@ func TestThePermissionModeFollowsWhatThePersonPicksAndClaudeCodeReports(t *testi
 	}
 }
 
-// Claude Code enters bypass permissions only in a session started with it.
-// A session started in another mode is not offered it, and a request for it
-// is turned down before anything is written.
-func TestBypassPermissionsIsOfferedOnlyInASessionStartedWithIt(t *testing.T) {
+// Bypass permissions is offered in the mode list of any running session
+// (with Claude Code's warning), while Shift+Tab only cycles through it when
+// the session was started in or is currently in bypass permissions.
+func TestBypassPermissionsCanBeEnteredInARunningSession(t *testing.T) {
 	told, typed := &modeRecord{}, &bytes.Buffer{}
-	c := &Chat{to: told, stdin: typed, Launch: Launch{Mode: "acceptEdits"}}
+	c := &Chat{to: told, stdin: typed, Launch: Launch{Mode: "acceptEdits"}, asks: map[string]request{}, shown: map[string]chat.Item{}}
 	c.moded("acceptEdits")
-	if slices.Contains(ids(told.modes[0].Options), skipping) || slices.Contains(told.modes[0].Cycle, skipping) {
-		t.Errorf("a session started in accept edits offers %q", ids(told.modes[0].Options))
+	offered := told.modes[0]
+	at := slices.Index(ids(offered.Options), skipping)
+	if at < 0 || !offered.Options[at].Open || offered.Options[at].Confirm == nil {
+		t.Fatalf("a running session started in accept edits should offer bypass permissions with its warning: %+v", offered)
 	}
-	if err := c.SetMode(skipping); err == nil || typed.Len() != 0 {
-		t.Errorf("bypass permissions was asked of a session not started with it: %v, wrote %q", err, typed.String())
+	if slices.Contains(offered.Cycle, skipping) {
+		t.Errorf("Shift+Tab cycle should not include bypass permissions until entered: %q", offered.Cycle)
+	}
+	if err := c.SetMode(skipping); err != nil || !strings.Contains(typed.String(), `"mode":"bypassPermissions"`) {
+		t.Fatalf("entering bypass permissions in a running session: %v, wrote %q", err, typed.String())
+	}
+	// Switching to bypass permissions auto-approves any waiting tool permission ask.
+	typed.Reset()
+	c.asks["ask:req-1"] = request{id: "req-1", tool: "Bash", input: json.RawMessage(`{"command":"ls"}`)}
+	c.shown["ask:req-1"] = chat.Item{ID: "ask:req-1", Kind: chat.KindAsk, Ask: &chat.Ask{Kind: chat.AskPermission}}
+	c.moded(skipping)
+	if !strings.Contains(typed.String(), `"request_id":"req-1"`) || !strings.Contains(typed.String(), `"behavior":"allow"`) {
+		t.Errorf("pending permission ask was not auto-approved on bypassPermissions: %q", typed.String())
+	}
+	if len(c.asks) != 0 {
+		t.Errorf("pending asks left behind: %+v", c.asks)
 	}
 
 	told, typed = &modeRecord{}, &bytes.Buffer{}
 	c = &Chat{to: told, stdin: typed, Launch: Launch{Mode: skipping}}
 	c.moded(skipping)
-	offered := told.modes[0]
-	at := slices.Index(ids(offered.Options), skipping)
+	offered = told.modes[0]
+	at = slices.Index(ids(offered.Options), skipping)
 	if at < 0 || !offered.Options[at].Open || offered.Options[at].Confirm == nil || !slices.Equal(offered.Cycle, []string{"default", "acceptEdits", "plan", skipping, "auto"}) {
 		t.Fatalf("a session started with bypass permissions offers %+v", offered)
 	}

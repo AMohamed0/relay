@@ -79,6 +79,9 @@ func (a *Autopilot) Set(ctx context.Context, workspace string, on bool) (Workspa
 	if err != nil {
 		return Workspace{}, err
 	}
+	if a.Backend.SettingsChanged != nil {
+		a.Backend.SettingsChanged()
+	}
 	return shown(changed), nil
 }
 

@@ -79,5 +79,10 @@ func (h *Host) Run(ctx context.Context, dir, session, app string) error {
 			fmt.Fprintln(os.Stderr, "relay host:", err)
 		}
 	})
+	if h.Setup != nil {
+		if err := h.prepare(ctx, *h.Setup); err != nil {
+			return err
+		}
+	}
 	return h.Driver.Run(ctx, h)
 }

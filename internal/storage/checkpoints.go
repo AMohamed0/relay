@@ -77,7 +77,15 @@ type Checkpoint struct {
 	Decisions string
 	Tests     string
 	Next      string
-	Created   time.Time
+	// Conversation is the provider's conversation identifier at the time of
+	// the checkpoint, so recovery can resume it without calling a model.
+	Conversation string
+	// PendingAction records an unfinished or awaiting action known from local
+	// metadata. UncertainSideEffects marks when an external action such as a
+	// push or deployment may already have run before a crash.
+	PendingAction        string
+	UncertainSideEffects bool
+	Created              time.Time
 }
 
 // rower is a database or a transaction, for reads that run in either.
@@ -179,10 +187,10 @@ func (s *Store) SaveCheckpoint(ctx context.Context, c Checkpoint) (Checkpoint, e
 		return Checkpoint{}, fmt.Errorf("storage: save checkpoint: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO checkpoints (work, number, session, assembled, objective, branch, baseline, files, decisions, tests, next, created_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO checkpoints (work, number, session, assembled, objective, branch, baseline, files, decisions, tests, next, conversation, pending_action, uncertain_side_effects, created_ms)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.Work, c.Number, c.Session, c.Assembled, c.Objective, c.Branch, c.Baseline, string(files), c.Decisions, c.Tests, c.Next,
-		c.Created.UnixMilli()); err != nil {
+		c.Conversation, c.PendingAction, c.UncertainSideEffects, c.Created.UnixMilli()); err != nil {
 		return Checkpoint{}, fmt.Errorf("storage: save checkpoint: %w", err)
 	}
 	seen := c.Number
@@ -206,7 +214,7 @@ func (s *Store) SaveCheckpoint(ctx context.Context, c Checkpoint) (Checkpoint, e
 func (s *Store) Checkpoints(ctx context.Context, work string, after int) ([]Checkpoint, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT c.work, c.number, c.session, s.provider, c.assembled, c.objective, c.branch, c.baseline, c.files,
-		        c.decisions, c.tests, c.next, c.created_ms
+		        c.decisions, c.tests, c.next, c.conversation, c.pending_action, c.uncertain_side_effects, c.created_ms
 		 FROM checkpoints c JOIN sessions s ON s.id = c.session
 		 WHERE c.work = ? AND c.number > ? ORDER BY c.number`, work, after)
 	if err != nil {
@@ -219,7 +227,7 @@ func (s *Store) Checkpoints(ctx context.Context, work string, after int) ([]Chec
 		var files string
 		var created int64
 		if err := rows.Scan(&c.Work, &c.Number, &c.Session, &c.Provider, &c.Assembled, &c.Objective, &c.Branch, &c.Baseline, &files,
-			&c.Decisions, &c.Tests, &c.Next, &created); err != nil {
+			&c.Decisions, &c.Tests, &c.Next, &c.Conversation, &c.PendingAction, &c.UncertainSideEffects, &created); err != nil {
 			return nil, fmt.Errorf("storage: checkpoints: %w", err)
 		}
 		if err := json.Unmarshal([]byte(files), &c.Files); err != nil {

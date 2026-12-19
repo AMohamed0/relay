@@ -46,6 +46,11 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 			}
 			mentions = append(mentions, "@"+ref)
 		case "image":
+			switch a.MediaType {
+			case "image/png", "image/jpeg", "image/gif", "image/webp":
+			default:
+				return fmt.Errorf("Claude Code supports PNG, JPEG, GIF and WebP images (%s is not supported)", a.Name)
+			}
 			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{
 				"type": "base64", "media_type": a.MediaType, "data": a.Data,
 			}})
@@ -89,9 +94,12 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 
 // displayBlock shows the user's text, never the document contents or image
 // bytes. Claude Code also uses this block form in resumed sessions.
-func displayBlock(b content) string {
+func displayBlock(b content, imageIndex, imageTotal int) string {
 	switch b.Type {
 	case "image":
+		if imageTotal > 1 {
+			return fmt.Sprintf("[Image #%d]", imageIndex)
+		}
 		return "[Image]"
 	case "document":
 		if b.Title != "" {

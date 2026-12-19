@@ -179,7 +179,10 @@ func (s *Store) Transfer(ctx context.Context, id string, at time.Time) (Handoff,
 	case w.Task == "":
 		changes = append(changes, change{
 			`INSERT INTO holders (work, session) VALUES (?, ?) ON CONFLICT (work) DO UPDATE SET session = excluded.session`,
-			[]any{w.ID, h.Receiver}})
+			[]any{w.ID, h.Receiver}},
+			// A session's own folder goes with its work, so the receiver
+			// carries on where the sender left the files.
+			change{`UPDATE worktrees SET writer = ? WHERE writer = ?`, []any{h.Receiver, h.Sender}})
 	case h.Return:
 		// The receiver's own attempt is current again. Its program is not
 		// known to run yet, as with any attempt that was just given a task.

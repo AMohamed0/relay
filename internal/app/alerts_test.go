@@ -75,3 +75,20 @@ func TestAlertsSoundModes(t *testing.T) {
 		t.Error("played sound when SoundMode is off")
 	}
 }
+
+func TestSmokeAppNeverPlaysDefaultSounds(t *testing.T) {
+	prefs := integration.Load(t.TempDir(), nil)
+	hidden := Options{Hidden: true}.sessionAlerts(prefs)
+	normal := Options{}.sessionAlerts(prefs)
+	for _, state := range []string{"blocked:permission", "done"} {
+		if id, _, ok := hidden.soundFor("worker", state); ok {
+			t.Errorf("hidden worker played %s", id)
+		}
+		if _, _, ok := normal.soundFor("worker", state); !ok {
+			t.Error("background app lost alert")
+		}
+		if sound := banner(desktop.Session{ID: "worker"}, state).Sound; sound == nil || !sound.Silent {
+			t.Error("macOS would add a default sound")
+		}
+	}
+}

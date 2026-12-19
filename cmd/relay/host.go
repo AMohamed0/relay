@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
@@ -14,6 +15,7 @@ import (
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/providers/codex"
+	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -51,7 +53,8 @@ func host(ctx context.Context, args []string) error {
 	}
 	home, _ := os.UserHomeDir()
 	var driver chat.Driver
-	switch provider := args[0]; provider {
+	provider := args[0]
+	switch provider {
 	case claude.Provider:
 		driver = &claude.Chat{Dir: dir, Home: home, Launch: claude.Launch{
 			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
@@ -77,6 +80,14 @@ func host(ctx context.Context, args []string) error {
 	one := &chat.Host{
 		Driver:   driver,
 		Terminal: os.Stdout,
+		Setup:    setupFor(ctx, store, session, dir),
+		ActiveModel: func(model string) {
+			if provider == antigravity.Provider && events.SafeID(model) {
+				if err := store.SetActiveModel(ctx, session, model); err != nil {
+					fmt.Fprintln(os.Stderr, "relay host:", err)
+				}
+			}
+		},
 		Record: func(e events.Event) {
 			// Stored, the ID is given back to the provider when the session is resumed.
 			if !events.SafeID(e.Session) {
@@ -86,6 +97,9 @@ func host(ctx context.Context, args []string) error {
 				fmt.Fprintln(os.Stderr, "relay host:", err)
 			} else if stored {
 				notify.Send(told, session)
+				if e.QuotaRejected() {
+					notify.Send(told, notify.Quota)
+				}
 			}
 		},
 		Limits: func(readings []usage.Reading) {
@@ -115,4 +129,30 @@ func host(ctx context.Context, args []string) error {
 	// RELAY_APP names the app's own program, as the app set it when it
 	// started this session. It is the only program the host lets in.
 	return one.Run(ctx, chats, session, os.Getenv("RELAY_APP"))
+}
+
+// setupFor returns the workspace's setup command when this session works in
+// a worktree of its own that has not been set up yet. The command is the
+// person's, from Settings, and runs only in a folder Relay made.
+func setupFor(ctx context.Context, store *storage.Store, session, dir string) *chat.Setup {
+	tree, err := store.SessionWorktree(ctx, session)
+	if err != nil || tree.Writer != session || !tree.SetUp.IsZero() {
+		return nil
+	}
+	workspace, err := store.Workspace(ctx, tree.Workspace)
+	if err != nil || !workspace.Trusted || workspace.Setup == "" {
+		return nil
+	}
+	here, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil
+	}
+	if there, err := filepath.EvalSymlinks(tree.Path); err != nil || there != here {
+		return nil
+	}
+	return &chat.Setup{
+		Command: workspace.Setup,
+		Dir:     tree.Path,
+		Done:    func() error { return store.WorktreeSetUp(ctx, tree.Path, time.Now()) },
+	}
 }

@@ -770,3 +770,49 @@ func TestWhatACommandPrintedIsShownWithoutTheSentencesAroundIt(t *testing.T) {
 		}
 	}
 }
+
+func TestQuotaRejectionPreservesQueuedDraft(t *testing.T) {
+	c, told, typed := resting(t, 2)
+	for _, text := range []string{"first", "pending"} {
+		if err := c.Send(text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	typed.Reset()
+	c.read([]byte(`{"jsonrpc":"2.0","id":3,"error":{"code":-32000,"message":"Individual quota reached"}}`))
+	if len(c.queue) != 1 || c.queue[0].Text != "pending" || typed.Len() != 0 || !told.reports[len(told.reports)-1].QuotaRejected() {
+		t.Fatal("draft was lost or sent after rejection")
+	}
+}
+
+func TestQuotaReportedAsSuccessfulMessageNeedsFreshTransportError(t *testing.T) {
+	const msg = "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h3m55s."
+	for _, fresh := range []bool{false, true} {
+		c, told, _ := resting(t, 2)
+		c.Home = t.TempDir()
+		c.serverPID = 42
+		dir := filepath.Join(c.Home, ".gemini", "antigravity-cli", "log")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		file := filepath.Join(dir, "acp-server-20261219_020856-42.log")
+		lines := "I server.go:2274] Sending user message to conversation " + conversation + " (items=1)\nE errorreport.go:271] transport error (ResourceExhausted, HTTP 429): " + msg + "\n"
+		if err := os.WriteFile(file, []byte(lines), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Send("first"); err != nil {
+			t.Fatal(err)
+		}
+		if fresh {
+			if err := os.WriteFile(file, []byte(lines+lines), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		c.read([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + conversation + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"⚠ ` + msg + `"}}}}`))
+		c.read([]byte(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}`))
+		last := told.reports[len(told.reports)-1]
+		if last.QuotaRejected() != fresh {
+			t.Fatalf("fresh=%t, got %v", fresh, last.Kind)
+		}
+	}
+}

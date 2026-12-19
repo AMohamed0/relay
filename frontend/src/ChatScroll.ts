@@ -6,11 +6,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { RefObject } from "react";
 
-// How near the end counts as being at it, and how far from it the way back is offered, in pixels.
-const NEAR = 32;
+// How far from the end the way back is offered, in pixels.
 const FAR = 120;
 // How long after the last movement the scrolling counts as over, in milliseconds.
 const CALM = 150;
+// How many screens of the way to the end Jump to latest moves through. Any
+// more is skipped at once, so a long way takes no longer than a short one.
+const GLIDE = 1.5;
 
 export function useStick(scroller: RefObject<HTMLDivElement | null>, column: RefObject<HTMLDivElement | null>) {
   const pinned = useRef(true);
@@ -20,7 +22,18 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
   const last = useRef(0);
   const up = useRef(false);
   const calm = useRef(0);
+  // glide is the animation frame of Jump to latest while it is under way, and done the timer that
+  // finishes it in a window that is not being drawn.
+  const glide = useRef(0);
+  const done = useRef(0);
   const [away, setAway] = useState(false);
+
+  // stop ends Jump to latest where it is, when the person scrolls or looks for something themselves.
+  const stop = useCallback(() => {
+    cancelAnimationFrame(glide.current);
+    clearTimeout(done.current);
+    glide.current = 0;
+  }, []);
 
   // choose picks the item to hold: one that starts on screen, since an item cut by the top edge may
   // still be about to take its real height. At rest it is the first such item, so what opens below
@@ -55,31 +68,40 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
 
   // notice takes in how far the conversation has scrolled since it was last looked at. A web view may
   // report a scroll after it reports the change of size that the scroll caused, so both ask here.
-  const notice = useCallback(() => {
+  // Returns the remaining distance to the bottom so callers avoid repeating DOM layout reads.
+  const notice = useCallback((): number => {
     const box = scroller.current;
-    if (!box) return;
-    const moved = box.scrollTop - last.current;
-    if (moved === 0) return;
-    const left = box.scrollHeight - box.scrollTop - box.clientHeight;
+    if (!box) return 0;
+    const top = box.scrollTop;
+    const left = box.scrollHeight - top - box.clientHeight;
+    const moved = top - last.current;
+    if (moved === 0) return left;
+    // Jump to latest only ever moves down, and says where it put the conversation. Any move up is someone else's.
+    if (moved < 0) stop();
     // Moving up means reading back. Moving down to the end, or being put there, means following again.
-    if (moved < 0 && left > 8) pinned.current = false;
-    else if (left <= 1 || (left < NEAR && moved > 0)) pinned.current = true;
-    last.current = box.scrollTop;
+    // Even a one-pixel step can be the start of a trackpad gesture.
+    pinned.current = left <= 0 || (moved > 0 && left <= 1);
+    last.current = top;
     up.current = moved < 0;
     // The held item moved by as much as the person scrolled. Anything more is the layout's doing, and settle undoes it.
     if (held.current) held.current.top -= moved;
-  }, [scroller]);
+    return left;
+  }, [scroller, stop]);
 
-  // settle runs after every change of size and every scroll, before the window paints: it goes
+  // settle runs after every change of size, before the window paints: it goes
   // back to the end, or puts the held item back where it belongs.
   const settle = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
-    notice();
+    let left = notice();
     const now = held.current;
     if (pinned.current) {
       held.current = null;
-      box.scrollTop = box.scrollHeight;
+      // Writing scrollTop during native scrolling can interrupt momentum. Jump to latest heads for the end as it moves.
+      if (!glide.current && left > 0) {
+        box.scrollTop = box.scrollHeight;
+        left = 0;
+      }
     } else if (now?.item.isConnected) {
       const edge = box.getBoundingClientRect().top;
       const moved = now.item.getBoundingClientRect().top - edge - now.top;
@@ -87,13 +109,14 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
         box.scrollTop += moved;
         // At either end the conversation cannot move that far. Where the item is now is where it stays.
         now.top = now.item.getBoundingClientRect().top - edge;
+        left = box.scrollHeight - box.scrollTop - box.clientHeight;
       }
     } else {
       choose(false);
     }
     // What was moved here is not the person's doing.
     last.current = box.scrollTop;
-    setAway(!pinned.current && box.scrollHeight - box.scrollTop - box.clientHeight > FAR);
+    setAway(!pinned.current && left > FAR);
   }, [scroller, notice, choose]);
 
   useEffect(() => {
@@ -101,8 +124,12 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     const inner = column.current;
     if (!box || !inner) return;
     const onScroll = () => {
-      settle();
-      if (pinned.current) return;
+      const left = notice();
+      setAway(!pinned.current && left > FAR);
+      if (pinned.current) {
+        held.current = null;
+        return;
+      }
       // An item that has left the screen cannot keep the place. Another one takes over.
       const { top: edge, bottom: end } = box.getBoundingClientRect();
       const place = held.current?.item.getBoundingClientRect();
@@ -112,6 +139,7 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     };
     // The wheel says so at once: a slow scroll up must not be pulled back by text that is still arriving.
     const onWheel = (event: WheelEvent) => {
+      if (event.deltaY !== 0) stop();
       if (event.deltaY < 0 && box.scrollTop > 0) pinned.current = false;
     };
     const observer = new ResizeObserver(settle);
@@ -119,24 +147,64 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     observer.observe(inner);
     box.addEventListener("scroll", onScroll, { passive: true });
     box.addEventListener("wheel", onWheel, { passive: true });
+    // Dragging the scroll bar or a key that scrolls takes over from Jump to latest too.
+    box.addEventListener("pointerdown", stop, { passive: true });
+    box.addEventListener("keydown", stop);
     return () => {
       clearTimeout(calm.current);
+      stop();
       observer.disconnect();
       box.removeEventListener("scroll", onScroll);
       box.removeEventListener("wheel", onWheel);
+      box.removeEventListener("pointerdown", stop);
+      box.removeEventListener("keydown", stop);
     };
-  }, [scroller, column, settle, choose]);
+  }, [scroller, column, settle, choose, notice, stop]);
 
-  // latest goes to the end of the conversation and follows it again.
+  // latest goes to the end of the conversation and follows it again. It moves there, quickly at
+  // first and slowing into place, from at most a screen and a half away; with Reduce Motion it is
+  // there at once. The end can move while it goes, as text arrives, so each frame heads for where
+  // the end is then. The motion is drawn as often as the display refreshes.
   const latest = useCallback(() => {
     const box = scroller.current;
     if (!box) return;
+    stop();
     pinned.current = true;
     held.current = null;
-    box.scrollTop = box.scrollHeight;
-    last.current = box.scrollTop;
     setAway(false);
-  }, [scroller]);
+    const end = () => box.scrollHeight - box.clientHeight;
+    const arrive = () => {
+      stop();
+      box.scrollTop = box.scrollHeight;
+      last.current = box.scrollTop;
+    };
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches || end() - box.scrollTop <= 1) return arrive();
+    const reach = box.clientHeight * GLIDE;
+    if (end() - box.scrollTop > reach) box.scrollTop = end() - reach;
+    const from = box.scrollTop;
+    // Long enough to follow with the eye, short enough not to wait for: about a quarter to two fifths of a second.
+    const duration = 220 + Math.min(1, (end() - from) / reach) * 180;
+    let start = 0;
+    // Scroll events wait for the window to be drawn, so the glide checks for itself whether it was moved up.
+    const taken = () => box.scrollTop < last.current - 0.5;
+    const step = (now: number) => {
+      if (taken()) return stop();
+      if (!start) start = now;
+      const t = Math.min(1, (now - start) / duration);
+      if (t === 1) return arrive();
+      box.scrollTop = from + (end() - from) * (1 - (1 - t) ** 3);
+      last.current = box.scrollTop;
+      glide.current = requestAnimationFrame(step);
+    };
+    last.current = box.scrollTop;
+    glide.current = requestAnimationFrame(step);
+    // A hidden window draws no frames, and the conversation must still end up at the end.
+    done.current = window.setTimeout(() => {
+      if (!glide.current) return;
+      if (taken()) stop();
+      else arrive();
+    }, duration + 200);
+  }, [scroller, stop]);
 
   // reveal brings a place in the text into view and stays there. Items between here and there take
   // their real height as they are first drawn, so the place is checked again over the next frames.
@@ -144,6 +212,7 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     (range: Range, tries = 4) => {
       const box = scroller.current;
       if (!box || !range.startContainer.isConnected) return;
+      stop();
       pinned.current = false;
       const view = box.getBoundingClientRect();
       let at = range.getBoundingClientRect();
@@ -157,7 +226,7 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
       choose(false);
       if (tries > 1) requestAnimationFrame(() => reveal(range, tries - 1));
     },
-    [scroller, choose],
+    [scroller, choose, stop],
   );
 
   return { away, latest, reveal };

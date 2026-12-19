@@ -82,6 +82,56 @@ func TestASessionThatSkipsPermissionsSaysSo(t *testing.T) {
 	}
 }
 
+// A running Antigravity session offers Skip permissions in its mode list (out
+// of the Shift+Tab cycle). Picking it auto-approves any waiting and subsequent
+// tool permission requests, and switching back restores prompts.
+func TestSkipPermissionsCanBeToggledInARunningSession(t *testing.T) {
+	c, _, typed := resting(t, 0)
+	told := &modeRecord{}
+	c.to = told
+	c.took([]byte(strings.Replace(options, "%s", "accept-edits", 1)))
+	offered := told.modes[len(told.modes)-1]
+	if slices.Contains(offered.Cycle, proceeding) {
+		t.Fatalf("Shift+Tab cycle should not include Skip permissions: %q", offered.Cycle)
+	}
+	if !slices.ContainsFunc(offered.Options, func(m chat.Mode) bool { return m.ID == proceeding && m.Open && m.Confirm != nil }) {
+		t.Fatalf("running session options missing Skip permissions: %+v", offered.Options)
+	}
+	// A pending tool permission ask is waiting.
+	c.read([]byte(`{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"` + conversation + `","toolCall":{"toolCallId":"call_1","name":"run_command","kind":"execute","title":"rm -rf tmp","rawInput":{"CommandLine":"rm -rf tmp"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":10}`))
+	if len(c.asks) != 1 {
+		t.Fatalf("expected 1 pending ask, got %d", len(c.asks))
+	}
+	typed.Reset()
+	if err := c.SetMode(proceeding); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.asks) != 0 || !strings.Contains(typed.String(), `"optionId":"allow"`) {
+		t.Fatalf("pending ask was not auto-approved: asks=%d wrote=%q", len(c.asks), typed.String())
+	}
+	if got := told.modes[len(told.modes)-1].Current; got != proceeding {
+		t.Fatalf("current mode = %q, want %q", got, proceeding)
+	}
+	// Subsequent tool permission requests are auto-approved without blocking.
+	typed.Reset()
+	c.read([]byte(`{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"` + conversation + `","toolCall":{"toolCallId":"call_2","name":"run_command","kind":"execute","title":"git status","rawInput":{"CommandLine":"git status"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":11}`))
+	if len(c.asks) != 0 || !strings.Contains(typed.String(), `"id":11`) || !strings.Contains(typed.String(), `"optionId":"allow"`) {
+		t.Fatalf("subsequent permission request was not auto-approved: asks=%d wrote=%q", len(c.asks), typed.String())
+	}
+	// Switching back to the current agy mode disables skipping without blocking.
+	typed.Reset()
+	if err := c.SetMode("accept-edits"); err != nil {
+		t.Fatal(err)
+	}
+	if got := told.modes[len(told.modes)-1].Current; got != "accept-edits" {
+		t.Fatalf("after leaving Skip permissions, current mode = %q, want accept-edits", got)
+	}
+	c.read([]byte(`{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"` + conversation + `","toolCall":{"toolCallId":"call_3","name":"run_command","kind":"execute","title":"echo hi","rawInput":{"CommandLine":"echo hi"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":12}`))
+	if len(c.asks) != 1 {
+		t.Fatalf("expected permission prompt again after leaving Skip permissions, got asks=%d", len(c.asks))
+	}
+}
+
 // agy answers with the conversations of every folder. Only those of the
 // folder asked about are listed, newest first.
 func TestAgysOwnConversationsForAFolderAreListed(t *testing.T) {

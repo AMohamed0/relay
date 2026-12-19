@@ -7,9 +7,9 @@ import { useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
 import { RelayInboxChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import type { Allowance, InboxItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
-export type { Allowance, InboxItem, Proposal, Provider, Repository, Session, Task, Workspace };
+export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace };
 
 // Update is what Go answers when asked whether a newer Relay exists.
 export type Update = Awaited<ReturnType<typeof Settings.CheckUpdate>>;
@@ -42,8 +42,13 @@ export type State = Layout & {
   providers: Provider[];
   // repos holds what Git says about each workspace folder, by workspace ID.
   repos: Record<string, Repository>;
+  // folders holds what Git says about each session's own worktree, by session ID,
+  // compared with the commit the worktree started from. Null means it could not be read.
+  folders: Record<string, Repository | null>;
   // inbox holds every report from a delegation, newest first.
   inbox: InboxItem[];
+  // incidents holds deduplicated recovery and PR alerts, newest first.
+  incidents: IncidentItem[];
   // proposals are delegations a session asked for that wait for a yes.
   proposals: Proposal[];
   // reports counts the times Go said the inbox or a task changed. A page that reads something Go
@@ -90,7 +95,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, inbox: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -151,7 +156,20 @@ function merge(changed: Session) {
   set({ sessions: before ? state.sessions.map((one) => (one.id === changed.id ? changed : one)) : [...state.sessions, changed] });
   // A turn that ends, or a program that stops, may have changed files.
   const wasBusy = !before || before.status === "working" || before.live !== changed.live;
-  if (wasBusy && changed.status !== "working") void refreshRepo(changed.workspace);
+  if (wasBusy && changed.status !== "working") {
+    if (changed.worktree) void refreshFolder(changed.id);
+    else void refreshRepo(changed.workspace);
+  }
+}
+
+// refreshFolder asks Git about one session's own worktree again.
+async function refreshFolder(session: string) {
+  try {
+    const folder = await Repositories.SessionStatus(session);
+    set({ folders: { ...state.folders, [session]: folder } });
+  } catch {
+    set({ folders: { ...state.folders, [session]: null } });
+  }
 }
 
 // refreshRepo asks Git about one workspace again. A folder that is not a
@@ -170,8 +188,8 @@ async function refreshRepo(workspace: string) {
 // after anything this window or the relay command does to a task.
 async function refreshInbox() {
   try {
-    const [inbox, proposals] = await Promise.all([Tasks.Inbox(), Tasks.Proposals()]);
-    set({ inbox, proposals });
+    const [inbox, incidents, proposals] = await Promise.all([Tasks.Inbox(), Tasks.Incidents(), Tasks.Proposals()]);
+    set({ inbox, incidents, proposals });
   } catch {
     // The inbox on screen stays until the next change brings a fresh one.
   }
@@ -197,10 +215,10 @@ export async function load() {
     window.addEventListener("relay:check-updates", () => void actions.checkUpdates());
   }
   try {
-    const [workspaces, sessions, providers, inbox, proposals] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Proposals()]);
+    const [workspaces, sessions, providers, inbox, incidents, proposals] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Incidents(), Tasks.Proposals()]);
     const workspace = workspaces.some((w) => w.id === state.workspace) ? state.workspace : (workspaces[0]?.id ?? null);
     const provider = providers.find((p) => p.id === state.provider && p.installed) ?? providers.find((p) => p.installed);
-    set({ workspaces, sessions, providers, inbox, proposals, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
+    set({ workspaces, sessions, providers, inbox, incidents, proposals, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
     for (const one of workspaces) void refreshRepo(one.id);
     // Limits are an extra: the window opens without them, and shows them once they are read.
     void Usage.List().then(
@@ -221,6 +239,7 @@ export const firstCommands = new Map<string, FirstCommand>();
 export const actions = {
   reload: load,
   refreshRepo,
+  refreshFolder,
   // show switches the middle of the window to a page, or back to the workspace.
   show(screen: string) {
     set({ screen });
@@ -270,6 +289,11 @@ export const actions = {
     set({ provider: id });
   },
   // autopilot turns Autopilot on or off for a workspace.
+  // setSetup saves the command run once in each new session folder of a workspace.
+  async setSetup(workspace: string, command: string) {
+    const changed = await Workspaces.SetSetup(workspace, command);
+    set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
+  },
   async autopilot(workspace: string, on: boolean) {
     const changed = await Autopilot.Set(workspace, on);
     set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
@@ -311,11 +335,11 @@ export const actions = {
   },
   // An empty model or effort means the provider's default.
   // A conversation is one the person had with the provider before, which the session carries on.
-  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string; conversation?: string; title?: string }, command?: FirstCommand, draft?: import("../bindings/github.com/AMohamed0/relay/internal/chat").Draft) {
+  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string; conversation?: string; title?: string; ownFolder?: boolean }, command?: FirstCommand, draft?: import("../bindings/github.com/AMohamed0/relay/internal/chat").Draft) {
     const prompt = request.prompt.trim();
     const named = (request.title ?? prompt).trim();
     const title = named.length > 48 ? named.slice(0, 47).trimEnd() + "…" : named;
-    const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", prompt: command || draft ? "" : prompt, title });
+    const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", ownFolder: request.ownFolder ?? false, prompt: command || draft ? "" : prompt, title });
     if (command) firstCommands.set(started.id, command);
     if (draft) firstDrafts.set(started.id, draft);
     merge(started);
@@ -380,5 +404,27 @@ export const actions = {
   },
   async decline(id: number) {
     await Tasks.Decline(id);
+  },
+  async resumeIncident(id: string, confirm: boolean) {
+    merge(await Tasks.ResumeIncident(id, confirm));
+  },
+  async fixPRIncident(id: string) {
+    merge(await Tasks.FixPRIncident(id));
+  },
+  async addressPRFeedback(id: string) {
+    merge(await Tasks.AddressPRFeedback(id));
+  },
+  async resolveIncident(id: string) {
+    await Tasks.ResolveIncident(id);
+  },
+  async removeIncidentFolder(id: string, discard: boolean) {
+    await Tasks.RemoveIncidentFolder(id, discard);
+  },
+  async removeFolder(session: string, discard: boolean) {
+    await Sessions.RemoveFolder(session, discard);
+    void refreshFolder(session);
+  },
+  async markIncidentRead(id: string) {
+    await Tasks.MarkIncidentRead(id);
   },
 };

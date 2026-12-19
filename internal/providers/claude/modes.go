@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 
@@ -14,6 +15,11 @@ import (
 // Relay starts a session in it only when the person picked it for that
 // session, and never by itself.
 const skipping = "bypassPermissions"
+
+// allowSkippingFlag lets a running Claude Code session switch into
+// bypassPermissions if the person explicitly picks it later, without enabling
+// bypassPermissions at startup.
+const allowSkippingFlag = "--allow-dangerously-skip-permissions"
 
 // Open reports whether a permission mode skips Claude Code's own checks.
 func Open(mode string) bool { return mode == skipping }
@@ -58,16 +64,21 @@ func named(mode string) string {
 }
 
 // modes lists what the person can change the permission mode to, as Claude
-// Code's terminal offers it. Bypass permissions is on offer only in a
-// session that was started with it: Claude Code refuses it anywhere else.
+// Code's terminal offers it. Bypass permissions is always offered in the list
+// (with its confirmation warning) so a running session can enter it, and is
+// part of the Shift+Tab cycle only when started in or currently in it.
 // Don't ask is no part of the cycle, and is listed only while it is the mode.
 func (c *Chat) modes(current string) chat.Modes {
 	out := chat.Modes{Current: current, Key: "(shift+tab to cycle)"}
 	for _, m := range described {
-		switch {
-		case m.ID == skipping && !Open(c.Launch.Mode):
+		switch m.ID {
+		case skipping:
+			out.Options = append(out.Options, m)
+			if Open(c.Launch.Mode) || current == skipping {
+				out.Cycle = append(out.Cycle, m.ID)
+			}
 			continue
-		case m.ID == "dontAsk":
+		case "dontAsk":
 			if current == m.ID {
 				out.Options = append(out.Options, m)
 			}
@@ -87,9 +98,6 @@ func (c *Chat) SetMode(id string) error {
 	offered := c.modes(c.mode)
 	c.mu.Unlock()
 	if !slices.ContainsFunc(offered.Options, func(m chat.Mode) bool { return m.ID == id }) {
-		if Open(id) {
-			return errors.New("Claude Code enters bypass permissions only in a session that was started with it. Start a new session in that mode")
-		}
 		return errors.New("Claude Code has no permission mode named " + id)
 	}
 	return c.write(map[string]any{
@@ -107,9 +115,49 @@ func (c *Chat) moded(mode string) {
 	changed := c.mode != mode
 	c.mode = mode
 	modes := c.modes(mode)
+	var pending []struct {
+		key string
+		req request
+	}
+	if mode == skipping {
+		for _, key := range slices.Sorted(maps.Keys(c.asks)) {
+			req := c.asks[key]
+			if req.form != nil || req.tool == "AskUserQuestion" || req.tool == "ExitPlanMode" {
+				continue
+			}
+			pending = append(pending, struct {
+				key string
+				req request
+			}{key: key, req: req})
+			delete(c.asks, key)
+		}
+	}
 	c.mu.Unlock()
 	if changed {
 		chat.PublishModes(c.to, modes)
+	}
+	settled := false
+	for _, p := range pending {
+		err := c.write(map[string]any{"type": "control_response", "response": map[string]any{
+			"subtype": "success", "request_id": p.req.id,
+			"response": map[string]any{"behavior": "allow", "updatedInput": p.req.input},
+		}})
+		if err != nil {
+			c.mu.Lock()
+			c.asks[p.key] = p.req
+			c.mu.Unlock()
+			continue
+		}
+		c.settle(p.key, "Allowed (Bypass permissions)")
+		settled = true
+	}
+	if settled {
+		c.mu.Lock()
+		empty := len(c.asks) == 0
+		c.mu.Unlock()
+		if empty {
+			c.to.State(chat.State{Status: chat.StatusWorking})
+		}
 	}
 }
 

@@ -78,8 +78,10 @@ func selector(call *ast.CallExpr, pkg string, names ...string) bool {
 // the moment to ask what it runs and on whose word.
 func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	allowed := map[string]int{
+		"internal/chat/setup.go":                    1, // The workspace's setup command the person saved in Settings, once per new session folder, with a deadline and bounded output.
 		"internal/chat/shell.go":                    1, // The person's own command, typed after "!" in the message box, with a deadline and bounded output.
 		"internal/crash/monitor.go":                 1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
+		"internal/desktop/capture_darwin.go":        1, // macOS screencapture -i -x for an interactive region screenshot the person triggers.
 		"internal/desktop/pull.go":                  1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
 		"internal/integration/cli.go":               1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"internal/providers/claude/chat.go":         1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
@@ -124,11 +126,17 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	}
 }
 
-// Relay runs Git to look, and to make a worktree and branch for a worker that
-// writes. It never merges, pushes or deletes. The two places that run Git are
-// read for the commands they give it.
+// Relay runs Git to look, and to make a worktree and branch for a session
+// that writes. It never merges or pushes. It removes only a worktree it made:
+// with "worktree remove" and no --force once the work is in a merged pull
+// request, or with --force when the person asked to discard it; and the
+// branch only with "branch -d", which Git refuses while it holds unmerged
+// commits. A fork's folder is a copy of its source's: "stash create" only
+// writes an object of the source's changes, and "stash apply" puts them in
+// the new folder. The two places that run Git are read for the commands they
+// give it.
 func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
-	allowed := []string{"diff", "hash-object", "ls-files", "remote get-url", "rev-parse", "symbolic-ref", "worktree add"}
+	allowed := []string{"branch", "diff", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
 	_, files := source(t)
 	var used []string
 	// calls maps each file that runs Git to the function it runs it through.
@@ -253,17 +261,19 @@ func TestOnlyThePersonPutsASessionInAModeThatSkipsAProvidersChecks(t *testing.T)
 	// Each word that names a way around a provider's checks, and the files
 	// that may hold it: where that provider's own mode for it is defined
 	// and, for agy, where its switch is passed. Anywhere else, the word
-	// would be a second road to the same mode.
+	// would be a second road to the same mode. Git's --force is for one
+	// thing only: removing a worktree whose changes the person chose to
+	// discard.
 	skipping := map[string][]string{
 		"bypasspermissions":  {"internal/providers/claude/modes.go"},
 		"bypass-permissions": nil,
 		"danger-full-access": {"internal/providers/codex/modes.go"},
-		"dangerously":        {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go"},
-		"skip-permissions":   {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go"},
+		"dangerously":        {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go", "internal/providers/claude/modes.go"},
+		"skip-permissions":   {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go", "internal/providers/claude/modes.go"},
 		"always-proceed":     {"internal/providers/antigravity/modes.go"},
 		"yolo":               nil,
 		"--no-verify":        nil,
-		"--force":            nil,
+		"--force":            {"internal/task/task.go"},
 		"full-auto":          nil,
 	}
 	// started counts where a session is asked for with the person's own

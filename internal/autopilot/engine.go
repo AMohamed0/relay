@@ -25,6 +25,11 @@ type Engine struct {
 	Socket string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// RecoveryDelays overrides the increasing backoff schedule between automatic
+	// recovery attempts (defaults to 15s, 60s, 3m).
+	RecoveryDelays []time.Duration
+	// CheckPull verifies a linked PR immediately before automatic work.
+	CheckPull func(context.Context, storage.Incident) bool
 }
 
 // writes is the mode a session that takes work over is started in, for each
@@ -57,7 +62,14 @@ func (e *Engine) now() time.Time {
 // work to the next list. What it could not do, it returns, after trying
 // everything else.
 func (e *Engine) Settle(ctx context.Context) error {
-	return errors.Join(e.handOff(ctx), e.bringBack(ctx), e.review(ctx), e.moveUp(ctx))
+	return errors.Join(
+		e.handOff(ctx),
+		e.bringBack(ctx),
+		e.review(ctx),
+		e.moveUp(ctx),
+		e.recoverIncidents(ctx),
+		e.handlePRIncidents(ctx),
+	)
 }
 
 // on reports whether Autopilot is on for a workspace.
@@ -93,7 +105,9 @@ func modelOf(session storage.Session) Model {
 			return model
 		}
 	}
-	return Model{Name: session.Provider, Provider: session.Provider, ID: session.Model}
+	model := Model{Name: session.Provider, Provider: session.Provider, ID: session.Model}
+	model.Group = usage.ModelGroup(session.Provider, session.Model)
+	return model
 }
 
 // handOff moves each piece of work whose provider has no room left to the
@@ -126,6 +140,16 @@ func (e *Engine) handOff(ctx context.Context) error {
 				return err
 			}
 			on[session.Workspace] = workspace.Autopilot
+		}
+		last, found, err := e.Store.LatestEvent(ctx, session.ID)
+		if err != nil {
+			return err
+		}
+		if found && last.QuotaRejected() {
+			if err := e.rejected(ctx, session, standings, last, on[session.Workspace]); err != nil {
+				failed = append(failed, err)
+			}
+			continue
 		}
 		if !on[session.Workspace] {
 			continue
@@ -178,7 +202,48 @@ func charged(model Model, standings []usage.Standing) *usage.Reading {
 	return out
 }
 
+// A live worker may be out of quota even when the last reading still shows room.
+func (e *Engine) rejected(ctx context.Context, s storage.Session, standings []usage.Standing, last storage.Stored, on bool) error {
+	work, err := e.Store.Work(ctx, s.ID)
+	if err != nil {
+		return err
+	}
+	key := fmt.Sprintf("quota:%s:%d", s.ID, last.ID)
+	if work.Holder != s.ID {
+		if inc, err := e.Store.IncidentByKey(ctx, key); err == nil && inc.Status == storage.IncidentOpen {
+			return e.Store.ResolveIncident(ctx, inc.ID, e.now())
+		}
+		return nil
+	}
+	recent, err := e.Store.RecentSessionEvents(ctx, s.ID, 32)
+	if err != nil {
+		return err
+	}
+	_, uncertain := storage.InspectSideEffects(recent)
+	reason := "Autopilot is off. Choose another provider to continue."
+	if uncertain {
+		reason = "Check whether the last external action completed before handing off."
+	} else if on {
+		reason = "No eligible worker could take over. Check availability and pending approvals."
+	}
+	inc, _, err := e.Store.RecordIncident(ctx, storage.Incident{Key: key, Workspace: s.Workspace, Session: s.ID, Kind: storage.IncidentQuotaExhausted, Title: s.Title + " · Quota reached", Detail: reason, Created: e.now(), UncertainSideEffects: uncertain})
+	if err != nil || !on || uncertain || inc.Status != storage.IncidentOpen {
+		return err
+	}
+	if err := e.transfer(ctx, s, standings, true); err != nil {
+		return err
+	}
+	work, err = e.Store.Work(ctx, s.ID)
+	if err != nil || work.Holder == s.ID {
+		return err
+	}
+	return e.Store.ResolveIncident(ctx, inc.ID, e.now())
+}
+
 func (e *Engine) handOffOne(ctx context.Context, session storage.Session, standings []usage.Standing) error {
+	return e.transfer(ctx, session, standings, false)
+}
+func (e *Engine) transfer(ctx context.Context, session storage.Session, standings []usage.Standing, rejected bool) error {
 	work, err := e.Store.Work(ctx, session.ID)
 	if err != nil {
 		return err
@@ -210,7 +275,10 @@ func (e *Engine) handOffOne(ctx context.Context, session storage.Session, standi
 	if count >= MaxHandoffs {
 		return e.stop(ctx, session.Workspace, fmt.Sprintf("%q has been handed on %d times. Relay stopped and left it with %s", session.Title, count, session.Provider))
 	}
-	next, err := PickAmong(role, standings, "", e.Router.Tasks.Launcher.Installed)
+	installed := e.Router.Tasks.Launcher.Installed
+	next, err := PickAmong(role, standings, "", func(provider string) bool {
+		return (!rejected || provider != session.Provider) && (installed == nil || installed(provider))
+	})
 	if err != nil {
 		var blocked *ErrBlocked
 		if errors.As(err, &blocked) {
@@ -228,6 +296,9 @@ func (e *Engine) handOffOne(ctx context.Context, session storage.Session, standi
 	}
 	preview, err := e.Handoffs.Preview(ctx, handoff.Request{Session: session.ID, Provider: next.Provider, Model: next.ID, Mode: receiverMode(session, next.Provider)})
 	if err != nil {
+		return err
+	}
+	if enabled, err := e.on(ctx, session.Workspace); err != nil || !enabled {
 		return err
 	}
 	done, err := e.Handoffs.Approve(ctx, preview.ID)

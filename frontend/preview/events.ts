@@ -5,3 +5,5 @@ export const RelayInboxChanged = "relay:inbox-changed";
 export const RelayUsageChanged = "relay:usage-changed";
 export const RelayVoiceUpdated = "relay:voice-updated";
 export const RelayFocusSession = "relay:focus-session";
+export const RelayFilesDropped = "relay:files-dropped";
+export const RelayPullChanged = "relay:pull-changed";

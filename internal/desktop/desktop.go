@@ -5,6 +5,7 @@
 package desktop
 
 import (
+	"context"
 	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -36,6 +37,12 @@ const (
 	VoiceUpdated = "relay:voice-updated"
 	// FocusSession asks the window to select the session a notification was for.
 	FocusSession = "relay:focus-session"
+	// FilesDropped delivers files or images dropped onto the macOS window,
+	// including macOS floating screenshot thumbnail file promises.
+	FilesDropped = "relay:files-dropped"
+	// PullChanged carries updated PR state from Go's background PR monitor to
+	// the inspector card so the window never duplicates polling.
+	PullChanged = "relay:pull-changed"
 )
 
 func init() {
@@ -46,6 +53,8 @@ func init() {
 	application.RegisterEvent[[]Allowance](UsageChanged)
 	application.RegisterEvent[VoiceEvent](VoiceUpdated)
 	application.RegisterEvent[string](FocusSession)
+	application.RegisterEvent[DroppedFiles](FilesDropped)
+	application.RegisterEvent[PullUpdate](PullChanged)
 }
 
 // Backend is what the services share.
@@ -64,6 +73,16 @@ type Backend struct {
 	Read func()
 	// ChooseAudio opens the native file picker for a custom notification sound.
 	ChooseAudio func() (string, error)
+	// Capture overrides interactive screenshot capture in tests.
+	Capture func(ctx context.Context) (CaptureResult, error)
+	// Clipboard overrides native clipboard image reading in tests.
+	Clipboard func(ctx context.Context) (CaptureResult, error)
+	// PullMonitor polls task-linked GitHub PRs in Go and shares results with the inspector.
+	PullMonitor *PullMonitor
+	// SettingsChanged wakes background watchers when GitHub or Autopilot settings change.
+	SettingsChanged func()
+	// OnCoreExit is called when Core reports a terminal finished, removed, or reconnected.
+	OnCoreExit func()
 
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.

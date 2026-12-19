@@ -37,6 +37,16 @@ type alerts struct {
 	last map[string]string
 }
 
+// Hidden is used by the smoke harness only. Hiding a regular window at
+// runtime must continue to deliver the person's chosen alerts.
+func (o Options) sessionAlerts(prefs *integration.Preferences) *alerts {
+	a := newAlerts()
+	if !o.Hidden {
+		a.preferences = prefs
+	}
+	return a
+}
+
 func newAlerts() *alerts {
 	return &alerts{
 		service: notifications.New(),
@@ -62,7 +72,7 @@ func (a *alerts) observe(s desktop.Session) {
 		}()
 	}
 	if !a.focused.Load() && a.ready.Load() {
-		go a.send(s, state, playSound)
+		go a.send(s, state)
 	}
 }
 
@@ -149,25 +159,26 @@ func describe(state string) (kind, body string) {
 	return "attention", "Needs your attention"
 }
 
-func (a *alerts) send(s desktop.Session, state string, silent bool) {
-	if !a.allowed() {
-		return
-	}
+func banner(s desktop.Session, state string) notifications.NotificationOptions {
 	kind, body := describe(state)
 	title := strings.TrimSpace(s.Title)
 	if title == "" {
 		title = "Relay session"
 	}
-	opts := notifications.NotificationOptions{
+	return notifications.NotificationOptions{
+		// Relay owns audio playback, including the decision to stay silent.
+		Sound: &notifications.NotificationSound{Silent: true},
 		ID:    "relay-" + kind + "-" + s.ID,
 		Title: title,
 		Body:  body,
 		Data:  map[string]any{"session": s.ID},
 	}
-	if silent {
-		opts.Sound = &notifications.NotificationSound{Silent: true}
+}
+func (a *alerts) send(s desktop.Session, state string) {
+	if !a.allowed() {
+		return
 	}
-	err := a.service.SendNotification(opts)
+	err := a.service.SendNotification(banner(s, state))
 	if err != nil {
 		log.Printf("showing a notification: %v", err)
 	}

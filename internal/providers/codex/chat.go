@@ -1103,10 +1103,25 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 		if when == began || json.Unmarshal(raw, &m) != nil {
 			return
 		}
+		imageTotal := 0
+		for _, part := range m.Content {
+			if part.Type == "image" {
+				imageTotal++
+			}
+		}
+		imageIndex := 0
 		var parts []string
 		for _, part := range m.Content {
-			if part.Type == "text" {
+			switch part.Type {
+			case "text":
 				parts = append(parts, part.Text)
+			case "image":
+				imageIndex++
+				if imageTotal > 1 {
+					parts = append(parts, fmt.Sprintf("[Image #%d]", imageIndex))
+				} else {
+					parts = append(parts, "[Image]")
+				}
 			}
 		}
 		text := strings.Join(parts, "\n")

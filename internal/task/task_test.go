@@ -284,6 +284,10 @@ func TestAWritingTaskGetsAWorktreeOfItsOwn(t *testing.T) {
 	if err != nil || tree.Writer != attempt.Session || tree.Branch != "relay/"+task.ID || tree.Workspace != "w-1" {
 		t.Errorf("worktree = %+v, %v; want it owned by the worker", tree, err)
 	}
+	// It records the commit it was made from, so its changes are only its own.
+	if head := b.run(t, b.workspace.Path, "rev-parse", "HEAD"); tree.Base != head {
+		t.Errorf("worktree base = %q, want the workspace's commit %s", tree.Base, head)
+	}
 	// The folder is a real worktree of the workspace, on the task's own branch.
 	if branch := b.run(t, task.Worktree, "symbolic-ref", "--short", "HEAD"); branch != "relay/"+task.ID {
 		t.Errorf("the worktree is on %s, want relay/%s", branch, task.ID)

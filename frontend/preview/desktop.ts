@@ -26,9 +26,9 @@ const session = (id: string, workspace: string, provider: string, title: string,
 // "Field notes" was added and never trusted, so its New session form asks first.
 const legacy = new URLSearchParams(location.search).has("legacy");
 const workspaces = [
-  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, trusted: true },
-  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, trusted: true },
-  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, trusted: false },
+  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, trusted: true, setup: "cd frontend && npm ci --no-audit --no-fund" },
+  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, trusted: true, setup: "" },
+  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, trusted: false, setup: "" },
 ];
 
 let sessions: Session[] = [
@@ -115,6 +115,12 @@ const change = (id: string, patch: Partial<Session>) => {
 
 export const Workspaces = {
   List: () => later(workspaces),
+  SetSetup: (id: string, command: string) => {
+    const one = workspaces.find((w) => w.id === id);
+    if (!one) return Promise.reject(new Error("That workspace is no longer in Relay."));
+    one.setup = command.trim();
+    return later({ ...one });
+  },
   Preview: (r: { folder: string; create: boolean; name: string }) => {
     const folder = r.folder.trim().replace(/\/+$/, "").replace(/^~/, "/Users/sam");
     if (!folder.startsWith("/")) return later({ path: "", name: "", problem: "Use an absolute folder path starting with ~/ or /." });
@@ -142,13 +148,18 @@ export const Workspaces = {
   },
   ChooseFolder: () => later("/Users/sam/Developer/atlas"),
   Reveal: (_id: string, _task: string) => later(undefined),
+  RevealSession: (_session: string) => later(undefined),
 };
 
 export const Sessions = {
   List: () => later(sessions),
-  Start: (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt?: string }) => {
+  RemoveFolder: (_id: string, _discard: boolean) => later(undefined),
+  Start: (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt?: string; ownFolder?: boolean }) => {
     if (!workspaces.find((w) => w.id === r.workspace)?.trusted) return Promise.reject(new Error("Trust this folder before starting a session in it."));
-    const made = { ...session("a1b2c3d4e5f600" + String(sessions.length + 1).padStart(2, "0"), r.workspace, r.provider, r.title, r.mode, "working", 0), model: r.model, effort: r.effort };
+    const id = "a1b2c3d4e5f600" + String(sessions.length + 1).padStart(2, "0");
+    const slug = r.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "session";
+    const tree = r.ownFolder ? { worktree: "/Users/sam/Library/Application Support/Relay/worktrees/" + r.workspace + "/" + id, branch: "relay/" + slug + "-" + id.slice(0, 6) } : {};
+    const made = { ...session(id, r.workspace, r.provider, r.title, r.mode, "working", 0, tree), model: r.model, effort: r.effort };
     sessions = [...sessions, made];
     if (r.prompt) chats.begin(made.id, r.prompt);
     return later(made);
@@ -273,9 +284,18 @@ export const Tasks = {
     told();
     return later(undefined);
   },
+  Incidents: () => later([]),
+  ResumeIncident: (_id: string, _confirm: boolean) => later(sessions[0]),
+  FixPRIncident: (_id: string) => later(sessions[0]),
+  AddressPRFeedback: (_id: string) => later(sessions[0]),
+  ResolveIncident: (_id: string) => later(undefined),
+  RemoveIncidentFolder: (_id: string, _discard: boolean) => later(undefined),
+  MarkIncidentRead: (_id: string) => later(undefined),
 };
 
 export const Repositories = {
+  LinkPullRequest: (workspace: string, task: string) => Repositories.PullRequest(workspace, task),
+  RefreshPullRequest: (workspace: string, task: string) => Repositories.PullRequest(workspace, task),
   PullRequest: (workspace: string, task: string) => {
     if (preferences.githubMode === "off") return later({ pull: null, problem: "GitHub access is off. Turn it on in Settings to see pull requests." });
     if (workspace === "w2") return later({ pull: null, problem: "GitHub did not answer. Check the connection, then try again." });
@@ -295,8 +315,18 @@ export const Repositories = {
     }
     return later({ pull: null, problem: "" });
   },
+  SessionPullRequest: (_session: string, _refresh: boolean) => later({ pull: null, problem: "" }),
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
+  SessionStatus: (_session: string) =>
+    later({
+      repository: true, branch: "relay/3f9c2a7d41b06e58",
+      files: [
+        { path: "internal/desktop/pull_monitor_test.go", kind: "modified", added: 18, removed: 4 },
+        { path: "internal/desktop/pull_monitor.go", kind: "modified", added: 6, removed: 2 },
+      ],
+    }),
+  SessionDiff: (_session: string, _path: string) => later(diff),
 };
 
 const chip = (name: string, provider: string, left: number, next = false) => ({ name, provider, next, known: true, left, low: left <= 10 && left > 0, blocked: left <= 0 });

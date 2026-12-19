@@ -3,6 +3,7 @@ package usage
 import (
 	"cmp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -113,4 +114,17 @@ func Standings(readings []Reading, now time.Time) []Standing {
 		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.Group, b.Group))
 	})
 	return out
+}
+
+// ModelGroup maps the resolved provider ID to its independent allowance.
+func ModelGroup(provider, model string) string {
+	if provider == "antigravity" {
+		switch {
+		case strings.HasPrefix(model, "gemini-"):
+			return "Gemini Models"
+		case strings.HasPrefix(model, "claude-"), strings.HasPrefix(model, "gpt-"):
+			return "Claude and GPT models"
+		}
+	}
+	return ""
 }

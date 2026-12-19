@@ -61,6 +61,8 @@ type Handoffs struct {
 
 // Request describes a handoff to a new session.
 type Request struct {
+	// ConfirmedOpen is set only after a person accepts the permission warning for this receiver.
+	ConfirmedOpen bool
 	// Session is the session that holds the work.
 	Session string
 	// Provider is the provider whose new session takes the work over.
@@ -98,7 +100,7 @@ func (h *Handoffs) Preview(ctx context.Context, r Request) (storage.Handoff, err
 	// A provider or mode Relay cannot start is refused here, before the
 	// person is shown anything to approve.
 	receiver, err := h.Launcher.Prepare(ctx, session.Request{
-		Workspace: sender.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Mode: r.Mode, Effort: r.Effort,
+		Open: !h.Auto && r.ConfirmedOpen && r.Provider == "codex", Workspace: sender.Workspace, Provider: r.Provider, Title: title, Model: r.Model, Mode: r.Mode, Effort: r.Effort,
 	})
 	if err != nil {
 		return storage.Handoff{}, err

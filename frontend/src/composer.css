@@ -2,6 +2,7 @@
    with the first screen. The card itself is styled in design.css. */
 .pane .composer,.blank .composer{position:relative}
 .pane .composer:focus-within{border-color:var(--focus)}
+.composer.dropping{border-color:var(--focus);box-shadow:0 0 0 2px color-mix(in srgb,var(--focus) 28%,transparent)}
 
 /* The box grows with its text up to a limit, then scrolls inside itself. */
 .composer .field{display:block;width:100%;min-height:21px;max-height:200px;margin:0;padding:3px 0;resize:none;overflow-y:auto;background:none;border:0;outline:0;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word}
@@ -10,11 +11,19 @@
 .blank .prompt b{padding-top:3px}
 .composer .between{flex-wrap:wrap;gap:8px 14px}
 .composer .draftfiles{display:flex;flex-wrap:wrap;gap:6px;margin:7px 0 0;padding:0;list-style:none}
-.draftfiles li{display:flex;gap:5px;align-items:center;max-width:min(270px,100%);border:1px solid var(--card-line);border-radius:7px;padding:2px 4px 2px 6px;font-size:12px;background:var(--tab)}
+.draftfiles li{display:flex;gap:6px;align-items:center;max-width:min(270px,100%);border:1px solid var(--card-line);border-radius:7px;padding:3px 4px 3px 6px;font-size:12px;background:var(--tab)}
+.draftfiles li.img{padding:3px 4px 3px 4px}
+.draftfiles .thumb{width:28px;height:28px;object-fit:cover;border-radius:5px;border:1px solid var(--line);flex:none;background:var(--bg)}
+.draftfiles .imgnum{flex:none;font:600 11px/1 var(--code);font-style:normal;color:var(--muted);background:var(--soft);border-radius:4px;padding:2px 4px}
 .draftfiles li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .draftfiles button{display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding:0;color:var(--muted);border:0;border-radius:5px;background:transparent;flex:none}
 .draftfiles button:hover{background:var(--soft);color:var(--text)}
-.composer .attach{flex:none}
+.composer .attach{position:relative;flex:none}
+.attachmenu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;min-width:168px;padding:4px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:2px}
+.blank .attachmenu{top:calc(100% + 6px);bottom:auto}
+body.light .attachmenu{box-shadow:0 10px 24px rgba(32,32,30,.12)}
+.attachmenu button{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 9px;border:0;border-radius:7px;background:transparent;color:var(--fg);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap}
+.attachmenu button:hover:not(:disabled),.attachmenu button:focus-visible{background:var(--soft);color:var(--text);outline:0}
 .composer .between .steer{padding-inline:8px;height:26px;font-size:11px}
 .composer .references li .icon{flex:none}
 /* The placeholder says why the box is held. It keeps to one line, and a narrow pane cuts it with dots. */
@@ -55,6 +64,7 @@ body.light .slash{box-shadow:0 10px 24px rgba(32,32,30,.12)}
 .slash.modes li b{font-family:inherit;max-width:38%}
 .slash.modes li.open b{color:var(--orange)}
 .slash .modetitle{margin:0;padding:6px 9px 5px;font-size:12px;font-weight:600;color:var(--muted)}
+dialog .slash.modewarn{position:static;box-shadow:none}
 .slash.modewarn{padding:14px 16px 13px}
 .slash.modewarn h3{margin:0 0 8px;font-size:13.5px;font-weight:650;color:var(--orange)}
 .slash.modewarn p{margin:0 0 8px;font-size:13px;line-height:1.5;color:var(--fg)}

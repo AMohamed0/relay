@@ -591,6 +591,13 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 		if json.Unmarshal(body.Content, &blocks) != nil {
 			return
 		}
+		imageTotal := 0
+		for _, b := range blocks {
+			if b.Type == "image" {
+				imageTotal++
+			}
+		}
+		imageIndex := 0
 		var parts []string
 		for _, b := range blocks {
 			if b.Type == "tool_result" {
@@ -600,7 +607,10 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 				}
 				c.returned(conversation, b, result, line, live)
 			} else if !m.Sidechain && m.Parent == "" {
-				if shown := displayBlock(b); shown != "" {
+				if b.Type == "image" {
+					imageIndex++
+				}
+				if shown := displayBlock(b, imageIndex, imageTotal); shown != "" {
 					parts = append(parts, shown)
 				}
 			}

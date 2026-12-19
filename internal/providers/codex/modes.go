@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -158,9 +159,54 @@ func (c *Chat) SetMode(id string) error {
 		c.mu.Lock()
 		c.permission = one.ID
 		c.mu.Unlock()
+		if Open(one.ID) {
+			c.approvePending()
+		}
 		c.publishModes()
 		c.note("", "Permissions updated to "+one.Label, false)
 	})
+}
+
+// approvePending auto-approves any waiting tool permission requests once the
+// person switches a running Codex session to Full Access, leaving user input
+// questions and MCP elicitations untouched.
+func (c *Chat) approvePending() {
+	type pendingAsk struct {
+		key string
+		req request
+	}
+	c.mu.Lock()
+	var pending []pendingAsk
+	for _, key := range slices.Sorted(maps.Keys(c.asks)) {
+		req := c.asks[key]
+		if req.method == "mcpServer/elicitation/request" || req.method == "item/tool/requestUserInput" {
+			continue
+		}
+		pending = append(pending, pendingAsk{key: key, req: req})
+		delete(c.asks, key)
+	}
+	c.mu.Unlock()
+	settled := false
+	for _, p := range pending {
+		result, _ := p.req.answer(chat.Command{Option: optionAllow})
+		if result == nil {
+			c.mu.Lock()
+			c.asks[p.key] = p.req
+			c.mu.Unlock()
+			continue
+		}
+		if err := c.write(reply{ID: p.req.id, Result: result}); err != nil {
+			c.mu.Lock()
+			c.asks[p.key] = p.req
+			c.mu.Unlock()
+			continue
+		}
+		c.settle(p.key, "Allowed (Full Access)")
+		settled = true
+	}
+	if settled {
+		c.resume()
+	}
 }
 
 // reviewing asks Codex whether it can review approvals itself, which is
@@ -394,6 +440,13 @@ func (c *Chat) queueChanged() {
 		var queued []chat.Queued
 		for _, one := range list.Data {
 			var parts []string
+			unnamed := map[string]int{}
+			for _, piece := range one.Input {
+				if piece.Type != "text" && piece.Name == "" {
+					unnamed[piece.Type]++
+				}
+			}
+			seen := map[string]int{}
 			for _, piece := range one.Input {
 				switch {
 				case piece.Type == "text" && strings.TrimSpace(piece.Text) != "":
@@ -401,7 +454,12 @@ func (c *Chat) queueChanged() {
 				case piece.Type != "text" && piece.Name != "":
 					parts = append(parts, "["+piece.Name+"]")
 				case piece.Type != "text":
-					parts = append(parts, "["+piece.Type+"]")
+					seen[piece.Type]++
+					if unnamed[piece.Type] > 1 {
+						parts = append(parts, fmt.Sprintf("[%s #%d]", piece.Type, seen[piece.Type]))
+					} else {
+						parts = append(parts, "["+piece.Type+"]")
+					}
 				}
 			}
 			queued = append(queued, chat.Queued{ID: one.ID, Text: chat.Brief(strings.Join(parts, " "))})

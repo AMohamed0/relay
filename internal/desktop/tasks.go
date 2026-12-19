@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 )
@@ -97,6 +98,8 @@ func plain(err error) string {
 		return "The task already has its result, so there is nothing to retry."
 	case errors.Is(err, storage.ErrDecided):
 		return "This request was already answered."
+	case errors.Is(err, session.ErrFolderRemoved):
+		return "This session's folder was removed, so it can't go on there. Start a new session to keep working."
 	}
 	return err.Error()
 }
@@ -263,7 +266,11 @@ func (t *Tasks) MarkRead(ctx context.Context, id int64) error {
 
 // MarkAllRead records that the person read everything in the inbox.
 func (t *Tasks) MarkAllRead(ctx context.Context) error {
-	if err := t.Backend.Store.MarkAllRead(ctx, time.Now()); err != nil {
+	now := time.Now()
+	if err := t.Backend.Store.MarkAllRead(ctx, now); err != nil {
+		return err
+	}
+	if err := t.Backend.Store.MarkAllIncidentsRead(ctx, now); err != nil {
 		return err
 	}
 	TellInbox(t.Backend)

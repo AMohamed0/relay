@@ -14,7 +14,7 @@ import (
 )
 
 const pullReply = `{"data":{"repository":{"ref":{"associatedPullRequests":{"nodes":[{
-  "number":42, "title":"Recover sessions", "isDraft":true, "reviewDecision":"CHANGES_REQUESTED", "mergeable":"CONFLICTING",
+  "number":42, "headRefOid":"current", "title":"Recover sessions", "isDraft":true, "reviewDecision":"CHANGES_REQUESTED", "mergeable":"CONFLICTING",
   "repository":{"nameWithOwner":"upstream/Relay"},
   "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{
     "checkRunCountsByState":[{"state":"SUCCESS","count":101},{"state":"IN_PROGRESS","count":1},{"state":"SKIPPED","count":1},{"state":"TIMED_OUT","count":1}],
@@ -39,7 +39,9 @@ func TestPullRequestUsesTheCheckoutAndOnlyGhsOwnSignIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := storage.Task{ID: "task", Workspace: "w", Worktree: tree, Parent: "parent", Attempt: "try"}
-	if err := db.CreateDelegation(ctx, task, storage.Session{ID: "worker", Workspace: "w"}, "feat/worker"); err != nil {
+	// The folder is on a branch the person chose, not the one Relay made for
+	// the task, so a pull request found there is only offered.
+	if err := db.CreateDelegation(ctx, task, storage.Session{ID: "worker", Workspace: "w"}, "relay/task"); err != nil {
 		t.Fatal(err)
 	}
 	git := func(args ...string) {
@@ -99,11 +101,107 @@ JSON
 		request.Query != pullQuery || request.Variables.Owner != "team" || request.Variables.Name != "repo" || request.Variables.Ref != "refs/heads/feat/worker" {
 		t.Fatalf("request = %s, %v", data, err)
 	}
+	if owner, err := db.PullOwner(ctx, pr.Repo, 42); err != nil || owner != "" {
+		t.Fatal("discovery claimed ownership", owner, err)
+	}
+	if _, err := r.LinkPullRequest(ctx, "w", "task", pr.Repo, 43); err == nil {
+		t.Fatal("linked a different PR")
+	}
+	if linked, err := r.LinkPullRequest(ctx, "w", "task", pr.Repo, 42); err != nil || !linked.Pull.Linked {
+		t.Fatal("link failed", err)
+	}
 	if err := prefs.Save(integration.Config{GitHubMode: "off", Provider: "claude"}); err != nil {
 		t.Fatal(err)
 	}
-	if state := r.PullRequest(ctx, "w", "task"); state.Pull != nil || state.Problem != "GitHub lookups are off in Settings" || calls != 1 {
+	if state := r.PullRequest(ctx, "w", "task"); state.Pull != nil || state.Problem != "GitHub lookups are off in Settings" || calls != 3 {
 		t.Fatal("looked up a PR after GitHub was turned off")
+	}
+}
+
+// A pull request from the branch Relay made for a task can belong to no
+// other task, so it is linked when it is found, without asking.
+func TestAPullRequestFromATasksOwnBranchLinksItself(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	workspace, tree := t.TempDir(), t.TempDir()
+	db, err := storage.Open(ctx, filepath.Join(dir, "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.CreateWorkspace(ctx, storage.Workspace{ID: "w", Path: workspace}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateSession(ctx, storage.Session{ID: "parent", Workspace: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range []struct{ task, worker, folder, branch string }{{"task", "worker", tree, "relay/task"}, {"other", "worker-2", t.TempDir(), "relay/other"}} {
+		if err := db.CreateDelegation(ctx, storage.Task{ID: one.task, Workspace: "w", Worktree: one.folder, Parent: "parent", Attempt: "try-" + one.task}, storage.Session{ID: one.worker, Workspace: "w"}, one.branch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "relay/task"}, {"remote", "add", "origin", "https://github.com/team/repo.git"}} {
+		if data, err := exec.Command("git", append([]string{"-C", tree}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, data)
+		}
+	}
+	gh := filepath.Join(dir, "gh")
+	open := strings.Replace(pullReply, `"number":42,`, `"number":42, "state":"OPEN",`, 1)
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\ncat > /dev/null\ncat <<'JSON'\n"+open+"\nJSON\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	find := func(name string) (string, error) {
+		if name == "gh" {
+			return gh, nil
+		}
+		return exec.LookPath(name)
+	}
+	r := &Repositories{Backend: &Backend{Store: db, Launcher: &session.Launcher{Executable: find}, Preferences: integration.Load(dir, find)}}
+	pr := r.PullRequest(ctx, "w", "task").Pull
+	if pr == nil || !pr.Linked {
+		t.Fatalf("the task's own PR = %+v, want it linked", pr)
+	}
+	if owner, err := db.PullOwner(ctx, pr.Repo, 42); err != nil || owner != "task" {
+		t.Errorf("owner = %q, %v; want the task whose branch it is", owner, err)
+	}
+	// Another task sees whose it is and cannot take it.
+	if _, err := r.LinkPullRequest(ctx, "w", "other", pr.Repo, 42); err == nil {
+		t.Error("another task took a PR from a branch that is not its own")
+	}
+	// A session with a folder of its own and no task reads its branch's PR
+	// from that folder: one linked to a task stays the task's.
+	solo := t.TempDir()
+	if err := db.CreateSession(ctx, storage.Session{ID: "solo", Workspace: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.CreateWorktree(ctx, storage.Worktree{Path: solo, Workspace: "w", Branch: "relay/solo-abc123", Writer: "solo"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "relay/solo-abc123"}, {"remote", "add", "origin", "https://github.com/team/repo.git"}} {
+		if data, err := exec.Command("git", append([]string{"-C", solo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, data)
+		}
+	}
+	if state := r.SessionPullRequest(ctx, "solo", false); state.Pull == nil || state.Pull.OwnerTask != "task" || state.Pull.Linked {
+		t.Errorf("the session's PR = %+v", state)
+	}
+	// A PR from the folder's own branch that nobody has is linked to the
+	// session, and watched from then on.
+	own := strings.Replace(open, `"number":42,`, `"number":43,`, 1)
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\ncat > /dev/null\ncat <<'JSON'\n"+own+"\nJSON\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if state := r.SessionPullRequest(ctx, "solo", false); state.Pull == nil || !state.Pull.Linked || state.Pull.Number != 43 {
+		t.Errorf("the session's own PR = %+v", state)
+	}
+	if owner, err := db.PullOwner(ctx, pr.Repo, 43); err != nil || owner != "solo" {
+		t.Errorf("owner = %q, %v; want the session whose folder it came from", owner, err)
+	}
+	if linked, err := db.LinkedPRFor(ctx, "solo"); err != nil || linked.Session != "solo" || linked.Task != "" || linked.State != "OPEN" {
+		t.Errorf("linked = %+v, %v", linked, err)
+	}
+	if state := r.SessionPullRequest(ctx, "parent", false); state.Pull != nil {
+		t.Errorf("a session in the checkout read a PR as its own: %+v", state.Pull)
 	}
 }
 
@@ -132,5 +230,40 @@ func TestGitHubOrigin(t *testing.T) {
 		if githubOrigin.MatchString(remote) {
 			t.Errorf("accepted %s", remote)
 		}
+	}
+}
+
+func TestGHEnvFallsBackToDefaultConfigWhenXDGHasNoHosts(t *testing.T) {
+	home := t.TempDir()
+	defaultDir := filepath.Join(home, ".config", "gh")
+	if err := os.MkdirAll(defaultDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(defaultDir, "hosts.yml"), []byte("github.com:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	xdg := filepath.Join(home, "Library", "Application Support")
+	env := ghEnv(func(key string) (string, bool) {
+		switch key {
+		case "HOME":
+			return home, true
+		case "XDG_CONFIG_HOME":
+			return xdg, true
+		default:
+			return "", false
+		}
+	})
+	want := "GH_CONFIG_DIR=" + defaultDir
+	foundGH, foundXDG := false, false
+	for _, kv := range env {
+		if kv == want {
+			foundGH = true
+		}
+		if strings.HasPrefix(kv, "XDG_CONFIG_HOME=") {
+			foundXDG = true
+		}
+	}
+	if !foundGH || foundXDG {
+		t.Fatalf("ghEnv = %q, want %q and no XDG_CONFIG_HOME", env, want)
 	}
 }

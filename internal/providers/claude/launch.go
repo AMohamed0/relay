@@ -75,7 +75,7 @@ func (l Launch) ChatArgv() ([]string, error) {
 		"--include-partial-messages", "--replay-user-messages",
 		// The lines its terminal shows for hooks, subagent text, and the prompt it suggests next.
 		"--include-hook-events", "--prompt-suggestions", "--forward-subagent-text",
-		"--permission-prompt-tool", "stdio",
+		"--permission-prompt-tool", "stdio", allowSkippingFlag,
 		"--settings", l.Settings, "--permission-mode", l.Mode}
 	for _, dir := range l.AddDirs {
 		if !filepath.IsAbs(dir) {

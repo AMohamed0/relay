@@ -24,7 +24,7 @@ bindings: ## Generate the window's TypeScript bindings from the Go services
 
 # The build tools are installed again only when the lock file changes.
 frontend/node_modules/.package-lock.json: frontend/package-lock.json
-	cd frontend && npm install --no-audit --no-fund
+	cd frontend && npm ci --no-audit --no-fund
 	@touch $@
 
 frontend: bindings frontend/node_modules/.package-lock.json ## Check and build the window's pages into frontend/dist

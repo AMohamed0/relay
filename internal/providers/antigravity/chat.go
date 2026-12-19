@@ -39,7 +39,9 @@ type Chat struct {
 	// Env is the environment it runs with. Nil means Relay's own.
 	Env []string
 	// Home is the person's home folder, where agy keeps its settings.
-	Home string
+	Home      string
+	serverPID int
+	serverLog string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
@@ -98,11 +100,15 @@ type Chat struct {
 	closedSessions map[string]bool
 	extraDirs      []string
 	sandbox        bool
+	// skipping auto-approves incoming tool permission requests when the person
+	// switched this running session into Skip permissions.
+	skipping bool
 }
 
 // turn is one prompt and what agy makes of it.
 type turn struct {
-	id string
+	logOffset int64
+	id        string
 	// Each steering prompt has its own reply, all within this turn.
 	pending int
 	// said is the last message agy wrote in the turn.
@@ -121,7 +127,10 @@ type approval struct {
 	form *chat.Form
 	id   json.RawMessage
 	tool string
-	item chat.Item
+	// allow is agy's allow_once (or allow_always) option ID for tool permission
+	// requests that can be auto-approved if the person switches to Skip permissions.
+	allow string
+	item  chat.Item
 	// kept are the answers Relay added, as agy's terminal offers them.
 	kept map[string]remembered
 }
@@ -230,6 +239,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	c.mu.Lock()
 	c.running = ctx
+	c.serverPID = cmd.Process.Pid
 	c.mu.Unlock()
 	c.mu.Lock()
 	c.broken = c.start(to, stdin)
@@ -1172,6 +1182,24 @@ func (c *Chat) asked(m message, line []byte) {
 		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Invalid params"}})
 		return
 	}
+	autoAllow := ""
+	if r.Tool.Kind != "switch_mode" {
+		for _, o := range r.Options {
+			if o.Kind == "allow_once" {
+				autoAllow = o.ID
+				break
+			}
+			if o.Kind == "allow_always" && autoAllow == "" {
+				autoAllow = o.ID
+			}
+		}
+	}
+	if c.skipping && autoAllow != "" {
+		var chosen decision
+		chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", autoAllow
+		_ = c.write(frame{ID: m.ID, Result: chosen})
+		return
+	}
 	c.close()
 	// The step is usually known already, and the request tells it again.
 	step := r.Tool
@@ -1277,7 +1305,7 @@ func (c *Chat) asked(m message, line []byte) {
 		ask.Options[0].Default = true
 	}
 	item := chat.Item{ID: "ask:" + strings.Trim(string(m.ID), `"`), Kind: chat.KindAsk, Ask: &ask}
-	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, item: item, kept: kept}
+	c.asks[item.ID] = approval{id: m.ID, tool: r.Tool.ID, allow: autoAllow, item: item, kept: kept}
 	c.to.Put(item)
 	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: c.session, Tool: step.Name, ToolUse: r.Tool.ID, Detail: ask.Detail, Digest: digest(line)})
 	c.to.State(chat.State{Status: chat.StatusBlocked, Kind: "permission"})
@@ -1381,6 +1409,12 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: "Stopped.", Done: true})
 		event.Kind, event.Turn, event.Detail = events.Interrupted, "", "stopped by the person"
 		c.to.Report(event)
+	case failed == nil && !turn.stopping && c.confirmedQuota(turn):
+		// agy already displayed its warning as the final assistant message.
+		event.Kind, event.Detail = events.TurnFailed, "Individual quota reached"
+		c.to.Report(event)
+		c.to.State(chat.State{Status: chat.StatusDone})
+		return
 	case failed != nil || text != "":
 		if failed != nil {
 			text = strings.TrimSpace(failed.Message)
@@ -1391,6 +1425,10 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		c.to.Put(chat.Item{ID: "notice:" + turn.id, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 		event.Kind, event.Detail = events.TurnFailed, text
 		c.to.Report(event)
+		if event.QuotaRejected() {
+			c.to.State(chat.State{Status: chat.StatusDone})
+			return
+		}
 		if failed != nil && unsigned(failed) {
 			c.unsent()
 			return
@@ -1407,4 +1445,65 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 func digest(line []byte) string {
 	sum := sha256.Sum256(line)
 	return hex.EncodeToString(sum[:])
+}
+
+// agy can end a rejected prompt successfully and put its 429 warning in
+// ordinary assistant text. Only trust a matching error from this process
+// after the current prompt. Never copy the provider log into Relay.
+func (c *Chat) logPosition() int64 {
+	if c.serverPID <= 0 || c.Home == "" {
+		return -1
+	}
+	if c.serverLog == "" {
+		dir := filepath.Join(c.Home, ".gemini", "antigravity-cli", "log")
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			return -1
+		}
+		suffix := "-" + strconv.Itoa(c.serverPID) + ".log"
+		for _, file := range files {
+			if file.Type().IsRegular() && strings.HasPrefix(file.Name(), "acp-server-") && strings.HasSuffix(file.Name(), suffix) {
+				c.serverLog = filepath.Join(dir, file.Name())
+				break
+			}
+		}
+	}
+	info, err := os.Stat(c.serverLog)
+	if err != nil || !info.Mode().IsRegular() {
+		return -1
+	}
+	return info.Size()
+}
+
+func (c *Chat) confirmedQuota(t *turn) bool {
+	warning, ok := strings.CutPrefix(strings.TrimSpace(t.said), "⚠ ")
+	if !ok || t.logOffset < 0 || !strings.HasPrefix(warning, "Individual quota reached.") || len(warning) > 512 || strings.ContainsAny(warning, "\r\n") {
+		return false
+	}
+	f, err := os.Open(c.serverLog)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || info.Size() <= t.logOffset {
+		return false
+	}
+	const maxLogScan = 512 << 10
+	start := max(t.logOffset, info.Size()-maxLogScan)
+	lines := bufio.NewScanner(io.NewSectionReader(f, start, info.Size()-start))
+	lines.Buffer(make([]byte, 0, 64<<10), maxLogScan)
+	// When the turn logged more than maxLogScan bytes, the initial send line
+	// may precede start; stay matched until a different conversation logs a send.
+	matched := start > t.logOffset
+	for lines.Scan() {
+		line := lines.Text()
+		if strings.Contains(line, "] Sending user message to conversation ") {
+			matched = strings.Contains(line, "] Sending user message to conversation "+c.session+" ")
+		}
+		if matched && strings.HasPrefix(line, "E") && strings.Contains(line, " errorreport.go:") && strings.Contains(line, "transport error (ResourceExhausted, HTTP 429): "+warning) {
+			return true
+		}
+	}
+	return false
 }

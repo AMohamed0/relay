@@ -308,3 +308,58 @@ func TestANewLinkOrPipeIsNotRead(t *testing.T) {
 		t.Fatal("looking at a folder with a pipe in it never finished")
 	}
 }
+
+func TestStatusSinceKeepsCommitsMadeAfterTheStart(t *testing.T) {
+	r := reader(t)
+	ctx := context.Background()
+	dir := t.TempDir()
+	git(t, dir, "init", "-q", "-b", "main")
+	write(t, dir, "a.go", "package a\n")
+	write(t, dir, "b.go", "package b\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-q", "-m", "start")
+	start, err := r.Head(ctx, dir)
+	if err != nil || !Commit(start) {
+		t.Fatalf("head = %q, %v", start, err)
+	}
+	// One change committed after the start, one only saved, one new.
+	write(t, dir, "a.go", "package a\n\nfunc A() {}\n")
+	git(t, dir, "commit", "-q", "-am", "work")
+	write(t, dir, "b.go", "package b\n\nfunc B() {}\n")
+	write(t, dir, "c.go", "package c\n")
+
+	since, err := r.StatusSince(ctx, dir, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]File{}
+	for _, f := range since.Files {
+		got[f.Path] = f
+	}
+	if len(got) != 3 || got["a.go"].Kind != "modified" || got["a.go"].Added != 2 || got["b.go"].Kind != "modified" || got["c.go"].Kind != "untracked" {
+		t.Fatalf("since the start: %+v", since.Files)
+	}
+	last, err := r.Status(ctx, dir)
+	if err != nil || len(last.Files) != 2 {
+		t.Fatalf("since the last commit: %+v, %v; want the committed file left out", last.Files, err)
+	}
+	lines, err := r.DiffSince(ctx, dir, start, "a.go")
+	if err != nil || len(lines) == 0 || lines[len(lines)-1] != (Line{Kind: "plus", New: 3, Text: "func A() {}"}) {
+		t.Fatalf("diff since the start: %+v, %v", lines, err)
+	}
+	if base, err := r.MergeBase(ctx, dir, start); err != nil || base != start {
+		t.Fatalf("merge base = %q, %v; want %s", base, err, start)
+	}
+	// Only a full commit ID is passed to Git, never a name, a range or an option.
+	for _, bad := range []string{"HEAD", "main", start[:12], "--output=/tmp/x", start + "..HEAD", strings.ToUpper(start)} {
+		if _, err := r.StatusSince(ctx, dir, bad); err == nil {
+			t.Errorf("StatusSince(%q) was accepted", bad)
+		}
+		if _, err := r.DiffSince(ctx, dir, bad, "a.go"); err == nil {
+			t.Errorf("DiffSince(%q) was accepted", bad)
+		}
+		if _, err := r.MergeBase(ctx, dir, bad); err == nil {
+			t.Errorf("MergeBase(%q) was accepted", bad)
+		}
+	}
+}

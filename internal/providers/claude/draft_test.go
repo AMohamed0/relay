@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -144,5 +145,73 @@ func TestClaudeAgentMentionsFollowTheLiveSession(t *testing.T) {
 	c.read("s", []byte(`{"type":"system","subtype":"init","agents":[]}`))
 	if got := h.Snapshot().Around; len(got.Agents) != 0 {
 		t.Fatalf("agents after removal: %v", got.Agents)
+	}
+}
+
+func TestClaudeImageOnlyCaptionedUnsupportedAndSizeErrors(t *testing.T) {
+	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01")
+	encoded := base64.StdEncoding.EncodeToString(pngBytes)
+	typed := &bytes.Buffer{}
+	c := &Chat{Dir: "/workspace", to: &record{}, stdin: typed}
+
+	// Image-only send delivers exact decoded bytes.
+	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}); err != nil {
+		t.Fatalf("image-only send: %v", err)
+	}
+	var out struct {
+		Message struct {
+			Content []struct {
+				Type   string
+				Text   string
+				Source struct {
+					Type      string
+					MediaType string `json:"media_type"`
+					Data      string
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal(typed.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Message.Content) != 1 || out.Message.Content[0].Type != "image" || out.Message.Content[0].Source.MediaType != "image/png" {
+		t.Fatalf("unexpected image-only payload: %s", typed.String())
+	}
+	gotBytes, err := base64.StdEncoding.DecodeString(out.Message.Content[0].Source.Data)
+	if err != nil || !bytes.Equal(gotBytes, pngBytes) {
+		t.Fatalf("image bytes mismatch")
+	}
+
+	// Captioned image send delivers image + caption text.
+	typed.Reset()
+	if err := c.SendDraft(chat.Draft{Text: "Check this screenshot", Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: encoded}}}); err != nil {
+		t.Fatalf("captioned send: %v", err)
+	}
+	out.Message.Content = nil
+	if err := json.Unmarshal(typed.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Message.Content) != 2 || out.Message.Content[0].Source.Data != encoded || out.Message.Content[1].Text != "Check this screenshot" {
+		t.Fatalf("unexpected captioned payload: %s", typed.String())
+	}
+
+	// Unsupported TIFF image rejected.
+	typed.Reset()
+	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "shot.tiff", MediaType: "image/tiff", Data: encoded}}}); err == nil || typed.Len() != 0 {
+		t.Fatalf("expected unsupported image type error, got %v", err)
+	}
+
+	// Oversized image (> 6 MiB) rejected.
+	big := base64.StdEncoding.EncodeToString(make([]byte, chat.MaxDraftBytes+1))
+	if err := c.SendDraft(chat.Draft{Attachments: []chat.Attachment{{Kind: "image", Name: "huge.png", MediaType: "image/png", Data: big}}}); err == nil || typed.Len() != 0 {
+		t.Fatalf("expected size error, got %v", err)
+	}
+
+	// Multiple image blocks in a user message are numbered [Image #1], [Image #2].
+	told := &record{}
+	c2 := &Chat{to: told, stdin: &bytes.Buffer{}, asks: map[string]request{}, shown: map[string]chat.Item{}, userText: map[string]string{}}
+	c2.read("conv-1", []byte(`{"type":"user","uuid":"u-multi","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+encoded+`"}},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"`+encoded+`"}},{"type":"text","text":"Compare these"}]}}`))
+	if got := c2.userText["user:u-multi"]; got != "[Image #1]\n[Image #2]\nCompare these" {
+		t.Fatalf("multi-image user message = %q, want numbered images", got)
 	}
 }
