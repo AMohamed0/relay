@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -325,18 +326,47 @@ func readPull(ctx context.Context, gh string, request map[string]any, result any
 	}
 	cmd := exec.CommandContext(ctx, gh, "api", "graphql", "--hostname", "github.com", "--method", "POST", "--input", "-")
 	cmd.Stdin = bytes.NewReader(body)
-	cmd.Env = []string{"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1"}
-	for _, key := range []string{"HOME", "PATH", "USER", "TMPDIR", "XDG_CONFIG_HOME", "GH_CONFIG_DIR"} {
-		if value, ok := os.LookupEnv(key); ok {
-			cmd.Env = append(cmd.Env, key+"="+value)
-		}
-	}
+	cmd.Env = ghEnv(os.LookupEnv)
 	cmd.WaitDelay = time.Second
 	data, err := integration.Output(cmd, 1<<20)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(data, result)
+}
+
+// ghEnv builds the environment for gh CLI calls. If Relay inherited an
+// XDG_CONFIG_HOME that has no gh/hosts.yml (common when launched from another
+// app or wrapper) while ~/.config/gh/hosts.yml exists, prefer ~/.config/gh so
+// gh finds the person's existing sign-in.
+func ghEnv(lookup func(string) (string, bool)) []string {
+	env := []string{"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1"}
+	home, hasHome := lookup("HOME")
+	ghDir, hasGHDir := lookup("GH_CONFIG_DIR")
+	xdg, hasXDG := lookup("XDG_CONFIG_HOME")
+	if !hasGHDir && hasXDG && hasHome && home != "" {
+		xdgHosts := filepath.Join(xdg, "gh", "hosts.yml")
+		defaultDir := filepath.Join(home, ".config", "gh")
+		defaultHosts := filepath.Join(defaultDir, "hosts.yml")
+		if _, err := os.Stat(xdgHosts); err != nil {
+			if _, err := os.Stat(defaultHosts); err == nil {
+				ghDir, hasGHDir = defaultDir, true
+				hasXDG = false
+			}
+		}
+	}
+	for _, key := range []string{"HOME", "PATH", "USER", "TMPDIR"} {
+		if value, ok := lookup(key); ok {
+			env = append(env, key+"="+value)
+		}
+	}
+	if hasXDG {
+		env = append(env, "XDG_CONFIG_HOME="+xdg)
+	}
+	if hasGHDir {
+		env = append(env, "GH_CONFIG_DIR="+ghDir)
+	}
+	return env
 }
 
 // Asking for the ref's own PR avoids matching a branch with the same

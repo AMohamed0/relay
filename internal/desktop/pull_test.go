@@ -232,3 +232,38 @@ func TestGitHubOrigin(t *testing.T) {
 		}
 	}
 }
+
+func TestGHEnvFallsBackToDefaultConfigWhenXDGHasNoHosts(t *testing.T) {
+	home := t.TempDir()
+	defaultDir := filepath.Join(home, ".config", "gh")
+	if err := os.MkdirAll(defaultDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(defaultDir, "hosts.yml"), []byte("github.com:\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	xdg := filepath.Join(home, "Library", "Application Support")
+	env := ghEnv(func(key string) (string, bool) {
+		switch key {
+		case "HOME":
+			return home, true
+		case "XDG_CONFIG_HOME":
+			return xdg, true
+		default:
+			return "", false
+		}
+	})
+	want := "GH_CONFIG_DIR=" + defaultDir
+	foundGH, foundXDG := false, false
+	for _, kv := range env {
+		if kv == want {
+			foundGH = true
+		}
+		if strings.HasPrefix(kv, "XDG_CONFIG_HOME=") {
+			foundXDG = true
+		}
+	}
+	if !foundGH || foundXDG {
+		t.Fatalf("ghEnv = %q, want %q and no XDG_CONFIG_HOME", env, want)
+	}
+}

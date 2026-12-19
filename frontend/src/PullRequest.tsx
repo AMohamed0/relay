@@ -15,6 +15,7 @@ import "./pull.css";
 // from that folder's own branch is linked to it and watched like a task's.
 function usePull(workspace: string, task: string, own: string) {
   const [read, setRead] = useState<PullState | undefined>(undefined);
+  const [loading, setLoading] = useState(false);
   const [round, setRound] = useState(0);
   useEffect(() => {
     let request: ReturnType<typeof Repositories.PullRequest> | undefined;
@@ -24,6 +25,7 @@ function usePull(workspace: string, task: string, own: string) {
     }
     function load(force = false) {
       cancel();
+      setLoading(true);
       const pending = own
         ? Repositories.SessionPullRequest(own, force)
         : force
@@ -32,10 +34,16 @@ function usePull(workspace: string, task: string, own: string) {
       request = pending;
       pending.then(
         (result) => {
-          if (pending === request) setRead(result);
+          if (pending === request) {
+            setRead(result);
+            setLoading(false);
+          }
         },
         (error) => {
-          if (pending === request) setRead({ pull: null, problem: message(error) });
+          if (pending === request) {
+            setRead({ pull: null, problem: message(error) });
+            setLoading(false);
+          }
         },
       );
     }
@@ -60,7 +68,7 @@ function usePull(workspace: string, task: string, own: string) {
       cancel();
     };
   }, [workspace, task, own, round]);
-  return { read, retry: () => setRound((n) => n + 1) };
+  return { read, loading, retry: () => setRound((n) => n + 1) };
 }
 
 function label(state: string) {
@@ -68,7 +76,7 @@ function label(state: string) {
 }
 
 export function PullRequestCard({ workspace, task, own = "", sessions }: { workspace: string; task: string; own?: string; sessions: Session[] }) {
-  const { read, retry } = usePull(workspace, task, own);
+  const { read, loading, retry } = usePull(workspace, task, own);
   const [linkError, setLinkError] = useState("");
   const [linking, setLinking] = useState(false);
   const [failed, setFailed] = useState("");
@@ -182,8 +190,8 @@ export function PullRequestCard({ workspace, task, own = "", sessions }: { works
         <>
           <p className="muted">{read.problem || "No pull request for this branch."}</p>
           <div className="actions">
-            <button type="button" className="line" onClick={retry}>
-              Try again
+            <button type="button" className="line" disabled={loading} onClick={retry}>
+              {loading ? "Checking…" : "Try again"}
             </button>
           </div>
         </>
