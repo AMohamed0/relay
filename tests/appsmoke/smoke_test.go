@@ -634,9 +634,18 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
   form.dispatchEvent(new DragEvent("dragover", { dataTransfer: data, bubbles: true, cancelable: true }));
   form.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
 })()`)
-	p.until("dropped image attached", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png,drop.png"`)
+	p.until("dropped image attached with numbering", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png,drop.png" && smoke.text(".pane .draftfiles .imgnum").join() === "#1,#2"`)
+	// Dropping another image with the same filename differentiates it instead of colliding.
+	p.do(`(() => {
+  const data = new DataTransfer();
+  data.items.add(new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0))], "drop.png", { type: "image/png" }));
+  const form = document.querySelector(".pane .composer");
+  form.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+})()`)
+	p.until("duplicate dropped image disambiguated and numbered", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png,drop.png,drop-2.png" && smoke.text(".pane .draftfiles .imgnum").join() === "#1,#2,#3"`)
+	p.do(`document.querySelector('.pane .draftfiles button[aria-label="Remove drop-2.png"]').click()`)
 	p.do(`document.querySelector('.pane .draftfiles button[aria-label="Remove drop.png"]').click()`)
-	p.until("dropped image removed", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png"`)
+	p.until("dropped images removed", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png" && !document.querySelector(".pane .draftfiles .imgnum")`)
 	// On macOS, Add attachments offers Take screenshot without sending automatically.
 	p.do(`document.querySelector('.pane .composer button[aria-label="Add attachments"]').click()`)
 	p.until("Take screenshot menu item offered", `[...document.querySelectorAll(".pane .attachmenu button")].some((b) => b.textContent.includes("Take screenshot"))`)

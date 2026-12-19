@@ -71,14 +71,14 @@ func named(mode string) string {
 func (c *Chat) modes(current string) chat.Modes {
 	out := chat.Modes{Current: current, Key: "(shift+tab to cycle)"}
 	for _, m := range described {
-		switch {
-		case m.ID == skipping:
+		switch m.ID {
+		case skipping:
 			out.Options = append(out.Options, m)
 			if Open(c.Launch.Mode) || current == skipping {
 				out.Cycle = append(out.Cycle, m.ID)
 			}
 			continue
-		case m.ID == "dontAsk":
+		case "dontAsk":
 			if current == m.ID {
 				out.Options = append(out.Options, m)
 			}
