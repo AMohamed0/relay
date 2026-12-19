@@ -88,6 +88,9 @@ func (r *Repositories) PullRequest(ctx context.Context, workspace, task string) 
 	}
 	if task != "" && r.Backend.Store != nil {
 		if linked, err := r.Backend.Store.LinkedPRByTask(ctx, task); err == nil && linked.Workspace == workspace {
+			if state, ok := r.followUpTaskPR(ctx, workspace, task, linked); ok {
+				return state
+			}
 			return linkedPRToState(linked)
 		}
 	}
@@ -103,6 +106,9 @@ func (r *Repositories) RefreshPullRequest(ctx context.Context, workspace, task s
 	}
 	if task != "" && r.Backend.Store != nil {
 		if linked, err := r.Backend.Store.LinkedPRByTask(ctx, task); err == nil && linked.Workspace == workspace {
+			if state, ok := r.followUpTaskPR(ctx, workspace, task, linked); ok {
+				return state
+			}
 			if r.Backend.PullMonitor != nil {
 				if state, ok := r.Backend.PullMonitor.PollTask(ctx, task); ok {
 					return state
@@ -176,6 +182,11 @@ func (r *Repositories) SessionPullRequest(ctx context.Context, session string, r
 		return PullState{Problem: problemNoRemote}
 	}
 	if linked, err := r.Backend.Store.LinkedPRFor(ctx, tree.MadeFor); err == nil {
+		if (linked.State == "MERGED" || linked.State == "CLOSED") && tree.Removed.IsZero() {
+			if state, ok := r.discoverFollowUp(ctx, tree.Workspace, pullOwner{session: tree.MadeFor}, tree.Path, linked.Branch); ok {
+				return state
+			}
+		}
 		if refresh && r.Backend.PullMonitor != nil {
 			if state, ok := r.Backend.PullMonitor.PollTask(ctx, tree.MadeFor); ok {
 				return state
@@ -187,6 +198,39 @@ func (r *Repositories) SessionPullRequest(ctx context.Context, session string, r
 		return PullState{Problem: problemNoPR}
 	}
 	return r.discoverFolder(ctx, storage.FolderWork{Worktree: tree})
+}
+
+// followUpTaskPR checks whether a task whose linked PR is already MERGED or
+// CLOSED has moved its dedicated worktree onto a new branch with an open PR.
+func (r *Repositories) followUpTaskPR(ctx context.Context, workspace, task string, linked storage.LinkedPR) (PullState, bool) {
+	if linked.State != "MERGED" && linked.State != "CLOSED" {
+		return PullState{}, false
+	}
+	t, err := r.Backend.Store.Task(ctx, task)
+	if err != nil || t.Workspace != workspace || t.Worktree == "" {
+		return PullState{}, false
+	}
+	return r.discoverFollowUp(ctx, workspace, pullOwner{task: task}, t.Worktree, linked.Branch)
+}
+
+// discoverFollowUp discovers and links a new open PR when a dedicated worktree
+// has switched off the branch of a previously merged or closed linked PR.
+func (r *Repositories) discoverFollowUp(ctx context.Context, workspace string, who pullOwner, folder, prevBranch string) (PullState, bool) {
+	reader, err := r.reader()
+	if err != nil {
+		return PullState{}, false
+	}
+	_, ref := reader.Origin(ctx, folder)
+	if ref == "" || ref == prevBranch {
+		return PullState{}, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	state := r.discoverIn(ctx, workspace, who, folder, ref, "", 0)
+	if state.Pull != nil && state.Pull.State == "OPEN" && (state.Pull.Linked || state.Pull.OwnerTask == "") {
+		return state, true
+	}
+	return PullState{}, false
 }
 
 // discoverFolder looks for a pull request from a folder's own branch, and
