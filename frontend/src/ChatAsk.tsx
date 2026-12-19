@@ -63,6 +63,7 @@ function moveFocus(root: HTMLElement | null, delta: number): HTMLElement | null 
 
 // useAskArrowFocus lets ArrowDown/ArrowUp jump directly into the latest open ask card
 // when the person is not typing in a field or working inside a modal dialog.
+// An empty composer textarea with no open popup also hands ArrowDown/ArrowUp to the ask card.
 function useAskArrowFocus(rootRef: { current: HTMLElement | null }, off: boolean, selectRadio: boolean) {
   useEffect(() => {
     if (off) return;
@@ -74,16 +75,21 @@ function useAskArrowFocus(rootRef: { current: HTMLElement | null }, off: boolean
       const target = event.target;
       if (target instanceof Node && root.contains(target)) return;
       if (target instanceof HTMLElement) {
-        if (target.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
+        if (target.closest("[role='dialog'], [role='alertdialog'], input, select, [contenteditable='true']")) return;
+        const area = target.closest("textarea");
+        if (area) {
+          if (area.value !== "" || area.closest(".composer")?.querySelector(".slash")) return;
+        }
       }
       const openAsks = document.querySelectorAll(".chat .item.ask:not(.answered) .approval");
       if (openAsks.length === 0 || openAsks[openAsks.length - 1] !== root) return;
       const moved = moveFocus(root, event.key === "ArrowDown" ? 1 : -1);
       if (selectRadio && moved instanceof HTMLInputElement && moved.type === "radio") moved.click();
       event.preventDefault();
+      event.stopPropagation();
     }
-    window.addEventListener("keydown", onWindowKey);
-    return () => window.removeEventListener("keydown", onWindowKey);
+    window.addEventListener("keydown", onWindowKey, true);
+    return () => window.removeEventListener("keydown", onWindowKey, true);
   }, [rootRef, off, selectRadio]);
 }
 
