@@ -28,28 +28,19 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      # Dependabot's own action reads what its pull request updates. It says
-      # nothing about a pull request holding commits Dependabot did not make.
-      - name: Read the Dependabot update
-        id: update
-        if: github.event.pull_request.user.login == 'dependabot[bot]'
-        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
-
       - name: Turn auto-merge on or off
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
           TITLE: ${{ github.event.pull_request.title }}
           DRAFT: ${{ github.event.pull_request.draft }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
           OWNER: ${{ github.repository_owner }}
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
-          ECOSYSTEM: ${{ steps.update.outputs.package-ecosystem }}
-          UPDATE: ${{ steps.update.outputs.update-type }}
-          MAINTAINERS: ${{ steps.update.outputs.maintainer-changes }}
         run: |
           # why stays empty for a pull request that may merge itself.
           why=""
@@ -61,22 +52,30 @@ jobs:
               why="someone other than the owner started this run"
             fi
           elif [ "$AUTHOR" = "dependabot[bot]" ]; then
-            # A Go or npm update that changes no major version and no package's
-            # maintainers. A group is held back by its largest change.
+            # A Go or npm update made only of Dependabot's own commits, that
+            # changes no major version and no package's maintainers. Dependabot
+            # writes each dependency's update type into its commit message, and a
+            # group is held back by its largest change.
             case "$ACTOR|$TRIGGERING_ACTOR" in
               "dependabot[bot]|dependabot[bot]" | "dependabot[bot]|$OWNER" | "$OWNER|$OWNER") ;;
               *) why="someone other than Dependabot or the owner started this run" ;;
             esac
-            case "$ECOSYSTEM" in
-              gomod | go_modules | npm | npm_and_yarn) ;;
-              "") why="${why:-the Dependabot action could not read it, so it may hold commits Dependabot did not make}" ;;
-              *) why="${why:-only Go and npm updates merge themselves (this one is \"$ECOSYSTEM\")}" ;;
+            case "$HEAD_REF" in
+              dependabot/go_modules/* | dependabot/npm_and_yarn/*) ;;
+              *) why="${why:-only Go and npm updates merge themselves}" ;;
             esac
-            case "$UPDATE" in
-              version-update:semver-patch | version-update:semver-minor) ;;
-              *) why="${why:-it includes a major or unknown version change (\"$UPDATE\")}" ;;
-            esac
-            if [ "$MAINTAINERS" = "true" ]; then
+            others=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/commits" \
+              --jq '.[] | select(.author.login != "dependabot[bot]" or .commit.verification.verified != true) | .sha')
+            if [ -n "$others" ]; then
+              why="${why:-it holds commits Dependabot did not make}"
+            fi
+            messages=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/commits" --jq '.[].commit.message')
+            updates=$(grep -oE 'update-type: version-update:semver-[a-z]+' <<< "$messages" | sort -u || true)
+            if [ -z "$updates" ] || grep -qvE 'semver-(patch|minor)$' <<< "$updates"; then
+              why="${why:-it includes a major or unknown version change}"
+            fi
+            body=$(gh pr view "$PR" --json body --jq .body)
+            if grep -qi 'maintainer changes' <<< "$body"; then
               why="${why:-a package it updates changed maintainers}"
             fi
           else
