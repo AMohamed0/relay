@@ -1,6 +1,6 @@
 // A workspace with no session on screen: choose a provider and say what it
 // should work on.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Providers } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Dialog } from "./App";
@@ -176,11 +176,17 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     commands: combined(commands, initialCommands(tool, skills), first),
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const input = field.current;
     if (!input) return;
+    const box = composerRef.current;
+    const keep = box ? box.offsetHeight : 0;
+    const scroll = input.scrollTop;
+    if (box && keep > 0) box.style.minHeight = `${keep}px`;
     input.style.height = "auto";
     input.style.height = input.scrollHeight + "px";
+    if (scroll > 0) input.scrollTop = scroll;
+    if (box) box.style.minHeight = "";
   }, [prompt]);
 
   const ask = provider ? `What should ${provider.name} work on?` : "Install a provider to start a session";

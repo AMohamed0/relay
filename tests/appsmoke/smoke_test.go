@@ -741,6 +741,38 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Errorf("three small steps moved the conversation %s pixels, want 6", moved)
 	}
 
+	// Growing and shrinking the composer across new lines keeps a bottom-pinned
+	// conversation scrolled to the end instead of hiding the latest reply behind it.
+	if gap := p.read(`(async () => {
+  const chat = document.querySelector(".pane .chat");
+  const wait = () => new Promise(resolve => setTimeout(resolve, 60));
+  chat.scrollTop = chat.scrollHeight;
+  await wait();
+  let worst = 0;
+  let jumped = false;
+  let value = "";
+  for (let i = 1; i <= 8; i++) {
+    value += (i === 1 ? "line 1" : "\nline " + i);
+    smoke.fill("Message Claude Code in check the reconnect test", value);
+    await wait();
+    const left = Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight);
+    if (left > worst) worst = left;
+    if (document.querySelector(".pane .latest")) jumped = true;
+  }
+  smoke.fill("Message Claude Code in check the reconnect test", "line 1\nline 2");
+  await wait();
+  smoke.fill("Message Claude Code in check the reconnect test", "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8");
+  await wait();
+  const afterShrink = Math.round(chat.scrollHeight - chat.scrollTop - chat.clientHeight);
+  if (afterShrink > worst) worst = afterShrink;
+  if (document.querySelector(".pane .latest")) jumped = true;
+  smoke.fill("Message Claude Code in check the reconnect test", "");
+  await wait();
+  return worst + "/" + jumped;
+})()`); gap != `"0/false"` && gap != `"1/false"` {
+		t.Errorf("growing the composer left the conversation %s (px from bottom / Jump to latest shown), want 0/false", gap)
+	}
+
 	// What was sent from Relay is in Claude Code's own history, for its terminal to recall.
 	if kept, err := os.ReadFile(typed); err != nil || !strings.Contains(string(kept), `"display":"check the reconnect test"`) || !strings.Contains(string(kept), `"display":"edit the notes"`) {
 		t.Errorf("Claude Code's history holds %s, %v, want the messages sent from Relay", kept, err)

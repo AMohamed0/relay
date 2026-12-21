@@ -72,7 +72,7 @@ function Shortcuts({ provider }: { provider: string }) {
 }
 
 // view is the open conversation the message goes through. It is empty for the moment it takes to open.
-export function Composer({ conversation, s, session, view, focused, open, onSent }: { conversation: Conversation; s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void }) {
+export function Composer({ conversation, s, session, view, focused, open, onSent, onResize }: { conversation: Conversation; s: State; session: Session; view: string; focused: boolean; open: (dialog: Dialog) => void; onSent: () => void; onResize?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const [keys, setKeys] = useState(false);
@@ -226,15 +226,28 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     if (focused && (!freed || !document.activeElement || document.activeElement === document.body)) field.current?.focus();
   }, [focused, held]);
 
-  // The box grows with its text up to the CSS max-height, then scrolls. It is measured again when the pane's width changes,
-  // since that changes where lines wrap.
+  // The box grows with its text up to the CSS max-height, then scrolls. Hold
+  // the composer's current height while measuring so the chat above it does not
+  // briefly expand and clamp scrollTop upward (which would unpin the scroll).
+  const onResizeRef = useRef(onResize);
+  onResizeRef.current = onResize;
   const fit = () => {
     const el = field.current;
     if (!el) return;
+    const form = composerRef.current;
+    const keep = form ? form.offsetHeight : 0;
+    const scroll = el.scrollTop;
+    if (form && keep > 0) form.style.minHeight = `${keep}px`;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
+    if (scroll > 0) el.scrollTop = scroll;
+    if (form) form.style.minHeight = "";
+    if (form && form.offsetHeight !== keep) onResizeRef.current?.();
   };
   useLayoutEffect(fit, [text]);
+  useLayoutEffect(() => {
+    onResizeRef.current?.();
+  }, [attachments.length, around?.queue?.length, around?.tasks?.length, slash.hint, problem]);
   useEffect(() => {
     const el = field.current;
     if (!el) return;

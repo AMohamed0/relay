@@ -18,8 +18,10 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
   const pinned = useRef(true);
   // held is the item the person's place is kept by, and where on screen it belongs.
   const held = useRef<{ item: Element; top: number } | null>(null);
-  // last is where the conversation was scrolled to when it was last looked at, and up whether it was moving up.
+  // last is where the conversation was scrolled to when it was last looked at,
+  // lastHeight its viewport height then, and up whether it was moving up.
   const last = useRef(0);
+  const lastHeight = useRef(0);
   const up = useRef(false);
   const calm = useRef(0);
   // glide is the animation frame of Jump to latest while it is under way, and done the timer that
@@ -73,9 +75,20 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     const box = scroller.current;
     if (!box) return 0;
     const top = box.scrollTop;
-    const left = box.scrollHeight - top - box.clientHeight;
+    const height = box.clientHeight;
+    const grew = lastHeight.current > 0 && height > lastHeight.current;
+    lastHeight.current = height;
+    const left = box.scrollHeight - top - height;
     const moved = top - last.current;
     if (moved === 0) return left;
+    // When the viewport grows (for instance, the composer shrinks or the window
+    // gets taller), the browser clamps scrollTop down while the conversation
+    // stays at the end. Keep pinning instead of reading that clamp as a scroll up.
+    if (moved < 0 && grew && left <= 1) {
+      last.current = top;
+      if (held.current) held.current.top -= moved;
+      return left;
+    }
     // Jump to latest only ever moves down, and says where it put the conversation. Any move up is someone else's.
     if (moved < 0) stop();
     // Moving up means reading back. Moving down to the end, or being put there, means following again.
@@ -123,6 +136,7 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     const box = scroller.current;
     const inner = column.current;
     if (!box || !inner) return;
+    lastHeight.current = box.clientHeight;
     const onScroll = () => {
       const left = notice();
       setAway(!pinned.current && left > FAR);
@@ -177,6 +191,7 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
       stop();
       box.scrollTop = box.scrollHeight;
       last.current = box.scrollTop;
+      lastHeight.current = box.clientHeight;
     };
     if (matchMedia("(prefers-reduced-motion: reduce)").matches || end() - box.scrollTop <= 1) return arrive();
     const reach = box.clientHeight * GLIDE;
@@ -223,11 +238,12 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
       // The find bar covers the top of the conversation.
       if (at.top < view.top + 60 || at.bottom > view.bottom - 24) box.scrollTop += at.top - view.top - box.clientHeight / 3;
       last.current = box.scrollTop;
+      lastHeight.current = box.clientHeight;
       choose(false);
       if (tries > 1) requestAnimationFrame(() => reveal(range, tries - 1));
     },
     [scroller, choose, stop],
   );
 
-  return { away, latest, reveal };
+  return { away, latest, reveal, settle };
 }
