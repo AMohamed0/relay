@@ -679,11 +679,12 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.do(`smoke.fill("Message Claude Code in check the reconnect test", "first line\nsecond word")`)
 	key("w", ", ctrlKey: true")
 	p.until("the last word gone", box+`.value === "first line\nsecond "`)
-	key("Escape", "")
-	if kept := p.read(box + `.value`); kept != `"first line\nsecond "` {
+	// The second Esc counts only within 700ms of the first, so both go in
+	// one script: two round trips to a slow window can take longer than that.
+	p.do(fmt.Sprintf(`(() => { const at = %s; at.focus(); const esc = () => at.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); esc(); window.afterOneEsc = at.value; esc(); })()`, box))
+	if kept := p.read(`window.afterOneEsc`); kept != `"first line\nsecond "` {
 		t.Errorf("one Esc changed the draft to %s", kept)
 	}
-	key("Escape", "")
 	p.until("the draft cleared by the second Esc", box+`.value === ""`)
 	if strings.Contains(p.read(`smoke.screen()`), "heard first line") {
 		t.Error("a key of the box sent the draft")
@@ -2095,9 +2096,8 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	if provider != "antigravity" {
 		mine := `[...document.querySelectorAll(".pane .chat .item.user")].length`
 		before := p.read(mine)
-		esc := `(() => { const box = document.querySelector(".pane .composer textarea"); box.focus(); box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); })()`
-		p.do(esc)
-		p.do(esc)
+		// Both presses go in one script, so they fall within the 700ms that makes them a pair.
+		p.do(`(() => { const box = document.querySelector(".pane .composer textarea"); box.focus(); for (let i = 0; i < 2; i++) box.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); })()`)
 		p.until("the messages to go back to", `document.querySelectorAll(".pane .slash.rewind li").length > 0`)
 		enter := `(() => { const box = document.querySelector(".pane .composer textarea"); box.dispatchEvent(new KeyboardEvent("keydown", { key: %q, bubbles: true, cancelable: true })); })()`
 		p.do(fmt.Sprintf(enter, "Enter"))
