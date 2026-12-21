@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Form is a form an MCP server asks the person to fill in, in the shape of
@@ -36,10 +37,12 @@ type formChoice struct {
 }
 
 // Questions lays a form out as questions the window can ask, with the
-// message as the first question's text. A form with any field that cannot
-// be asked that way has none, and is to be turned down.
+// message, if any, leading the first question's text. A field's title is a
+// short header unless it reads as the question itself, when it leads the
+// text. A form with any field that cannot be asked that way has none, and
+// is to be turned down.
 func (s *Form) Questions(message string) []Question {
-	if s.Type != "object" || message == "" {
+	if s.Type != "object" {
 		return nil
 	}
 	for _, key := range s.Required {
@@ -55,7 +58,9 @@ func (s *Form) Questions(message string) []Question {
 			return nil
 		}
 		q := Question{ID: key, Header: f.Title, Text: f.Description, Many: f.Type == "array"}
-		if q.Header == "" {
+		if spoken(f.Title) {
+			q.Header, q.Text = "", strings.TrimSpace(f.Title+" "+f.Description)
+		} else if q.Header == "" {
 			q.Header = key
 		}
 		if len(out) == 0 {
@@ -98,6 +103,18 @@ func (s *Form) Questions(message string) []Question {
 		out = append(out, q)
 	}
 	return out
+}
+
+// Description is what the form says about one of its fields.
+func (s *Form) Description(key string) string {
+	return s.Properties[key].Description
+}
+
+// spoken says whether a field's title is a question or a sentence rather
+// than a header: it asks, or is too long to sit in a chip.
+func spoken(title string) bool {
+	title = strings.TrimSpace(title)
+	return strings.HasSuffix(title, "?") || utf8.RuneCountInString(title) > 32
 }
 
 // Content is what the person answered, by field, as the form's server

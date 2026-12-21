@@ -70,3 +70,33 @@ func TestOnlyTheCurrentSessionsSupportedFormsAreShown(t *testing.T) {
 		}
 	}
 }
+
+// agy's ask_question says only that it asks, puts the question in the choice
+// field's title, and adds a free-text field that names the question again.
+const agyQuestion = `{"id":"q","method":"elicitation/create","params":{"sessionId":"` + conversation + `","mode":"form","message":"The agent has a question.","requestedSchema":{"type":"object","properties":{` +
+	`"answer":{"type":"string","title":"How should results return to the parent session?","enum":["Auto-feed","Inbox first"]},` +
+	`"other":{"type":"string","title":"Other","description":"Optional free-form answer to: How should results return to the parent session?"}}}}}`
+
+func TestAgysQuestionIsShownAsTheQuestion(t *testing.T) {
+	c, told, typed := commandSession(t)
+	if err := c.Send("ask me"); err != nil {
+		t.Fatal(err)
+	}
+	typed.Reset()
+	c.read([]byte(agyQuestion))
+	item := told.items[told.order[len(told.order)-1]]
+	const asked = "How should results return to the parent session?"
+	if item.Ask == nil || item.Ask.Detail != asked || len(item.Ask.Questions) != 2 {
+		t.Fatalf("form not shown as asked: %+v", item.Ask)
+	}
+	if q := item.Ask.Questions[0]; q.Header != "" || q.Text != asked || len(q.Options) != 2 {
+		t.Errorf("question = %+v, want the title as its text and no header", q)
+	}
+	if q := item.Ask.Questions[1]; q.Header != "" || q.Text != "" || len(q.Options) != 0 {
+		t.Errorf("free-text field = %+v, want it left to the window's own text box", q)
+	}
+	if err := c.Answer(chat.Command{Ask: item.ID, Text: "both"}); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "form response", written(typed), []string{`{"jsonrpc":"2.0","id":"q","result":{"action":"accept","content":{"other":"both"}}}`})
+}

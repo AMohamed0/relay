@@ -172,6 +172,9 @@ function Question({ item, ask }: { item: Item; ask: Ask }) {
   const formRef = useRef<HTMLFormElement>(null);
   const form = useId();
   const title = heading(name, ask.title);
+  // free is the question answered in words alone. It is asked by the text box, which every question card has.
+  const free = ask.questions.find((question) => !question.options?.length);
+  const freeAsked = free?.header || free?.text ? free : undefined;
   const ready = other.trim() !== "" || Object.values(picked).some((labels) => labels.length > 0);
   useAskArrowFocus(formRef, off, true);
 
@@ -236,7 +239,7 @@ function Question({ item, ask }: { item: Item; ask: Ask }) {
   return (
     <form ref={formRef} className="callout approval" aria-label={title} tabIndex={-1} onKeyDown={onKeyDown} onSubmit={submit}>
       <h4>{title}</h4>
-      {ask.questions.map((question) => (
+      {ask.questions.filter((question) => question !== free).map((question) => (
         <fieldset key={question.id} disabled={off}>
           <legend>
             {question.header && <span className="chip">{question.header}</span>}
@@ -259,8 +262,15 @@ function Question({ item, ask }: { item: Item; ask: Ask }) {
           ))}
         </fieldset>
       ))}
-      <label className="other">
-        Something else
+      <label className={freeAsked ? "other asked" : "other"}>
+        {freeAsked ? (
+          <span className="freeask">
+            {freeAsked.header && <span className="chip">{freeAsked.header}</span>}
+            {freeAsked.text}
+          </span>
+        ) : (
+          "Something else"
+        )}
         <input type="text" name="other" autoComplete="off" value={other} disabled={off} onChange={(event) => setOther(event.target.value)} />
       </label>
       <div className="buttons">
