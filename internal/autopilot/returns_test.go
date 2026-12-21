@@ -126,6 +126,7 @@ func (b *bench) holder(t *testing.T, ctx context.Context, id string) string {
 }
 
 func TestWorkComesBackOnlyAfterAVerifiedReset(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -229,6 +230,7 @@ func TestWorkComesBackOnlyAfterAVerifiedReset(t *testing.T) {
 }
 
 func TestWorkThatWasHandedOnThreeTimesStaysWhereItIs(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -281,6 +283,7 @@ func TestWorkThatWasHandedOnThreeTimesStaysWhereItIs(t *testing.T) {
 }
 
 func TestWorkLeftOverALimitRelayCannotWatchIsNotBroughtBack(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -314,6 +317,7 @@ func usageOf(provider string, left float64, at time.Time) usage.Reading {
 }
 
 func TestLiveQuotaRejectionOverridesCachedAllowanceOnce(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	b := newBench(t, ctx)
 	clock := now

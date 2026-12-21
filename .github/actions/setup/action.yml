@@ -1,9 +1,21 @@
 name: Set up the build tools
-description: Go, Node and the Wails tool on Linux or a Mac, and Herdr Core when the job starts sessions. Run it after actions/checkout.
+description: Go, and optionally Node, Wails, Linux window libraries, and Herdr Core. Run it after actions/checkout.
 inputs:
+  node:
+    description: Install Node.js and cache frontend node_modules
+    default: "false"
+  wails:
+    description: Install or restore the Wails command line tool
+    default: "false"
+  gtk:
+    description: Install GTK4 and WebKitGTK headers on Linux
+    default: "false"
   herdr-core:
     description: Install Herdr Core and, on a Mac, check who signed it
     default: "false"
+  use-cache:
+    description: Cache Go, Wails, Node modules, and Herdr Core (disabled in release packaging)
+    default: "true"
 runs:
   using: composite
   steps:
@@ -11,35 +23,105 @@ runs:
       uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
       with:
         go-version-file: go.mod
+        cache: false
+
+    - name: Read Go paths and versions
+      id: go-env
+      shell: bash
+      run: |
+        goversion=$(go env GOVERSION)
+        gomodcache=$(go env GOMODCACHE)
+        gocache=$(go env GOCACHE)
+        gobin="$(go env GOPATH)/bin"
+        wails_version=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+        mkdir -p "$gobin"
+        {
+          echo "goversion=$goversion"
+          echo "gomodcache=$gomodcache"
+          echo "gocache=$gocache"
+          echo "gobin=$gobin"
+          echo "wails-version=$wails_version"
+        } >> "$GITHUB_OUTPUT"
+
+    # Keyed on go.sum rather than commit SHA so normal PR commits get an exact
+    # cache hit with zero post-job upload time. Bundling wails3 here avoids an
+    # extra cache round-trip since its version is pinned by go.mod / go.sum.
+    - name: Cache Go modules, build cache and Wails CLI
+      if: inputs.use-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go-env.outputs.gomodcache }}
+          ${{ steps.go-env.outputs.gocache }}
+          ${{ steps.go-env.outputs.gobin }}/wails3
+          ${{ steps.go-env.outputs.gobin }}/.wails3-version
+        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-env.outputs.goversion }}-${{ hashFiles('go.sum') }}
+        restore-keys: |
+          go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-env.outputs.goversion }}-
 
     - name: Set up Node
+      if: inputs.node == 'true'
       uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: "26"
-        cache: npm
-        cache-dependency-path: |
-          frontend/package-lock.json
-          tests/wailsproof/frontend/package-lock.json
+
+    - name: Cache frontend dependencies
+      if: inputs.node == 'true' && inputs.use-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          frontend/node_modules
+          tests/wailsproof/frontend/node_modules
+        key: npm-modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('frontend/package-lock.json', 'tests/wailsproof/frontend/package-lock.json') }}
+
+    # Keep the Makefile stamp newer than the freshly checked-out lockfile when
+    # node_modules came from a cache keyed on that exact lockfile.
+    - name: Stamp restored frontend dependencies
+      if: inputs.node == 'true' && inputs.use-cache == 'true'
+      shell: bash
+      run: |
+        if [ -f frontend/node_modules/.package-lock.json ]; then
+          touch frontend/node_modules/.package-lock.json
+        fi
 
     # Linux needs the libraries the window is built on, to compile the code that uses it.
+    # Only refresh the base Ubuntu repo so third-party runner repos do not slow down apt-get.
     - name: Install what the window library needs on Linux
-      if: runner.os == 'Linux'
+      if: inputs.gtk == 'true' && runner.os == 'Linux'
       shell: bash
       run: |
-        sudo apt-get update -qq
-        sudo apt-get install -y -qq --no-install-recommends build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev
-
-    - name: Show the tools
-      shell: bash
-      run: |
-        uname -sm
-        go version
-        node --version
+        if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+          sudo apt-get update -qq -o Dir::Etc::sourcelist="/etc/apt/sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-"
+        else
+          sudo apt-get update -qq
+        fi
+        sudo apt-get install -y -qq --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
 
     # The version comes from go.mod, so the tool always matches the library.
     - name: Install the Wails command line tool
+      if: inputs.wails == 'true'
       shell: bash
-      run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+      env:
+        GOBIN_DIR: ${{ steps.go-env.outputs.gobin }}
+        WAILS_VERSION: ${{ steps.go-env.outputs.wails-version }}
+      run: |
+        installed=""
+        if [ -f "$GOBIN_DIR/.wails3-version" ]; then
+          installed=$(cat "$GOBIN_DIR/.wails3-version")
+        fi
+        if [ ! -x "$GOBIN_DIR/wails3" ] || [ "$installed" != "$WAILS_VERSION" ]; then
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+          printf '%s\n' "$WAILS_VERSION" > "$GOBIN_DIR/.wails3-version"
+        fi
+
+    - name: Cache Herdr Core
+      if: inputs.herdr-core == 'true' && inputs.use-cache == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.local/bin/herdr-core
+          ~/.local/share/herdr-core
+        key: herdr-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('internal/terminal/coretest/coretest.go') }}
 
     # Herdr Core keeps the sessions' terminals. Its installer checks the
     # download against its own list. Relay looks for it in ~/.local/bin.
@@ -47,8 +129,10 @@ runs:
       if: inputs.herdr-core == 'true'
       shell: bash
       run: |
-        curl -fsSLo "$RUNNER_TEMP/install-herdr-core.sh" https://releases.herdr.dev/core/install.sh
-        sh "$RUNNER_TEMP/install-herdr-core.sh"
+        if [ ! -x "$HOME/.local/bin/herdr-core" ]; then
+          curl -fsSLo "$RUNNER_TEMP/install-herdr-core.sh" https://releases.herdr.dev/core/install.sh
+          sh "$RUNNER_TEMP/install-herdr-core.sh"
+        fi
         ls -l "$HOME/.local/bin"
 
     # On a Mac this checks again, by itself, that Apple vouches for it as
@@ -66,3 +150,10 @@ runs:
         grep -qx 'Identifier=dev.herdr.core' "$RUNNER_TEMP/herdr-core-signature.txt"
         grep -qx 'TeamIdentifier=2W9652Q7QR' "$RUNNER_TEMP/herdr-core-signature.txt"
         "$real" --version
+
+    - name: Show the tools
+      shell: bash
+      run: |
+        uname -sm
+        go version
+        if command -v node >/dev/null 2>&1; then node --version; fi

@@ -86,6 +86,7 @@ func (b *bench) chatted(t *testing.T, what string, settles func(ChatEvent) bool)
 }
 
 func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)

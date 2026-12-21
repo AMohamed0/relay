@@ -47,6 +47,7 @@ func waitLive(t *testing.T, ctx context.Context, client *terminal.Client, sessio
 }
 
 func TestRecoveryCrashLoopBackoffCancellationAndHandoff(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -158,6 +159,7 @@ func TestRecoveryCrashLoopBackoffCancellationAndHandoff(t *testing.T) {
 }
 
 func TestRecoveryBlocksOnUncertainSideEffectsAndQuotaHandoff(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -217,6 +219,7 @@ func TestRecoveryBlocksOnUncertainSideEffectsAndQuotaHandoff(t *testing.T) {
 }
 
 func TestPRAutopilotDuplicateStaleHostileAndBoundedRounds(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)

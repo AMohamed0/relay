@@ -31,6 +31,7 @@ func writeIn(t *testing.T, dir, name, content string) {
 // its own edit, its commits included, and nothing that was already waiting
 // in the checkout.
 func TestEachWorktreeSessionSeesOnlyItsOwnChanges(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, tasks, parent := delegating(t, ctx)
@@ -83,6 +84,7 @@ func TestEachWorktreeSessionSeesOnlyItsOwnChanges(t *testing.T) {
 }
 
 func TestTheSetupCommandIsOneLineAndKeptPerWorkspace(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -111,6 +113,7 @@ func TestTheSetupCommandIsOneLineAndKeptPerWorkspace(t *testing.T) {
 // A session started with a folder of its own runs there, on its own branch,
 // and leaves the checkout and the person's edits in it alone.
 func TestASessionStartedWithItsOwnFolderWorksApart(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, _, _ := delegating(t, ctx)
@@ -167,6 +170,7 @@ func TestASessionStartedWithItsOwnFolderWorksApart(t *testing.T) {
 }
 
 func TestBranchNamesAreAlwaysValid(t *testing.T) {
+	t.Parallel()
 	for title, want := range map[string]string{
 		"Fix the flaky PR test!":    "relay/fix-the-flaky-pr-test-a1b2c3",
 		"  ":                        "relay/session-a1b2c3",

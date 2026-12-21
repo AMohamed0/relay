@@ -20,6 +20,7 @@ import (
 // work is all in the pull request. One with more than that stays, and is
 // only removed when the person asks.
 func TestAMergedFolderIsRemovedOnlyWhenItsWorkIsSafe(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, tasks, _ := delegating(t, ctx)
@@ -156,6 +157,7 @@ func gone(t *testing.T, ctx context.Context, id, socket string) {
 // Fixing a failing check on a session's own pull request asks that session,
 // in its own chat, once it is at rest. It never starts a task for it.
 func TestASessionsPullRequestIsFixedInThatSession(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, tasks, _ := delegating(t, ctx)
@@ -239,6 +241,7 @@ func TestASessionsPullRequestIsFixedInThatSession(t *testing.T) {
 // A fork of a session with a folder of its own gets a copy of that folder,
 // with what is not committed yet, and leaves the first folder as it was.
 func TestAForkCarriesItsFolderOnAsACopy(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, _, _ := delegating(t, ctx)
