@@ -46,6 +46,11 @@ func host(ctx context.Context, args []string) error {
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errUsage
 	}
+	// The provider, and everything it runs, starts from the person's own
+	// settings folders, not the ones the core keeps for itself.
+	if err := session.LeaveCoreFolders(os.Getenv("RELAY_SOCKET")); err != nil {
+		return err
+	}
 	session, chats := os.Getenv("RELAY_SESSION"), os.Getenv("RELAY_CHATS")
 	if session == "" || chats == "" {
 		return errors.New("host: this is not a session Relay started")
