@@ -375,6 +375,7 @@ export const Autopilot = {
 };
 
 // Usage limits, worded as Go words them. The address chooses what to look at:
+// ?usage=fable for Claude Code's own weekly limit for Fable,
 // ?usage=blocked for a used-up week, ?usage=groups for a provider with model
 // groups beside readings that cannot be acted on, ?usage=none for nothing read.
 type Limit = {
@@ -434,6 +435,12 @@ const cases: Record<string, Allowance[]> = {
     ]),
     standing("antigravity", "The weekly limit is in charge: it has the least left.", [row("antigravity", "5h", 96, "4h 2m", "", "", "Gemini Models"), row("antigravity", "week", 25, "3d 16h", "In charge", "", "Gemini Models")], "Gemini Models"),
     standing("antigravity", "The weekly limit is in charge: no limit has less left.", [row("antigravity", "5h", 100, "Unknown", "", "", "Claude and GPT models"), row("antigravity", "week", 100, "Unknown", "In charge", "", "Claude and GPT models")], "Claude and GPT models"),
+  ],
+  fable: [
+    standing("claude", "The weekly limit is in charge: it has the least left.", [row("claude", "5h", 96, "4h 28m"), row("claude", "week", 41, "3h 18m", "In charge")]),
+    standing("claude", "Blocked by Fable's weekly limit. It resets in 3h 18m.", [row("claude", "5h", 96, "4h 28m", "On hold", "hold"), row("claude", "week", 41, "3h 18m", "On hold", "hold"), row("claude", "week", 0, "3h 18m", "Blocking", "hit", "Fable")], "Fable"),
+    codexClear,
+    antigravityClear,
   ],
   none: [
     unknown("claude", "No reading yet. Claude Code reports its limits after its first answer in a session."),

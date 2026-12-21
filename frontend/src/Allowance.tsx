@@ -40,7 +40,10 @@ export function Allowance({ s, session }: { s: State; session: Session }) {
       Details <Icon name="right" />
     </button>
   );
-  if (mine.length > 1) {
+  // The limits kept for the session's own model group count with the ones
+  // for every model. A model with no group of its own has only those.
+  const own = mine.find((one) => one.group === session.group) ?? mine.find((one) => one.group === "");
+  if (mine.length > 1 && !own) {
     // Relay knows the session's provider but not which model group its model
     // belongs to, so no single limit can be named as the one in charge.
     return (
@@ -66,7 +69,7 @@ export function Allowance({ s, session }: { s: State; session: Session }) {
       </section>
     );
   }
-  const [one] = mine;
+  const one = own ?? mine[0];
   return (
     <section className={"card stat quota" + (one.tone ? " " + one.tone : "")}>
       <div className="between">

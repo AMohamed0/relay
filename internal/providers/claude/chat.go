@@ -54,7 +54,9 @@ type Chat struct {
 	// session settings reported by the running program, and its skill names.
 	settings settings
 	// answering is the model the last reply came from.
-	answering  string
+	answering string
+	// usageAsked is when the session last asked for every limit.
+	usageAsked time.Time
 	skills     []string
 	agents     []string
 	agentInfos []agentInfo
@@ -581,6 +583,9 @@ func (c *Chat) read(conversation string, line []byte) {
 		c.to.Usage(limits(m.Limits, c.now()))
 	case "result":
 		c.ended(conversation, m, line)
+		if m.Parent == "" {
+			c.askUsage()
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/usage"
 )
 
 // cardRequest starts the ID of each request made to draw one of Claude
@@ -49,6 +50,8 @@ func (c *Chat) reported(id string, ok bool, raw json.RawMessage, problem string)
 			card = contextCard(raw)
 		case "get_usage":
 			card = usageCard(raw, c.now())
+			// The card's facts are the plan's limits too.
+			c.to.Usage(planReadings(raw, c.now()))
 		case "mcp_status":
 			card = serversCard(raw)
 		case "get_hooks_listing":
@@ -131,10 +134,6 @@ func contextCard(raw json.RawMessage) *chat.Card {
 // usageCard is /usage: what the session cost and how much of each limit of
 // the plan is used, with when it resets.
 func usageCard(raw json.RawMessage, now time.Time) *chat.Card {
-	type window struct {
-		Used   *float64 `json:"utilization"`
-		Resets string   `json:"resets_at"`
-	}
 	var r struct {
 		Session struct {
 			Cost    float64 `json:"total_cost_usd"`
@@ -143,13 +142,8 @@ func usageCard(raw json.RawMessage, now time.Time) *chat.Card {
 			Added   int64   `json:"total_lines_added"`
 			Removed int64   `json:"total_lines_removed"`
 		}
-		Plan   string `json:"subscription_type"`
-		Limits struct {
-			Five   *window `json:"five_hour"`
-			Week   *window `json:"seven_day"`
-			Opus   *window `json:"seven_day_opus"`
-			Sonnet *window `json:"seven_day_sonnet"`
-		} `json:"rate_limits"`
+		Plan   string     `json:"subscription_type"`
+		Limits planLimits `json:"rate_limits"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
 		return nil
@@ -165,15 +159,16 @@ func usageCard(raw json.RawMessage, now time.Time) *chat.Card {
 	if r.Plan != "" {
 		limits.Title = "Plan limits (" + r.Plan + ")"
 	}
-	for _, one := range []struct {
-		label string
-		w     *window
-	}{{"Current session", r.Limits.Five}, {"Current week (all models)", r.Limits.Week}, {"Current week (Opus)", r.Limits.Opus}, {"Current week (Sonnet)", r.Limits.Sonnet}} {
-		if one.w == nil || one.w.Used == nil {
-			continue
+	for _, one := range r.Limits.rows() {
+		label := "Current session"
+		switch {
+		case one.group != "":
+			label = "Current week (" + one.group + ")"
+		case one.key == usage.Week:
+			label = "Current week (all models)"
 		}
-		row := chat.Row{Label: one.label, Value: strconv.FormatFloat(*one.w.Used, 'f', 0, 64) + "% used"}
-		if at, err := time.Parse(time.RFC3339Nano, one.w.Resets); err == nil {
+		row := chat.Row{Label: label, Value: strconv.FormatFloat(one.shown, 'f', 0, 64) + "% used"}
+		if at := one.resets; !at.IsZero() {
 			row.Note = "Resets " + at.Local().Format("Jan 2, 3:04pm")
 			if at.Local().YearDay() == now.Local().YearDay() {
 				row.Note = "Resets " + at.Local().Format("3:04pm")

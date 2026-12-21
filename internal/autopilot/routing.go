@@ -57,9 +57,9 @@ type Model struct {
 
 // routed are the model families the routing may name.
 var routed = map[string]Model{
-	"fable":    {Name: "Fable", Provider: "claude", Family: "fable", ID: "fable"},
-	"opus":     {Name: "Opus", Provider: "claude", Family: "opus", ID: "opus"},
-	"haiku":    {Name: "Haiku", Provider: "claude", Family: "haiku", ID: "haiku"},
+	"fable":    {Name: "Fable", Provider: "claude", Family: "fable", ID: "fable", Group: "Fable"},
+	"opus":     {Name: "Opus", Provider: "claude", Family: "opus", ID: "opus", Group: "Opus"},
+	"haiku":    {Name: "Haiku", Provider: "claude", Family: "haiku", ID: "haiku", Group: "Haiku"},
 	"astra":    {Name: "Astra", Provider: "codex", Family: "astra", ID: "gpt-6.3-astra"},
 	"sol":      {Name: "Sol", Provider: "codex", Family: "sol", ID: "gpt-6.2-sol"},
 	"luna":     {Name: "Luna", Provider: "codex", Family: "luna", ID: "gpt-6-luna"},

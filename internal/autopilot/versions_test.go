@@ -2,9 +2,11 @@ package autopilot
 
 import (
 	"testing"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/usage"
 )
 
 func TestRoutesTakeTheNewestVersionTheToolLists(t *testing.T) {
@@ -37,5 +39,21 @@ func TestASessionOnAnyVersionCountsAsItsFamily(t *testing.T) {
 	}
 	if got := ModelName(storage.Session{Provider: "claude", Model: "gpt-6.4-astra"}); got == "Astra" {
 		t.Error("a model counted for another provider's family")
+	}
+}
+
+func TestAModelOutOfItsOwnLimitIsPassedOver(t *testing.T) {
+	now := time.Unix(1_797_000_000, 0)
+	reading := func(group string, left float64) usage.Reading {
+		return usage.Reading{Provider: "claude", Account: usage.LocalAccount, Group: group, Key: usage.Week, Label: "Week",
+			Left: left, Verified: true, Read: now, Reset: now.Add(3 * time.Hour)}
+	}
+	standings := usage.Standings([]usage.Reading{reading("", 41), reading("Fable", 0)}, now)
+	next, err := Pick(Plan, standings, "")
+	if err != nil || next.Name != "Astra" {
+		t.Errorf("Plan work went to %q, %v; want Astra while Fable is out of its own weekly limit", next.Name, err)
+	}
+	if a := AllowanceOf(routed["opus"], standings); !a.Known || a.Blocked || a.Left != 41 {
+		t.Errorf("Opus has %+v, want the 41%% every model shares", a)
 	}
 }

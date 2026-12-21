@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Charge is the answer for one allowance: which limit decides, and whether
@@ -116,8 +118,23 @@ func Standings(readings []Reading, now time.Time) []Standing {
 	return out
 }
 
+// FamilyGroup is the name of the allowance group a provider keeps for one
+// family of models, such as "Fable" for fable.
+func FamilyGroup(family string) string {
+	family = strings.ToLower(strings.TrimSpace(family))
+	if family == "" {
+		return ""
+	}
+	return strings.ToUpper(family[:1]) + family[1:]
+}
+
 // ModelGroup maps the resolved provider ID to its independent allowance.
+// Claude Code keeps some limits for one family of models, such as Fable's
+// own weekly limit, which counts only for that family's sessions.
 func ModelGroup(provider, model string) string {
+	if provider == "claude" {
+		return FamilyGroup(models.Family(model))
+	}
 	if provider == "antigravity" {
 		switch {
 		case strings.HasPrefix(model, "gemini-"):
