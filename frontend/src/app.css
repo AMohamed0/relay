@@ -166,3 +166,34 @@ table.rows td.none{color:var(--muted)}
 @keyframes reveal{from{opacity:.55;translate:0 3px}}
 @keyframes present{from{opacity:0;transform:translateY(4px) scale(.988)}}
 @media(max-height:650px){.inspect .quota{position:static;box-shadow:var(--card-glow)}}
+
+/* A comparison: the review spans both sides, and each pane opens on its side's
+   change, with the button that keeps it. */
+.comparing{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+.verdict{--gutter:clamp(18px,2.4vw,32px);flex:none;padding:12px var(--gutter);border-bottom:1px solid var(--line);font:13.5px/1.5 var(--sans);max-height:40vh;overflow:auto}
+.verdict h4{display:flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;font-weight:650;color:var(--muted)}
+.verdict h4 .icon{width:13px;height:13px}
+.verdict p{margin:4px 0 0;max-width:110ch;color:var(--fg)}
+.verdict .pick{color:var(--text)}
+.verdict .reasons{white-space:pre-wrap}
+.verdict .reasons.clamped{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.verdict .buttons{display:flex;gap:14px;margin-top:6px}
+.verdict button.link,.side button.link{all:unset;cursor:pointer;border-radius:4px;color:var(--accent);display:inline-flex;gap:6px;align-items:center}
+.verdict button.link:hover,.side button.link:hover{text-decoration:underline;text-underline-offset:3px}
+.verdict button.link:focus-visible,.side button.link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.side{flex:none;margin:0 var(--gutter) 8px;max-width:var(--column);border-radius:12px;background:var(--card);border:1px solid var(--card-line);padding:10px 14px;font-size:13.5px}
+.side.picked{border-color:color-mix(in srgb,var(--green) 50%,var(--card-line))}
+.sidehead{display:flex;align-items:center;gap:9px;min-height:32px}
+.sidehead strong{font-weight:650;white-space:nowrap}
+.sidehead button{flex:none;height:30px}
+.side .letter{display:inline-grid;place-items:center;flex:none;width:20px;height:20px;border-radius:6px;border:1px solid var(--line2);font-size:11.5px;font-weight:650;color:var(--fg)}
+.side .pickmark{flex:none;font-size:11.5px;color:var(--green);border:1px solid color-mix(in srgb,var(--green) 45%,transparent);border-radius:999px;padding:1px 8px;white-space:nowrap}
+.sidestats{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:4px;font-size:12.5px;color:var(--muted)}
+.sidestats button.link{color:var(--fg)}
+.side .file{display:flex;width:100%;background:none;border:0;padding:0;cursor:pointer;text-align:left}
+.side .file:hover .name{color:var(--text)}
+.side .confirm p{margin:8px 0 0;color:var(--fg);font-size:13px}
+.side .confirm .buttons{margin-top:10px}
+.side .confirm button{height:30px}
+.side .problem{margin:8px 0 0}
+.rival{display:flex;align-items:center;gap:10px;margin:-6px 0 14px 25px;font-size:13px;color:var(--muted)}

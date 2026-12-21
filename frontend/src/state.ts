@@ -5,9 +5,9 @@
 // in this browser's storage so the window reopens as it was closed.
 import { useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
-import { RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
+import { RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
 export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace };
 
@@ -58,6 +58,8 @@ export type State = Layout & {
   reports: number;
   // usage is each provider's allowance as Go last worded it, one entry for each model group.
   usage: Allowance[];
+  // comparisons are the tasks given to two models that the person has not settled, newest first.
+  comparisons: Comparison[];
   // update is the last check for a newer Relay, or why it could not be made.
   update: { checking: boolean; result: Update | null; problem: string };
 };
@@ -97,7 +99,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -237,6 +239,7 @@ export async function load() {
     Events.On(RelayUsageChanged, (event) => set({ usage: event.data }));
     // A provider's tool said anew which models it offers.
     Events.On(RelayProvidersChanged, (event) => set({ providers: event.data }));
+    Events.On(RelayComparisonsChanged, (event) => set({ comparisons: event.data ?? [] }));
     // Files may have changed while the person was in another app.
     // Main may also have moved on, so each session's folder says again how far behind it is.
     window.addEventListener("focus", () => {
@@ -262,6 +265,10 @@ export async function load() {
     for (const one of workspaces) void refreshRepo(one.id);
     if (workspace) void freshen(workspace);
     void lookForVSCode();
+    void Sessions.Comparisons().then(
+      (comparisons) => set({ comparisons: comparisons ?? [] }),
+      () => undefined,
+    );
     // Limits are an extra: the window opens without them, and shows them once they are read.
     void Usage.List().then(
       (usage) => set({ usage }),
@@ -394,6 +401,28 @@ export const actions = {
     if (draft) firstDrafts.set(started.id, draft);
     merge(started);
     actions.pick(started);
+  },
+  // compare gives one task to two models, each in a folder of its own, and shows both side by side.
+  async compare(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, other: CompareSide) {
+    const prompt = request.prompt.trim();
+    const title = prompt.length > 40 ? prompt.slice(0, 39).trimEnd() + "…" : prompt;
+    const made = await Sessions.Compare({ ...request, prompt, title, conversation: "", ownFolder: true, other });
+    if (!made) return;
+    merge(made.first);
+    merge(made.second);
+    set({ comparisons: [made.comparison, ...state.comparisons.filter((one) => one.id !== made.comparison.id)] });
+    actions.pick(made.first);
+    place(made.first.workspace, { split: true });
+  },
+  // keep settles a comparison on one of its two sessions. The other and the reviewer end.
+  async keep(comparison: string, session: string) {
+    await Sessions.Keep(comparison, session);
+    set({ comparisons: state.comparisons.filter((one) => one.id !== comparison) });
+    const kept = state.sessions.find((one) => one.id === session);
+    if (kept) {
+      actions.pick(kept);
+      place(kept.workspace, { split: false });
+    }
   },
   async resume(id: string) {
     merge(await Sessions.Resume(id));

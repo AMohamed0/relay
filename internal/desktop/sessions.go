@@ -191,6 +191,12 @@ type StartRequest struct {
 
 // Start begins a new session in a workspace and returns it.
 func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
+	return s.start(ctx, r, nil)
+}
+
+// start is Start with the commit a session's own folder is made from, when
+// it must be one already chosen. Nil means the latest main.
+func (s *Sessions) start(ctx context.Context, r StartRequest, from *startPoint) (Session, error) {
 	title := strings.TrimSpace(r.Title)
 	if title == "" {
 		return Session{}, errors.New("give the session a title")
@@ -209,7 +215,7 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	// provider's own warning where the mode has one.
 	var stored func(context.Context, storage.Session) error
 	if r.OwnFolder {
-		if stored, err = s.ownFolder(ctx, r.Workspace, title); err != nil {
+		if stored, err = s.ownFolder(ctx, r.Workspace, title, from); err != nil {
 			return Session{}, err
 		}
 	}
@@ -229,10 +235,18 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 	return started, err
 }
 
+// startPoint is the commit a session's own folder is made from, and whether
+// origin could not be reached to bring main up to date first.
+type startPoint struct {
+	commit string
+	stale  bool
+}
+
 // ownFolder checks that a workspace can give a session a worktree, and
 // returns what makes it once the session is stored: a folder under Relay's
-// own, on a branch named after the session, starting from the latest main.
-func (s *Sessions) ownFolder(ctx context.Context, workspace, title string) (func(context.Context, storage.Session) error, error) {
+// own, on a branch named after the session, starting from the latest main,
+// or from the given commit when there is one.
+func (s *Sessions) ownFolder(ctx context.Context, workspace, title string, from *startPoint) (func(context.Context, storage.Session) error, error) {
 	w, err := s.Backend.Store.Workspace(ctx, workspace)
 	if err != nil {
 		return nil, err
@@ -254,7 +268,13 @@ func (s *Sessions) ownFolder(ctx context.Context, workspace, title string) (func
 		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
 			return err
 		}
-		main, stale := task.MainCommit(ctx, program, w.Path)
+		var main string
+		var stale bool
+		if from != nil {
+			main, stale = from.commit, from.stale
+		} else {
+			main, stale = task.MainCommit(ctx, program, w.Path)
+		}
 		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree, main); err != nil {
 			return errors.Join(fmt.Errorf("Relay couldn’t make this session’s folder: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
 		}
@@ -589,6 +609,8 @@ func Tell(ctx context.Context, s *Sessions, id string) error {
 	if _, err := s.tell(ctx, id); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
+	// A turn's report may be what a comparison's review waited for.
+	go s.Backend.compared(context.WithoutCancel(ctx), id)
 	return nil
 }
 
@@ -673,6 +695,8 @@ func (s *Sessions) changed(ctx context.Context, address string) error {
 	}
 	// A message that waits for the session is typed once its program is at
 	// rest: idle when it has just started, done when it has finished a turn.
+	// A comparison's review starts once both its sessions have finished.
+	go s.Backend.compared(context.WithoutCancel(ctx), id)
 	if t.Live() && t.Status != nil && atRest(t.Status.State) {
 		// A newer program installed since the session started is moved to
 		// now, when nothing is lost by stopping this one.

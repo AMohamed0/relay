@@ -47,6 +47,9 @@ const (
 	// PullChanged carries updated PR state from Go's background PR monitor to
 	// the inspector card so the window never duplicates polling.
 	PullChanged = "relay:pull-changed"
+	// ComparisonsChanged carries every comparison the person has not
+	// settled, whenever one starts, is reviewed or is settled.
+	ComparisonsChanged = "relay:comparisons-changed"
 )
 
 func init() {
@@ -60,6 +63,7 @@ func init() {
 	application.RegisterEvent[DroppedFiles](FilesDropped)
 	application.RegisterEvent[PullUpdate](PullChanged)
 	application.RegisterEvent[[]Provider](ProvidersChanged)
+	application.RegisterEvent[[]Comparison](ComparisonsChanged)
 }
 
 // Backend is what the services share.

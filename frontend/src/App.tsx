@@ -13,6 +13,7 @@ import { AboutDialog, SettingsDialog } from "./Settings";
 import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
+import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, ResumeDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
 import { pages } from "./pages";
@@ -306,14 +307,26 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   if (!session) return <Blank key={workspace.id} s={s} workspace={workspace} open={open} />;
   const place = placeOf(s, s.workspace);
   const others = sessionsIn(s, workspace.id).filter((one) => one.id !== session.id);
-  // A split pairs a worker with its parent, and a parent with its first delegation, when it has one.
-  const peer = place.split ? (others.find((one) => one.id === session.parent) ?? others.find((one) => one.parent === session.id) ?? others[0]) : undefined;
+  // A split pairs the two sides of a comparison, a worker with its parent, and a parent with its first delegation, when it has one.
+  const compared = partner(s, session);
+  const peer = place.split ? (compared ?? others.find((one) => one.id === session.parent) ?? others.find((one) => one.parent === session.id) ?? others[0]) : undefined;
+  const comparison = comparisonOf(s, session.id);
+  const panes = (
+    <main className="panes">
+      <Pane key={session.id} s={s} session={session} split={peer != null} focused open={open} />
+      {peer && <Pane key={peer.id} s={s} session={peer} split focused={false} open={open} />}
+    </main>
+  );
   return (
     <>
-      <main className="panes">
-        <Pane key={session.id} s={s} session={session} split={peer != null} focused open={open} />
-        {peer && <Pane key={peer.id} s={s} session={peer} split focused={false} open={open} />}
-      </main>
+      {comparison ? (
+        <div className="comparing">
+          <Verdict s={s} comparison={comparison} />
+          {panes}
+        </div>
+      ) : (
+        panes
+      )}
       {s.inspector && !peer && <Inspector key={session.id} s={s} session={session} open={open} />}
     </>
   );

@@ -135,6 +135,12 @@ var modes = map[string]struct{ reads, writes string }{
 	antigravity.Provider: {reads: "plan", writes: "accept-edits"},
 }
 
+// ReadMode is the mode in which a provider reads and changes no file
+// without asking first.
+func ReadMode(provider string) string {
+	return modes[provider].reads
+}
+
 // asking are the modes in which a provider changes no file without asking the
 // person first. A worker that only reads runs in the workspace folder itself,
 // beside whoever writes there, so these are the only modes it may be given.

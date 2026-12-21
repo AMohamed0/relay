@@ -337,6 +337,23 @@ var migrations = []string{
 	// when they archived one out of the list.
 	`ALTER TABLE sessions ADD COLUMN pinned_ms INTEGER;
 	ALTER TABLE sessions ADD COLUMN archived_ms INTEGER;`,
+	// Two sessions given one task on two models, from one commit of main,
+	// and the session that reviews both. Kept is the one the person kept.
+	`CREATE TABLE comparisons (
+		id TEXT PRIMARY KEY,
+		workspace TEXT NOT NULL REFERENCES workspaces(id),
+		first_session TEXT NOT NULL REFERENCES sessions(id),
+		second_session TEXT NOT NULL REFERENCES sessions(id),
+		task TEXT NOT NULL,
+		reviewer TEXT NOT NULL DEFAULT '',
+		review_note TEXT NOT NULL DEFAULT '',
+		review_claimed_ms INTEGER,
+		kept TEXT NOT NULL DEFAULT '',
+		created_ms INTEGER NOT NULL,
+		settled_ms INTEGER
+	);
+	CREATE INDEX comparisons_first ON comparisons(first_session);
+	CREATE INDEX comparisons_second ON comparisons(second_session);`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
