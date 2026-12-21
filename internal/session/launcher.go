@@ -357,8 +357,14 @@ func (l *Launcher) run(ctx context.Context, n storage.Session, workspace storage
 			return fmt.Errorf("session %s: %w", n.ID, ErrRunning)
 		}
 	}
-	_, err = client.Run(ctx, terminal.RunParams{Argv: argv, Cwd: cwd, Labels: label, Env: env})
-	return err
+	if _, err = client.Run(ctx, terminal.RunParams{Argv: argv, Cwd: cwd, Labels: label, Env: env}); err != nil {
+		return err
+	}
+	// A session running again is back in its workspace's list.
+	if !n.Archived.IsZero() {
+		_ = l.Store.ArchiveSession(ctx, n.ID, time.Time{})
+	}
+	return nil
 }
 
 // place says where a session's program runs and what it is told about

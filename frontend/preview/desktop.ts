@@ -16,6 +16,7 @@ type Session = {
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
   parent: string; task: string; worktree: string; branch: string; version: string; update: string;
   spent: { inputTokens: number; outputTokens: number; costUsd: number; turns: number; tokens: string; cost: string };
+  pinnedMs: number; archived: boolean;
 };
 
 // The version of each provider's program the demo sessions run.
@@ -24,7 +25,7 @@ const session = (id: string, workspace: string, provider: string, title: string,
   id, workspace, provider, title, model: "", effort: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
   status, kind: "", message: "", asks: "", reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, resumable: true,
   parent: "", task: "", worktree: "", branch: "", version: toolVersions[provider] ?? "", update: "",
-  spent: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0, tokens: "", cost: "" }, ...more,
+  spent: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0, tokens: "", cost: "" }, pinnedMs: 0, archived: false, ...more,
 });
 
 // "Field notes" was added and never trusted, so its New session form asks first.
@@ -41,7 +42,7 @@ let sessions: Session[] = [
   session("a1b2c3d4e5f60002", "w1", "codex", "Reset timestamps", "workspace-write", "blocked", 1, { kind: "question", asks: "Which time zone should reset times be shown in?" }),
   session("a1b2c3d4e5f60003", "w1", "antigravity", "Usage adapters", "accept-edits", "done", 14, { parked: true }),
   session("a1b2c3d4e5f60004", "w2", "claude", "Import pipeline", "manual", "working", 52, { update: "2.1.360" }),
-  session("a1b2c3d4e5f60005", "w2", "codex", "Flaky upload test", "read-only", "", 96, { live: false, reason: "exited", exitCode: 0 }),
+  session("a1b2c3d4e5f60005", "w2", "codex", "Flaky upload test", "read-only", "", 96, { live: false, reason: "exited", exitCode: 0, archived: true }),
   // Delegations: each is a session of its own, started for a task of its parent.
   session("a1b2c3d4e5f60006", "w1", "codex", "Test coverage", "read-only", "done", 41, { parent: "a1b2c3d4e5f60001", task: "5c1e0a9b7d3f2e41" }),
   session("a1b2c3d4e5f60007", "w1", "claude", "Regression test", "acceptEdits", "working", 3, {
@@ -184,6 +185,18 @@ export const Sessions = {
     return change(id, { ended: true, live: false });
   },
   Rename: (id: string, title: string) => change(id, { title }),
+  Pin: (id: string, pinned: boolean) => change(id, { pinnedMs: pinned ? Date.now() : 0 }),
+  Archive: (id: string, archived: boolean) => change(id, { archived }),
+  // Words are found in the demo conversations' closing lines.
+  Find: (query: string) =>
+    later(
+      query.length < 2
+        ? []
+        : [
+            { session: "a1b2c3d4e5f60001", who: "Claude Code", snippet: "…the reconnect test now waits for the " + query + " to settle before it reads the screen…" },
+            { session: "a1b2c3d4e5f60002", who: "You", snippet: "Which " + query + " should reset times be shown in?" },
+          ],
+    ),
 };
 
 // The conversations live in chats.ts. They change a session's state through here, as a provider's reports do in the app.

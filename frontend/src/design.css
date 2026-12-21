@@ -94,6 +94,9 @@ kbd{font:11px var(--code);margin-left:auto;color:var(--dim)}
 .group button.folder{font-weight:600;gap:8px;padding-left:4px;color:var(--text)}
 .folder .icon:first-child{width:13px;margin-right:-3px}
 .group .emptylink{padding-left:30px;font-size:13.5px}
+.group button.archivedline{height:28px;padding-left:12px;gap:7px;font-size:12px;color:var(--dim)}
+.archivedline .icon{width:11px;height:11px}
+.archivedline[aria-expanded=true] .icon{transform:rotate(90deg)}
 .group .session{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:1px 9px;align-items:start;height:auto;padding:7px 9px 7px 12px;border:1px solid transparent;border-radius:9px;text-align:left;font-size:13.5px}
 .group .session .agent{width:15px;height:15px;margin-top:2px}
 .session .st{display:contents}
@@ -343,6 +346,11 @@ dialog::backdrop{background:#07080ea6}
 .modal .resumelist .searchResult small{flex:none}
 .modal .searchResult:first-child{margin-top:10px}
 .modal .searchResult small{margin-left:auto}
+.modal .resumelist .sectionTitle{margin:14px 10px 2px}
+.modal .resumelist .searchResult.said{align-items:start}
+.modal .resumelist .searchResult.said span{display:flex;flex-direction:column;gap:2px}
+.modal .resumelist .searchResult.said b{font-weight:550;overflow:hidden;text-overflow:ellipsis}
+.modal .resumelist .searchResult.said small{margin:0;color:var(--muted);white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .modal fieldset{display:flex;gap:2px;padding:3px;border:1px solid var(--line2);margin:18px 0;border-radius:999px}
 .modal legend,.modal fieldset input{position:absolute;opacity:0;width:1px;height:1px}
 .modal fieldset label:not(.accept){position:relative;flex:1;margin:0;padding:6px;text-align:center;border-radius:999px;color:var(--muted)}

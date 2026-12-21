@@ -86,6 +86,20 @@ function SessionRow({ s, session, child, now }: { s: State; session: Session; ch
   );
 }
 
+// Archived folds a workspace's archived sessions away at the end of its list.
+function Archived({ s, sessions, now }: { s: State; sessions: Session[]; now: number }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="archivedline" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="right" />
+        Archived · {sessions.length}
+      </button>
+      {open && nested(sessions).map(({ session }) => <SessionRow key={session.id} s={s} session={session} child={false} now={now} />)}
+    </>
+  );
+}
+
 function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const now = useNow();
   const paper = s.theme === "paper";
@@ -122,7 +136,9 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       <div className="groups">
         {s.workspaces.map((workspace) => {
           const expanded = !s.closed.includes(workspace.id);
-          const rows = sessionsIn(s, workspace.id);
+          const all = sessionsIn(s, workspace.id);
+          const rows = all.filter((one) => !one.archived);
+          const archived = all.filter((one) => one.archived);
           return (
             <div className="group" key={workspace.id}>
               <div className="folderline">
@@ -143,6 +159,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
                     Open workspace
                   </button>
                 ))}
+              {expanded && archived.length > 0 && <Archived s={s} sessions={archived} now={now} />}
             </div>
           );
         })}

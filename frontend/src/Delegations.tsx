@@ -23,7 +23,9 @@ export function nested(rows: Session[]): { session: Session; child: boolean }[] 
       const latest = children.reduce((max, one) => Math.max(max, one.changedMs), top.changedMs);
       return { top, children, latest };
     });
-  groups.sort((a, b) => b.latest - a.latest || b.top.createdMs - a.top.createdMs || a.top.id.localeCompare(b.top.id));
+  // Pinned sessions come first, in the order they were pinned.
+  const pinned = (one: Session) => (one.pinnedMs > 0 ? one.pinnedMs : Infinity);
+  groups.sort((a, b) => pinned(a.top) - pinned(b.top) || b.latest - a.latest || b.top.createdMs - a.top.createdMs || a.top.id.localeCompare(b.top.id));
   return groups.flatMap(({ top, children }) => [{ session: top, child: false }, ...children.map((session) => ({ session, child: true }))]);
 }
 
