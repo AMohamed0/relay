@@ -58,6 +58,10 @@ type Host struct {
 	state     State
 	said      string
 	listeners map[*listener]struct{}
+	// opening are notices waiting for the provider to be first at rest,
+	// which rested says it has been.
+	opening []Item
+	rested  bool
 }
 
 // listener is one connection that follows the conversation.
@@ -172,7 +176,16 @@ func (h *Host) Output(id, text string) {
 // State says what the provider is doing, to the listeners and to the core.
 func (h *Host) State(s State) {
 	var osc string
+	var opening []Item
 	h.mu.Lock()
+	if s.Status == StatusIdle || s.Status == StatusDone {
+		opening, h.opening, h.rested = h.opening, nil, true
+	}
+	defer func() {
+		for _, item := range opening {
+			h.Put(item)
+		}
+	}()
 	if s.Status == StatusWorking && s.SinceMs == 0 {
 		if h.state.Status == StatusWorking {
 			s.SinceMs = h.state.SinceMs
@@ -201,6 +214,20 @@ func (h *Host) State(s State) {
 		_, _ = io.WriteString(h.Terminal, osc)
 		h.termMu.Unlock()
 	}
+}
+
+// Open adds a notice once the provider is first at rest, so that it follows
+// the earlier part of a conversation the provider carries on: at once, when
+// the provider has been at rest already.
+func (h *Host) Open(item Item) {
+	h.mu.Lock()
+	if !h.rested {
+		h.opening = append(h.opening, item)
+		h.mu.Unlock()
+		return
+	}
+	h.mu.Unlock()
+	h.Put(item)
 }
 
 // Report passes a provider's report on to Relay's own record.

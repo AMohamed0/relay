@@ -200,6 +200,11 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
         <strong>{provider}</strong>
         <span className="muted">{detail}</span>
         <span className="gap" />
+        {session.update && (
+          <span className="behind" title={`${provider} ${session.update} is installed. This session moves to it once it is at rest, carrying on its conversation.`}>
+            Update ready
+          </span>
+        )}
         <Behind s={s} session={session} view={view} />
         {split && !focused && (
           <button type="button" className="line" onClick={() => actions.pick(session)}>

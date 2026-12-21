@@ -14,13 +14,15 @@ type Session = {
   id: string; workspace: string; provider: string; title: string; model: string; effort: string; mode: string;
   createdMs: number; ended: boolean; terminal: string; live: boolean; status: string; kind: string; message: string; asks: string;
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
-  parent: string; task: string; worktree: string; branch: string;
+  parent: string; task: string; worktree: string; branch: string; version: string; update: string;
 };
 
+// The version of each provider's program the demo sessions run.
+const toolVersions: Record<string, string> = { claude: "2.1.353", codex: "0.179.0", antigravity: "1.6.1" };
 const session = (id: string, workspace: string, provider: string, title: string, mode: string, status: string, agoMinutes: number, more: Partial<Session> = {}): Session => ({
   id, workspace, provider, title, model: "", effort: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
   status, kind: "", message: "", asks: "", reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, resumable: true,
-  parent: "", task: "", worktree: "", branch: "", ...more,
+  parent: "", task: "", worktree: "", branch: "", version: toolVersions[provider] ?? "", update: "", ...more,
 });
 
 // "Field notes" was added and never trusted, so its New session form asks first.
@@ -36,7 +38,7 @@ let sessions: Session[] = [
   session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", legacy ? "done" : "blocked", 2, legacy ? { legacy } : { kind: "permission", asks: "git stash drop" }),
   session("a1b2c3d4e5f60002", "w1", "codex", "Reset timestamps", "workspace-write", "blocked", 1, { kind: "question", asks: "Which time zone should reset times be shown in?" }),
   session("a1b2c3d4e5f60003", "w1", "antigravity", "Usage adapters", "accept-edits", "done", 14, { parked: true }),
-  session("a1b2c3d4e5f60004", "w2", "claude", "Import pipeline", "manual", "idle", 52),
+  session("a1b2c3d4e5f60004", "w2", "claude", "Import pipeline", "manual", "working", 52, { update: "2.1.360" }),
   session("a1b2c3d4e5f60005", "w2", "codex", "Flaky upload test", "read-only", "", 96, { live: false, reason: "exited", exitCode: 0 }),
   // Delegations: each is a session of its own, started for a task of its parent.
   session("a1b2c3d4e5f60006", "w1", "codex", "Test coverage", "read-only", "done", 41, { parent: "a1b2c3d4e5f60001", task: "5c1e0a9b7d3f2e41" }),
@@ -193,6 +195,7 @@ export const Chats = chats.service;
 
 export const Providers = {
   List: () => later(providers),
+  CheckTools: () => later(undefined),
   // The names of the skills kept in the workspace and the home folder, as Go reads them.
   // The conversations the provider keeps for the folder, as its own /resume lists them.
   Conversations: (_workspace: string, provider: string) => later(provider === "codex"

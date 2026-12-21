@@ -406,3 +406,32 @@ func (c *Chats) ServiceShutdown() error {
 	}
 	return nil
 }
+
+// hostRead bounds reading what a session's host shows.
+const hostRead = 5 * time.Second
+
+// hostShows reads what a session's host shows now: its state, and what is
+// around the message box, background tasks among it.
+func (b *Backend) hostShows(ctx context.Context, id string) (chat.Snapshot, error) {
+	if b.HostShows != nil {
+		return b.HostShows(ctx, id)
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostRead)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", chat.Socket(b.Launcher.Chats(), id))
+	if err != nil {
+		return chat.Snapshot{}, err
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	_ = conn.SetReadDeadline(deadline)
+	// The first thing a host tells is the whole conversation as it is.
+	var first chat.Update
+	if err := json.NewDecoder(conn).Decode(&first); err != nil {
+		return chat.Snapshot{}, err
+	}
+	if first.Snapshot == nil {
+		return chat.Snapshot{}, errors.New("desktop: the session's host said no snapshot first")
+	}
+	return *first.Snapshot, nil
+}

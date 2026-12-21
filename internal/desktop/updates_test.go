@@ -1,0 +1,127 @@
+package desktop
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/terminal"
+)
+
+// versioned is a stand-in provider that says its version, read from a file
+// beside it, and is otherwise at rest until it hears a line.
+const versioned = `#!/bin/sh
+if [ "$1" = "--version" ]; then cat "$(dirname "$0")/agy.version"; exit 0; fi
+say() { printf '\033]7501;state=%s\033\\' "$1"; }
+echo "started $*"
+say idle
+while read line; do
+  say working
+  echo "heard $line"
+  say idle
+done
+`
+
+func TestASessionAtRestMovesToANewerProgram(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	agy, err := b.backend.Launcher.Executable("agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Under a name of its own, so the program is not taken for one an older Relay started directly.
+	bin := filepath.Join(filepath.Dir(agy), "agy-host")
+	b.backend.Launcher.Executable = func(name string) (string, error) {
+		if name == "agy" {
+			return bin, nil
+		}
+		return filepath.Join(filepath.Dir(agy), name), nil
+	}
+	install := func(version string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(filepath.Dir(bin), "agy.version"), []byte(version+" (agy)\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(bin, []byte(versioned), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	install("1.6.1")
+	shows := chat.Snapshot{State: chat.State{Status: chat.StatusIdle}, Around: &chat.Around{Tasks: []chat.BackgroundTask{{ID: "t1", Label: "Run the dev server"}}}}
+	b.backend.HostShows = func(context.Context, string) (chat.Snapshot, error) { return shows, nil }
+	client, err := terminal.Dial(ctx, b.backend.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "Parser", Mode: "accept-edits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The core's own reports are not followed here, so nothing moves but what the test asks.
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if now, err := b.sessions.current(ctx, one.ID); err == nil && now.Status == "idle" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the provider never came to rest")
+		}
+	}
+	// What the session's host records as it starts the program.
+	if err := b.backend.Store.SetSessionVersion(ctx, one.ID, "1.6.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.SessionStarted, Provider: "antigravity", Session: "conv-1", Digest: "d-conv-1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	providers := &Providers{Backend: b.backend}
+	if err := providers.CheckTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if now, err := b.sessions.current(ctx, one.ID); err != nil || now.Version != "1.6.1" || now.Update != "" {
+		t.Fatalf("on the program installed now the session reads %+v, %v; want version 1.6.1 and no update", now, err)
+	}
+
+	// A newer program is installed. The session says so, but a background task keeps it where it is.
+	install("1.7.0")
+	b.backend.tools.read = time.Time{}
+	if err := providers.CheckTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ready := b.change(t, "that an update is ready", func(s Session) bool { return s.ID == one.ID && s.Update == "1.7.0" })
+	b.sessions.moveOn(ctx, one.ID)
+	if now, _ := b.sessions.current(ctx, one.ID); now.Terminal != ready.Terminal || !now.Live {
+		t.Fatalf("a session with a background task was moved: %+v", now)
+	}
+
+	// With nothing running, it moves, carrying on its conversation.
+	shows.Around = nil
+	b.sessions.moveOn(ctx, one.ID)
+	now, err := b.sessions.current(ctx, one.ID)
+	if err != nil || now.Terminal == ready.Terminal || !now.Live {
+		t.Fatalf("the session at rest reads %+v, %v; want a new program running", now, err)
+	}
+	moved, err := client.Get(ctx, now.Terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(moved.Argv, " "), "conv-1") {
+		t.Errorf("the new program was started with %q, want it to carry on conv-1", moved.Argv)
+	}
+	// Should the move not take, it is not tried again straight away.
+	b.sessions.moveOn(ctx, one.ID)
+	if again, _ := b.sessions.current(ctx, one.ID); again.Terminal != now.Terminal {
+		t.Errorf("the session was moved twice in a row: %s, then %s", now.Terminal, again.Terminal)
+	}
+	if _, err := b.sessions.End(ctx, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ctx, one.ID, b.backend.Socket)
+}

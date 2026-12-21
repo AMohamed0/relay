@@ -76,6 +76,12 @@ type Session struct {
 	// that runs in the workspace folder.
 	Worktree string `json:"worktree"`
 	Branch   string `json:"branch"`
+
+	// Version is the version of the provider's program the session runs,
+	// when known. Update is the newer version installed since, which the
+	// session moves to once it is at rest. Empty means none is waiting.
+	Version string `json:"version"`
+	Update  string `json:"update"`
 }
 
 // picture joins a stored session with its terminal, if it has one.
@@ -86,7 +92,7 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 	}
 	s := Session{
 		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Group: usage.ModelGroup(n.Provider, n.Model), Effort: n.Effort, Mode: n.Mode,
-		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed,
+		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed, Version: n.Version,
 	}
 	if t == nil {
 		return s
@@ -144,6 +150,7 @@ func (s *Sessions) List(ctx context.Context) ([]Session, error) {
 	sessions := make([]Session, 0, len(stored))
 	for _, n := range stored {
 		one := picture(n, newest(byLabel[n.ID]))
+		s.Backend.stampUpdate(&one)
 		if err := errors.Join(s.reported(ctx, &one), s.delegated(ctx, &one)); err != nil {
 			return nil, err
 		}
@@ -474,6 +481,7 @@ func (s *Sessions) current(ctx context.Context, id string) (Session, error) {
 		return Session{}, err
 	}
 	now := picture(n, newest(terminals))
+	s.Backend.stampUpdate(&now)
 	return now, errors.Join(s.reported(ctx, &now), s.delegated(ctx, &now))
 }
 
@@ -650,7 +658,12 @@ func (s *Sessions) changed(ctx context.Context, address string) error {
 	}
 	// A message that waits for the session is typed once its program is at
 	// rest: idle when it has just started, done when it has finished a turn.
-	if t.Live() && t.Status != nil && (t.Status.State == "idle" || t.Status.State == "done") {
+	if t.Live() && t.Status != nil && atRest(t.Status.State) {
+		// A newer program installed since the session started is moved to
+		// now, when nothing is lost by stopping this one.
+		if s.Backend.toolsRead() {
+			go s.moveOn(context.WithoutCancel(ctx), id)
+		}
 		return s.deliver(ctx, id, t.Address, t.Status.State)
 	}
 	return nil

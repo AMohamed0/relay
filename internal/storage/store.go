@@ -327,6 +327,8 @@ var migrations = []string{
 	// Whether a session's folder started from a main branch Git could not
 	// fetch afresh.
 	`ALTER TABLE worktrees ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;`,
+	// The version of the provider's program a session's host started.
+	`ALTER TABLE sessions ADD COLUMN tool_version TEXT NOT NULL DEFAULT '';`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

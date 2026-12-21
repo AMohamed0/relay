@@ -76,6 +76,7 @@ If an earlier version of Relay connected Antigravity, select it on the New sessi
 | **Session helpers** | Optional and off by default: auto-title sessions and draft checkpoint summaries, using a provider you pick in Settings. |
 | **Crash reports** | After a crash, the next launch offers the local report to read, dismiss or open as a pre-filled GitHub issue. |
 | **Models** | Each tool's own list of models and versions, read from the tool when Relay opens and whenever a session starts, so a new release shows up without an update to Relay. Picking a version starts that exact version. |
+| **Tool updates** | When a newer Claude Code, Codex or agy is installed, a session moves to it once it is at rest, carries on its conversation and says so in it. A busy session shows that an update is ready. |
 | **Usage limits** | Reads each provider's subscription limits, including ones kept for a single model such as Claude Code's weekly Fable limit, finds the limit in charge for the session's model, and shows it in the inspector and Usage page. |
 | **Autopilot** | Off by default per workspace. Routes delegations, hands off on low allowance, reviews features and logs every step. |
 
@@ -129,6 +130,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 | **GitHub** | Reads the branch's PR and checks through your signed-in `gh`, or a token you set in Settings. Can be switched off | Push, or change a PR, review or check |
 | **Helper calls** | Only with a helper switched on: sends the opening message for a title, or the objective and tracked changes for a summary, to the provider you chose. Keys you enter are stored in macOS Keychain | Call a provider because a key exists, or pass your keys to sessions |
 | **Crash reports** | Keeps the time, build and Relay source locations of a crash on this Mac | Upload a report by itself, or record prompts, code, keys or paths |
+| **Provider updates** | Runs each provider's program with `--version` when Relay opens, every ten minutes and when the window comes to the front. With a newer one installed, restarts a session at rest on it: no turn, question, queued message or background task, and no running task for a worker | Install or update a provider's program, or stop a session that is busy |
 | **Updates** | Asks GitHub for the latest release's version and page, when you ask | Download or install an update by itself |
 | **Provider settings** | Leaves your settings files alone. Removes its own entry from Antigravity's `~/.gemini/config/hooks.json`, if an earlier version put one there, when you click Disconnect | Change your provider settings |
 
