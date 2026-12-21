@@ -133,10 +133,12 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 // branch only with "branch -d", which Git refuses while it holds unmerged
 // commits. A fork's folder is a copy of its source's: "stash create" only
 // writes an object of the source's changes, and "stash apply" puts them in
-// the new folder. The two places that run Git are read for the commands they
-// give it.
+// the new folder. A session's own folder starts from the latest main, so
+// "fetch" brings origin's main branch into Git's copy of it, and moves
+// neither the checkout nor its branches. The two places that run Git are
+// read for the commands they give it.
 func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
-	allowed := []string{"branch", "diff", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
+	allowed := []string{"branch", "diff", "fetch", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
 	_, files := source(t)
 	var used []string
 	// calls maps each file that runs Git to the function it runs it through.

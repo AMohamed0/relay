@@ -911,7 +911,7 @@ func TestAHandoffCarriesASessionsOwnFolder(t *testing.T) {
 			if err := b.store.CreateWorktree(ctx, tree); err != nil {
 				return err
 			}
-			return task.MakeWorktree(ctx, b.store, b.git, b.workspace.Path, tree)
+			return task.MakeWorktree(ctx, b.store, b.git, b.workspace.Path, tree, "")
 		},
 	})
 	if err != nil {

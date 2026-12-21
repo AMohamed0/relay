@@ -399,16 +399,75 @@ func (t *Tasks) worktree(ctx context.Context, task storage.Task) error {
 	if err != nil {
 		return err
 	}
-	return MakeWorktree(ctx, t.Store, program, workspace.Path, tree)
+	return MakeWorktree(ctx, t.Store, program, workspace.Path, tree, "")
+}
+
+// fetchTime is how long a new session waits for its repository's remote
+// before it starts from the main branch Git already has.
+const fetchTime = 20 * time.Second
+
+// MainCommit is the commit a new session's folder starts from: the tip of
+// the repository's main branch, fetched from origin first. Without a
+// network it is the main branch as Git last saw it, origin's or the local
+// one. It is "" when the repository has no main branch, and the folder then
+// starts from what is checked out. program is the git program.
+func MainCommit(ctx context.Context, program, checkout string) string {
+	branch := mainBranch(ctx, program, checkout)
+	if branch == "" {
+		return ""
+	}
+	if _, err := git(ctx, program, checkout, "remote", "get-url", "origin"); err == nil {
+		fetching, cancel := context.WithTimeout(ctx, fetchTime)
+		// Only the main branch is fetched, without tags, and nothing in the
+		// checkout or its branches moves: only Git's copy of origin's main.
+		_, _ = git(fetching, program, checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+		cancel()
+		if commit := commitAt(ctx, program, checkout, "refs/remotes/origin/"+branch); commit != "" {
+			return commit
+		}
+	}
+	return commitAt(ctx, program, checkout, "refs/heads/"+branch)
+}
+
+// mainBranch names the repository's main branch: the one origin calls its
+// own, else main or master where Git has either.
+func mainBranch(ctx context.Context, program, checkout string) string {
+	if ref, err := git(ctx, program, checkout, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
+		if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "" && branch != "HEAD" {
+			return branch
+		}
+	}
+	for _, branch := range []string{"main", "master"} {
+		for _, ref := range []string{"refs/remotes/origin/", "refs/heads/"} {
+			if commitAt(ctx, program, checkout, ref+branch) != "" {
+				return branch
+			}
+		}
+	}
+	return ""
+}
+
+// commitAt is the commit a fully named ref points at, or "".
+func commitAt(ctx context.Context, program, checkout, ref string) string {
+	commit, err := git(ctx, program, checkout, "rev-parse", "--verify", "-q", ref+"^{commit}")
+	if err != nil || !repo.Commit(commit) {
+		return ""
+	}
+	return commit
 }
 
 // MakeWorktree makes a reserved worktree's folder, on its own new branch,
-// from the commit checked out in the workspace now, and records that commit
-// so the folder's changes are only its own. program is the git program.
-func MakeWorktree(ctx context.Context, store *storage.Store, program, checkout string, tree storage.Worktree) error {
+// from the commit from names, or the one checked out in the workspace now
+// when from is "", and records that commit so the folder's changes are only
+// its own. program is the git program.
+func MakeWorktree(ctx context.Context, store *storage.Store, program, checkout string, tree storage.Worktree, from string) error {
 	// The folder starts from the commit by its ID, so the commit recorded is
 	// the one it was made from even if the checkout moves meanwhile.
-	head, err := git(ctx, program, checkout, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	head := from
+	var err error
+	if head == "" {
+		head, err = git(ctx, program, checkout, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+	}
 	if err != nil || !repo.Commit(head) {
 		// A repository with no commit yet has nothing to start from.
 		_, err = git(ctx, program, checkout, "worktree", "add", "-b", tree.Branch, tree.Path)
@@ -516,6 +575,8 @@ func git(ctx context.Context, program, dir string, args ...string) (string, erro
 	cmd := exec.CommandContext(ctx, program, append([]string{"-C", dir}, args...)...)
 	// Never wait for a password or an editor.
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	// A fetch cut short leaves ssh holding Git's output open; stop waiting for it.
+	cmd.WaitDelay = 2 * time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

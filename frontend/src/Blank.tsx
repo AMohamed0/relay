@@ -339,7 +339,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             <input type="checkbox" checked={ownFolder} disabled={busy} onChange={(event) => setOwnChoice(event.target.checked)} />
             <span>
               Work in its own folder
-              <small>{ownFolder ? "Keeps this session’s edits apart from your checkout and other sessions, on a branch of its own." : "Edits land in your checkout, alongside anything already there."}</small>
+              <small>{ownFolder ? "Starts from the latest main on a branch of its own, keeping this session’s edits apart from your checkout and other sessions." : "Edits land in your checkout, alongside anything already there."}</small>
             </span>
           </label>
         )}

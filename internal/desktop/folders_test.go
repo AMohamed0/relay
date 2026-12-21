@@ -308,3 +308,41 @@ func TestAForkCarriesItsFolderOnAsACopy(t *testing.T) {
 		t.Errorf("the fork's changes = %+v, %v", status.Files, err)
 	}
 }
+
+// A session in a folder of its own starts from main, even while the checkout
+// is on another branch.
+func TestASessionsOwnFolderStartsFromMain(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, _, _ := delegating(t, ctx)
+	home := b.workspace.Path
+	gitIn(t, home, "init", "-q", "-b", "main")
+	writeIn(t, home, "parser.go", "package parser\n")
+	gitIn(t, home, "add", ".")
+	gitIn(t, home, "commit", "-q", "-m", "start")
+	gitIn(t, home, "switch", "-q", "-c", "old-feature")
+	writeIn(t, home, "parser.go", "package parser\n\n// old feature\n")
+	gitIn(t, home, "commit", "-q", "-am", "old feature")
+
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Fresh start", Mode: "manual", OwnFolder: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit := func(dir, rev string) string {
+		out, err := exec.Command("git", "-C", dir, "rev-parse", rev).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got, want := commit(one.Worktree, "HEAD"), commit(home, "main"); got != want {
+		t.Errorf("the session's folder starts at %s, want main at %s", got, want)
+	}
+	if branch, err := exec.Command("git", "-C", home, "branch", "--show-current").Output(); err != nil || strings.TrimSpace(string(branch)) != "old-feature" {
+		t.Errorf("the checkout moved: %q %v", branch, err)
+	}
+	if _, err := b.sessions.End(ctx, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ctx, one.ID, b.backend.Socket)
+}
