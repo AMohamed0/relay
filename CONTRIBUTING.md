@@ -29,8 +29,8 @@ You need what the [README](README.md#requirements) lists, and the build tools un
 | **Conventional PR title** | The title becomes the commit on `main`, and a release reads it to work out the next version |
 | **Lint workflows and scripts** | actionlint, ShellCheck, and zizmor for security mistakes in the workflows (runs when `.github/` or `scripts/` changed, nightly, and on releases) |
 | **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
-| **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` (skipped on docs-only pull requests) |
-| **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core (docs-only pull requests run only the privacy check on published files) |
+| **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` (skipped when a pull request changes only docs and `.github`, other than `checks.yml` and the setup action) |
+| **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core (those pull requests run only the privacy check on published files) |
 | **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. On a pull request each step runs only when files it depends on changed; releases always run both |
 
 A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).

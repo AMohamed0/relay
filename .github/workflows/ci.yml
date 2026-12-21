@@ -47,9 +47,11 @@ jobs:
       mac_build: ${{ steps.files.outputs.mac_build }}
       mac_window: ${{ steps.files.outputs.mac_window }}
     steps:
-      # Decide which jobs and Mac steps this pull request needs.
-      # Docs-only PRs skip static analysis, Go tests, workflow lint and Mac,
-      # running only the fast privacy check on published files.
+      # Decide which jobs and Mac steps this pull request needs. A pull request
+      # that changes only docs, or only docs and .github, skips static analysis,
+      # Go tests and Mac, and runs the fast privacy check on published files.
+      # Changes to how those jobs run (checks.yml and the setup action) still
+      # run them, since that is the only way to see the changed jobs work.
       - name: Look at the files
         id: files
         env:
@@ -61,13 +63,16 @@ jobs:
           echo "$files"
           docs_re='(\.md$|^docs/|^LICENSE$)'
           workflows_re='^(\.github/|scripts/)'
+          github_re='^\.github/'
+          runner_re='^\.github/(workflows/checks\.yml$|actions/)'
           window_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|tests/appsmoke/|tests/wailsproof/|tests/ci/skips-window\.txt$|scripts/ci-test\.sh$|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
           build_re='^build/'
           code=false
           workflows=false
           mac_window=false
           mac_build=false
-          if grep -qvE "$docs_re" <<< "$files"; then
+          rest=$(grep -vE "$docs_re" <<< "$files" | grep -vE "$github_re" || true)
+          if [ -n "$rest" ] || grep -qE "$runner_re" <<< "$files"; then
             code=true
           fi
           if grep -qE "$workflows_re" <<< "$files"; then

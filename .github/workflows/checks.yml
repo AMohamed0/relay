@@ -36,9 +36,10 @@ permissions:
 
 jobs:
   docs:
-    name: Privacy check on docs
-    # Docs-only PRs skip the full build and test jobs, but still verify no real
-    # email address or home folder path slipped into published files.
+    name: Privacy check on published files
+    # Docs-only and workflow-only PRs skip the full build and test jobs, but
+    # still verify no real email address or home folder path slipped into
+    # published files.
     if: inputs.code == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
