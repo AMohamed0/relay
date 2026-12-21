@@ -21,6 +21,9 @@ type Route struct {
 type RouteModel struct {
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
+	// Version is the tool's own name for the version that would take the
+	// work, such as "Fable 5.2". Empty while the tool has not said.
+	Version string `json:"version"`
 	// Next marks the model that would take new work of this kind now.
 	Next bool `json:"next"`
 	// Known is false when the provider has no verified reading: Left, Low
@@ -59,8 +62,11 @@ func (a *Autopilot) Routes(ctx context.Context) ([]Route, error) {
 		next, _ := autopilot.PickAmong(role, standings, "", a.Backend.Launcher.Installed)
 		for _, model := range autopilot.Route(role) {
 			allowance := autopilot.AllowanceOf(model, standings)
+			if list, found, err := a.Backend.Store.Models(ctx, model.Provider); err == nil && found {
+				model = autopilot.WithVersion(model, list.Models)
+			}
 			route.Models = append(route.Models, RouteModel{
-				Name: model.Name, Provider: model.Provider, Next: model.Name == next.Name,
+				Name: model.Name, Provider: model.Provider, Version: model.Label, Next: model.Name == next.Name,
 				Known: allowance.Known, Left: allowance.Left, Blocked: allowance.Blocked,
 				Low: allowance.Known && !allowance.Blocked && allowance.Left <= 10,
 			})

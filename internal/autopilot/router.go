@@ -110,6 +110,7 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	if err != nil {
 		return storage.Task{}, Model{}, err
 	}
+	model = versioned(ctx, r.Store, model)
 	// Reviews and security audits read. Everything else changes files, in a worktree of its own.
 	made, err := r.Tasks.Delegate(ctx, task.Request{
 		Parent: parent, Provider: model.Provider, Model: model.ID, Text: text, Criteria: o.criteria, Title: title,

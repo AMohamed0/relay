@@ -5,7 +5,7 @@
 // in this browser's storage so the window reopens as it was closed.
 import { useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
-import { RelayInboxChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
+import { RelayInboxChanged, RelayProvidersChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
@@ -213,6 +213,8 @@ export async function load() {
       void refreshInbox();
     });
     Events.On(RelayUsageChanged, (event) => set({ usage: event.data }));
+    // A provider's tool said anew which models it offers.
+    Events.On(RelayProvidersChanged, (event) => set({ providers: event.data }));
     // Files may have changed while the person was in another app.
     window.addEventListener("focus", () => {
       if (state.workspace) void refreshRepo(state.workspace);

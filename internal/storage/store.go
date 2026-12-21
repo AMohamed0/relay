@@ -318,6 +318,12 @@ var migrations = []string{
 		updated_ms INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY (session, kind)
 	) WITHOUT ROWID;`,
+	// The models each provider's own tool last said it offers.
+	`CREATE TABLE provider_models (
+		provider TEXT PRIMARY KEY,
+		list TEXT NOT NULL,
+		read_ms INTEGER NOT NULL
+	);`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

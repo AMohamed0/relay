@@ -82,6 +82,19 @@ func rateLimits(input io.Writer, output io.Reader) (json.RawMessage, error) {
 // asked holds the conversation with the app server: the handshake every
 // client owes it, with what the client says it can do, then the question.
 func asked(input io.Writer, output io.Reader, capabilities map[string]bool, method string, params any) (json.RawMessage, error) {
+	var answer json.RawMessage
+	_, err := conversed(input, output, capabilities, func(ask func(method string, params any) (json.RawMessage, error)) error {
+		var err error
+		answer, err = ask(method, params)
+		return err
+	})
+	return answer, err
+}
+
+// conversed holds the handshake every client owes the app server, then
+// lets questions be asked one after the other. It returns the server's
+// answer to the handshake.
+func conversed(input io.Writer, output io.Reader, capabilities map[string]bool, questions func(ask func(method string, params any) (json.RawMessage, error)) error) (json.RawMessage, error) {
 	type request struct {
 		ID     int    `json:"id,omitempty"`
 		Method string `json:"method"`
@@ -129,13 +142,18 @@ func asked(input io.Writer, output io.Reader, capabilities map[string]bool, meth
 	if capabilities != nil {
 		client["capabilities"] = capabilities
 	}
-	if _, err := ask(request{ID: 1, Method: "initialize", Params: client}); err != nil {
+	hello, err := ask(request{ID: 1, Method: "initialize", Params: client})
+	if err != nil {
 		return nil, err
 	}
 	if err := json.NewEncoder(input).Encode(request{Method: "initialized"}); err != nil {
 		return nil, err
 	}
-	return ask(request{ID: 2, Method: method, Params: params})
+	next := 1
+	return hello, questions(func(method string, params any) (json.RawMessage, error) {
+		next++
+		return ask(request{ID: next, Method: method, Params: params})
+	})
 }
 
 // ParseRateLimits reads the answer to account/rateLimits/read, taken at the

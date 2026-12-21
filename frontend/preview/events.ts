@@ -7,3 +7,4 @@ export const RelayVoiceUpdated = "relay:voice-updated";
 export const RelayFocusSession = "relay:focus-session";
 export const RelayFilesDropped = "relay:files-dropped";
 export const RelayPullChanged = "relay:pull-changed";
+export const RelayProvidersChanged = "relay:providers-changed";

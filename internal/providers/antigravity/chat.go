@@ -21,6 +21,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Chat runs Antigravity without its screen and reports the conversation as
@@ -492,9 +493,13 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 		// The mode is left to agy, so the one it opened in is the one shown.
 		c.took(result)
 	}
-	for _, model := range r.Models.Available {
-		c.menu.models = append(c.menu.models, chat.Choice{ID: model.ID, Label: model.Name})
+	offered := models.List{Provider: Provider, Read: c.now()}
+	for _, m := range r.Models.Available {
+		c.menu.models = append(c.menu.models, chat.Choice{ID: m.ID, Label: m.Name})
+		offered.Models = append(offered.Models, model(m.ID, m.Name))
 	}
+	models.MarkOlder(offered.Models)
+	c.to.Models(offered)
 	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
 	c.configure(0)
 }

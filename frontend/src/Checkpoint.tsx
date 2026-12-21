@@ -12,6 +12,7 @@ import { Mini, providerName } from "./App";
 import type { Dialog } from "./App";
 import { Warning } from "./Modes";
 import { Modal } from "./dialogs";
+import { ModelOptions } from "./models";
 
 // workChanged asks every card and history on screen to read the work again.
 const workChanged = () => window.dispatchEvent(new Event("relay:work-changed"));
@@ -304,12 +305,7 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
             <label>
               Model
               <select value={model} onChange={(event) => setModel(event.target.value)}>
-                <option value="">Default model</option>
-                {chosen.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
+                <ModelOptions provider={chosen} />
               </select>
             </label>
           )}

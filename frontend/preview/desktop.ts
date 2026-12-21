@@ -71,14 +71,18 @@ let reports: Item[] = [
     text: "Should rows with an empty customer ID be skipped or reported? The sample file has 14 of them." },
 ];
 
+const model = (id: string, name: string, older = false) => ({ id, name, exact: id, older });
+
 // ?hooked shows Antigravity with the hook an earlier Relay left in its settings.
 const providers = [
   { id: "claude", name: "Claude Code", installed: true, modes: launch.claude,
-    models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }], efforts: ["low", "medium", "high"], hooked: false },
+    models: [model("claude-opus-5-5", "Opus 5.5"), model("claude-fable-5-2", "Fable 5.2"), model("claude-sonnet-5-5", "Sonnet 5.5"), model("claude-haiku-5-5", "Haiku 5.5"), model("claude-fable-5-1", "Fable 5.1", true)],
+    defaultModel: "Opus 5.5", efforts: ["low", "medium", "high"], hooked: false },
   { id: "codex", name: "Codex", installed: true, modes: launch.codex,
-    models: [{ id: "astra", name: "Astra" }, { id: "luna", name: "Luna" }], efforts: ["low", "medium", "high"], hooked: false },
+    models: [model("gpt-6.3-astra", "GPT-6.3-Astra"), model("gpt-6-luna", "GPT-6-Luna"), model("gpt-6.2-astra", "GPT-6.2-Astra", true)],
+    defaultModel: "GPT-6.3-Astra", efforts: ["low", "medium", "high"], hooked: false },
   { id: "antigravity", name: "Antigravity", installed: true, modes: launch.antigravity,
-    models: [{ id: "neon", name: "Gemini 4 Neon" }], efforts: [], hooked: new URLSearchParams(location.search).has("hooked") },
+    models: [model("gemini-4-neon-high", "Gemini Neon (High)")], defaultModel: "", efforts: [], hooked: new URLSearchParams(location.search).has("hooked") },
 ];
 
 const repos: Record<string, { repository: boolean; branch: string; files: { path: string; kind: string; added: number; removed: number }[] }> = {
@@ -340,7 +344,8 @@ export const Repositories = {
   SessionDiff: (_session: string, _path: string) => later(diff),
 };
 
-const chip = (name: string, provider: string, left: number, next = false) => ({ name, provider, next, known: true, left, low: left <= 10 && left > 0, blocked: left <= 0 });
+const versions: Record<string, string> = { Fable: "Fable 5.2", Opus: "Opus 5.5", Haiku: "Haiku 5.5", Astra: "GPT-6.3-Astra", Sol: "GPT-6.2-Sol", Luna: "GPT-6-Luna", Terra: "GPT-6.1 Terra", Neon: "Gemini Neon (High)", Hydrogen: "Gemini Hydrogen (Medium)" };
+const chip = (name: string, provider: string, left: number, next = false) => ({ name, provider, version: versions[name] ?? "", next, known: true, left, low: left <= 10 && left > 0, blocked: left <= 0 });
 export const Autopilot = {
   Routes: () =>
     later([

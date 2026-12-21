@@ -14,6 +14,7 @@ import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { State, Workspace } from "./state";
+import { ModelOptions, modelChoices } from "./models";
 
 export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -159,7 +160,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   if (provider && mode) {
     const modes = provider.modes.map((m) => ({ id: m.id, label: m.label }));
     commands.unshift(
-      { name: "model", description: "Choose the model", current: model, choices: [{ id: "", label: "Default model" }, ...provider.models.map((m) => ({ id: m.id, label: m.name }))], run: setModel },
+      { name: "model", description: "Choose the model", current: model, choices: modelChoices(provider, true), run: setModel },
       { name: "effort", description: "Set thinking effort", current: effort, choices: [{ id: "", label: "Default effort" }, ...provider.efforts.map((id) => ({ id, label: id }))], run: setEffort },
       { name: "mode", description: "Choose the permission mode", current: mode.id, choices: modes, run: chooseMode },
       { name: "permissions", description: "Choose the permission mode", current: mode.id, choices: modes, run: chooseMode },
@@ -302,12 +303,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                 </select>
                 {provider.models.length > 0 && (
                   <select className="modepick" aria-label={"Model for " + provider.name} value={model} disabled={busy} onChange={(event) => setModel(event.target.value)}>
-                    <option value="">Default model</option>
-                    {provider.models.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
+                    <ModelOptions provider={provider} />
                   </select>
                 )}
                 {provider.efforts.length > 0 && (

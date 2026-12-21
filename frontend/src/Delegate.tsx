@@ -6,6 +6,7 @@ import { Modal } from "./dialogs";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
 import { providerName } from "./App";
+import { ModelOptions } from "./models";
 
 export function DelegateDialog({ s, session, close }: { s: State; session: Session; close: () => void }) {
   const installed = s.providers.filter((p) => p.installed);
@@ -67,12 +68,7 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
           <label>
             Model
             <select name="model" value={model} onChange={(event) => setModel(event.target.value)}>
-              <option value="">Default model</option>
-              {worker.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
+              <ModelOptions provider={worker} />
             </select>
           </label>
         )}

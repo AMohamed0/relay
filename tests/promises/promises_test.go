@@ -86,6 +86,8 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/integration/cli.go":               1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"internal/providers/claude/chat.go":         1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/claude/manage.go":       1, // claude plugin and claude auth subcommands with a timeout, only when the person runs them
+		"internal/providers/claude/models.go":       1, // Claude Code without its screen, asked only initialize for its models: no prompt, hooks off, no MCP, an empty folder, nothing saved
+		"internal/providers/antigravity/models.go":  1, // agy models, which only lists them
 		"internal/providers/antigravity/chat.go":    1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/antigravity/parity.go":  1, // agy mcp, plugin, agent, login and /credits subcommands with a timeout, only when the person runs them
 		"internal/providers/codex/chat.go":          1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay

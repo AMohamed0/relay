@@ -5,10 +5,13 @@
 package autopilot
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/models"
+	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -36,25 +39,54 @@ type Model struct {
 	Name string
 	// Provider is Relay's name for the tool that runs it.
 	Provider string
-	// ID is the provider's own name for the model.
+	// Family is the model's name without its version, as models.Family
+	// reads it from a model ID. The routing names families, so that a new
+	// version takes the work as soon as the provider's tool lists it.
+	Family string
+	// ID is the provider's own name for the model. On the lists it is the
+	// ID to fall back on while the tool has not said what it offers;
+	// WithVersion puts the newest version's ID in its place.
 	ID string
+	// Label is the tool's own name for the version, such as "Fable 5.2",
+	// once WithVersion found it.
+	Label string
 	// Group is the provider's allowance group the model draws on, when the
 	// provider keeps separate limits for groups of models.
 	Group string
 }
 
-// models are the models the routing may name, as the installed tools offered
-// them on 13 December 2026.
-var models = map[string]Model{
-	"fable":    {Name: "Fable", Provider: "claude", ID: "fable"},
-	"opus":     {Name: "Opus", Provider: "claude", ID: "opus"},
-	"haiku":    {Name: "Haiku", Provider: "claude", ID: "haiku"},
-	"astra":    {Name: "Astra", Provider: "codex", ID: "gpt-6.3-astra"},
-	"sol":      {Name: "Sol", Provider: "codex", ID: "gpt-6.2-sol"},
-	"luna":     {Name: "Luna", Provider: "codex", ID: "gpt-6-luna"},
-	"terra":    {Name: "Terra", Provider: "codex", ID: "gpt-6.1-terra"},
-	"neon":     {Name: "Neon", Provider: "antigravity", ID: "gemini-4-neon-high", Group: "Gemini Models"},
-	"hydrogen": {Name: "Hydrogen", Provider: "antigravity", ID: "gemini-4-hydrogen-medium", Group: "Gemini Models"},
+// routed are the model families the routing may name.
+var routed = map[string]Model{
+	"fable":    {Name: "Fable", Provider: "claude", Family: "fable", ID: "fable"},
+	"opus":     {Name: "Opus", Provider: "claude", Family: "opus", ID: "opus"},
+	"haiku":    {Name: "Haiku", Provider: "claude", Family: "haiku", ID: "haiku"},
+	"astra":    {Name: "Astra", Provider: "codex", Family: "astra", ID: "gpt-6.3-astra"},
+	"sol":      {Name: "Sol", Provider: "codex", Family: "sol", ID: "gpt-6.2-sol"},
+	"luna":     {Name: "Luna", Provider: "codex", Family: "luna", ID: "gpt-6-luna"},
+	"terra":    {Name: "Terra", Provider: "codex", Family: "terra", ID: "gpt-6.1-terra"},
+	"neon":     {Name: "Neon", Provider: "antigravity", Family: "neon-high", ID: "gemini-4-neon-high", Group: "Gemini Models"},
+	"hydrogen": {Name: "Hydrogen", Provider: "antigravity", Family: "hydrogen-medium", ID: "gemini-4-hydrogen-medium", Group: "Gemini Models"},
+}
+
+// WithVersion returns the model as the newest version of its family that
+// the provider's tool lists, with that version's ID and the tool's name for
+// it. A family the tool does not list stays as it is.
+func WithVersion(model Model, offered []models.Model) Model {
+	if newest, ok := models.Newest(offered, model.Family); ok {
+		model.ID, model.Label = newest.ID, newest.Label
+	}
+	return model
+}
+
+// versioned is WithVersion with what the provider's tool last told the store.
+// A store that cannot be read leaves the model as it is: the tool then
+// starts the family's own name, which it resolves itself.
+func versioned(ctx context.Context, store *storage.Store, model Model) Model {
+	list, found, err := store.Models(ctx, model.Provider)
+	if err != nil || !found {
+		return model
+	}
+	return WithVersion(model, list.Models)
 }
 
 // routes lists, for each kind of work, the models that may take it, in order.
@@ -71,7 +103,7 @@ var routes = map[Role][]string{
 func Route(role Role) []Model {
 	list := make([]Model, 0, len(routes[role]))
 	for _, key := range routes[role] {
-		list = append(list, models[key])
+		list = append(list, routed[key])
 	}
 	return list
 }

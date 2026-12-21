@@ -27,6 +27,9 @@ const Usage = "usage"
 const Quota = "quota"
 const Turn = "turn"
 
+// Models is the note that says a provider's tool told of the models it offers.
+const Models = "models"
+
 // Send tells the app listening at path about topic. It never waits and never
 // fails the caller: with no app running there is simply nobody to tell.
 func Send(path, topic string) {

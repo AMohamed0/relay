@@ -388,6 +388,10 @@ func run(o Options) error {
 				go settle()
 				return
 			}
+			if id == notify.Models {
+				desktop.TellProviders(app.Context(), backend)
+				return
+			}
 			if id == notify.Usage {
 				if err := desktop.TellUsage(app.Context(), backend); err != nil {
 					log.Printf("telling the window about usage limits: %v", err)
@@ -410,6 +414,12 @@ func run(o Options) error {
 	// reason to stop: its limits simply stay unknown.
 	go desktop.WatchUsage(app.Context(), backend, desktop.Readers, func(err error) {
 		log.Printf("reading usage limits: %v", err)
+	})
+
+	// Each provider's tool is asked which models it offers now and every six
+	// hours. One that cannot be asked keeps the list it gave before.
+	go desktop.WatchModels(app.Context(), backend, desktop.ModelReaders, func(err error) {
+		log.Printf("reading the providers' models: %v", err)
 	})
 
 	// Poll task-linked GitHub PRs in Go (one stream per PR, silent when GitHub is off).

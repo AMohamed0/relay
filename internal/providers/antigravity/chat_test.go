@@ -12,6 +12,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -65,6 +66,7 @@ func (r *record) State(s chat.State) {
 }
 func (r *record) Report(e events.Event) { r.reports = append(r.reports, e) }
 func (r *record) Usage([]usage.Reading) {}
+func (r *record) Models(models.List)    {}
 
 // shown lists the conversation one line an item, in order.
 func (r *record) shown() []string {

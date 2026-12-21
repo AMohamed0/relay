@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/handoff"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -110,8 +111,9 @@ func ModelName(session storage.Session) string {
 // group of models can be told apart. A session on a model the lists do not
 // name counts against its provider's limits for every model.
 func modelOf(session storage.Session) Model {
-	for _, model := range models {
-		if model.Provider == session.Provider && model.ID == session.Model {
+	family := models.Family(session.Model)
+	for _, model := range routed {
+		if model.Provider == session.Provider && (model.ID == session.Model || model.Family == family) {
 			return model
 		}
 	}
@@ -296,6 +298,7 @@ func (e *Engine) transfer(ctx context.Context, session storage.Session, standing
 		}
 		return err
 	}
+	next = versioned(ctx, e.Store, next)
 	// The receiver starts from the work as it stands now.
 	if current, err := e.Handoffs.Current(ctx, session.ID); err != nil {
 		return err

@@ -40,6 +40,9 @@ const (
 	// FilesDropped delivers files or images dropped onto the macOS window,
 	// including macOS floating screenshot thumbnail file promises.
 	FilesDropped = "relay:files-dropped"
+	// ProvidersChanged carries every provider whenever a tool said anew
+	// which models it offers.
+	ProvidersChanged = "relay:providers-changed"
 	// PullChanged carries updated PR state from Go's background PR monitor to
 	// the inspector card so the window never duplicates polling.
 	PullChanged = "relay:pull-changed"
@@ -55,6 +58,7 @@ func init() {
 	application.RegisterEvent[string](FocusSession)
 	application.RegisterEvent[DroppedFiles](FilesDropped)
 	application.RegisterEvent[PullUpdate](PullChanged)
+	application.RegisterEvent[[]Provider](ProvidersChanged)
 }
 
 // Backend is what the services share.
