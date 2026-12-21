@@ -431,10 +431,11 @@ const pullQuery = `query RelayPull($owner: String!, $name: String!, $ref: String
                 oid
                 statusCheckRollup {
                   contexts(first: 100) {
+                    pageInfo { hasNextPage }
                     checkRunCountsByState { count state }
                     statusContextCountsByState { count state }
                     nodes {
-                      ... on CheckRun { name status conclusion detailsUrl }
+                      ... on CheckRun { databaseId name status conclusion detailsUrl checkSuite { app { slug } workflowRun { workflow { name } } } }
                       ... on StatusContext { context state targetUrl }
                     }
                   }
@@ -462,10 +463,11 @@ const pullByNumberQuery = `query RelayLinkedPull($owner: String!, $name: String!
             oid
             statusCheckRollup {
               contexts(first: 100) {
+                pageInfo { hasNextPage }
                 checkRunCountsByState { count state }
                 statusContextCountsByState { count state }
                 nodes {
-                  ... on CheckRun { name status conclusion detailsUrl }
+                  ... on CheckRun { databaseId name status conclusion detailsUrl checkSuite { app { slug } workflowRun { workflow { name } } } }
                   ... on StatusContext { context state targetUrl }
                 }
               }
@@ -532,11 +534,56 @@ type checkCount struct {
 }
 
 type checkContexts struct {
+	PageInfo                                          struct{ HasNextPage bool }
 	CheckRunCountsByState, StatusContextCountsByState []checkCount
-	Nodes                                             []struct {
-		Name, Status, Conclusion, DetailsURL string
-		Context, State, TargetURL            string
+	Nodes                                             []checkNode
+}
+
+type checkNode struct {
+	// DatabaseID grows with each run, so the larger one is the newer.
+	DatabaseID                           int64
+	Name, Status, Conclusion, DetailsURL string
+	CheckSuite                           struct {
+		App         struct{ Slug string }
+		WorkflowRun struct{ Workflow struct{ Name string } }
 	}
+	Context, State, TargetURL string
+}
+
+// state is the check's result, or where it has got to while it has none.
+func (c checkNode) state() string {
+	switch {
+	case c.Context != "":
+		return c.State
+	case c.Conclusion != "":
+		return c.Conclusion
+	}
+	return c.Status
+}
+
+// newestRuns keeps one check run per app, workflow and name: the newest. A
+// commit can carry several, when a run is started again or a newer one for
+// the same commit cancels the older, and only the newest counts, as on GitHub.
+// Commit statuses come one per name already.
+func newestRuns(nodes []checkNode) []checkNode {
+	out := make([]checkNode, 0, len(nodes))
+	at := map[string]int{}
+	for _, c := range nodes {
+		if c.Context != "" {
+			out = append(out, c)
+			continue
+		}
+		key := strings.Join([]string{c.CheckSuite.App.Slug, c.CheckSuite.WorkflowRun.Workflow.Name, c.Name}, "\x00")
+		if i, seen := at[key]; seen {
+			if c.DatabaseID > out[i].DatabaseID {
+				out[i] = c
+			}
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, c)
+	}
+	return out
 }
 
 // pull returns the open PR, or nil with the reason it cannot be shown.
@@ -594,29 +641,40 @@ func (pr openPull) toPull() (*PullRequest, []storage.PRReview) {
 		return out, reviews
 	}
 	checks := pr.Commits.Nodes[0].Commit.StatusCheckRollup.Contexts
-	for _, count := range append(checks.CheckRunCountsByState, checks.StatusContextCountsByState...) {
-		out.Total += count.Count
-		switch count.State {
-		case "SUCCESS":
-			out.Passing += count.Count
-		case "SKIPPED", "NEUTRAL":
-			// Neither a successful run nor a blocker. Details say why.
-		case "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE":
-			out.Failing += count.Count
-		default:
-			out.Pending += count.Count
+	nodes := newestRuns(checks.Nodes)
+	if checks.PageInfo.HasNextPage {
+		// Over a hundred checks. Only GitHub's totals cover them all, though
+		// they count runs that newer ones replaced.
+		for _, count := range append(checks.CheckRunCountsByState, checks.StatusContextCountsByState...) {
+			out.tally(count.State, count.Count)
+		}
+	} else {
+		for _, c := range nodes {
+			out.tally(c.state(), 1)
 		}
 	}
-	for _, c := range checks.Nodes {
-		check := Check{Name: c.Name, State: c.Conclusion, URL: secureLink(c.DetailsURL)}
+	for _, c := range nodes {
+		check := Check{Name: c.Name, State: c.state(), URL: secureLink(c.DetailsURL)}
 		if c.Context != "" {
 			check = Check{Name: c.Context, State: c.State, URL: secureLink(c.TargetURL)}
-		} else if c.Conclusion == "" {
-			check.State = c.Status
 		}
 		out.Checks = append(out.Checks, check)
 	}
 	return out, reviews
+}
+
+func (out *PullRequest) tally(state string, count int) {
+	out.Total += count
+	switch state {
+	case "SUCCESS":
+		out.Passing += count
+	case "SKIPPED", "NEUTRAL":
+		// Neither a successful run nor a blocker. Details say why.
+	case "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE", "STARTUP_FAILURE":
+		out.Failing += count
+	default:
+		out.Pending += count
+	}
 }
 
 // mergeableState keeps only the three values GitHub defines.
