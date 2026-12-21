@@ -390,6 +390,10 @@ export const actions = {
   async markAllRead() {
     await Tasks.MarkAllRead();
   },
+  // clearRead takes read reports and alerts that wait for nothing more off the Inbox list.
+  async clearRead() {
+    await Tasks.ClearRead();
+  },
   // approveHandoff carries out a handoff or a return the person has read, and shows the receiver.
   async approveHandoff(id: string) {
     const receiver = await Handoffs.Approve(id);

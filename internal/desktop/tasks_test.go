@@ -140,6 +140,18 @@ func TestTheWindowDelegatesATaskAndReadsItsReport(t *testing.T) {
 	if err := tasks.MarkRead(ctx, question.ID+100); err == nil {
 		t.Error("an item that does not exist was marked as read")
 	}
+
+	// Clearing read messages empties the list, and the parent still has its reports.
+	if err := tasks.ClearRead(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.told(t, "clearing what was read")
+	if inbox, err = tasks.Inbox(ctx); err != nil || len(inbox) != 0 {
+		t.Errorf("inbox = %+v, %v; want the read reports cleared", inbox, err)
+	}
+	if own, err := b.backend.Store.Inbox(ctx, parent.ID); err != nil || len(own) != 2 {
+		t.Errorf("the parent's reports = %+v, %v; want both still there", own, err)
+	}
 }
 
 func TestADelegationThatCannotBeMadeIsRefusedInPlainWords(t *testing.T) {

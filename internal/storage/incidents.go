@@ -65,23 +65,29 @@ type Incident struct {
 	Created              time.Time
 	Updated              time.Time
 	Read                 time.Time
+	// Cleared is when the person cleared the incident from the Inbox list.
+	Cleared time.Time
 }
 
+// incidentColumns are the columns an incident is recorded with, and
+// listedColumns those it is read back with.
 const incidentColumns = `id, key, workspace, task, session, kind, status, title, detail, checkpoint,
 	uncertain_side_effects, pr_repo, pr_number, pr_head, pr_url, attempts, handoff_tried,
 	next_retry_ms, last_error, created_ms, updated_ms, read_ms`
+
+const listedColumns = incidentColumns + `, cleared_ms`
 
 func scanIncident(row interface{ Scan(...any) error }) (Incident, error) {
 	var inc Incident
 	var kind, status string
 	var nextRetry, created, updated int64
-	var read sql.NullInt64
+	var read, cleared sql.NullInt64
 	if err := row.Scan(
 		&inc.ID, &inc.Key, &inc.Workspace, &inc.Task, &inc.Session, &kind, &status,
 		&inc.Title, &inc.Detail, &inc.Checkpoint, &inc.UncertainSideEffects,
 		&inc.PRRepo, &inc.PRNumber, &inc.PRHead, &inc.PRURL,
 		&inc.Attempts, &inc.HandoffTried, &nextRetry, &inc.LastError,
-		&created, &updated, &read,
+		&created, &updated, &read, &cleared,
 	); err != nil {
 		return Incident{}, err
 	}
@@ -94,6 +100,9 @@ func scanIncident(row interface{ Scan(...any) error }) (Incident, error) {
 	inc.Updated = time.UnixMilli(updated)
 	if read.Valid {
 		inc.Read = time.UnixMilli(read.Int64)
+	}
+	if cleared.Valid {
+		inc.Cleared = time.UnixMilli(cleared.Int64)
 	}
 	return inc, nil
 }
@@ -163,7 +172,7 @@ func (s *Store) RecordIncident(ctx context.Context, inc Incident) (Incident, boo
 
 // Incident returns one incident by ID.
 func (s *Store) Incident(ctx context.Context, id string) (Incident, error) {
-	inc, err := scanIncident(s.db.QueryRowContext(ctx, `SELECT `+incidentColumns+` FROM incidents WHERE id = ?`, id))
+	inc, err := scanIncident(s.db.QueryRowContext(ctx, `SELECT `+listedColumns+` FROM incidents WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Incident{}, fmt.Errorf("storage: incident %s: %w", id, ErrNotFound)
 	}
@@ -175,7 +184,7 @@ func (s *Store) Incident(ctx context.Context, id string) (Incident, error) {
 
 // IncidentByKey returns one incident by its deterministic deduplication key.
 func (s *Store) IncidentByKey(ctx context.Context, key string) (Incident, error) {
-	inc, err := scanIncident(s.db.QueryRowContext(ctx, `SELECT `+incidentColumns+` FROM incidents WHERE key = ?`, key))
+	inc, err := scanIncident(s.db.QueryRowContext(ctx, `SELECT `+listedColumns+` FROM incidents WHERE key = ?`, key))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Incident{}, fmt.Errorf("storage: incident %s: %w", key, ErrNotFound)
 	}
@@ -192,9 +201,9 @@ func (s *Store) Incidents(ctx context.Context, status IncidentStatus) ([]Inciden
 		err  error
 	)
 	if status == "" {
-		rows, err = s.db.QueryContext(ctx, `SELECT `+incidentColumns+` FROM incidents ORDER BY created_ms DESC, id DESC`)
+		rows, err = s.db.QueryContext(ctx, `SELECT `+listedColumns+` FROM incidents ORDER BY created_ms DESC, id DESC`)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `SELECT `+incidentColumns+` FROM incidents WHERE status = ? ORDER BY created_ms DESC, id DESC`, string(status))
+		rows, err = s.db.QueryContext(ctx, `SELECT `+listedColumns+` FROM incidents WHERE status = ? ORDER BY created_ms DESC, id DESC`, string(status))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("storage: incidents: %w", err)

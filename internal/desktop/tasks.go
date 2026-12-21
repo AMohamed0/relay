@@ -169,7 +169,8 @@ type InboxItem struct {
 	Retry bool `json:"retry"`
 }
 
-// Inbox returns every report, newest first. The window asks when it opens
+// Inbox returns every report the person has not cleared, newest first. A
+// cleared failure its task can still be retried from stays listed. The window asks when it opens
 // and again whenever InboxChanged says something changed.
 func (t *Tasks) Inbox(ctx context.Context) ([]InboxItem, error) {
 	reports, err := t.Backend.Store.Inbox(ctx, "")
@@ -196,11 +197,14 @@ func (t *Tasks) Inbox(ctx context.Context) ([]InboxItem, error) {
 			worker = attempt.Session
 			workers[r.Attempt] = worker
 		}
+		retry := r.Kind == storage.Failure && about.State == storage.TaskFailed && about.Attempt == r.Attempt
+		if !r.Cleared.IsZero() && !retry {
+			continue
+		}
 		out = append(out, InboxItem{
 			ID: r.ID, Kind: string(r.Kind), Text: r.Text, Task: about.ID, TaskText: about.Text,
 			Worker: worker, Provider: about.Provider, Parent: about.Parent,
-			Read: !r.Read.IsZero(), CreatedMs: r.Created.UnixMilli(),
-			Retry: r.Kind == storage.Failure && about.State == storage.TaskFailed && about.Attempt == r.Attempt,
+			Read: !r.Read.IsZero(), CreatedMs: r.Created.UnixMilli(), Retry: retry,
 		})
 	}
 	slices.Reverse(out)
@@ -271,6 +275,16 @@ func (t *Tasks) MarkAllRead(ctx context.Context) error {
 		return err
 	}
 	if err := t.Backend.Store.MarkAllIncidentsRead(ctx, now); err != nil {
+		return err
+	}
+	TellInbox(t.Backend)
+	return nil
+}
+
+// ClearRead takes the read reports and alerts that wait for nothing more
+// off the Inbox list. Sessions still read their reports with relay task inbox.
+func (t *Tasks) ClearRead(ctx context.Context) error {
+	if err := t.Backend.Store.ClearRead(ctx, time.Now()); err != nil {
 		return err
 	}
 	TellInbox(t.Backend)
