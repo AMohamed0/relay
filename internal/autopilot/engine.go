@@ -107,6 +107,12 @@ func ModelName(session storage.Session) string {
 	return modelOf(session).Name
 }
 
+// ModelOf is the routing's model for a session, or a model named after its
+// provider when the lists do not name the session's model.
+func ModelOf(session storage.Session) Model {
+	return modelOf(session)
+}
+
 // modelOf finds the routing's model for a session, so that limits kept for a
 // group of models can be told apart. A session on a model the lists do not
 // name counts against its provider's limits for every model.

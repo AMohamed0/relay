@@ -147,6 +147,13 @@ func Pick(role Role, standings []usage.Standing, skip string) (Model, error) {
 // next one on the list takes the work: a provider that is not there has no
 // reading, and would otherwise be taken to have room. Nil means all are.
 func PickAmong(role Role, standings []usage.Standing, skip string, installed func(provider string) bool) (Model, error) {
+	return PickApart(role, standings, func(model Model) bool { return model.Name == skip }, installed)
+}
+
+// PickApart is PickAmong for work that more than one model must stay out
+// of, such as the review of a comparison, which neither model compared may
+// give. skip says which models those are.
+func PickApart(role Role, standings []usage.Standing, skip func(Model) bool, installed func(provider string) bool) (Model, error) {
 	list := Route(role)
 	if len(list) == 0 {
 		return Model{}, fmt.Errorf("%w: %q work", ErrUnlisted, role)
@@ -158,7 +165,7 @@ func PickAmong(role Role, standings []usage.Standing, skip string, installed fun
 			continue
 		}
 		present = true
-		if model.Name == skip {
+		if skip(model) {
 			continue
 		}
 		free, back := hasRoom(model, standings)

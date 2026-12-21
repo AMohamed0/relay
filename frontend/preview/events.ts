@@ -8,3 +8,4 @@ export const RelayFocusSession = "relay:focus-session";
 export const RelayFilesDropped = "relay:files-dropped";
 export const RelayPullChanged = "relay:pull-changed";
 export const RelayProvidersChanged = "relay:providers-changed";
+export const RelayComparisonsChanged = "relay:comparisons-changed";

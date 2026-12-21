@@ -12,6 +12,7 @@ import { delegatedBy } from "./Delegations";
 import { Conversation } from "./conversation";
 import { Chat } from "./Chat";
 import { Composer } from "./Composer";
+import { Side, comparisonOf } from "./Compare";
 
 // why says in plain words why a program is no longer running.
 function why(session: Session): string {
@@ -193,6 +194,7 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
   const name = state === "worker" ? states.running.name : states[state].name;
   const detail = [name, waitsFor, delegatedBy(s, session)].filter(Boolean).join(" · ");
   const provider = providerName(s, session.provider);
+  const comparison = comparisonOf(s, session.id);
   return (
     <section className="pane" aria-label={session.title}>
       <div className="panehead">
@@ -212,6 +214,7 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
           </button>
         )}
       </div>
+      {comparison && <Side s={s} comparison={comparison} session={session} open={open} />}
       <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} settleRef={settleChat} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
       <StaleNotice s={s} session={session} />
       <LimitNotice s={s} session={session} open={open} />

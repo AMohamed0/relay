@@ -36,3 +36,12 @@ export function modelChoices(provider: Provider, withDefault: boolean) {
   const all = [...provider.models.filter((m) => !m.older), ...provider.models.filter((m) => m.older)].map((m) => ({ id: m.id, label: m.older ? m.name + " (older)" : m.name }));
   return withDefault ? [{ id: "", label: defaultModelLabel(provider) }, ...all] : all;
 }
+
+/** The tool's own name for the model a session runs, such as "Fable 5.2". */
+export function modelName(providers: Provider[], provider: string, model: string): string {
+  const tool = providers.find((p) => p.id === provider);
+  const named = tool?.models.find((m) => m.id === model || m.exact === model);
+  if (named) return named.name;
+  if (model) return model;
+  return tool?.defaultModel || tool?.name || provider;
+}

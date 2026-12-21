@@ -76,7 +76,22 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   const repository = s.repos[workspace.id]?.repository ?? false;
   const readOnly = mode?.id === "plan" || mode?.id === "read-only";
   const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
-  const ownFolder = repository && (ownChoice ?? !readOnly);
+  // Comparing gives the same task to a second model too. Each side needs a folder of its own.
+  const [comparing, setComparing] = useState(false);
+  const compare = repository && comparing;
+  const ownFolder = compare || (repository && (ownChoice ?? !readOnly));
+  const installed = s.providers.filter((p) => p.installed);
+  const [rivalChoice, setRivalChoice] = useState<string>();
+  const rival = installed.find((p) => p.id === rivalChoice) ?? installed.find((p) => p.id !== provider?.id) ?? provider;
+  const [rivalModel, setRivalModel] = useState("");
+  // The same tool on its default twice is no comparison, so its first other model is offered instead.
+  const rivalPick = rival && rival.id === provider?.id && rivalModel === model ? (rival.models.find((m) => m.id !== model && !m.older)?.id ?? rivalModel) : rivalModel;
+  // The second model writes its own change, so it starts in a mode that edits: the one last picked for its tool when that edits,
+  // else its tool's mode for accepting edits. A mode that skips the tool's checks is never picked for it.
+  const [rivalModeChoice, setRivalModeChoice] = useState("");
+  const writing = (rival?.modes ?? []).filter((m) => !m.open && m.id !== "plan" && m.id !== "read-only");
+  const rivalMode = writing.find((m) => m.id === rivalModeChoice) ?? writing.find((m) => rival && m.id === s.modes[rival.id])
+    ?? writing.find((m) => m.id === "acceptEdits" || m.id === "workspace-write" || m.id === "accept-edits") ?? writing[0];
 
   const tool = provider?.id;
   useEffect(() => {
@@ -127,6 +142,25 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   async function start(text: string, command?: FirstCommand) {
     if (!provider || !mode || (!text.trim() && !attachments.length) || busy || draft.loading) return;
     if (!workspace.trusted) throw new Error("Trust this folder before starting a session.");
+    if (compare) {
+      if (command) throw new Error("A comparison starts with a message, not a command. Turn off Compare to start with /" + command.name + ".");
+      if (attachments.length) throw new Error("Attachments go to one session. Remove them, or turn off Compare.");
+      if (readOnly) throw new Error("Both models make a change to compare. Pick a mode in which " + provider.name + " edits files.");
+      if (!rival || !rivalMode) throw new Error("Pick the second model.");
+      if (rival.id === provider.id && rivalPick === model) throw new Error("Pick two different models to compare.");
+      setBusy(true);
+      setProblem("");
+      try {
+        const typed = draft.current;
+        await actions.compare({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text }, { provider: rival.id, model: rivalPick, effort: "", mode: rivalMode.id });
+        draft.sent(typed, true, typed);
+        setOnce(undefined);
+      } catch (error) {
+        setBusy(false);
+        throw error;
+      }
+      return;
+    }
     const allowed = acceptedTypes(provider.id);
     const bad = attachments.find((a) => a.mediaType && !allowed.includes(a.mediaType));
     if (bad) throw new Error(bad.name + " is not supported by " + provider.name + ".");
@@ -338,12 +372,47 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
         </div>
         {repository && (
           <label className="ownfolder">
-            <input type="checkbox" checked={ownFolder} disabled={busy} onChange={(event) => setOwnChoice(event.target.checked)} />
+            <input type="checkbox" checked={ownFolder} disabled={busy || compare} onChange={(event) => setOwnChoice(event.target.checked)} />
             <span>
               Work in its own folder
-              <small>{ownFolder ? "Starts from the latest main on a branch of its own, keeping this session’s edits apart from your checkout and other sessions." : "Edits land in your checkout, alongside anything already there."}</small>
+              <small>{compare ? "Each model works in a folder of its own, so the two changes stay apart." : ownFolder ? "Starts from the latest main on a branch of its own, keeping this session’s edits apart from your checkout and other sessions." : "Edits land in your checkout, alongside anything already there."}</small>
             </span>
           </label>
+        )}
+        {repository && (
+          <label className="ownfolder">
+            <input type="checkbox" checked={comparing} disabled={busy || installed.length === 0} onChange={(event) => setComparing(event.target.checked)} />
+            <span>
+              Compare with another model
+              <small>Gives this task to a second model as well, each in a folder of its own from the same commit of main. Once both finish, a model that wrote neither reviews them, and you keep one.</small>
+            </span>
+          </label>
+        )}
+        {compare && rival && (
+          <div className="rival" role="group" aria-label="Second model">
+            <span>Against</span>
+            <select className="modepick" aria-label="Second tool" value={rival.id} disabled={busy} onChange={(event) => { setRivalChoice(event.target.value); setRivalModel(""); setRivalModeChoice(""); }}>
+              {installed.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            {rival.models.length > 0 && (
+              <select className="modepick" aria-label={"Model for " + rival.name} value={rivalPick} disabled={busy} onChange={(event) => setRivalModel(event.target.value)}>
+                <ModelOptions provider={rival} />
+              </select>
+            )}
+            {rivalMode && (
+              <select className="modepick" aria-label={"What " + rival.name + " may do without asking"} value={rivalMode.id} title={rivalMode.description} disabled={busy} onChange={(event) => setRivalModeChoice(event.target.value)}>
+                {writing.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
         )}
         <p>Opening a folder never attaches to an agent that is already running. This starts a new session you can leave and come back to.</p>
         {provider?.hooked && (

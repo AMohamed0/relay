@@ -500,3 +500,47 @@ func untracked(path string) ([]Line, error) {
 	}
 	return lines, nil
 }
+
+// Change returns a folder's change since a commit as one patch, for a model
+// to read: committed and uncommitted edits, and each new file Git does not
+// track yet in full. A custom diff program or text converter is never run.
+// A patch longer than limit bytes is cut there, and cut says so.
+func (r Reader) Change(ctx context.Context, dir, since string, limit int) (patch string, cut bool, err error) {
+	if !Commit(since) {
+		return "", false, errors.New("repo: a change needs the full commit it started from")
+	}
+	tracked, err := r.run(ctx, dir, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "-M", since)
+	if err != nil {
+		return "", false, err
+	}
+	var out strings.Builder
+	out.Write(tracked)
+	others, err := r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return "", false, err
+	}
+	for _, path := range strings.Split(string(others), "\x00") {
+		if path == "" || out.Len() > limit {
+			continue
+		}
+		lines, err := untracked(filepath.Join(dir, path))
+		if err != nil {
+			return "", false, err
+		}
+		fmt.Fprintf(&out, "diff --git a/%s b/%s\nnew file, not added to Git yet\n--- /dev/null\n+++ b/%s\n", path, path, path)
+		for _, line := range lines {
+			if line.Kind == "hunk" {
+				out.WriteString(line.Text + "\n")
+				continue
+			}
+			out.WriteString("+" + line.Text + "\n")
+		}
+	}
+	whole := out.String()
+	if len(whole) <= limit {
+		return whole, false, nil
+	}
+	// Cut at a line's end, so no line arrives half read.
+	end := strings.LastIndexByte(whole[:limit], '\n') + 1
+	return whole[:end], true, nil
+}
