@@ -71,6 +71,10 @@ type Chat struct {
 	userText map[string]string
 	// stopping means the person asked for the turn to stop.
 	stopping bool
+	// resting means Claude Code has ended its last turn and has not begun
+	// another. A turn it begins by itself, such as when a background task it
+	// started finishes, comes with no message to say so: its reply does.
+	resting bool
 	// mode is the permission mode Claude Code last said it is in.
 	mode string
 	// running is the context Claude Code runs in. A command the person
@@ -203,6 +207,9 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: conversation, Detail: source, Digest: digest([]byte("start " + conversation + c.now().String()))})
 	// It reads its first message as soon as it runs, so it is at rest now.
+	c.mu.Lock()
+	c.resting = true
+	c.mu.Unlock()
 	to.State(chat.State{Status: chat.StatusIdle})
 	c.moded(named(launch.Mode))
 
@@ -320,7 +327,7 @@ func (c *Chat) say(body any, plain bool) error {
 	}
 	err := c.write(message)
 	if err == nil {
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.busy()
 	}
 	return err
 }
@@ -536,10 +543,13 @@ func (c *Chat) read(conversation string, line []byte) {
 	case "assistant":
 		if m.Local != nil && m.Parent == "" {
 			c.localCommand(m.UUID, *m.Local)
+		} else if m.Parent == "" {
+			c.stirred()
 		}
 		c.assistant(conversation, m, line, true)
 	case "stream_event":
 		if m.Parent == "" {
+			c.stirred()
 			c.piece(m)
 		}
 	case "control_request":
@@ -631,7 +641,7 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 	c.to.Put(chat.Item{ID: "user:" + m.UUID, Kind: chat.KindUser, Text: text, Done: true, Parent: m.Parent})
 	if live {
 		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: conversation, Turn: m.UUID, Digest: digest(line)})
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.busy()
 	}
 }
 
@@ -960,7 +970,31 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	default:
 		c.to.Report(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: conversation, Turn: m.UUID, Result: m.Result, Digest: digest(line)})
 	}
+	c.mu.Lock()
+	c.resting = true
+	c.mu.Unlock()
 	c.to.State(chat.State{Status: chat.StatusDone})
+}
+
+// busy says Claude Code is in a turn.
+func (c *Chat) busy() {
+	c.mu.Lock()
+	c.resting = false
+	c.mu.Unlock()
+	c.to.State(chat.State{Status: chat.StatusWorking})
+}
+
+// stirred says Claude Code is in a turn when it replies while at rest: a
+// turn it began by itself. A reply within a turn changes nothing, so a turn
+// that waits for the person stays waiting.
+func (c *Chat) stirred() {
+	c.mu.Lock()
+	was := c.resting
+	c.resting = false
+	c.mu.Unlock()
+	if was {
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
 }
 
 // todos reads the list Claude Code keeps of what it means to do, from the
