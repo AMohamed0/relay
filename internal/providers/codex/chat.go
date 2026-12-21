@@ -344,6 +344,19 @@ func (c *Chat) open() {
 	if c.Launch.Model != "" {
 		params["model"] = c.Launch.Model
 	}
+	if c.Launch.DeveloperInstructions != "" {
+		params["developerInstructions"] = c.Launch.DeveloperInstructions
+	}
+	if c.Launch.MCPCommand != "" {
+		params["config"] = map[string]any{
+			"mcp_servers": map[string]any{
+				"relay": map[string]any{
+					"command": c.Launch.MCPCommand,
+					"args":    c.Launch.MCPArgs,
+				},
+			},
+		}
+	}
 	if c.Launch.Resume != "" {
 		method, source = "thread/resume", "resume"
 		// The earlier turns are read a page at a time afterwards. Codex no

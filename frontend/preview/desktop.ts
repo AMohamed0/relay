@@ -26,9 +26,9 @@ const session = (id: string, workspace: string, provider: string, title: string,
 // "Field notes" was added and never trusted, so its New session form asks first.
 const legacy = new URLSearchParams(location.search).has("legacy");
 const workspaces = [
-  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, trusted: true, setup: "cd frontend && npm ci --no-audit --no-fund" },
-  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, trusted: true, setup: "" },
-  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, trusted: false, setup: "" },
+  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: true, setup: "cd frontend && npm ci --no-audit --no-fund" },
+  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: true, setup: "" },
+  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: false, setup: "" },
 ];
 
 let sessions: Session[] = [
@@ -349,10 +349,16 @@ export const Autopilot = {
       { role: "Feature", hint: "One feature goes to one model. The next feature is delegated again, on its own.", models: [chip("Neon", "antigravity", 62, true), chip("Opus", "claude", 64), chip("Sol", "codex", 78)] },
       { role: "Quick", hint: "Only when the goal is defined and the task is easy and simple. Medium thinking, never low.", models: [chip("Haiku", "claude", 64, true), chip("Luna", "codex", 78), chip("Terra", "codex", 78), chip("Hydrogen", "antigravity", 62)] },
       { role: "Review", hint: "Never the model that wrote the change.", models: [chip("Astra", "codex", 78, true), chip("Fable", "claude", 64)] },
+      { role: "Security", hint: "Security audit of a change, never by the model that wrote it.", models: [chip("Fable", "claude", 64, true), chip("Astra", "codex", 78), chip("Neon", "antigravity", 62)] },
     ]),
   Set: (workspace: string, on: boolean) => {
     const one = workspaces.find((w) => w.id === workspace)!;
     Object.assign(one, { autopilot: on });
+    return later(one);
+  },
+  SetGates: (workspace: string, autoReview: boolean, autoSecurity: boolean) => {
+    const one = workspaces.find((w) => w.id === workspace)!;
+    Object.assign(one, { autoReview, autoSecurity });
     return later(one);
   },
   Steps: (_workspace: string) =>

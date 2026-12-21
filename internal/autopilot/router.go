@@ -27,22 +27,39 @@ type Router struct {
 
 // Work that a session may hand to a delegation by naming its kind. Planning
 // is the main session's own job.
-var delegable = map[Role]bool{Feature: true, Quick: true, Hard: true, Review: true}
+var delegable = map[Role]bool{Feature: true, Quick: true, Hard: true, Review: true, Security: true}
+
+// Delegation describes a routed delegation request.
+type Delegation struct {
+	Parent   string
+	Role     Role
+	Text     string
+	Criteria string
+	Title    string
+	Author   string
+}
 
 // Delegate hands a piece of work from a session to the first model with room
 // on the list for its kind, as one delegation. author names the model whose
 // change a review is of, so that the review goes to another.
 func (r *Router) Delegate(ctx context.Context, parent string, role Role, text, title, author string) (storage.Task, Model, error) {
-	return r.delegate(ctx, order{parent: parent, role: role, text: text, title: title, author: author})
+	return r.DelegateWith(ctx, Delegation{Parent: parent, Role: role, Text: text, Title: title, Author: author})
+}
+
+// DelegateWith hands a piece of work from a session to the first model with
+// room on the list for its kind, carrying optional acceptance criteria.
+func (r *Router) DelegateWith(ctx context.Context, d Delegation) (storage.Task, Model, error) {
+	return r.delegate(ctx, order{parent: d.Parent, role: d.Role, text: d.Text, criteria: d.Criteria, title: d.Title, author: d.Author})
 }
 
 // order is one piece of work for the routing to place.
 type order struct {
 	// parent is the session the work is delegated from.
-	parent string
-	role   Role
-	text   string
-	title  string
+	parent   string
+	role     Role
+	text     string
+	criteria string
+	title    string
 	// author is the model that wrote the change a review is of.
 	author string
 	// movedUp is true for work that has moved up to the Hard list already.
@@ -50,6 +67,10 @@ type order struct {
 	// reviews is the task whose result this work checks, when Autopilot
 	// starts the review itself.
 	reviews string
+	// gateSession and gateKind are set when Autopilot starts an automatic
+	// review or security gate for a main session.
+	gateSession string
+	gateKind    string
 }
 
 // delegate places one piece of work, and remembers how it was routed.
@@ -58,9 +79,13 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	if !delegable[role] {
 		return storage.Task{}, Model{}, fmt.Errorf("%w: %q work cannot be delegated", ErrUnlisted, role)
 	}
-	if role == Review {
+	switch role {
+	case Review:
 		// A review answers with a command of its own when it finds something.
 		text = strings.TrimSpace(text) + task.ReviewNote(r.Tasks.Launcher.Reporter)
+	case Security:
+		// A security audit is read-only and reports findings vs complete.
+		text = strings.TrimSpace(text) + task.SecurityNote(r.Tasks.Launcher.Reporter)
 	}
 	session, err := r.Store.Session(ctx, parent)
 	if err != nil {
@@ -85,9 +110,10 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	if err != nil {
 		return storage.Task{}, Model{}, err
 	}
-	// A review reads. Everything else changes files, in a worktree of its own.
+	// Reviews and security audits read. Everything else changes files, in a worktree of its own.
 	made, err := r.Tasks.Delegate(ctx, task.Request{
-		Parent: parent, Provider: model.Provider, Model: model.ID, Text: text, Title: title, Writes: role != Review,
+		Parent: parent, Provider: model.Provider, Model: model.ID, Text: text, Criteria: o.criteria, Title: title,
+		Writes: role != Review && role != Security,
 		// Quick work runs at medium thinking and never low. Other work keeps the provider's default.
 		Effort: Effort(role, ""),
 	})
@@ -99,7 +125,10 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 		name, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
 	}
 	// Remembered so that its outcome can move the work to the right list or start its review.
-	if err := r.Store.RouteWork(ctx, storage.RoutedWork{Task: made.ID, Role: string(role), Model: model.Name, MovedUp: o.movedUp, Reviews: o.reviews}); err != nil {
+	if err := r.Store.RouteWork(ctx, storage.RoutedWork{
+		Task: made.ID, Role: string(role), Model: model.Name, MovedUp: o.movedUp,
+		Reviews: o.reviews, GateSession: o.gateSession, GateKind: o.gateKind,
+	}); err != nil {
 		return made, model, err
 	}
 	went := fmt.Sprintf("%q went to %s", name, model.Name)

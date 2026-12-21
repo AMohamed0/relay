@@ -52,6 +52,12 @@ type Launch struct {
 	IDE    bool
 	// Teleport resumes a cloud teleport session (--teleport [session]).
 	Teleport string
+	// MCPConfig is an absolute path to a session-scoped MCP config JSON file
+	// passed via --mcp-config (e.g. Relay's built-in "relay mcp" server).
+	MCPConfig string
+	// AppendSystemPrompt appends session-scoped instructions via
+	// --append-system-prompt without touching user settings or CLAUDE.md.
+	AppendSystemPrompt string
 }
 
 // efforts are the thinking levels Claude Code accepts.
@@ -94,6 +100,15 @@ func (l Launch) ChatArgv() ([]string, error) {
 			return nil, fmt.Errorf("claude: teleport: %w", events.ErrUnsafeID)
 		}
 		argv = append(argv, "--teleport", l.Teleport)
+	}
+	if l.MCPConfig != "" {
+		if !filepath.IsAbs(l.MCPConfig) {
+			return nil, errors.New("claude: --mcp-config path must be absolute")
+		}
+		argv = append(argv, "--mcp-config", l.MCPConfig)
+	}
+	if l.AppendSystemPrompt != "" {
+		argv = append(argv, "--append-system-prompt", l.AppendSystemPrompt)
 	}
 	if l.Model != "" {
 		argv = append(argv, "--model", l.Model)
@@ -143,8 +158,29 @@ func ChatSettings(reporter string) ([]byte, error) {
 		return nil, errors.New("claude: settings need an absolute reporter path")
 	}
 	return json.MarshalIndent(map[string]any{
-		"permissions":           map[string][]string{"allow": {"Bash(" + shellQuote(reporter) + " task *)"}},
+		"permissions": map[string][]string{
+			"allow": {
+				"Bash(" + shellQuote(reporter) + " task *)",
+				"mcp__relay__*",
+			},
+		},
 		"showThinkingSummaries": true,
+	}, "", "  ")
+}
+
+// MCPConfigJSON returns a session-scoped --mcp-config JSON document mounting
+// Relay's built-in stdio MCP server ("relay mcp").
+func MCPConfigJSON(reporter string) ([]byte, error) {
+	if !filepath.IsAbs(reporter) {
+		return nil, errors.New("claude: mcp config needs an absolute reporter path")
+	}
+	return json.MarshalIndent(map[string]any{
+		"mcpServers": map[string]any{
+			"relay": map[string]any{
+				"command": reporter,
+				"args":    []string{"mcp"},
+			},
+		},
 	}, "", "  ")
 }
 

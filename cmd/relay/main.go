@@ -37,6 +37,13 @@ import (
 const maxPayload = 8 << 20
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "mcp" {
+		if err := serveMCP(context.Background(), os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "relay mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "hook" {
 		hook(os.Args[2], os.Stdin, os.Stdout)
 		return
@@ -71,8 +78,9 @@ func hook(provider string, payload io.Reader, reply io.Writer) {
 }
 
 const usageText = `usage: relay host <provider> --executable <path> --mode <mode> [--settings <file>] [--model <name>] [--effort <level>] [--resume <conversation>]
-       relay task delegate --provider <name> [--write] [--model <name>] [--mode <mode>] [--title <title>] [<task>]
-       relay task delegate --role <feature|quick|hard|review> [--author <model>] [--title <title>] [<task>]
+       relay mcp
+       relay task delegate --provider <name> [--write] [--model <name>] [--mode <mode>] [--title <title>] [--criteria <rubric>] [<task>]
+       relay task delegate --role <feature|quick|hard|review|security> [--author <model>] [--title <title>] [--criteria <rubric>] [<task>]
        relay task complete [<result>]
        relay task findings [<what must be fixed>]
        relay task block [<question>]
@@ -140,6 +148,7 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 	title := flags.String("title", "", "")
 	role := flags.String("role", "", "")
 	author := flags.String("author", "", "")
+	criteria := flags.String("criteria", "", "")
 	// The work goes to a provider the session names, or to whichever model
 	// the workspace's routing lists for a kind of work. Never both.
 	if err := flags.Parse(args); err != nil || (*provider == "") == (*role == "") {
@@ -182,8 +191,16 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 		Executable: func(name string) (string, error) { return session.Find(path, name) },
 	}}
 	if *role != "" {
+		chosenAuthor := *author
+		if chosenAuthor == "" && (autopilot.Role(*role) == autopilot.Review || autopilot.Role(*role) == autopilot.Security) {
+			if s, err := store.Session(ctx, parent); err == nil {
+				chosenAuthor = autopilot.ModelName(s)
+			}
+		}
 		router := &autopilot.Router{Store: store, Tasks: tasks}
-		made, chosen, err := router.Delegate(ctx, parent, autopilot.Role(*role), text, *title, *author)
+		made, chosen, err := router.DelegateWith(ctx, autopilot.Delegation{
+			Parent: parent, Role: autopilot.Role(*role), Text: text, Criteria: *criteria, Title: *title, Author: chosenAuthor,
+		})
 		notify.Send(os.Getenv("RELAY_NOTIFY"), notify.Inbox)
 		if errors.Is(err, autopilot.ErrOff) {
 			return errors.New("this workspace asks before each delegation: name the provider with --provider, or ask the person to switch Autopilot on")
@@ -194,7 +211,7 @@ func delegate(ctx context.Context, args []string, stdin io.Reader, stdout io.Wri
 		fmt.Fprintf(stdout, "Delegated task %s to %s. Its report will arrive in the inbox: there is no need to wait for it or to check on it.\n", made.ID, chosen.Name)
 		return nil
 	}
-	request := task.Request{Parent: parent, Provider: *provider, Text: text, Writes: *writes, Model: *model, Mode: *mode, Title: *title}
+	request := task.Request{Parent: parent, Provider: *provider, Text: text, Criteria: *criteria, Writes: *writes, Model: *model, Mode: *mode, Title: *title}
 	asks, err := asksFirst(ctx, store, parent)
 	if err != nil {
 		return err

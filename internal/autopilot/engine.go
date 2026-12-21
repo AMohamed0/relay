@@ -66,6 +66,9 @@ func (e *Engine) Settle(ctx context.Context) error {
 		e.handOff(ctx),
 		e.bringBack(ctx),
 		e.review(ctx),
+		e.gateMainSessions(ctx),
+		e.readGates(ctx),
+		e.deliverToParent(ctx),
 		e.moveUp(ctx),
 		e.recoverIncidents(ctx),
 		e.handlePRIncidents(ctx),
@@ -94,6 +97,13 @@ func firstLine(text string) string {
 // is not at rest.
 func atRest(t terminal.Terminal) bool {
 	return t.Status != nil && (t.Status.State == "idle" || t.Status.State == "done")
+}
+
+// ModelName returns the routing name for a session's model (e.g. "Fable",
+// "Astra", "Neon"), used to skip the author when routing reviews and security
+// audits.
+func ModelName(session storage.Session) string {
+	return modelOf(session).Name
 }
 
 // modelOf finds the routing's model for a session, so that limits kept for a

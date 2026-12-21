@@ -28,6 +28,7 @@ type Proposal struct {
 	Mode     string
 	Title    string
 	Text     string
+	Criteria string
 	Writes   bool
 	Created  time.Time
 	// Decision is empty while the proposal waits, then Approved or Declined.
@@ -37,8 +38,8 @@ type Proposal struct {
 // Propose stores a delegation that waits for the person's yes.
 func (s *Store) Propose(ctx context.Context, p Proposal) (Proposal, error) {
 	result, err := s.db.ExecContext(ctx,
-		`INSERT INTO proposals (parent, provider, model, mode, title, text, writes, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.Parent, p.Provider, p.Model, p.Mode, p.Title, p.Text, p.Writes, p.Created.UnixMilli())
+		`INSERT INTO proposals (parent, provider, model, mode, title, text, criteria, writes, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.Parent, p.Provider, p.Model, p.Mode, p.Title, p.Text, p.Criteria, p.Writes, p.Created.UnixMilli())
 	if err != nil {
 		return Proposal{}, fmt.Errorf("storage: propose: %w", err)
 	}
@@ -48,12 +49,12 @@ func (s *Store) Propose(ctx context.Context, p Proposal) (Proposal, error) {
 	return p, nil
 }
 
-const proposalColumns = `id, parent, provider, model, mode, title, text, writes, decision, created_ms`
+const proposalColumns = `id, parent, provider, model, mode, title, text, criteria, writes, decision, created_ms`
 
 func scanProposal(row interface{ Scan(...any) error }) (Proposal, error) {
 	var p Proposal
 	var created int64
-	if err := row.Scan(&p.ID, &p.Parent, &p.Provider, &p.Model, &p.Mode, &p.Title, &p.Text, &p.Writes, &p.Decision, &created); err != nil {
+	if err := row.Scan(&p.ID, &p.Parent, &p.Provider, &p.Model, &p.Mode, &p.Title, &p.Text, &p.Criteria, &p.Writes, &p.Decision, &created); err != nil {
 		return Proposal{}, err
 	}
 	p.Created = time.UnixMilli(created)

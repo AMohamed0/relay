@@ -38,6 +38,13 @@ type Launch struct {
 	// Fork carries the thread named by Resume on as a copy, and leaves the
 	// one it was copied from as it is.
 	Fork bool
+	// DeveloperInstructions is passed session-scoped on thread/start and
+	// thread/resume without modifying the user's AGENTS.md or config.toml.
+	DeveloperInstructions string
+	// MCPCommand and MCPArgs mount Relay's built-in stdio MCP server via
+	// session-scoped thread config overrides.
+	MCPCommand string
+	MCPArgs    []string
 }
 
 // efforts are the reasoning efforts Relay passes to Codex.

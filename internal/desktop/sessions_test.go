@@ -547,7 +547,7 @@ func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
 	}
 	// With nothing read yet, no number is shown and the first model is next.
 	routes, err := pilot.Routes(ctx)
-	if err != nil || len(routes) != 5 {
+	if err != nil || len(routes) != 6 {
 		t.Fatalf("routes = %+v, %v", routes, err)
 	}
 	feature := find(routes, "Feature")
@@ -575,8 +575,12 @@ func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
 
 	// Autopilot is off until the person turns it on, for one workspace.
 	on, err := pilot.Set(ctx, b.workspace.ID, true)
-	if err != nil || !on.Autopilot {
+	if err != nil || !on.Autopilot || !on.AutoReview || !on.AutoSecurity {
 		t.Fatalf("turning Autopilot on: %+v, %v", on, err)
+	}
+	gated, err := pilot.SetGates(ctx, b.workspace.ID, true, false)
+	if err != nil || !gated.AutoReview || gated.AutoSecurity {
+		t.Fatalf("updating Autopilot gates: %+v, %v", gated, err)
 	}
 	if err := b.backend.Store.LogStep(ctx, storage.Step{Workspace: b.workspace.ID, Kind: "feature", Text: `"Session recovery" went to Opus, alone`, At: now}); err != nil {
 		t.Fatal(err)

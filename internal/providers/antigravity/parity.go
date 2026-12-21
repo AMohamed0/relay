@@ -151,7 +151,7 @@ func (c *Chat) Rewind(item, what string) error {
 	params := map[string]any{
 		"sessionId":  oldSession,
 		"cwd":        c.Dir,
-		"mcpServers": []struct{}{},
+		"mcpServers": c.mcpServers(),
 	}
 	if len(c.extraDirs) > 0 {
 		params["additionalDirectories"] = slices.Clone(c.extraDirs)

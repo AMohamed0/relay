@@ -11,10 +11,12 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/mcpserver"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/providers/codex"
+	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/usage"
 )
@@ -52,20 +54,42 @@ func host(ctx context.Context, args []string) error {
 		return err
 	}
 	home, _ := os.UserHomeDir()
+	reporter, _ := os.Executable()
+	if resolved, err := filepath.EvalSymlinks(reporter); err == nil {
+		reporter = resolved
+	}
+	isWorker := os.Getenv("RELAY_TASK") != "" && os.Getenv("RELAY_ATTEMPT") != ""
+	policy := mcpserver.PolicyInstructions(isWorker, installedHarnesses(os.Getenv("PATH")))
+	var mcpArgs []string
+	if reporter != "" {
+		mcpArgs = []string{"mcp"}
+	}
 	var driver chat.Driver
 	provider := args[0]
 	switch provider {
 	case claude.Provider:
+		mcpPath := ""
+		if reporter != "" && *settings != "" {
+			if cfg, err := claude.MCPConfigJSON(reporter); err == nil {
+				candidate := filepath.Join(filepath.Dir(*settings), "claude-mcp.json")
+				if writeHostFile(candidate, cfg) == nil {
+					mcpPath = candidate
+				}
+			}
+		}
 		driver = &claude.Chat{Dir: dir, Home: home, Launch: claude.Launch{
 			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
+			MCPConfig: mcpPath, AppendSystemPrompt: policy,
 		}}
 	case codex.Provider:
 		driver = &codex.Chat{Dir: dir, Home: home, Launch: codex.Launch{
 			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
+			DeveloperInstructions: policy, MCPCommand: reporter, MCPArgs: mcpArgs,
 		}}
 	case antigravity.Provider:
 		driver = &antigravity.Chat{Dir: dir, Home: home, Launch: antigravity.Launch{
 			Executable: *executable, Mode: *mode, Model: *model, Effort: *effort, Conversation: *resume, Fork: *fork,
+			MCPCommand: reporter, MCPArgs: mcpArgs,
 		}}
 	default:
 		return fmt.Errorf("host: no provider named %q", provider)
@@ -99,6 +123,9 @@ func host(ctx context.Context, args []string) error {
 				notify.Send(told, session)
 				if e.QuotaRejected() {
 					notify.Send(told, notify.Quota)
+				}
+				if e.Kind == events.TurnEnded {
+					notify.Send(told, notify.Turn)
 				}
 			}
 		},
@@ -155,4 +182,39 @@ func setupFor(ctx context.Context, store *storage.Store, session, dir string) *c
 		Dir:     tree.Path,
 		Done:    func() error { return store.WorktreeSetUp(ctx, tree.Path, time.Now()) },
 	}
+}
+
+func installedHarnesses(path string) []string {
+	var out []string
+	for _, p := range []struct{ name, bin string }{
+		{"claude", "claude"}, {"codex", "codex"}, {"antigravity", "agy"},
+	} {
+		if _, err := session.Find(path, p.bin); err == nil {
+			out = append(out, p.name)
+		}
+	}
+	return out
+}
+
+func writeHostFile(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }

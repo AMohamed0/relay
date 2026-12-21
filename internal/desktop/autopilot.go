@@ -85,6 +85,22 @@ func (a *Autopilot) Set(ctx context.Context, workspace string, on bool) (Workspa
 	return shown(changed), nil
 }
 
+// SetGates updates per-workspace automatic review and security gate toggles
+// and returns the workspace.
+func (a *Autopilot) SetGates(ctx context.Context, workspace string, autoReview, autoSecurity bool) (Workspace, error) {
+	if err := a.Backend.Store.SetAutopilotGates(ctx, workspace, autoReview, autoSecurity); err != nil {
+		return Workspace{}, err
+	}
+	changed, err := a.Backend.Store.Workspace(ctx, workspace)
+	if err != nil {
+		return Workspace{}, err
+	}
+	if a.Backend.SettingsChanged != nil {
+		a.Backend.SettingsChanged()
+	}
+	return shown(changed), nil
+}
+
 // Steps returns what Relay did in a workspace without asking, today.
 func (a *Autopilot) Steps(ctx context.Context, workspace string) ([]AutopilotStep, error) {
 	now := time.Now()
