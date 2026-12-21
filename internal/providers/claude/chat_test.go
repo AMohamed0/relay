@@ -400,3 +400,22 @@ func TestClaudeCodeIsStartedWithoutItsScreenAndAsksThroughRelay(t *testing.T) {
 		t.Errorf("settings = %s, %v", settings, err)
 	}
 }
+
+// A background task that finishes after a turn wakes Claude Code, which
+// starts a turn of its own with no message from the person. Recorded from
+// Claude Code 2.1: the session works through that turn, not done.
+func TestATurnClaudeCodeStartsItselfIsWorking(t *testing.T) {
+	told, _ := play(t, "woken.ndjson", nil)
+	if got, want := strings.Join(told.states, " "), "done working done"; got != want {
+		t.Errorf("states %q, want %q", got, want)
+	}
+	ended := 0
+	for _, kind := range told.kinds() {
+		if kind == events.TurnEnded {
+			ended++
+		}
+	}
+	if ended != 2 {
+		t.Errorf("turns ended %d times, want 2: %v", ended, told.kinds())
+	}
+}
