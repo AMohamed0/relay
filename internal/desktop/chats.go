@@ -271,6 +271,16 @@ func (c *Chats) Unqueue(ctx context.Context, view, id string) error {
 	return c.submit(ctx, view, chat.Command{Op: chat.OpUnqueue, Name: id})
 }
 
+// SteerQueued sends messages waiting in the provider's queue straight into
+// the running turn instead of waiting for it to finish.
+func (c *Chats) SteerQueued(ctx context.Context, view string) error {
+	if err := c.submit(ctx, view, chat.Command{Op: chat.OpSteerQueued}); err != nil {
+		return err
+	}
+	c.touchView(ctx, view)
+	return nil
+}
+
 // Shell runs a command the person typed after "!" in the message box, the
 // way the provider's own terminal runs one. Nothing else in Relay does.
 func (c *Chats) Shell(ctx context.Context, view, command string) error {

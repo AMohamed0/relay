@@ -120,6 +120,45 @@ func TestSteeringDoesNotFinishOrFlushAnActiveTurn(t *testing.T) {
 	same(t, "reports", told.kinds(), []events.Kind{events.PromptSubmitted, events.ToolStarted, events.ApprovalRequested, events.ToolFinished, events.TurnEnded, events.PromptSubmitted})
 }
 
+func TestSteerQueuedSendsWaitingMessagesIntoActiveTurn(t *testing.T) {
+	c, told, typed := resting(t, 4)
+	if err := c.SteerQueued(); err == nil {
+		t.Fatal("SteerQueued succeeded while idle with nothing queued")
+	}
+	if err := c.Send("first"); err != nil {
+		t.Fatal(err)
+	}
+	lines := recording(t, "late-output.ndjson")
+	play(t, c, told, lines[:10], func(ask chat.Item) {
+		if err := c.Send("queued-1"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.SteerQueued(); err == nil {
+			t.Error("steered queued message through an unanswered approval")
+		}
+		if err := c.Answer(chat.Command{Ask: ask.ID, Option: "allow"}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err := c.Send("queued-2"); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.queue) != 2 {
+		t.Fatalf("queued = %d, want 2 waiting messages", len(c.queue))
+	}
+	if err := c.SteerQueued(); err != nil {
+		t.Fatalf("SteerQueued: %v", err)
+	}
+	if len(c.queue) != 0 {
+		t.Fatalf("queue after SteerQueued = %d, want empty", len(c.queue))
+	}
+	play(t, c, told, lines[10:], nil)
+	same(t, "steered queued messages into active turn", written(typed), []string{prompt(5, "first"), allowed, prompt(6, "queued-1"), prompt(7, "queued-2")})
+	if c.turn == nil || slices.Contains(told.states, "done") {
+		t.Fatalf("turn ended early: %q", told.shown())
+	}
+}
+
 func TestAntigravityImageOnlyCaptionedAndOversizedDrafts(t *testing.T) {
 	pngBytes := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01")
 	encoded := base64.StdEncoding.EncodeToString(pngBytes)

@@ -441,6 +441,12 @@ func (h *Host) Do(c Command) error {
 			return errors.New("this session keeps no queue of messages")
 		}
 		return driver.Unqueue(c.Name)
+	case OpSteerQueued:
+		driver, ok := h.Driver.(interface{ SteerQueued() error })
+		if !ok {
+			return errors.New("this session cannot send queued messages into the running turn")
+		}
+		return driver.SteerQueued()
 	case OpShell:
 		driver, ok := h.Driver.(interface{ Shell(command string) error })
 		if !ok {
