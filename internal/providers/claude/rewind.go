@@ -94,6 +94,9 @@ func (c *Chat) rewound(id string, ok bool, raw json.RawMessage, problem string) 
 	switch {
 	case kind == "talk" && ok && answer.Rewound:
 		chat.Cut(c.to, item)
+		c.mu.Lock()
+		c.resting = true
+		c.mu.Unlock()
 		c.to.State(chat.State{Status: chat.StatusIdle})
 	case kind == "talk":
 		notice(strings.TrimSpace("Claude Code did not restore the conversation. "+why), true)
