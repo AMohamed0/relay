@@ -17,6 +17,7 @@ const pullReply = `{"data":{"repository":{"ref":{"associatedPullRequests":{"node
   "number":42, "headRefOid":"current", "title":"Recover sessions", "isDraft":true, "reviewDecision":"CHANGES_REQUESTED", "mergeable":"CONFLICTING",
   "repository":{"nameWithOwner":"upstream/Relay"},
   "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{
+    "pageInfo":{"hasNextPage":true},
     "checkRunCountsByState":[{"state":"SUCCESS","count":101},{"state":"IN_PROGRESS","count":1},{"state":"SKIPPED","count":1},{"state":"TIMED_OUT","count":1}],
     "statusContextCountsByState":[{"state":"SUCCESS","count":1},{"state":"ERROR","count":1}],
     "nodes":[{"name":"Build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/upstream/Relay/actions/runs/1"},{"name":"Test","status":"IN_PROGRESS","conclusion":null},{"context":"Deploy","state":"ERROR"}]
@@ -115,6 +116,39 @@ JSON
 	}
 	if state := r.PullRequest(ctx, "w", "task"); state.Pull != nil || state.Problem != "GitHub lookups are off in Settings" || calls != 3 {
 		t.Fatal("looked up a PR after GitHub was turned off")
+	}
+}
+
+// A new run for the same commit replaces the old one on GitHub, so a run
+// it cancelled, or a failure since run again, is no failing check.
+func TestOnlyTheNewestRunOfACheckCounts(t *testing.T) {
+	const reply = `{"number":37, "headRefOid":"head", "repository":{"nameWithOwner":"team/repo"},
+	  "commits":{"nodes":[{"commit":{"statusCheckRollup":{"contexts":{
+	    "pageInfo":{"hasNextPage":false},
+	    "checkRunCountsByState":[{"state":"CANCELLED","count":1},{"state":"FAILURE","count":1},{"state":"SUCCESS","count":4}],
+	    "nodes":[
+	      {"databaseId":10,"name":"Auto-merge","status":"COMPLETED","conclusion":"CANCELLED","checkSuite":{"app":{"slug":"github-actions"},"workflowRun":{"workflow":{"name":"Auto-merge"}}}},
+	      {"databaseId":30,"name":"Gate","status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"app":{"slug":"github-actions"},"workflowRun":{"workflow":{"name":"CI"}}}},
+	      {"databaseId":12,"name":"Auto-merge","status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"app":{"slug":"github-actions"},"workflowRun":{"workflow":{"name":"Auto-merge"}}}},
+	      {"databaseId":20,"name":"Gate","status":"COMPLETED","conclusion":"FAILURE","checkSuite":{"app":{"slug":"github-actions"},"workflowRun":{"workflow":{"name":"CI"}}}},
+	      {"databaseId":40,"name":"Gate","status":"IN_PROGRESS","conclusion":null,"checkSuite":{"app":{"slug":"github-actions"},"workflowRun":{"workflow":{"name":"Release"}}}},
+	      {"databaseId":5,"name":"CodeQL","status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"app":{"slug":"github-advanced-security"},"workflowRun":null}},
+	      {"context":"Deploy","state":"FAILURE"}
+	    ]
+	  }}}}]}}`
+	var pull openPull
+	if err := json.Unmarshal([]byte(reply), &pull); err != nil {
+		t.Fatal(err)
+	}
+	pr, _ := pull.toPull()
+	want := []Check{{Name: "Auto-merge", State: "SUCCESS"}, {Name: "Gate", State: "SUCCESS"}, {Name: "Gate", State: "IN_PROGRESS"}, {Name: "CodeQL", State: "SUCCESS"}, {Name: "Deploy", State: "FAILURE"}}
+	if pr.Passing != 3 || pr.Pending != 1 || pr.Failing != 1 || pr.Total != 5 || len(pr.Checks) != len(want) {
+		t.Fatalf("rollup = %+v", pr)
+	}
+	for i, c := range want {
+		if pr.Checks[i] != c {
+			t.Fatalf("check %d = %+v, want %+v", i, pr.Checks[i], c)
+		}
 	}
 }
 
