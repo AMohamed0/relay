@@ -188,9 +188,10 @@ body.light ::highlight(relay-find-current){background-color:#a55112;color:#fff}
 .chat .approval .answers button::before{content:counter(answer) ".";flex:none;min-width:14px;font:12px var(--code);color:var(--dim)}
 .chat .approval .answers button span{flex:0 1 auto;min-width:0;overflow-wrap:anywhere}
 .chat .approval .answers button small{flex:0 0 auto;margin-left:auto;text-align:right;font-size:12px;color:var(--dim)}
-.chat .approval .answers button.usual{border-color:var(--focus);color:var(--text)}
+.chat .approval:not(:has(:is(button,input):focus)) .answers button.usual{border-color:var(--focus);color:var(--text)}
 .chat .approval .answers button:focus{background:var(--soft);border-color:var(--focus);color:var(--text);outline:0}
 .chat .approval .askreason{width:100%;margin-top:9px;height:32px;padding:0 11px;border-radius:8px;border:1px solid var(--line);background:var(--side);color:var(--text);font:13px var(--sans)}
+.chat .approval .askreason:focus{border-color:var(--focus);outline:0}
 .chat .approval .askreason::placeholder{color:var(--dim)}
 .chat .item.card .callout{margin:0}
 .chat .report .lead{margin:6px 0 0;color:var(--muted);font-size:13px}

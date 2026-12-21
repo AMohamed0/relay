@@ -1,6 +1,6 @@
 // One session on screen: who runs it, its conversation, and a box to send it
 // a message.
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
@@ -131,6 +131,8 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
   const [conversation] = useState(() => new Conversation());
   const [view, setView] = useState("");
   const [sent, setSent] = useState(0);
+  const settleChat = useRef<() => void>(() => {});
+  const onComposerResize = useCallback(() => { settleChat.current(); }, []);
   // A blocked provider says what it waits for, in its status or in its report.
   const waitsFor = session.status === "blocked" ? session.message || session.asks : "";
   // A working delegation is marked as delegated in the list. Here it says what it does and for whom.
@@ -150,9 +152,9 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
           </button>
         )}
       </div>
-      <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
+      <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} settleRef={settleChat} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
       <LimitNotice s={s} session={session} open={open} />
-      <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} />
+      <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} onResize={onComposerResize} />
     </section>
   );
 }

@@ -1,7 +1,7 @@
 // A session's conversation, drawn by Relay: what the person wrote, what the
 // provider said and did, and what it asks. The provider's own screen is never shown.
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import { Events } from "@wailsio/runtime";
 import { RelayChatEnded, RelayChatUpdated } from "../bindings/events";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
@@ -165,7 +165,7 @@ function Spoken({ conversation, name }: { conversation: Conversation; name: stri
 // Chat follows a session's conversation for as long as it is on screen. Leaving closes the view
 // only: the provider keeps running. gone is drawn after the conversation when the session's
 // program has ended, so what it last said can still be read.
-export function Chat({ conversation, session, name, focused, view, sent, onView, gone }: { conversation: Conversation; session: Session; name: string; focused: boolean; view: string; sent: number; onView: (view: string) => void; gone: ReactNode }) {
+export function Chat({ conversation, session, name, focused, view, sent, onView, settleRef, gone }: { conversation: Conversation; session: Session; name: string; focused: boolean; view: string; sent: number; onView: (view: string) => void; settleRef?: MutableRefObject<() => void>; gone: ReactNode }) {
   // round counts the views that closed under the person, so a new one opens when the program is back.
   const [round, setRound] = useState(0);
   // trouble is why the conversation could not be opened, and refusal what the provider's side turned down.
@@ -173,8 +173,16 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
   const [refusal, setRefusal] = useState({ text: "", count: 0 });
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const { away, latest, reveal } = useStick(scroller, column);
+  const { away, latest, reveal, settle } = useStick(scroller, column);
   const { sought, bar } = useFind(conversation, column, scroller, focused, reveal);
+
+  useLayoutEffect(() => {
+    if (!settleRef) return;
+    settleRef.current = settle;
+    return () => {
+      if (settleRef.current === settle) settleRef.current = () => {};
+    };
+  }, [settleRef, settle]);
 
   useEffect(() => {
     if (!session.live || session.legacy) return;
