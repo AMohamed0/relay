@@ -91,6 +91,9 @@ type Backend struct {
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.
 	unread sync.Map
+	// freshened is when each workspace's main branch was last fetched, or
+	// tried, and fetched when it last worked, by workspace ID.
+	freshened, fetched sync.Map
 
 	activeMu      sync.RWMutex
 	activeSession string

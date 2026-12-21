@@ -324,6 +324,9 @@ var migrations = []string{
 		list TEXT NOT NULL,
 		read_ms INTEGER NOT NULL
 	);`,
+	// Whether a session's folder started from a main branch Git could not
+	// fetch afresh.
+	`ALTER TABLE worktrees ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

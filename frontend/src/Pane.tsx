@@ -1,10 +1,11 @@
 // One session on screen: who runs it, its conversation, and a box to send it
 // a message.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
-import { states, stateOf } from "./status";
+import { since, states, stateOf, useNow } from "./status";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
 import { delegatedBy } from "./Delegations";
@@ -125,6 +126,59 @@ function LimitNotice({ s, session, open }: { s: State; session: Session; open: (
   );
 }
 
+// updateFromMain is what the Update button asks the agent to do. Relay never
+// merges by itself: the agent does, in its own folder, and resolves what clashes.
+export function updateFromMain(main: string): string {
+  return `Bring this branch up to date with ${main}: run \`git fetch origin ${main}\`, merge origin/${main} into this branch, and resolve any conflicts so that both sides' changes keep working. Then run the project's tests and tell me what changed and whether they pass.`;
+}
+
+// Behind says in the session's header how far its own folder is behind main,
+// and asks the agent to catch up when the session is at rest.
+function Behind({ s, session, view }: { s: State; session: Session; view: string }) {
+  const folder = session.worktree ? s.folders[session.id] : undefined;
+  const [sending, setSending] = useState(false);
+  const [problem, setProblem] = useState("");
+  useEffect(() => setProblem(""), [folder?.behind]);
+  if (!folder || folder.behind <= 0 || !folder.main || session.ended) return null;
+  const busy = session.status === "working" || session.status === "blocked";
+  const count = folder.behind === 1 ? "1 commit" : `${folder.behind} commits`;
+  async function update(main: string) {
+    setSending(true);
+    setProblem("");
+    try {
+      await Chats.Send(view, updateFromMain(main));
+    } catch (error) {
+      setProblem(message(error));
+    }
+    setSending(false);
+  }
+  return (
+    <>
+      <span className="behind" title={problem || `origin/${folder.main} has ${count} this session’s folder doesn’t`} role={problem ? "alert" : undefined}>
+        {problem ? "Couldn’t send" : `${folder.behind} behind ${folder.main}`}
+      </span>
+      <button type="button" className="line" disabled={sending || busy || !view || !session.live || session.parked} title={busy ? "Available once the session is at rest" : `Ask ${providerName(s, session.provider)} to merge ${folder.main} into this branch`} onClick={() => void update(folder.main)}>
+        Update from {folder.main}
+      </button>
+    </>
+  );
+}
+
+// StaleNotice says when a session's folder started from a main branch that
+// could not be fetched afresh, so its work may build on old code.
+function StaleNotice({ s, session }: { s: State; session: Session }) {
+  const folder = session.worktree ? s.folders[session.id] : undefined;
+  const now = useNow(60000);
+  if (!folder?.stale || session.ended) return null;
+  const age = folder.startedMs > 0 ? ` Its newest commit is from ${since(folder.startedMs, now)} ago.` : "";
+  return (
+    <div className="callout approval" role="group" aria-label="Started from an older main">
+      <h4>Started from an older {folder.main || "main"}</h4>
+      <p>GitHub couldn’t be reached when this folder was made, so it started from {folder.main || "main"} as Git last fetched it.{age}</p>
+    </div>
+  );
+}
+
 export function Pane({ s, session, split, focused, open }: { s: State; session: Session; split: boolean; focused: boolean; open: (dialog: Dialog) => void }) {
   const state = stateOf(session);
   // view is the open conversation, which the message box sends through. sent counts the messages sent from here.
@@ -146,6 +200,7 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
         <strong>{provider}</strong>
         <span className="muted">{detail}</span>
         <span className="gap" />
+        <Behind s={s} session={session} view={view} />
         {split && !focused && (
           <button type="button" className="line" onClick={() => actions.pick(session)}>
             Focus
@@ -153,6 +208,7 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
         )}
       </div>
       <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} settleRef={settleChat} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
+      <StaleNotice s={s} session={session} />
       <LimitNotice s={s} session={session} open={open} />
       <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} onResize={onComposerResize} />
     </section>

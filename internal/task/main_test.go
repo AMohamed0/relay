@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/AMohamed0/relay/internal/repo"
 )
 
 func gitAt(t *testing.T, dir string, args ...string) string {
@@ -54,8 +56,16 @@ func TestANewSessionStartsFromTheLatestMain(t *testing.T) {
 	latest := commitIn(t, other, "merged meanwhile")
 	gitAt(t, other, "push", "-q", "origin", "main")
 
-	if got := MainCommit(ctx, git, checkout); got != latest {
-		t.Fatalf("started from %s, want origin's latest main %s", got, latest)
+	if got, stale := MainCommit(ctx, git, checkout); got != latest || stale {
+		t.Fatalf("started from %s (stale %v), want origin's latest main %s", got, stale, latest)
+	}
+	// Behind counts what main gained since a folder's commit, as last fetched.
+	reader := repo.Reader{Git: git}
+	if n, branch, ok := reader.Behind(ctx, checkout); !ok || branch != "main" || n != 1 {
+		t.Errorf("the feature branch is %d behind %q (%v), want 1 behind main", n, branch, ok)
+	}
+	if at, err := reader.CommitTime(ctx, checkout, latest); err != nil || time.Since(at) > time.Hour {
+		t.Errorf("the latest main was made at %v, %v", at, err)
 	}
 	if branch := gitAt(t, checkout, "branch", "--show-current"); branch != "feature" {
 		t.Errorf("the checkout moved to %q", branch)
@@ -66,19 +76,19 @@ func TestANewSessionStartsFromTheLatestMain(t *testing.T) {
 
 	// Offline, the main Git already has is used.
 	gitAt(t, checkout, "remote", "set-url", "origin", filepath.Join(root, "gone.git"))
-	if got := MainCommit(ctx, git, checkout); got != latest {
-		t.Errorf("offline it started from %s, want the main last fetched %s", got, latest)
+	if got, stale := MainCommit(ctx, git, checkout); got != latest || !stale {
+		t.Errorf("offline it started from %s (stale %v), want the main last fetched %s, said to be stale", got, stale, latest)
 	}
 
 	// Without a remote, the local main.
 	gitAt(t, checkout, "remote", "remove", "origin")
-	if got, want := MainCommit(ctx, git, checkout), gitAt(t, checkout, "rev-parse", "main"); got != want {
-		t.Errorf("without a remote it started from %s, want the local main %s", got, want)
+	if got, stale := MainCommit(ctx, git, checkout); got != gitAt(t, checkout, "rev-parse", "main") || stale {
+		t.Errorf("without a remote it started from %s (stale %v), want the local main, not stale", got, stale)
 	}
 
 	// Without any main branch, the folder starts from what is checked out.
 	gitAt(t, checkout, "branch", "-q", "-D", "main")
-	if got := MainCommit(ctx, git, checkout); got != "" {
+	if got, _ := MainCommit(ctx, git, checkout); got != "" {
 		t.Errorf("with no main branch it named %s, want the checkout's own commit", got)
 	}
 }

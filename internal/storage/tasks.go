@@ -579,6 +579,25 @@ func (s *Store) SetWorktreeBase(ctx context.Context, path, base string) error {
 	return nil
 }
 
+// SetWorktreeStale records whether a worktree started from a main branch
+// that could not be fetched afresh, so it may lack recent work.
+func (s *Store) SetWorktreeStale(ctx context.Context, path string, stale bool) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE worktrees SET stale = ? WHERE path = ?`, stale, path); err != nil {
+		return fmt.Errorf("storage: worktree stale: %w", err)
+	}
+	return nil
+}
+
+// WorktreeStale reports whether a worktree started from a main branch that
+// could not be fetched afresh.
+func (s *Store) WorktreeStale(ctx context.Context, path string) (bool, error) {
+	var stale bool
+	if err := s.db.QueryRowContext(ctx, `SELECT stale FROM worktrees WHERE path = ?`, path).Scan(&stale); err != nil {
+		return false, fmt.Errorf("storage: worktree stale: %w", err)
+	}
+	return stale, nil
+}
+
 // outcomes maps each kind of report to the state it leaves its task in.
 var outcomes = map[ReportKind]TaskState{
 	Result:   TaskCompleted,
