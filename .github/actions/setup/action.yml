@@ -1,14 +1,11 @@
 name: Set up the build tools
-description: Go, and optionally Node, Wails, Linux window libraries, and Herdr Core. Run it after actions/checkout.
+description: Go, and optionally Node, Wails, and Herdr Core. Run it after actions/checkout.
 inputs:
   node:
     description: Install Node.js and cache frontend node_modules
     default: "false"
   wails:
     description: Install or restore the Wails command line tool
-    default: "false"
-  gtk:
-    description: Install GTK4 and WebKitGTK headers on Linux
     default: "false"
   herdr-core:
     description: Install Herdr Core and, on a Mac, check who signed it
@@ -84,20 +81,8 @@ runs:
           touch frontend/node_modules/.package-lock.json
         fi
 
-    # Linux needs the libraries the window is built on, to compile the code that uses it.
-    # Only refresh the base Ubuntu repo so third-party runner repos do not slow down apt-get.
-    - name: Install what the window library needs on Linux
-      if: inputs.gtk == 'true' && runner.os == 'Linux'
-      shell: bash
-      run: |
-        if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-          sudo apt-get update -qq -o Dir::Etc::sourcelist="/etc/apt/sources.list.d/ubuntu.sources" -o Dir::Etc::sourceparts="-"
-        else
-          sudo apt-get update -qq
-        fi
-        sudo apt-get install -y -qq --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
-
     # The version comes from go.mod, so the tool always matches the library.
+    # On Linux, Wails' purego build tag avoids installing GTK4/WebKitGTK headers.
     - name: Install the Wails command line tool
       if: inputs.wails == 'true'
       shell: bash
@@ -110,7 +95,11 @@ runs:
           installed=$(cat "$GOBIN_DIR/.wails3-version")
         fi
         if [ ! -x "$GOBIN_DIR/wails3" ] || [ "$installed" != "$WAILS_VERSION" ]; then
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+          if [ "$(uname -s)" = "Linux" ]; then
+            CGO_ENABLED=0 go install -tags purego "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+          else
+            go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+          fi
           printf '%s\n' "$WAILS_VERSION" > "$GOBIN_DIR/.wails3-version"
         fi
 

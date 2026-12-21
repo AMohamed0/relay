@@ -111,10 +111,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go and Linux window libraries
+      - name: Set up Go
         uses: ./.github/actions/setup
-        with:
-          gtk: "true"
 
       - name: Cache golangci-lint
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -143,16 +141,17 @@ jobs:
           fi
 
       # golangci-lint runs govet alongside errcheck, staticcheck, gosec, and the rest.
+      # Wails' purego build tag lets Linux analyze desktop packages without GTK headers.
       - name: Format, tidy, verify, tagged vet and lint
         run: |
           test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
           go mod tidy -diff
           go mod verify
-          go vet -tags wailsproof ./tests/wailsproof/
-          go vet -tags appsmoke ./tests/appsmoke/
+          go vet -tags purego,wailsproof ./tests/wailsproof/
+          go vet -tags purego,appsmoke ./tests/appsmoke/
           "$HOME/.local/bin/golangci-lint" version
           "$HOME/.local/bin/golangci-lint" config verify
-          "$HOME/.local/bin/golangci-lint" run ./...
+          "$HOME/.local/bin/golangci-lint" run --build-tags=purego ./...
 
   vuln-go:
     name: Vulnerability check (Go)
@@ -165,10 +164,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go and Linux window libraries
+      - name: Set up Go
         uses: ./.github/actions/setup
-        with:
-          gtk: "true"
 
       - name: Cache govulncheck
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -180,6 +177,7 @@ jobs:
       - name: Known vulnerabilities in the Go code
         env:
           GOVULNCHECK_VERSION: v1.10.0
+          GOFLAGS: -tags=purego
         run: |
           govulncheck="$(go env GOPATH)/bin/govulncheck"
           if [ ! -x "$govulncheck" ]; then
@@ -198,7 +196,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Generating Wails TypeScript bindings needs no GTK headers when CGO is off.
+      # Wails' purego build tag generates identical bindings on Linux with no GTK headers.
       - name: Set up Go, Node and Wails
         uses: ./.github/actions/setup
         with:
@@ -207,7 +205,7 @@ jobs:
 
       - name: Generate bindings, typecheck, preview and audit
         run: |
-          CGO_ENABLED=0 make bindings
+          GOFLAGS=-tags=purego make bindings
           make frontend/node_modules/.package-lock.json
           (cd frontend && npx tsc)
           (cd frontend && npm run preview >/dev/null)
@@ -252,7 +250,7 @@ jobs:
 
       - name: Test core packages
         run: |
-          pkgs=$(go list ./... | grep -Ev '/(cmd/relay-desktop|internal/app|internal/autopilot|internal/desktop|tests/appsmoke|tests/wailsproof)$')
+          pkgs=$(go list ./... | grep -Ev '/(cmd/relay-desktop|internal/app|internal/autopilot|internal/desktop|tests/appsmoke|tests/delegation|tests/roundtrip|tests/wailsproof)$')
           # shellcheck disable=SC2086
           PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on $pkgs
 
@@ -267,14 +265,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Set up Go, Linux window libraries and Herdr Core
+      - name: Set up Go and Herdr Core
         uses: ./.github/actions/setup
         with:
-          gtk: "true"
           herdr-core: "true"
 
       - name: Test desktop packages
-        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on ./internal/app ./internal/desktop
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -tags purego -race -count=1 -shuffle=on ./internal/app ./internal/desktop ./tests/delegation ./tests/roundtrip
 
   mac:
     name: Mac build and window tests
