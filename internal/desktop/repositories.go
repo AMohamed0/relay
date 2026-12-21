@@ -3,9 +3,12 @@ package desktop
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/repo"
 	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/task"
 )
 
 // Repository is a workspace folder's Git state, as the window shows it.
@@ -15,6 +18,17 @@ type Repository struct {
 	// Branch is empty when HEAD is detached or the folder has no repository.
 	Branch string        `json:"branch"`
 	Files  []ChangedFile `json:"files"`
+	// Main names the repository's main branch, for a session's own folder.
+	Main string `json:"main"`
+	// Behind is how many commits origin's main branch has that a session's
+	// own folder lacks, as Git last fetched it.
+	Behind int `json:"behind"`
+	// Stale means the folder started from a main branch Git could not fetch
+	// afresh, and no fetch has worked since.
+	Stale bool `json:"stale"`
+	// StartedMs is when the commit the folder started from was made, in
+	// milliseconds since 1970. Zero when not known.
+	StartedMs int64 `json:"startedMs"`
 }
 
 // ChangedFile is one file that differs from the last commit.
@@ -44,7 +58,8 @@ func repository(state repo.State) Repository {
 	return out
 }
 
-// Repositories reads what Git knows about workspaces. It never writes.
+// Repositories reads what Git knows about workspaces. It never writes, but
+// for fetching origin's main branch into Git's copy of it.
 type Repositories struct {
 	Backend *Backend
 }
@@ -140,7 +155,53 @@ func (r *Repositories) SessionStatus(ctx context.Context, session string) (Repos
 	if err != nil {
 		return Repository{}, err
 	}
-	return repository(state), nil
+	out := repository(state)
+	if behind, branch, ok := reader.Behind(ctx, path); ok {
+		out.Behind, out.Main = behind, branch
+	}
+	if at, err := reader.CommitTime(ctx, path, since); err == nil {
+		out.StartedMs = at.UnixMilli()
+	}
+	if tree, err := r.Backend.Store.SessionWorktree(ctx, session); err == nil {
+		if stale, err := r.Backend.Store.WorktreeStale(ctx, tree.Path); err == nil && stale {
+			fetched, ok := r.Backend.fetched.Load(tree.Workspace)
+			out.Stale = !ok || fetched.(time.Time).Before(tree.Reserved)
+		}
+	}
+	return out, nil
+}
+
+// freshenEvery bounds how often a workspace's main branch is fetched.
+const freshenEvery = time.Minute
+
+// Freshen fetches origin's main branch for a workspace, so that each
+// session's folder can say how far behind it is. Only main is fetched, as
+// when a session's folder is made, and nothing in the checkout or its
+// branches moves. The window asks when it comes to the front and when a
+// pull request merged; a workspace fetched within the last minute is not
+// fetched again.
+func (r *Repositories) Freshen(ctx context.Context, workspace string) error {
+	w, err := r.Backend.Store.Workspace(ctx, workspace)
+	if err != nil {
+		return err
+	}
+	now := time.Now()
+	if last, ok := r.Backend.freshened.Load(workspace); ok && now.Sub(last.(time.Time)) < freshenEvery {
+		return nil
+	}
+	r.Backend.freshened.Store(workspace, now)
+	reader, err := r.reader()
+	if err != nil {
+		return err
+	}
+	if _, err := task.FetchMain(ctx, reader.Git, w.Path); err != nil {
+		if errors.Is(err, task.ErrNoOrigin) {
+			return nil
+		}
+		return fmt.Errorf("Relay couldn’t fetch main: %w", err)
+	}
+	r.Backend.fetched.Store(workspace, time.Now())
+	return nil
 }
 
 // SessionDiff returns one of a session's changed files, compared with the

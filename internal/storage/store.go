@@ -319,6 +319,9 @@ var migrations = []string{
 		PRIMARY KEY (session, kind)
 	) WITHOUT ROWID;`,
 	// The models each provider's own tool last said it offers.
+	// Whether a session's folder started from a main branch Git could not
+	// fetch afresh.
+	`ALTER TABLE worktrees ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;`,
 	`CREATE TABLE provider_models (
 		provider TEXT PRIMARY KEY,
 		list TEXT NOT NULL,

@@ -25,6 +25,7 @@ const session = (id: string, workspace: string, provider: string, title: string,
 
 // "Field notes" was added and never trusted, so its New session form asks first.
 const legacy = new URLSearchParams(location.search).has("legacy");
+const mainView = new URLSearchParams(location.search).get("main");
 const workspaces = [
   { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: true, setup: "cd frontend && npm ci --no-audit --no-fund" },
   { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: true, setup: "" },
@@ -153,6 +154,8 @@ export const Workspaces = {
   ChooseFolder: () => later("/Users/sam/Developer/atlas"),
   Reveal: (_id: string, _task: string) => later(undefined),
   RevealSession: (_session: string) => later(undefined),
+  HasVSCode: () => later(true),
+  OpenInVSCode: (_session: string, _path: string) => later(undefined),
 };
 
 export const Sessions = {
@@ -333,9 +336,12 @@ export const Repositories = {
   SessionPullRequest: (_session: string, _refresh: boolean) => later({ pull: null, problem: "" }),
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
+  Freshen: (_workspace: string) => later(undefined),
+  // ?main=stale shows a folder that started while GitHub could not be reached.
   SessionStatus: (_session: string) =>
     later({
-      repository: true, branch: "relay/3f9c2a7d41b06e58",
+      repository: true, branch: "relay/3f9c2a7d41b06e58", main: "main",
+      behind: mainView === "stale" ? 0 : 3, stale: mainView === "stale", startedMs: Date.now() - 3 * 86400000,
       files: [
         { path: "internal/desktop/pull_monitor_test.go", kind: "modified", added: 18, removed: 4 },
         { path: "internal/desktop/pull_monitor.go", kind: "modified", added: 6, removed: 2 },

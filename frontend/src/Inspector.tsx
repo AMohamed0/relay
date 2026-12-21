@@ -64,6 +64,14 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
       setProblem(message(error));
     }
   }
+  async function openInVSCode() {
+    setProblem("");
+    try {
+      await Workspaces.OpenInVSCode(session.id, "");
+    } catch (error) {
+      setProblem(message(error));
+    }
+  }
   return (
     <aside className="inspect" aria-label="Task inspector">
       <section className="card">
@@ -102,7 +110,7 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <p>No files changed.</p>
         ) : (
           files.map((file) => (
-            <button type="button" className="file" key={file.path} title={"Show changes in " + file.path} onClick={() => open({ kind: "diff", workspace: session.workspace, path: file.path, session: session.worktree ? session.id : undefined })}>
+            <button type="button" className="file" key={file.path} title={"Show changes in " + file.path} onClick={() => open({ kind: "diff", workspace: session.workspace, path: file.path, session: session.worktree ? session.id : undefined, opener: session.id })}>
               <Icon name="file" />
               <span className="name">{file.path}</span>
               <span className="gap" />
@@ -134,6 +142,11 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <button type="button" className="line" onClick={() => void reveal()}>
             Reveal in Finder
           </button>
+          {s.vscode && (
+            <button type="button" className="line" onClick={() => void openInVSCode()}>
+              Open in VS Code
+            </button>
+          )}
           {session.worktree && !session.task && folder && (
             <button type="button" className="line deny" disabled={removing} onClick={() => void remove()}>
               {discarding ? "Remove and discard changes" : "Remove folder"}

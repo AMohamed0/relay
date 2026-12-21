@@ -436,9 +436,14 @@ export function ForgetDialog({ s, workspace, close }: { s: State; workspace: Wor
 }
 
 // A session with a worktree of its own is compared with the commit it started from.
-export function DiffDialog({ workspace, path, session, close }: { workspace: string; path: string; session?: string; close: () => void }) {
+// opener names the session whose folder the file is opened from in VS Code, when it is installed.
+export function DiffDialog({ workspace, path, session, opener, close }: { workspace: string; path: string; session?: string; opener?: string; close: () => void }) {
   const [lines, setLines] = useState<DiffLine[] | null>(null);
   const [problem, setProblem] = useState("");
+  function openInVSCode(of: string) {
+    setProblem("");
+    Workspaces.OpenInVSCode(of, path).catch((error) => setProblem(message(error)));
+  }
   useEffect(() => {
     let current = true;
     (session ? Repositories.SessionDiff(session, path) : Repositories.Diff(workspace, path)).then(
@@ -475,6 +480,11 @@ export function DiffDialog({ workspace, path, session, close }: { workspace: str
         </div>
       )}
       <div className="buttons">
+        {opener && (
+          <button type="button" className="line" onClick={() => openInVSCode(opener)}>
+            Open in VS Code
+          </button>
+        )}
         <button type="button" className="line" onClick={close}>
           Done
         </button>

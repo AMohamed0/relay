@@ -5,7 +5,7 @@
 // in this browser's storage so the window reopens as it was closed.
 import { useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
-import { RelayInboxChanged, RelayProvidersChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
+import { RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
@@ -45,6 +45,8 @@ export type State = Layout & {
   // folders holds what Git says about each session's own worktree, by session ID,
   // compared with the commit the worktree started from. Null means it could not be read.
   folders: Record<string, Repository | null>;
+  // vscode says whether VS Code is installed, so folders and files can be opened in it.
+  vscode: boolean;
   // inbox holds every report from a delegation, newest first.
   inbox: InboxItem[];
   // incidents holds deduplicated recovery and PR alerts, newest first.
@@ -95,7 +97,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -178,6 +180,26 @@ async function refreshFolder(session: string) {
   }
 }
 
+// freshen fetches origin's main branch for a workspace, then asks again how
+// far each session's own folder is behind it. A workspace fetched within the
+// last minute is not fetched again, and one without origin is left as it is.
+async function freshen(workspace: string) {
+  try {
+    await Repositories.Freshen(workspace);
+  } catch {
+    // Offline or signed out: the counts stay as Git last fetched them.
+  }
+  for (const one of state.sessions) {
+    if (one.workspace === workspace && one.worktree && !one.ended) void refreshFolder(one.id);
+  }
+}
+
+// lookForVSCode checks again whether VS Code is installed.
+async function lookForVSCode() {
+  const vscode = await Workspaces.HasVSCode().catch(() => false);
+  if (vscode !== state.vscode) set({ vscode });
+}
+
 // refreshRepo asks Git about one workspace again. A folder that is not a
 // repository, or a Mac without Git, simply shows no branch and no changes.
 async function refreshRepo(workspace: string) {
@@ -216,8 +238,16 @@ export async function load() {
     // A provider's tool said anew which models it offers.
     Events.On(RelayProvidersChanged, (event) => set({ providers: event.data }));
     // Files may have changed while the person was in another app.
+    // Main may also have moved on, so each session's folder says again how far behind it is.
     window.addEventListener("focus", () => {
-      if (state.workspace) void refreshRepo(state.workspace);
+      if (!state.workspace) return;
+      void refreshRepo(state.workspace);
+      void freshen(state.workspace);
+      void lookForVSCode();
+    });
+    // A merged pull request moves main on.
+    Events.On(RelayPullChanged, (event) => {
+      if (event.data?.state?.pull?.state === "MERGED") void freshen(event.data.workspace);
     });
     // The Check for Updates command comes from the menu. Its answer is kept in the store, where Settings and About both read it.
     window.addEventListener("relay:check-updates", () => void actions.checkUpdates());
@@ -228,6 +258,8 @@ export async function load() {
     const provider = providers.find((p) => p.id === state.provider && p.installed) ?? providers.find((p) => p.installed);
     set({ workspaces, sessions, providers, inbox, incidents, proposals, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
     for (const one of workspaces) void refreshRepo(one.id);
+    if (workspace) void freshen(workspace);
+    void lookForVSCode();
     // Limits are an extra: the window opens without them, and shows them once they are read.
     void Usage.List().then(
       (usage) => set({ usage }),
@@ -248,6 +280,7 @@ export const actions = {
   reload: load,
   refreshRepo,
   refreshFolder,
+  freshen,
   // show switches the middle of the window to a page, or back to the workspace.
   show(screen: string) {
     set({ screen });
@@ -285,10 +318,13 @@ export const actions = {
   openWorkspace(workspace: string) {
     set({ screen: "workspace", workspace, closed: state.closed.filter((id) => id !== workspace) });
     place(workspace, { active: null, split: false });
+    void freshen(workspace);
   },
   pick(session: Session) {
+    const moved = session.workspace !== state.workspace;
     set({ screen: "workspace", workspace: session.workspace, closed: state.closed.filter((id) => id !== session.workspace) });
     place(session.workspace, { active: session.id });
+    if (moved) void freshen(session.workspace);
   },
   split() {
     if (state.workspace) place(state.workspace, { split: !placeOf(state, state.workspace).split });

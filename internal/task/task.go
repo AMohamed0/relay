@@ -420,42 +420,40 @@ const fetchTime = 20 * time.Second
 // MainCommit is the commit a new session's folder starts from: the tip of
 // the repository's main branch, fetched from origin first. Without a
 // network it is the main branch as Git last saw it, origin's or the local
-// one. It is "" when the repository has no main branch, and the folder then
-// starts from what is checked out. program is the git program.
-func MainCommit(ctx context.Context, program, checkout string) string {
-	branch := mainBranch(ctx, program, checkout)
+// one, and stale says origin could not be reached. It is "" when the
+// repository has no main branch, and the folder then starts from what is
+// checked out. program is the git program.
+func MainCommit(ctx context.Context, program, checkout string) (commit string, stale bool) {
+	branch, err := FetchMain(ctx, program, checkout)
 	if branch == "" {
-		return ""
+		return "", false
 	}
-	if _, err := git(ctx, program, checkout, "remote", "get-url", "origin"); err == nil {
-		fetching, cancel := context.WithTimeout(ctx, fetchTime)
-		// Only the main branch is fetched, without tags, and nothing in the
-		// checkout or its branches moves: only Git's copy of origin's main.
-		_, _ = git(fetching, program, checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
-		cancel()
-		if commit := commitAt(ctx, program, checkout, "refs/remotes/origin/"+branch); commit != "" {
-			return commit
-		}
+	stale = err != nil && !errors.Is(err, ErrNoOrigin)
+	if commit := commitAt(ctx, program, checkout, "refs/remotes/origin/"+branch); commit != "" {
+		return commit, stale
 	}
-	return commitAt(ctx, program, checkout, "refs/heads/"+branch)
+	return commitAt(ctx, program, checkout, "refs/heads/"+branch), stale
 }
 
-// mainBranch names the repository's main branch: the one origin calls its
-// own, else main or master where Git has either.
-func mainBranch(ctx context.Context, program, checkout string) string {
-	if ref, err := git(ctx, program, checkout, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
-		if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "" && branch != "HEAD" {
-			return branch
-		}
+// ErrNoOrigin means the repository has no remote called origin to fetch.
+var ErrNoOrigin = errors.New("task: the repository has no origin")
+
+// FetchMain brings origin's main branch into Git's copy of it, and nothing
+// else: no other branch and no tags, and neither the checkout nor any of its
+// branches moves. It names the main branch, and says why the fetch did not
+// work when it did not. A repository without origin is never fetched.
+func FetchMain(ctx context.Context, program, checkout string) (branch string, err error) {
+	branch = repo.Reader{Git: program}.MainBranch(ctx, checkout)
+	if branch == "" {
+		return "", errors.New("task: the repository has no main branch")
 	}
-	for _, branch := range []string{"main", "master"} {
-		for _, ref := range []string{"refs/remotes/origin/", "refs/heads/"} {
-			if commitAt(ctx, program, checkout, ref+branch) != "" {
-				return branch
-			}
-		}
+	if _, err := git(ctx, program, checkout, "remote", "get-url", "origin"); err != nil {
+		return branch, ErrNoOrigin
 	}
-	return ""
+	fetching, cancel := context.WithTimeout(ctx, fetchTime)
+	defer cancel()
+	_, err = git(fetching, program, checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", "+refs/heads/"+branch+":refs/remotes/origin/"+branch)
+	return branch, err
 }
 
 // commitAt is the commit a fully named ref points at, or "".

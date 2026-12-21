@@ -349,3 +349,79 @@ func TestASessionsOwnFolderStartsFromMain(t *testing.T) {
 	}
 	gone(t, ctx, one.ID, b.backend.Socket)
 }
+
+func TestASessionsFolderSaysHowFarBehindMainItIs(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, _, _ := delegating(t, ctx)
+	repos := &Repositories{Backend: b.backend}
+	home, origin, other := b.workspace.Path, t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q", "--bare", "-b", "main")
+	gitIn(t, home, "init", "-q", "-b", "main")
+	writeIn(t, home, "parser.go", "package parser\n")
+	gitIn(t, home, "add", ".")
+	gitIn(t, home, "commit", "-q", "-m", "start")
+	gitIn(t, home, "remote", "add", "origin", origin)
+	gitIn(t, home, "push", "-q", "origin", "main")
+	gitIn(t, other, "clone", "-q", origin, ".")
+	push := func(name string) {
+		t.Helper()
+		writeIn(t, other, name, "package parser\n")
+		gitIn(t, other, "add", ".")
+		gitIn(t, other, "commit", "-q", "-m", name)
+		gitIn(t, other, "push", "-q", "origin", "main")
+	}
+
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Fresh start", Mode: "manual", OwnFolder: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repos.SessionStatus(ctx, one.ID); err != nil || got.Behind != 0 || got.Main != "main" || got.Stale || got.StartedMs == 0 {
+		t.Fatalf("a fresh folder reads %+v, %v; want level with main, not stale, with a start time", got, err)
+	}
+	push("lexer.go")
+	push("token.go")
+	if err := repos.Freshen(ctx, b.workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repos.SessionStatus(ctx, one.ID); err != nil || got.Behind != 2 {
+		t.Fatalf("after main moved on twice the folder reads %+v, %v; want 2 behind", got, err)
+	}
+	// Within a minute of the last fetch, main is not fetched again.
+	push("ast.go")
+	if err := repos.Freshen(ctx, b.workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repos.SessionStatus(ctx, one.ID); got.Behind != 2 {
+		t.Errorf("a second fetch within the minute gave %d behind, want it skipped at 2", got.Behind)
+	}
+	if branch, err := exec.Command("git", "-C", home, "rev-parse", "main").Output(); err != nil {
+		t.Fatal(err)
+	} else if head, _ := exec.Command("git", "-C", one.Worktree, "rev-parse", "HEAD").Output(); string(head) != string(branch) {
+		t.Errorf("fetching moved a branch: main %s, folder %s", branch, head)
+	}
+
+	// Without origin to reach, a new folder starts from main as last fetched, and says so until a fetch works.
+	gitIn(t, home, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	two, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Offline start", Mode: "manual", OwnFolder: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repos.SessionStatus(ctx, two.ID); err != nil || !got.Stale || got.Behind != 0 {
+		t.Fatalf("a folder made offline reads %+v, %v; want stale and level with main as last fetched", got, err)
+	}
+	gitIn(t, home, "remote", "set-url", "origin", origin)
+	b.backend.freshened.Delete(b.workspace.ID)
+	if err := repos.Freshen(ctx, b.workspace.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := repos.SessionStatus(ctx, two.ID); err != nil || got.Stale || got.Behind != 1 {
+		t.Errorf("once main is fetched again the folder reads %+v, %v; want not stale and 1 behind", got, err)
+	}
+	for _, s := range []Session{one, two} {
+		if _, err := b.sessions.End(ctx, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, ctx, s.ID, b.backend.Socket)
+	}
+}

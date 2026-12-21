@@ -237,8 +237,14 @@ func (s *Sessions) ownFolder(ctx context.Context, workspace, title string) (func
 		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
 			return err
 		}
-		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree, task.MainCommit(ctx, program, w.Path)); err != nil {
+		main, stale := task.MainCommit(ctx, program, w.Path)
+		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree, main); err != nil {
 			return errors.Join(fmt.Errorf("Relay couldn’t make this session’s folder: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
+		}
+		if stale && main != "" {
+			// Said in the window, so the person knows the folder may lack
+			// recent work. Not being able to say so is no reason to fail.
+			_ = s.Backend.Store.SetWorktreeStale(ctx, path, true)
 		}
 		return nil
 	}, nil

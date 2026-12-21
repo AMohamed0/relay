@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // State is a folder's Git state.
@@ -197,6 +198,58 @@ func (r Reader) Head(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// MainBranch names the repository's main branch: the one origin calls its
+// own, else main or master where Git has either. It is "" when the
+// repository has none.
+func (r Reader) MainBranch(ctx context.Context, dir string) string {
+	if out, err := r.run(ctx, dir, "symbolic-ref", "-q", "refs/remotes/origin/HEAD"); err == nil {
+		if branch, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "refs/remotes/origin/"); ok && branch != "" && branch != "HEAD" {
+			return branch
+		}
+	}
+	for _, branch := range []string{"main", "master"} {
+		for _, ref := range []string{"refs/remotes/origin/", "refs/heads/"} {
+			if _, err := r.run(ctx, dir, "rev-parse", "--verify", "-q", ref+branch+"^{commit}"); err == nil {
+				return branch
+			}
+		}
+	}
+	return ""
+}
+
+// Behind counts the commits on origin's main branch, as Git last fetched it,
+// that HEAD in dir does not have. ok is false when there is no origin main
+// to compare with.
+func (r Reader) Behind(ctx context.Context, dir string) (count int, branch string, ok bool) {
+	branch = r.MainBranch(ctx, dir)
+	if branch == "" {
+		return 0, "", false
+	}
+	out, err := r.run(ctx, dir, "rev-list", "--count", "HEAD..refs/remotes/origin/"+branch)
+	if err != nil {
+		return 0, branch, false
+	}
+	count, err = strconv.Atoi(strings.TrimSpace(string(out)))
+	return count, branch, err == nil
+}
+
+// CommitTime returns when a commit was made, by its committer's clock.
+func (r Reader) CommitTime(ctx context.Context, dir, commit string) (time.Time, error) {
+	if !Commit(commit) {
+		return time.Time{}, errors.New("repo: a commit time needs a full commit ID")
+	}
+	out, err := r.run(ctx, dir, "rev-list", "--max-count=1", "--timestamp", commit)
+	if err != nil {
+		return time.Time{}, err
+	}
+	stamp, _, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	seconds, err := strconv.ParseInt(stamp, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("repo: commit time: %w", err)
+	}
+	return time.Unix(seconds, 0), nil
 }
 
 // MergeBase returns the newest commit that HEAD in dir shares with other.
