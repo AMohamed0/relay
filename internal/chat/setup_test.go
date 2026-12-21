@@ -38,6 +38,7 @@ func waitFor(t *testing.T, h *Host, id string, ok func(Item) bool) Item {
 }
 
 func TestSetupRunsOnceAndItsOutputIsOneStep(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var done atomic.Int32
 	h := &Host{Driver: &driver{}}
@@ -62,6 +63,7 @@ func TestSetupRunsOnceAndItsOutputIsOneStep(t *testing.T) {
 }
 
 func TestAFailedSetupAsksToRetryOrStartAnyway(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var done atomic.Int32
 	h := &Host{Driver: &driver{}}
@@ -109,6 +111,7 @@ func TestAFailedSetupAsksToRetryOrStartAnyway(t *testing.T) {
 }
 
 func TestStartAnywayAndStopEndSetup(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	var done atomic.Int32
 	h := &Host{Driver: &driver{}}
@@ -137,6 +140,7 @@ func TestStartAnywayAndStopEndSetup(t *testing.T) {
 }
 
 func TestSetupGivesUpAtItsLimitAndWhenTheSessionEnds(t *testing.T) {
+	t.Parallel()
 	h := &Host{Driver: &driver{}}
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)

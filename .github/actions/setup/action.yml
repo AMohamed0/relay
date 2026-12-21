@@ -13,6 +13,9 @@ inputs:
   use-cache:
     description: Cache Go, Wails, Node modules, and Herdr Core (disabled in release packaging)
     default: "true"
+  cache-scope:
+    description: Separate Go build cache namespace (e.g. build vs test) so race and non-race caches do not overwrite each other
+    default: "build"
 runs:
   using: composite
   steps:
@@ -52,9 +55,9 @@ runs:
           ${{ steps.go-env.outputs.gocache }}
           ${{ steps.go-env.outputs.gobin }}/wails3
           ${{ steps.go-env.outputs.gobin }}/.wails3-version
-        key: go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-env.outputs.goversion }}-${{ hashFiles('go.sum') }}
+        key: go-v2-${{ inputs.cache-scope }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-env.outputs.goversion }}-${{ hashFiles('go.sum') }}
         restore-keys: |
-          go-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-env.outputs.goversion }}-
+          go-v2-${{ inputs.cache-scope }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-env.outputs.goversion }}-
 
     - name: Set up Node
       if: inputs.node == 'true'
@@ -82,7 +85,8 @@ runs:
         fi
 
     # The version comes from go.mod, so the tool always matches the library.
-    # On Linux, Wails' purego build tag avoids installing GTK4/WebKitGTK headers.
+    # Build wails3 with throwaway module/build caches so its CLI-only transitive
+    # dependencies do not bloat Relay's Go cache on every runner.
     - name: Install the Wails command line tool
       if: inputs.wails == 'true'
       shell: bash
@@ -96,9 +100,11 @@ runs:
         fi
         if [ ! -x "$GOBIN_DIR/wails3" ] || [ "$installed" != "$WAILS_VERSION" ]; then
           if [ "$(uname -s)" = "Linux" ]; then
-            CGO_ENABLED=0 go install -tags purego "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+            GOMODCACHE="$RUNNER_TEMP/wails-mod" GOCACHE="$RUNNER_TEMP/wails-build" \
+              CGO_ENABLED=0 go install -tags purego "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
           else
-            go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
+            GOMODCACHE="$RUNNER_TEMP/wails-mod" GOCACHE="$RUNNER_TEMP/wails-build" \
+              go install "github.com/wailsapp/wails/v3/cmd/wails3@$WAILS_VERSION"
           fi
           printf '%s\n' "$WAILS_VERSION" > "$GOBIN_DIR/.wails3-version"
         fi

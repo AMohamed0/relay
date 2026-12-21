@@ -142,16 +142,36 @@ jobs:
 
       # golangci-lint runs govet alongside errcheck, staticcheck, gosec, and the rest.
       # Wails' purego build tag lets Linux analyze desktop packages without GTK headers.
-      - name: Format, tidy, verify, tagged vet and lint
+      - name: Format, tidy, verify and lint
         run: |
           test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
           go mod tidy -diff
           go mod verify
-          go vet -tags purego,wailsproof ./tests/wailsproof/
-          go vet -tags purego,appsmoke ./tests/appsmoke/
           "$HOME/.local/bin/golangci-lint" version
           "$HOME/.local/bin/golangci-lint" config verify
           "$HOME/.local/bin/golangci-lint" run --build-tags=purego ./...
+
+  vet-go:
+    name: Tagged vet (Go)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: ./.github/actions/setup
+
+      - name: Vet tagged window test packages
+        run: |
+          go vet -tags purego,wailsproof ./tests/wailsproof/ & p1=$!
+          go vet -tags purego,appsmoke ./tests/appsmoke/ & p2=$!
+          s1=0; wait "$p1" || s1=$?
+          s2=0; wait "$p2" || s2=$?
+          test "$s1" -eq 0 && test "$s2" -eq 0
 
   vuln-go:
     name: Vulnerability check (Go)
@@ -227,9 +247,30 @@ jobs:
         uses: ./.github/actions/setup
         with:
           herdr-core: "true"
+          cache-scope: "test"
 
       - name: Test autopilot package
         run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on ./internal/autopilot
+
+  test-cli:
+    name: Tests (cli)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go and Herdr Core
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+          cache-scope: "test"
+
+      - name: Test relay CLI package
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on ./cmd/relay
 
   test-core:
     name: Tests (core)
@@ -247,10 +288,11 @@ jobs:
         uses: ./.github/actions/setup
         with:
           herdr-core: "true"
+          cache-scope: "test"
 
       - name: Test core packages
         run: |
-          pkgs=$(go list ./... | grep -Ev '/(cmd/relay-desktop|internal/app|internal/autopilot|internal/desktop|tests/appsmoke|tests/delegation|tests/roundtrip|tests/wailsproof)$')
+          pkgs=$(go list ./... | grep -Ev '/(cmd/relay|cmd/relay-desktop|internal/app|internal/autopilot|internal/desktop|tests/appsmoke|tests/delegation|tests/roundtrip|tests/wailsproof)$')
           # shellcheck disable=SC2086
           PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on $pkgs
 
@@ -269,9 +311,30 @@ jobs:
         uses: ./.github/actions/setup
         with:
           herdr-core: "true"
+          cache-scope: "test"
 
       - name: Test desktop packages
-        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -tags purego -race -count=1 -shuffle=on ./internal/app ./internal/desktop ./tests/delegation ./tests/roundtrip
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -tags purego -race -count=1 -shuffle=on ./internal/app ./internal/desktop
+
+  test-integration:
+    name: Tests (integration)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go and Herdr Core
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+          cache-scope: "test"
+
+      - name: Test delegation and roundtrip integration packages
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -tags purego -race -count=1 -shuffle=on ./tests/delegation ./tests/roundtrip
 
   mac:
     name: Mac build and window tests

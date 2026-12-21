@@ -106,6 +106,7 @@ func (f *follower) do(t *testing.T, c Command) {
 }
 
 func TestAListenerIsToldTheConversationAndEveryChange(t *testing.T) {
+	t.Parallel()
 	now := time.UnixMilli(1_797_165_000_000)
 	var terminal bytes.Buffer
 	var reports []events.Event
@@ -178,6 +179,7 @@ func TestAListenerIsToldTheConversationAndEveryChange(t *testing.T) {
 }
 
 func TestWhatThePersonDoesReachesTheProviderAndAFailureIsToldToThemAlone(t *testing.T) {
+	t.Parallel()
 	d := &driver{}
 	h := &Host{Driver: d, Allow: func(net.Conn) bool { return true }}
 	path := serve(t, h)
@@ -216,6 +218,7 @@ func TestWhatThePersonDoesReachesTheProviderAndAFailureIsToldToThemAlone(t *test
 }
 
 func TestOnlyWhoeverIsAllowedMayFollowOrAnswer(t *testing.T) {
+	t.Parallel()
 	d := &driver{}
 	for name, allow := range map[string]func(net.Conn) bool{"nobody is named": nil, "the caller is refused": func(net.Conn) bool { return false }} {
 		t.Run(name, func(t *testing.T) {
@@ -240,6 +243,7 @@ func TestOnlyWhoeverIsAllowedMayFollowOrAnswer(t *testing.T) {
 }
 
 func TestASlowListenerIsToldTheWholeConversationInPlaceOfWhatItMissed(t *testing.T) {
+	t.Parallel()
 	h := &Host{Driver: &driver{}, Allow: func(net.Conn) bool { return true }}
 	f := follow(t, serve(t, h))
 	f.next(t)
@@ -271,6 +275,7 @@ func TestASlowListenerIsToldTheWholeConversationInPlaceOfWhatItMissed(t *testing
 }
 
 func TestPeerProgramOnLocalSocket(t *testing.T) {
+	t.Parallel()
 	dir, err := os.MkdirTemp("/tmp", "relay-peer-")
 	if err != nil {
 		t.Fatal(err)
@@ -334,6 +339,7 @@ func (d *driver) Slash(name, args string) error {
 // The provider's mode is told to whoever follows, and again to whoever
 // follows later. The person's pick of another reaches the provider as it is.
 func TestTheModeFollowsTheSessionAndAPickReachesTheProvider(t *testing.T) {
+	t.Parallel()
 	d := &driver{}
 	h := &Host{Driver: d, Allow: func(net.Conn) bool { return true }}
 	path := serve(t, h)
@@ -359,6 +365,7 @@ func TestTheModeFollowsTheSessionAndAPickReachesTheProvider(t *testing.T) {
 }
 
 func TestSlashCommandsFollowTheSession(t *testing.T) {
+	t.Parallel()
 	d := &driver{}
 	h := &Host{Driver: d, Allow: func(net.Conn) bool { return true }}
 	path := serve(t, h)
