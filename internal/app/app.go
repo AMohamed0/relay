@@ -180,9 +180,16 @@ func run(o Options) error {
 	if _, err := tasks.ReconcileExits(ctx); err != nil {
 		log.Printf("reconciling worker exits: %v", err)
 	}
-	// A review that was being started when the app last stopped is started again.
+	// Reviews, security audits, and main-session gates that were being started
+	// when the app last stopped are freed so the next pass can start them.
 	if _, err := store.ReleaseReviewClaims(ctx); err != nil {
 		log.Printf("freeing unfinished review starts: %v", err)
+	}
+	if _, err := store.ReleaseSecurityClaims(ctx); err != nil {
+		log.Printf("freeing unfinished security audit starts: %v", err)
+	}
+	if _, err := store.ReleaseGateClaims(ctx); err != nil {
+		log.Printf("freeing unfinished gate starts: %v", err)
 	}
 	pullMonitor := desktop.NewPullMonitor(backend)
 	backend.PullMonitor = pullMonitor
@@ -375,6 +382,10 @@ func run(o Options) error {
 						log.Printf("refresh after quota rejection: %v", err)
 					}
 				}()
+				return
+			}
+			if id == notify.Turn {
+				go settle()
 				return
 			}
 			if id == notify.Usage {

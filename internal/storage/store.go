@@ -298,6 +298,26 @@ var migrations = []string{
 	// When the person last interacted with a session, so recent activity stays
 	// at the top of the sidebar even after a terminal record is gone.
 	`ALTER TABLE sessions ADD COLUMN updated_ms INTEGER;`,
+	// Per-workspace automatic review and security gate toggles, optional
+	// acceptance criteria on tasks and proposals, parent auto-delivery tracking,
+	// cross-model security audits, and main-session diff gate state.
+	`ALTER TABLE workspaces ADD COLUMN auto_review INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE workspaces ADD COLUMN auto_security INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE tasks ADD COLUMN criteria TEXT NOT NULL DEFAULT '';
+	ALTER TABLE tasks ADD COLUMN parent_delivered_ms INTEGER;
+	ALTER TABLE proposals ADD COLUMN criteria TEXT NOT NULL DEFAULT '';
+	ALTER TABLE autopilot_work ADD COLUMN security_review TEXT NOT NULL DEFAULT '';
+	ALTER TABLE autopilot_work ADD COLUMN gate_session TEXT NOT NULL DEFAULT '';
+	ALTER TABLE autopilot_work ADD COLUMN gate_kind TEXT NOT NULL DEFAULT '';
+	CREATE TABLE autopilot_gates (
+		session TEXT NOT NULL REFERENCES sessions (id),
+		kind TEXT NOT NULL,
+		fingerprint TEXT NOT NULL DEFAULT '',
+		task TEXT NOT NULL DEFAULT '',
+		rounds INTEGER NOT NULL DEFAULT 0,
+		updated_ms INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (session, kind)
+	) WITHOUT ROWID;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

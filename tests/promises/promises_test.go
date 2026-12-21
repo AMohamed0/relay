@@ -201,7 +201,7 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 			return true
 		})
 	}
-	want := []string{"internal/desktop/repositories.go", "internal/handoff/checkpoint.go", "internal/task/task.go"}
+	want := []string{"internal/autopilot/gate.go", "internal/desktop/repositories.go", "internal/handoff/checkpoint.go", "internal/task/task.go"}
 	var got []string
 	for name := range lookups {
 		got = append(got, name)

@@ -32,11 +32,12 @@ func names(list []Model) []string {
 
 func TestTheRoutesAreTheOnesThePlanLists(t *testing.T) {
 	want := map[Role][]string{
-		Plan:    {"Fable", "Astra"},
-		Hard:    {"Fable", "Astra"},
-		Feature: {"Neon", "Opus", "Sol"},
-		Quick:   {"Haiku", "Luna", "Terra", "Hydrogen"},
-		Review:  {"Astra", "Fable"},
+		Plan:     {"Fable", "Astra"},
+		Hard:     {"Fable", "Astra"},
+		Feature:  {"Neon", "Opus", "Sol"},
+		Quick:    {"Haiku", "Luna", "Terra", "Hydrogen"},
+		Review:   {"Astra", "Fable"},
+		Security: {"Fable", "Astra", "Neon"},
 	}
 	if len(Roles()) != len(want) {
 		t.Fatalf("roles = %v", Roles())

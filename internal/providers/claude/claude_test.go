@@ -67,8 +67,8 @@ func TestSettingsAllowOnlyRelaysOwnTaskCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	const rule = `Bash('/Users/pat/My Apps/Relay.app/Contents/Helpers/it'\''s relay' task *)`
-	if len(settings.Permissions) != 1 || len(allow) != 1 || allow[0] != rule {
-		t.Errorf("permissions = %s\nwant only allow: %s", raw, rule)
+	if len(settings.Permissions) != 1 || len(allow) != 2 || allow[0] != rule || allow[1] != "mcp__relay__*" {
+		t.Errorf("permissions = %s\nwant only allow: [%s, mcp__relay__*]", raw, rule)
 	}
 	for _, key := range []string{"defaultMode", "bypassPermissions", "skipDangerousModePermissionPrompt", "additionalDirectories"} {
 		if strings.Contains(string(raw), key) {
@@ -77,6 +77,24 @@ func TestSettingsAllowOnlyRelaysOwnTaskCommand(t *testing.T) {
 	}
 	if _, err := ChatSettings("relay"); err == nil {
 		t.Error("a bare reporter name was accepted")
+	}
+	mcpRaw, err := MCPConfigJSON("/Applications/Relay.app/Contents/Helpers/relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(mcpRaw), `"relay"`) || !strings.Contains(string(mcpRaw), `"mcp"`) {
+		t.Errorf("unexpected mcp config: %s", mcpRaw)
+	}
+	argv, err := Launch{
+		Executable: "/opt/homebrew/bin/claude", Settings: "/tmp/relay/claude.json", Mode: "plan",
+		MCPConfig: "/tmp/relay/claude-mcp.json", AppendSystemPrompt: "Use relay_delegate.",
+	}.ChatArgv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "--mcp-config /tmp/relay/claude-mcp.json") || !strings.Contains(joined, "--append-system-prompt Use relay_delegate.") {
+		t.Errorf("argv missing MCP/system prompt flags: %q", argv)
 	}
 }
 

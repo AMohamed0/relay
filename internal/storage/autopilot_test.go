@@ -200,3 +200,85 @@ func TestWorkFinishedBeforeReviewsExistedIsLeftAlone(t *testing.T) {
 		t.Errorf("unreviewed = %+v, %v; want the task that finished after the upgrade", waiting, err)
 	}
 }
+
+func TestAutopilotGatesDeliverablesAndCriteria(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "relay.db"))
+	ctx := context.Background()
+	at := time.UnixMilli(1_797_165_000_000)
+	planned(t, s)
+
+	// New workspaces default AutoReview and AutoSecurity on, and can toggle independently.
+	w, err := s.Workspace(ctx, "w-1")
+	if err != nil || !w.AutoReview || !w.AutoSecurity {
+		t.Fatalf("workspace defaults = %+v, %v", w, err)
+	}
+	if err := s.SetAutopilotGates(ctx, "w-1", true, false); err != nil {
+		t.Fatal(err)
+	}
+	w, _ = s.Workspace(ctx, "w-1")
+	if !w.AutoReview || w.AutoSecurity {
+		t.Fatalf("after SetAutopilotGates = %+v", w)
+	}
+
+	// Main-session gate claims deduplicate by fingerprint and track rounds.
+	claimed, err := s.ClaimGate(ctx, "planner", "security", "fp-1", at)
+	if err != nil || !claimed {
+		t.Fatalf("first ClaimGate = %v, %v", claimed, err)
+	}
+	if again, err := s.ClaimGate(ctx, "planner", "security", "fp-1", at); err != nil || again {
+		t.Fatalf("duplicate ClaimGate = %v, %v", again, err)
+	}
+	if err := s.SetGateTask(ctx, "planner", "security", "gate-1", at); err != nil {
+		t.Fatal(err)
+	}
+	rounds, err := s.FinishGate(ctx, "planner", "security", false, at)
+	if err != nil || rounds != 1 {
+		t.Fatalf("FinishGate findings rounds = %d, %v", rounds, err)
+	}
+	// Same fingerprint stays gated until code changes; a new fingerprint claims cleanly.
+	if same, _ := s.ClaimGate(ctx, "planner", "security", "fp-1", at); same {
+		t.Fatal("same fingerprint should not claim again")
+	}
+	if next, err := s.ClaimGate(ctx, "planner", "security", "fp-2", at); err != nil || !next {
+		t.Fatalf("new fingerprint ClaimGate = %v, %v", next, err)
+	}
+	rounds, err = s.FinishGate(ctx, "planner", "security", true, at)
+	if err != nil || rounds != 0 {
+		t.Fatalf("FinishGate pass rounds = %d, %v", rounds, err)
+	}
+
+	// Criteria persists on tasks and DeliverableTasks skips unsettled feature tasks until settled.
+	worker := Session{ID: "worker-1", Workspace: "w-1", Provider: "codex", Title: "Add login", Mode: "workspace-write", Created: at}
+	if err := s.CreateDelegation(ctx, Task{
+		ID: "t-1", Workspace: "w-1", Parent: "planner", Provider: "codex",
+		Text: "Add login", Criteria: "Tests pass; no plaintext tokens", Attempt: "a-1", Created: at,
+	}, worker, ""); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Task(ctx, "t-1")
+	if err != nil || got.Criteria != "Tests pass; no plaintext tokens" {
+		t.Fatalf("task criteria = %q, %v", got.Criteria, err)
+	}
+	if err := s.RouteWork(ctx, RoutedWork{Task: "t-1", Role: "feature", Model: "Sol"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Report(ctx, Report{Session: "worker-1", Task: "t-1", Attempt: "a-1", Kind: Result, Text: "Done."}, at); err != nil {
+		t.Fatal(err)
+	}
+	if ready, err := s.DeliverableTasks(ctx); err != nil || len(ready) != 0 {
+		t.Fatalf("unsettled feature should not be deliverable: %+v, %v", ready, err)
+	}
+	if _, err := s.SettleWork(ctx, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	ready, err := s.DeliverableTasks(ctx)
+	if err != nil || len(ready) != 1 || ready[0].ID != "t-1" {
+		t.Fatalf("settled feature deliverable = %+v, %v", ready, err)
+	}
+	if marked, err := s.MarkParentDelivered(ctx, "t-1", at); err != nil || !marked {
+		t.Fatalf("MarkParentDelivered = %v, %v", marked, err)
+	}
+	if ready, _ := s.DeliverableTasks(ctx); len(ready) != 0 {
+		t.Fatalf("after MarkParentDelivered = %+v, want empty", ready)
+	}
+}

@@ -28,6 +28,12 @@ type Workspace struct {
 	// Autopilot means Relay follows the routing in this workspace without
 	// asking. New workspaces start with it off.
 	Autopilot bool
+	// AutoReview enables automatic cross-model review on meaningful
+	// main-session edits while Autopilot is on.
+	AutoReview bool
+	// AutoSecurity enables automatic cross-model security audits when diffs
+	// touch security-sensitive paths or patterns while Autopilot is on.
+	AutoSecurity bool
 	// Trusted means the person said they trust the folder, so sessions may
 	// be started in it. A provider run without its screen never asks.
 	Trusted bool
@@ -126,7 +132,7 @@ func (s *Store) RemoveWorkspace(ctx context.Context, id string, now time.Time) e
 
 // Workspaces returns every workspace that has not been removed, oldest first.
 func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot, trusted_ms IS NOT NULL, setup FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, path, created_ms, autopilot, auto_review, auto_security, trusted_ms IS NOT NULL, setup FROM workspaces WHERE removed_ms IS NULL ORDER BY created_ms, id`)
 	if err != nil {
 		return nil, fmt.Errorf("storage: workspaces: %w", err)
 	}
@@ -135,7 +141,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
 	for rows.Next() {
 		var w Workspace
 		var created int64
-		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted, &w.Setup); err != nil {
+		if err := rows.Scan(&w.ID, &w.Name, &w.Path, &created, &w.Autopilot, &w.AutoReview, &w.AutoSecurity, &w.Trusted, &w.Setup); err != nil {
 			return nil, fmt.Errorf("storage: workspaces: %w", err)
 		}
 		w.Created = time.UnixMilli(created)
@@ -151,7 +157,7 @@ func (s *Store) Workspaces(ctx context.Context) ([]Workspace, error) {
 func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
 	w := Workspace{ID: id}
 	var created int64
-	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot, trusted_ms IS NOT NULL, setup FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot, &w.Trusted, &w.Setup)
+	err := s.db.QueryRowContext(ctx, `SELECT name, path, created_ms, autopilot, auto_review, auto_security, trusted_ms IS NOT NULL, setup FROM workspaces WHERE id = ?`, id).Scan(&w.Name, &w.Path, &created, &w.Autopilot, &w.AutoReview, &w.AutoSecurity, &w.Trusted, &w.Setup)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Workspace{}, fmt.Errorf("storage: workspace %s: %w", id, ErrNotFound)
 	}

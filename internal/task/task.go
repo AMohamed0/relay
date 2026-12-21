@@ -109,6 +109,8 @@ type Request struct {
 	Provider string
 	// Text is the task in the parent's words.
 	Text string
+	// Criteria is an optional acceptance rubric passed to the worker and reviewer.
+	Criteria string
 	// Writes gives the worker a Git worktree and branch of its own to change
 	// files in. Without it the worker runs in the workspace folder and is
 	// told only to read.
@@ -192,7 +194,8 @@ func (t *Tasks) Delegate(ctx context.Context, r Request) (storage.Task, error) {
 	if err != nil {
 		return storage.Task{}, err
 	}
-	task := storage.Task{ID: id, Workspace: workspace.ID, Parent: parent.ID, Provider: r.Provider, Text: text, Attempt: attempt}
+	criteria := strings.TrimSpace(r.Criteria)
+	task := storage.Task{ID: id, Workspace: workspace.ID, Parent: parent.ID, Provider: r.Provider, Text: text, Criteria: criteria, Attempt: attempt}
 	branch := ""
 	if r.Writes {
 		if task.Worktree, err = t.reserve(ctx, workspace, id); err != nil {
@@ -204,9 +207,13 @@ func (t *Tasks) Delegate(ctx context.Context, r Request) (storage.Task, error) {
 	if title == "" {
 		title = firstLine(text)
 	}
+	body := text
+	if criteria != "" {
+		body += "\n\nAcceptance criteria (your work will be checked against these):\n" + criteria
+	}
 	worker, err := t.Launcher.Prepare(ctx, session.Request{
 		Workspace: workspace.ID, Provider: r.Provider, Title: title, Model: r.Model, Mode: mode, Effort: r.Effort,
-		Prompt: Brief(t.Launcher.Reporter, text, r.Writes),
+		Prompt: Brief(t.Launcher.Reporter, body, r.Writes),
 	})
 	if err != nil {
 		return storage.Task{}, err
@@ -256,9 +263,13 @@ func (t *Tasks) RetryWith(ctx context.Context, id, note string) (storage.Task, e
 	if err != nil {
 		return storage.Task{}, err
 	}
+	body := task.Text
+	if task.Criteria != "" {
+		body += "\n\nAcceptance criteria (your work will be checked against these):\n" + task.Criteria
+	}
 	worker, err := t.Launcher.Prepare(ctx, session.Request{
 		Workspace: task.Workspace, Provider: task.Provider, Title: earlier.Title, Model: earlier.Model, Mode: earlier.Mode, Effort: earlier.Effort,
-		Prompt: Brief(t.Launcher.Reporter, task.Text+note, task.Worktree != ""),
+		Prompt: Brief(t.Launcher.Reporter, body+note, task.Worktree != ""),
 	})
 	if err != nil {
 		return storage.Task{}, err
@@ -612,9 +623,18 @@ func Brief(reporter, text string, writes bool) string {
 // Relay never reads a result to judge what it means. reporter is the
 // absolute path of the relay command.
 func ReviewNote(reporter string) string {
-	return "\n\nThis is a review. If you find something that must be fixed before the change is done, report it with this command and not with complete:\n" +
+	return "\n\nThis is a review. If you find something that must be fixed before the change is done, report it with this command (or the relay_report MCP tool with kind=\"findings\") and not with complete:\n" +
 		shellQuote(reporter) + " task findings \"<what must be fixed>\"\n" +
 		"Report complete only when you found nothing that must be fixed."
+}
+
+// SecurityNote is added to a security audit task: focused vulnerability
+// review with findings vs complete verdict semantics.
+func SecurityNote(reporter string) string {
+	return "\n\nThis is a read-only security audit. Inspect the change for real security flaws (injection, command/SQL execution, auth/session/permission bypass, path traversal, SSRF, secret exposure, unsafe deserialization, cryptographic misuse). Ignore style nits.\n" +
+		"If you find a concrete security issue that must be fixed, report it with this command (or the relay_report MCP tool with kind=\"findings\") and not with complete:\n" +
+		shellQuote(reporter) + " task findings \"<concrete vulnerability, file/line, and minimal fix>\"\n" +
+		"Report complete only when you found no actionable security issues."
 }
 
 // shellQuote makes a path safe as one word of a POSIX shell command.

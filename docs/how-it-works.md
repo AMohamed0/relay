@@ -67,22 +67,26 @@ sequenceDiagram
 
 ## Autopilot routing
 
-Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard` or `review`.
+Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard`, `review` or `security`.
 
 | Kind | `--role` | Models (in order) | Notes |
 |---|---|---|---|
 | **Plan** | Main session only | Fable (Claude), Astra (Codex) | Splits goals into features; not delegable |
-| **Hard** | `hard` | Fable (Claude), Astra (Codex) | Writes in worktree; stops in Inbox if it fails |
-| **Feature** | `feature` | Neon (Antigravity), Opus (Claude), Sol (Codex) | Writes in worktree; reviewed by another model |
+| **Hard** | `hard` | Fable (Claude), Astra (Codex) | Writes in worktree; auto-reviewed; stops in Inbox if it fails |
+| **Feature** | `feature` | Neon (Antigravity), Opus (Claude), Sol (Codex) | Writes in worktree; reviewed by another model against any `--criteria` rubric |
 | **Quick** | `quick` | Haiku (Claude), Luna (Codex), Terra (Codex), Hydrogen (Antigravity) | Writes in worktree; medium thinking, never low; not reviewed |
 | **Review** | `review` | Astra (Codex), Fable (Claude) | Read-only; never the model that wrote the change |
+| **Security** | `security` | Fable (Claude), Astra (Codex), Neon (Antigravity) | Read-only OWASP audit; never the model that wrote the change |
 
 ### Autopilot selection, escalation and return rules
 
 | Rule | Behaviour |
 |---|---|
 | **Selection** | Picks the first installed model with over 5% left on its governing limit. Unknown allowance is treated as having room; uninstalled providers are skipped. |
+| **Session MCP tools** | Every session gets Relay's built-in session-scoped `relay mcp` server (`relay_delegate`, `relay_inbox`, and `relay_report` for workers) without touching user provider config files. |
 | **Named `--provider`** | Runs on that provider as asked and is not automatically reviewed. |
+| **Automatic gates** | Delegated `feature`/`hard` work is auto-reviewed (plus auto-security audited on sensitive diffs). Main-session edits trigger cross-model review (2+ code files or 25+ lines) and security audits (auth, SQL, shell/exec, crypto, permissions, network) when enabled in Autopilot. |
+| **Auto-return** | Completed worker reports and review/security findings deliver back to the parent session automatically once it is at rest (capped at 2 fix rounds before stopping in Inbox). |
 | **Escalation** | Failed `quick` moves to `feature`. Failed `feature` or 2 failed reviews moves to `hard` (once). Failure on `hard` stops in the Inbox. |
 | **Auto-handoff & return** | Hands off at 5% left or less (at most 3 moves total, handoffs and returns together). Returns automatically only after a verified reading of the exhausted limit taken after reset, within 10 minutes, with over 10% left. Limits scoped to a model group (`Gemini Models`) or without a reset time return manually. |
 

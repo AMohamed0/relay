@@ -48,6 +48,8 @@ type Task struct {
 	Provider string
 	// Text is the task as the parent worded it.
 	Text string
+	// Criteria is the optional acceptance rubric passed to the worker and reviewer.
+	Criteria string
 	// Worktree is the folder the task's worker writes in. It is empty for a
 	// task that only reads, which runs in the workspace folder.
 	Worktree string
@@ -55,6 +57,9 @@ type Task struct {
 	// Attempt is the task's current attempt. Only it may report.
 	Attempt string
 	Created time.Time
+	// ParentDelivered is when the task's final report was delivered back to
+	// its parent session automatically. Zero means not yet delivered.
+	ParentDelivered time.Time
 }
 
 // AttemptState says whether an attempt's worker was started.
@@ -154,10 +159,18 @@ func (s *Store) CreateDelegation(ctx context.Context, t Task, worker Session, br
 		return err
 	}
 	created := t.Created.UnixMilli()
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO tasks (id, workspace, parent, provider, text, worktree, state, attempt, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		t.ID, t.Workspace, t.Parent, t.Provider, t.Text, t.Worktree, string(TaskQueued), t.Attempt, created); err != nil {
-		return fmt.Errorf("storage: create delegation: %w", err)
+	var taskErr error
+	if t.Criteria != "" {
+		_, taskErr = tx.ExecContext(ctx,
+			`INSERT INTO tasks (id, workspace, parent, provider, text, criteria, worktree, state, attempt, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.Workspace, t.Parent, t.Provider, t.Text, t.Criteria, t.Worktree, string(TaskQueued), t.Attempt, created)
+	} else {
+		_, taskErr = tx.ExecContext(ctx,
+			`INSERT INTO tasks (id, workspace, parent, provider, text, worktree, state, attempt, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			t.ID, t.Workspace, t.Parent, t.Provider, t.Text, t.Worktree, string(TaskQueued), t.Attempt, created)
+	}
+	if taskErr != nil {
+		return fmt.Errorf("storage: create delegation: %w", taskErr)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO attempts (id, task, session, state, created_ms) VALUES (?, ?, ?, ?, ?)`,
@@ -227,16 +240,20 @@ func (s *Store) NextAttempt(ctx context.Context, task, previous, next string, wo
 	return nil
 }
 
-const taskColumns = `id, workspace, parent, provider, text, worktree, state, attempt, created_ms`
+const taskColumns = `id, workspace, parent, provider, text, criteria, worktree, state, attempt, created_ms, parent_delivered_ms`
 
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
 	var state string
 	var created int64
-	if err := row.Scan(&t.ID, &t.Workspace, &t.Parent, &t.Provider, &t.Text, &t.Worktree, &state, &t.Attempt, &created); err != nil {
+	var delivered sql.NullInt64
+	if err := row.Scan(&t.ID, &t.Workspace, &t.Parent, &t.Provider, &t.Text, &t.Criteria, &t.Worktree, &state, &t.Attempt, &created, &delivered); err != nil {
 		return Task{}, err
 	}
 	t.State, t.Created = TaskState(state), time.UnixMilli(created)
+	if delivered.Valid {
+		t.ParentDelivered = time.UnixMilli(delivered.Int64)
+	}
 	return t, nil
 }
 

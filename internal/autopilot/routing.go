@@ -26,6 +26,8 @@ const (
 	Quick Role = "quick"
 	// Review checks a change, and is never done by the model that wrote it.
 	Review Role = "review"
+	// Security audits a change for vulnerabilities, never by the model that wrote it.
+	Security Role = "security"
 )
 
 // Model is one model a provider offers, as Relay starts it.
@@ -57,11 +59,12 @@ var models = map[string]Model{
 
 // routes lists, for each kind of work, the models that may take it, in order.
 var routes = map[Role][]string{
-	Plan:    {"fable", "astra"},
-	Hard:    {"fable", "astra"},
-	Feature: {"neon", "opus", "sol"},
-	Quick:   {"haiku", "luna", "terra", "hydrogen"},
-	Review:  {"astra", "fable"},
+	Plan:     {"fable", "astra"},
+	Hard:     {"fable", "astra"},
+	Feature:  {"neon", "opus", "sol"},
+	Quick:    {"haiku", "luna", "terra", "hydrogen"},
+	Review:   {"astra", "fable"},
+	Security: {"fable", "astra", "neon"},
 }
 
 // Route returns the models that may take a kind of work, in order.
@@ -74,7 +77,7 @@ func Route(role Role) []Model {
 }
 
 // Roles lists every kind of work in the order the window shows them.
-func Roles() []Role { return []Role{Plan, Hard, Feature, Quick, Review} }
+func Roles() []Role { return []Role{Plan, Hard, Feature, Quick, Review, Security} }
 
 // room is how much of the limit in charge must be left for a model to take
 // new work: more than the 5% at which a handoff is prepared.
@@ -185,11 +188,12 @@ func AllowanceOf(model Model, standings []usage.Standing) Allowance {
 // Hint says in a sentence what a kind of work is for.
 func Hint(role Role) string {
 	return map[Role]string{
-		Plan:    "Splits a goal into features and marks the easy ones and the very hard ones.",
-		Hard:    "Only when the work is very difficult and time consuming.",
-		Feature: "One feature goes to one model. The next feature is delegated again, on its own.",
-		Quick:   "Only when the goal is defined and the task is easy and simple. Medium thinking, never low.",
-		Review:  "Never the model that wrote the change.",
+		Plan:     "Splits a goal into features and marks the easy ones and the very hard ones.",
+		Hard:     "Only when the work is very difficult and time consuming.",
+		Feature:  "One feature goes to one model. The next feature is delegated again, on its own.",
+		Quick:    "Only when the goal is defined and the task is easy and simple. Medium thinking, never low.",
+		Review:   "Never the model that wrote the change.",
+		Security: "Security audit of a change, never by the model that wrote it.",
 	}[role]
 }
 

@@ -73,6 +73,9 @@ func (e *Engine) startReview(ctx context.Context, feature storage.Task) error {
 		fmt.Fprintf(&text, "The change is in the folder %s, a Git worktree on branch %s. Read it there: some of it may not be committed.\n\n", tree.Path, tree.Branch)
 	}
 	text.WriteString("The task was:\n" + feature.Text)
+	if feature.Criteria != "" {
+		text.WriteString("\n\nAcceptance criteria (check every item and report findings if any criterion is unmet):\n" + feature.Criteria)
+	}
 	made, _, err := e.Router.delegate(ctx, order{
 		parent: feature.Parent, role: Review, text: text.String(), title: "Review: " + name,
 		author: modelOf(implementer).Name, reviews: feature.ID,
@@ -158,9 +161,24 @@ func (e *Engine) readReview(ctx context.Context, routed storage.RoutedWork, revi
 	}
 	author := modelOf(implementer).Name
 	if verdict.Kind != storage.Findings {
+		// After a functional review passes, run an automatic cross-model
+		// security audit if the workspace has AutoSecurity enabled and the
+		// worktree diff touches security-sensitive paths or patterns.
+		if routed.Role == string(Review) && work.SecurityReview == "" {
+			if started, err := e.maybeStartWorktreeSecurity(ctx, feature, author); err != nil {
+				return err
+			} else if started {
+				return errors.Join(e.Store.ReadReports(ctx, review.ID, e.now()),
+					e.log(ctx, review.Workspace, "review", fmt.Sprintf("%s checked %s's change. No findings; starting security audit", routed.Model, author)))
+			}
+		}
 		_, err := e.Store.SettleWork(ctx, feature.ID)
+		kindLabel := "checked"
+		if routed.Role == string(Security) {
+			kindLabel = "security-checked"
+		}
 		return errors.Join(err, e.Store.ReadReports(ctx, review.ID, e.now()),
-			e.log(ctx, review.Workspace, "review", fmt.Sprintf("%s checked %s's change. No findings", routed.Model, author)))
+			e.log(ctx, review.Workspace, routed.Role, fmt.Sprintf("%s %s %s's change. No findings", routed.Model, kindLabel, author)))
 	}
 
 	after, moved, err := After(Work{Role: Role(work.Role), FailedReviews: work.Rounds, MovedUp: work.MovedUp}, FailedReview)

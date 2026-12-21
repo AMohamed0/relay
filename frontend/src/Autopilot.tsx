@@ -9,13 +9,15 @@ import type { State } from "./state";
 
 // Only what Relay does today is listed.
 const may = [
+  "Give sessions Relay's built-in MCP tools so Claude Code, Codex and Antigravity can delegate work, ask for reviews, or run security checks on other harnesses",
   "Start a delegation a session asks for, without waiting for your yes. One that names its provider goes there as asked, and is not routed or reviewed",
   "Give one feature to one model: the first on the list with room",
   "Let that model use its own helpers inside the feature",
   "Send easy, clearly defined work to the Quick list, at medium thinking",
   "Send very difficult, time-consuming work to the Hard list",
-  "Have each finished feature that it routed reviewed by a model that did not write it",
-  "Send what a review finds back to the implementer, twice at most",
+  "Have each finished feature reviewed by a model that did not write it, checking any acceptance criteria",
+  "Run cross-model reviews on meaningful main-session edits and security audits on sensitive diffs (auth, SQL, shell, crypto, permissions, network)",
+  "Deliver completed worker reports and review/security findings back to the parent session when at rest, twice at most",
   "Move a feature up to the Hard list once, when its model cannot finish it or it fails review twice",
   "Hand off at 5% of the limit in charge, from a checkpoint of the work as it stands",
   "Bring work back once a fresh reading shows the limit has reset, with more than 10% left",
@@ -55,6 +57,8 @@ export function Autopilot({ s }: { s: State }) {
   const [steps, setSteps] = useState<AutopilotStep[]>([]);
   const [problem, setProblem] = useState("");
   const on = workspace?.autopilot ?? false;
+  const autoReview = workspace?.autoReview ?? true;
+  const autoSecurity = workspace?.autoSecurity ?? true;
   const parked = s.sessions
     .filter((one) => one.parked)
     .map((one) => one.id)
@@ -90,6 +94,16 @@ export function Autopilot({ s }: { s: State }) {
     setProblem("");
     try {
       await actions.autopilot(workspace.id, next);
+    } catch (error) {
+      setProblem(message(error));
+    }
+  }
+
+  async function setGates(nextReview: boolean, nextSecurity: boolean) {
+    if (!workspace || (nextReview === autoReview && nextSecurity === autoSecurity)) return;
+    setProblem("");
+    try {
+      await actions.autopilotGates(workspace.id, nextReview, nextSecurity);
     } catch (error) {
       setProblem(message(error));
     }
@@ -137,6 +151,35 @@ export function Autopilot({ s }: { s: State }) {
                   <small>{route.hint}</small>
                 </div>
               ))}
+            </section>
+            <section className="card">
+              <h3>
+                Automatic gates<small>{on ? "active for " + workspace?.name : "turns on with Autopilot"}</small>
+              </h3>
+              <div className="gate">
+                <b>Auto-review main edits</b>
+                <span className="seg" role="group" aria-label="Auto-review main edits">
+                  <button type="button" className={autoReview ? "chosen" : undefined} aria-pressed={autoReview} disabled={!workspace || !on} onClick={() => void setGates(true, autoSecurity)}>
+                    On
+                  </button>
+                  <button type="button" className={autoReview ? undefined : "chosen"} aria-pressed={!autoReview} disabled={!workspace || !on} onClick={() => void setGates(false, autoSecurity)}>
+                    Off
+                  </button>
+                </span>
+                <small>Cross-model review when a main session finishes a turn with 2+ code files or 25+ changed lines.</small>
+              </div>
+              <div className="gate">
+                <b>Auto-security checks</b>
+                <span className="seg" role="group" aria-label="Auto-security checks">
+                  <button type="button" className={autoSecurity ? "chosen" : undefined} aria-pressed={autoSecurity} disabled={!workspace || !on} onClick={() => void setGates(autoReview, true)}>
+                    On
+                  </button>
+                  <button type="button" className={autoSecurity ? undefined : "chosen"} aria-pressed={!autoSecurity} disabled={!workspace || !on} onClick={() => void setGates(autoReview, false)}>
+                    Off
+                  </button>
+                </span>
+                <small>Cross-model OWASP audit when changes touch auth, SQL, shell/exec, crypto, permissions, or network code.</small>
+              </div>
             </section>
             <section className="card">
               <h3>Relay may, without asking</h3>

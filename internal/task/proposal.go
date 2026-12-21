@@ -40,7 +40,7 @@ func (t *Tasks) Propose(ctx context.Context, r Request) (storage.Proposal, error
 		title = firstLine(text)
 	}
 	return t.Store.Propose(ctx, storage.Proposal{
-		Parent: parent.ID, Provider: r.Provider, Model: r.Model, Mode: r.Mode, Title: title, Text: text, Writes: r.Writes,
+		Parent: parent.ID, Provider: r.Provider, Model: r.Model, Mode: r.Mode, Title: title, Text: text, Criteria: strings.TrimSpace(r.Criteria), Writes: r.Writes,
 		Created: time.UnixMilli(time.Now().UnixMilli()),
 	})
 }
@@ -54,7 +54,7 @@ func (t *Tasks) Approve(ctx context.Context, id int64) (storage.Task, error) {
 		return storage.Task{}, err
 	}
 	made, err := t.Delegate(ctx, Request{
-		Parent: p.Parent, Provider: p.Provider, Model: p.Model, Mode: p.Mode, Title: p.Title, Text: p.Text, Writes: p.Writes,
+		Parent: p.Parent, Provider: p.Provider, Model: p.Model, Mode: p.Mode, Title: p.Title, Text: p.Text, Criteria: p.Criteria, Writes: p.Writes,
 	})
 	if err != nil {
 		return storage.Task{}, errors.Join(err, t.Store.Reopen(ctx, id))

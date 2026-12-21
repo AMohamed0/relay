@@ -20,6 +20,12 @@ type Workspace struct {
 	CreatedMs int64  `json:"createdMs"`
 	// Autopilot means Relay follows the routing here without asking.
 	Autopilot bool `json:"autopilot"`
+	// AutoReview enables automatic cross-model review on meaningful
+	// main-session edits while Autopilot is on.
+	AutoReview bool `json:"autoReview"`
+	// AutoSecurity enables automatic cross-model security audits on
+	// security-sensitive diffs while Autopilot is on.
+	AutoSecurity bool `json:"autoSecurity"`
 	// Trusted means the person said they trust the folder. Sessions start
 	// only in a trusted workspace.
 	Trusted bool `json:"trusted"`
@@ -28,7 +34,11 @@ type Workspace struct {
 }
 
 func shown(w storage.Workspace) Workspace {
-	return Workspace{ID: w.ID, Name: w.Name, Path: w.Path, CreatedMs: w.Created.UnixMilli(), Autopilot: w.Autopilot, Trusted: w.Trusted, Setup: w.Setup}
+	return Workspace{
+		ID: w.ID, Name: w.Name, Path: w.Path, CreatedMs: w.Created.UnixMilli(),
+		Autopilot: w.Autopilot, AutoReview: w.AutoReview, AutoSecurity: w.AutoSecurity,
+		Trusted: w.Trusted, Setup: w.Setup,
+	}
 }
 
 // WorkspaceRequest is what the New workspace form holds.

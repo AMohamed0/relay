@@ -378,16 +378,39 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 	c.open()
 }
 
+type acpMCPServer struct {
+	Name    string   `json:"name"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	Env     []any    `json:"env"`
+}
+
+func (c *Chat) mcpServers() []acpMCPServer {
+	if c.Launch.MCPCommand == "" {
+		return []acpMCPServer{}
+	}
+	args := c.Launch.MCPArgs
+	if args == nil {
+		args = []string{}
+	}
+	return []acpMCPServer{{
+		Name:    "relay",
+		Command: c.Launch.MCPCommand,
+		Args:    args,
+		Env:     []any{},
+	}}
+}
+
 // open asks for the session: a new one, or the earlier conversation that is
 // being carried on. Loading one makes agy tell all of it again, which is the
 // only place its text is kept, and calls no model.
 func (c *Chat) open() {
 	method, params := "session/new", struct {
-		Session string     `json:"sessionId,omitempty"`
-		Dir     string     `json:"cwd"`
-		Servers []struct{} `json:"mcpServers"`
-		Extra   []string   `json:"additionalDirectories,omitempty"`
-	}{Dir: c.Dir, Servers: []struct{}{}, Extra: c.extraDirs}
+		Session string         `json:"sessionId,omitempty"`
+		Dir     string         `json:"cwd"`
+		Servers []acpMCPServer `json:"mcpServers"`
+		Extra   []string       `json:"additionalDirectories,omitempty"`
+	}{Dir: c.Dir, Servers: c.mcpServers(), Extra: c.extraDirs}
 	if c.Launch.Conversation != "" {
 		method, params.Session = "session/load", c.Launch.Conversation
 	}

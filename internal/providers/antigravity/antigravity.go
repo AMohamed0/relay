@@ -160,6 +160,10 @@ type Launch struct {
 	// Sandbox starts agy with --sandbox, and Agent with --agent <name>.
 	Sandbox bool
 	Agent   string
+	// MCPCommand and MCPArgs mount Relay's built-in stdio MCP server via ACP
+	// session/new and session/load mcpServers without touching user config.
+	MCPCommand string
+	MCPArgs    []string
 }
 
 // efforts are the reasoning efforts Relay passes to Antigravity.

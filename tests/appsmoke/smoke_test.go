@@ -1775,8 +1775,8 @@ func TestAutopilotIsSwitchedOnForAWorkspaceAndLogsWhatItDoes(t *testing.T) {
 
 	// Autopilot starts off, says what it would do, and is switched on for this workspace only.
 	p.do(`[...document.querySelectorAll(".rail nav button")].find((b) => b.textContent.startsWith("Autopilot")).click()`)
-	p.until("the Autopilot page, off", `document.querySelector(".page h1")?.textContent === "Autopilot off for atlas" && document.querySelectorAll(".route").length === 5`)
-	if feature := p.read(`[...document.querySelectorAll(".route")].find((r) => r.querySelector("b").textContent === "Feature").querySelectorAll(".model").length + "|" + smoke.text(".route .model.next b").join()`); feature != `"3|Fable,Fable,Opus,Haiku,Astra"` {
+	p.until("the Autopilot page, off", `document.querySelector(".page h1")?.textContent === "Autopilot off for atlas" && document.querySelectorAll(".route").length === 6`)
+	if feature := p.read(`[...document.querySelectorAll(".route")].find((r) => r.querySelector("b").textContent === "Feature").querySelectorAll(".model").length + "|" + smoke.text(".route .model.next b").join()`); feature != `"3|Fable,Fable,Opus,Haiku,Astra,Fable"` {
 		// Antigravity is not installed here, so Neon, first for features, is passed over for Opus.
 		t.Errorf("the routes show %s, want three Feature models and the first installed one of each list next", feature)
 	}
