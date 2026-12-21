@@ -12,6 +12,7 @@ import (
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
+	"github.com/AMohamed0/relay/internal/usage"
 )
 
 // Session is one session as the window shows it: what Relay stored about it
@@ -22,6 +23,10 @@ type Session struct {
 	Provider  string `json:"provider"`
 	Title     string `json:"title"`
 	Model     string `json:"model"`
+	// Group is the allowance group the session's model draws on, when its
+	// provider keeps limits for one group of models apart. Empty when every
+	// limit of the provider counts, or the model is not known.
+	Group string `json:"group"`
 	// Effort is the thinking level the provider was started at. Empty means
 	// the person's own default.
 	Effort string `json:"effort"`
@@ -80,7 +85,7 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 		changed = max(changed, n.Updated.UnixMilli())
 	}
 	s := Session{
-		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Effort: n.Effort, Mode: n.Mode,
+		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Group: usage.ModelGroup(n.Provider, n.Model), Effort: n.Effort, Mode: n.Mode,
 		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed,
 	}
 	if t == nil {

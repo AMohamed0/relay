@@ -76,7 +76,7 @@ If an earlier version of Relay connected Antigravity, select it on the New sessi
 | **Session helpers** | Optional and off by default: auto-title sessions and draft checkpoint summaries, using a provider you pick in Settings. |
 | **Crash reports** | After a crash, the next launch offers the local report to read, dismiss or open as a pre-filled GitHub issue. |
 | **Models** | Each tool's own list of models and versions, read from the tool when Relay opens and whenever a session starts, so a new release shows up without an update to Relay. Picking a version starts that exact version. |
-| **Usage limits** | Reads each provider's subscription limits, finds the limit in charge, and shows it in the inspector and Usage page. |
+| **Usage limits** | Reads each provider's subscription limits, including ones kept for a single model such as Claude Code's weekly Fable limit, finds the limit in charge for the session's model, and shows it in the inspector and Usage page. |
 | **Autopilot** | Off by default per workspace. Routes delegations, hands off on low allowance, reviews features and logs every step. |
 
 ### Session states
