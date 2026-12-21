@@ -22,22 +22,22 @@ You need what the [README](README.md#requirements) lists, and the build tools un
 
 ## What a pull request goes through
 
-`main` changes only through pull requests, and each one must pass the gate. The gate is one required result made of these checks, run by GitHub Actions with read-only access and no account credentials:
+`main` changes only through pull requests, and each one must pass the title check and the gate, the one required result made of the other checks. All run on GitHub Actions with read-only access and no account credentials. A new commit cancels the run for the one before it:
 
 | Check | What it does |
 |---|---|
 | **Conventional PR title** | The title becomes the commit on `main`, and a release reads it to work out the next version |
 | **Lint workflows and scripts** | actionlint, ShellCheck, and zizmor for security mistakes in the workflows (runs when `.github/` or `scripts/` changed, nightly, and on releases) |
 | **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
-| **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` (skipped on docs-only pull requests) |
-| **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core (docs-only pull requests run only the privacy check on published files) |
+| **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` (skipped when a pull request changes only docs and `.github`, other than `checks.yml` and the setup action) |
+| **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core (those pull requests run only the privacy check on published files) |
 | **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. On a pull request each step runs only when files it depends on changed; releases always run both |
 
 A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).
 
 `tests/promises` reads the source and fails if Relay gains a flag that removes a provider's checks, a Git command other than the ones it uses to look and to make a worktree, a new place that starts a program, a network call, or published data that is not a stand-in. Each has a list in that file. Adding to a list is how a change says it meant to.
 
-The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
+The owner's own pull request merges itself once the gate is green, through GitHub's auto-merge, which the Auto-merge workflow turns on. So does a Dependabot update to Go or npm packages that changes no major version and no package's maintainers. Either must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`, a major update, or one to GitHub Actions. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
 
 ## Rules a change must keep
 

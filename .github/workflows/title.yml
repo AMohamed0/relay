@@ -1,0 +1,33 @@
+name: PR title
+
+# The title becomes the squash commit, and a release reads it to work out the
+# next version. It has its own workflow so that editing it reruns only this.
+# No code from the pull request runs here.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+# Runs for one pull request take turns, so the newest title has the last word.
+concurrency:
+  group: title-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  title:
+    name: Conventional PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the title
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|perf|refactor|docs|test|chore|ci|build|revert)(\([a-z0-9][a-z0-9 ,./-]*\))?!?: [^ ].*$'
+          if ! grep -Eq "$pattern" <<< "$TITLE"; then
+            echo "::error::The title must be a Conventional Commit, such as 'fix: keep the sidebar clear of the window buttons'."
+            exit 1
+          fi

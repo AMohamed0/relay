@@ -15,8 +15,11 @@ updates:
 
   - package-ecosystem: gomod
     directory: /
+    # Go and npm come on different days, so one merging does not leave the
+    # other behind main while both wait to merge themselves.
     schedule:
       interval: weekly
+      day: monday
     cooldown:
       default-days: 7
     commit-message:
@@ -31,6 +34,7 @@ updates:
       - /tests/wailsproof/frontend
     schedule:
       interval: weekly
+      day: wednesday
     cooldown:
       default-days: 7
     commit-message:
