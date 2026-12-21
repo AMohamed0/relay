@@ -329,6 +329,10 @@ var migrations = []string{
 	`ALTER TABLE worktrees ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;`,
 	// The version of the provider's program a session's host started.
 	`ALTER TABLE sessions ADD COLUMN tool_version TEXT NOT NULL DEFAULT '';`,
+	// What each turn used, as its provider counted it.
+	`ALTER TABLE events ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE events ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE events ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
@@ -435,10 +439,10 @@ func (s *Store) Record(ctx context.Context, relaySession string, e events.Event,
 		}
 	}
 	result, err := tx.ExecContext(ctx,
-		`INSERT INTO events (relay_session, provider, session, kind, key, digest, turn, tool, tool_use, detail, result, helper, received_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO events (relay_session, provider, session, kind, key, digest, turn, tool, tool_use, detail, result, helper, received_ms, input_tokens, output_tokens, cost_usd)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT DO NOTHING`,
-		relaySession, e.Provider, e.Session, string(e.Kind), key, e.Digest, e.Turn, e.Tool, e.ToolUse, e.Detail, e.Result, e.Helper, at.UnixMilli())
+		relaySession, e.Provider, e.Session, string(e.Kind), key, e.Digest, e.Turn, e.Tool, e.ToolUse, e.Detail, e.Result, e.Helper, at.UnixMilli(), max(e.InputTokens, 0), max(e.OutputTokens, 0), max(e.CostUSD, 0))
 	if err != nil {
 		return false, fmt.Errorf("storage: record: %w", err)
 	}

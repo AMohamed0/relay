@@ -36,13 +36,17 @@ type commandState struct {
 }
 
 type tokenUsage struct {
-	Total struct {
-		TotalTokens  int64
-		InputTokens  int64
-		OutputTokens int64
-	}
-	Last               struct{ TotalTokens int64 }
+	Total              tokenCount
+	Last               tokenCount
 	ModelContextWindow int64
+}
+
+// tokenCount is how many tokens Codex counted: of the whole thread, or of
+// its last request to the model.
+type tokenCount struct {
+	TotalTokens  int64
+	InputTokens  int64
+	OutputTokens int64
 }
 
 type modelOption struct {

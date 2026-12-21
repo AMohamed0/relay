@@ -57,6 +57,9 @@ type Chat struct {
 	answering string
 	// usageAsked is when the session last asked for every limit.
 	usageAsked time.Time
+	// costSoFar is the cost the program's last result gave, which counts
+	// every turn since it started.
+	costSoFar  float64
 	skills     []string
 	agents     []string
 	agentInfos []agentInfo
@@ -960,23 +963,28 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 		c.to.Put(item)
 	}
 	failed := m.IsError || (m.Subtype != "" && m.Subtype != "success")
+	in, out, cost := c.turnSpent(line)
+	spent := func(e events.Event) events.Event {
+		e.InputTokens, e.OutputTokens, e.CostUSD = in, out, cost
+		return e
+	}
 	switch {
 	case stopped:
 		c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: "Stopped.", Done: true})
-		c.to.Report(events.Event{Kind: events.Interrupted, Provider: Provider, Session: conversation, Detail: "stopped by the person", Digest: digest(line)})
+		c.to.Report(spent(events.Event{Kind: events.Interrupted, Provider: Provider, Session: conversation, Detail: "stopped by the person", Digest: digest(line)}))
 	case failed:
 		text := strings.TrimSpace(m.Result)
 		if text == "" {
 			text = "Claude Code could not finish this turn."
 		}
 		c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
-		c.to.Report(events.Event{Kind: events.TurnFailed, Provider: Provider, Session: conversation, Turn: m.UUID, Detail: text, Digest: digest(line)})
+		c.to.Report(spent(events.Event{Kind: events.TurnFailed, Provider: Provider, Session: conversation, Turn: m.UUID, Detail: text, Digest: digest(line)}))
 		if strings.Contains(text, "/login") {
 			c.to.State(chat.State{Status: chat.StatusError, Kind: "auth", Message: "Claude Code is signed out. Run claude in Terminal, sign in, then send your message again."})
 			return
 		}
 	default:
-		c.to.Report(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: conversation, Turn: m.UUID, Result: m.Result, Digest: digest(line)})
+		c.to.Report(spent(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: conversation, Turn: m.UUID, Result: m.Result, Digest: digest(line)}))
 	}
 	c.mu.Lock()
 	c.resting = true

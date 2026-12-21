@@ -242,6 +242,10 @@ main{min-width:0;flex:1;overflow:auto}
 .stats .wins{grid-column:1/-1;margin:12px 0 0}
 .arc{width:54px;height:54px;transform:rotate(-90deg)}
 .chart{margin-top:12px;padding:14px 16px 10px}
+.spending{margin-top:22px;padding:14px 16px 8px}
+.rows button.link{all:unset;cursor:pointer;border-radius:4px}
+.rows button.link:hover{text-decoration:underline;text-underline-offset:3px}
+.rows button.link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .chart h3{font:650 15px var(--display);letter-spacing:-.02em}.chart h3 span{color:var(--muted)}
 .chart .plotwrap{position:relative;margin-top:8px;cursor:crosshair}
 .chart svg.plot{width:100%;height:clamp(160px,22vh,230px);display:block;overflow:visible}

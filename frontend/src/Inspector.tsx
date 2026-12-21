@@ -140,6 +140,18 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
               </dd>
             </>
           )}
+          {session.spent.tokens && (
+            <>
+              <dt>Tokens</dt>
+              <dd className="code">{session.spent.tokens}</dd>
+            </>
+          )}
+          {session.spent.cost && (
+            <>
+              <dt>Cost</dt>
+              <dd title="What these turns would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
+            </>
+          )}
           <dt>Branch</dt>
           <dd className="code">{session.branch || repo?.branch || "None"}</dd>
           <dt>Folder</dt>

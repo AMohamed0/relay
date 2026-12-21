@@ -4,9 +4,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Usage as Backend } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import type { History } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { History, SessionSpending } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { message } from "./state";
+import { actions, message } from "./state";
 import type { Allowance, State } from "./state";
 import { Wins } from "./Allowance";
 
@@ -241,6 +241,19 @@ export function Usage({ s }: { s: State }) {
     };
   }, [chosen.key, s.usage]);
 
+  // What each session used this week, read again as often as the limits are.
+  const [week, setWeek] = useState<SessionSpending[] | null>(null);
+  useEffect(() => {
+    let current = true;
+    Backend.Spending().then(
+      (answer) => current && setWeek(answer),
+      () => current && setWeek([]),
+    );
+    return () => {
+      current = false;
+    };
+  }, [s.usage]);
+
   const drawn = history?.lines.some((line) => line.points.some((point) => point.left != null)) ?? false;
   const look = history ? lookOf(history.lines) : [];
   return (
@@ -354,6 +367,54 @@ export function Usage({ s }: { s: State }) {
           </table>
         )}
         <p className="muted" style={{ fontSize: 13, marginTop: 14 }}>The limit with the least left is in charge · A limit at 0% blocks its provider · Stale, expired and count-only readings are never acted on</p>
+        <section className="card spending">
+          <div className="between">
+            <h3>
+              Sessions <span>this week</span>
+            </h3>
+            <small>Tokens as each provider counts them · Cost at API prices, where Claude Code says</small>
+          </div>
+          {week === null ? (
+            <p className="none">Reading what each session used.</p>
+          ) : week.length === 0 ? (
+            <p className="none">No turns in the last 7 days said what they used.</p>
+          ) : (
+            <table className="rows">
+              <thead>
+                <tr>
+                  <th>Session</th>
+                  <th>Tokens</th>
+                  <th>Turns</th>
+                  <th>Cost</th>
+                </tr>
+              </thead>
+              <tbody>
+                {week.map((one) => {
+                  const open = s.sessions.find((n) => n.id === one.session);
+                  return (
+                    <tr key={one.session}>
+                      <td>
+                        <span>
+                          <Agent provider={one.provider} />
+                          {open ? (
+                            <button type="button" className="link" onClick={() => actions.pick(open)}>
+                              {one.title}
+                            </button>
+                          ) : (
+                            one.title
+                          )}
+                        </span>
+                      </td>
+                      <td className="mono">{one.spent.tokens}</td>
+                      <td className="mono">{one.spent.turns}</td>
+                      <td className="mono">{one.spent.cost || "Not said"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </section>
       </div>
     </main>
   );
