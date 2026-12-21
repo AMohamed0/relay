@@ -60,3 +60,32 @@ func Find(path, name string) (string, error) {
 	}
 	return "", errors.Join(ErrNotInstalled, errors.New(name))
 }
+
+// coreFolders are the variables Relay's core is started with to keep its own
+// settings and state apart from the person's. The core's terminals inherit
+// them, but they are the core's alone.
+var coreFolders = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"}
+
+// LeaveCoreFolders takes out of this process's environment the folders
+// Relay's core set for itself, found beside its socket, so that a session's
+// provider and every tool it runs, such as gh, read the person's own
+// settings where they always keep them. A folder the person set themselves
+// is kept.
+func LeaveCoreFolders(socket string) error {
+	if socket == "" {
+		return nil
+	}
+	core := filepath.Dir(socket)
+	for _, name := range coreFolders {
+		value, set := os.LookupEnv(name)
+		if !set {
+			continue
+		}
+		if rel, err := filepath.Rel(core, value); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			if err := os.Unsetenv(name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
