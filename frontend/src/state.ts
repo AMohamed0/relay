@@ -424,6 +424,14 @@ export const actions = {
   async rename(id: string, title: string) {
     merge(await Sessions.Rename(id, title));
   },
+  // pin keeps a session at the top of its workspace's list, or lets it go back to its place.
+  async pin(id: string, pinned: boolean) {
+    merge(await Sessions.Pin(id, pinned));
+  },
+  // archive folds a session that isn't running away at the end of its workspace's list, or brings it back.
+  async archive(id: string, archived: boolean) {
+    merge(await Sessions.Archive(id, archived));
+  },
   // delegate hands a task to a new session and shows that session.
   async delegate(request: { session: string; provider: string; task: string; writes: boolean; model: string; effort: string }) {
     const worker = await Tasks.Delegate({ ...request, mode: "" });

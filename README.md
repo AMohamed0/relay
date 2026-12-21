@@ -77,6 +77,8 @@ If an earlier version of Relay connected Antigravity, select it on the New sessi
 | **Crash reports** | After a crash, the next launch offers the local report to read, dismiss or open as a pre-filled GitHub issue. |
 | **Models** | Each tool's own list of models and versions, read from the tool when Relay opens and whenever a session starts, so a new release shows up without an update to Relay. Picking a version starts that exact version. |
 | **Tokens and cost** | Each session shows the tokens its turns used, as its provider counts them, and Claude Code's cost at API prices. The Usage page lists the week's sessions, costliest first. |
+| **Search** | Finds sessions by title, workspace, provider or what was said in them. Claude Code's and Codex's conversations are read where those tools keep them, and Antigravity's closing messages from Relay's record. Nothing more is stored. |
+| **Pin and archive** | Pins a session to the top of its workspace, or folds one that isn't running into Archived. Starting it again brings it back. |
 | **Tool updates** | When a newer Claude Code, Codex or agy is installed, a session moves to it once it is at rest, carries on its conversation and says so in it. A busy session shows that an update is ready. |
 | **Usage limits** | Reads each provider's subscription limits, including ones kept for a single model such as Claude Code's weekly Fable limit, finds the limit in charge for the session's model, and shows it in the inspector and Usage page. |
 | **Autopilot** | Off by default per workspace. Routes delegations, hands off on low allowance, reviews features and logs every step. |

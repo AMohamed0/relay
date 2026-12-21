@@ -2,9 +2,9 @@
 // and focus stays inside while it is open.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Providers, Repositories, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Providers, Repositories, Sessions, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Earlier } from "../bindings/github.com/AMohamed0/relay/internal/chat";
-import type { DiffLine } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { DiffLine, Found } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import { actions, byRecent, message } from "./state";
 import type { Session, State, Workspace } from "./state";
@@ -168,10 +168,34 @@ function arrowList(root: HTMLElement | null, key: string) {
   return true;
 }
 
+// findWait is how long typing rests before conversations are searched.
+const findWait = 250;
+
 export function SearchDialog({ s, close }: { s: State; close: () => void }) {
   const [query, setQuery] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
   const wanted = query.trim().toLowerCase();
+  // What was said in sessions is searched by Go, a moment after the typing rests.
+  const [found, setFound] = useState<{ query: string; hits: Found[] } | null>(null);
+  useEffect(() => {
+    if (wanted.length < 2) {
+      setFound(null);
+      return;
+    }
+    let request: ReturnType<typeof Sessions.Find> | undefined;
+    const timer = window.setTimeout(() => {
+      request = Sessions.Find(wanted);
+      request.then(
+        (hits) => setFound({ query: wanted, hits }),
+        () => undefined,
+      );
+    }, findWait);
+    return () => {
+      window.clearTimeout(timer);
+      void request?.cancel?.();
+    };
+  }, [wanted]);
+  const said = found?.query === wanted ? found.hits.filter((hit) => s.sessions.some((one) => one.id === hit.session && !one.ended)) : null;
   const matches = s.sessions
     .filter((session) => {
       if (session.ended) return false;
@@ -192,17 +216,36 @@ export function SearchDialog({ s, close }: { s: State; close: () => void }) {
             if (matches[0]) pick(matches[0]);
           }}
         >
-          <input aria-label="Search sessions" placeholder="Search by task, workspace or provider" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
+          <input aria-label="Search sessions" placeholder="Search by task, workspace, provider or what was said" autoFocus autoComplete="off" value={query} onChange={(event) => setQuery(event.target.value)} />
         </form>
         <div className="resumelist">
           {matches.map((session) => (
             <button type="button" className="searchResult" key={session.id} onClick={() => pick(session)}>
               <Agent provider={session.provider} />
               <span>{session.title}</span>
-              <small>{s.workspaces.find((w) => w.id === session.workspace)?.name}</small>
+              <small>{session.archived ? "Archived · " : ""}{s.workspaces.find((w) => w.id === session.workspace)?.name}</small>
             </button>
           ))}
-          {matches.length === 0 && <p>{s.sessions.some((one) => !one.ended) ? "No matching sessions." : "No sessions yet."}</p>}
+          {matches.length === 0 && !said?.length && <p>{s.sessions.some((one) => !one.ended) ? (said === null && wanted.length >= 2 ? "Searching conversations." : "No matching sessions.") : "No sessions yet."}</p>}
+          {said && said.length > 0 && (
+            <>
+              <div className="sectionTitle">In conversations</div>
+              {said.map((hit, n) => {
+                const session = s.sessions.find((one) => one.id === hit.session)!;
+                return (
+                  <button type="button" className="searchResult said" key={hit.session + "/" + n} onClick={() => pick(session)}>
+                    <Agent provider={session.provider} />
+                    <span>
+                      <b>{session.title}</b>
+                      <small>
+                        {hit.who}: {hit.snippet}
+                      </small>
+                    </span>
+                  </button>
+                );
+              })}
+            </>
+          )}
         </div>
       </div>
     </Modal>

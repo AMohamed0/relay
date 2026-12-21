@@ -84,6 +84,10 @@ type Session struct {
 	Update  string `json:"update"`
 	// Spent is what the session's turns used, as its provider counted them.
 	Spent Spending `json:"spent"`
+	// PinnedMs is when the person pinned the session to the top of its
+	// workspace, or zero. Archived means they took it out of the list.
+	PinnedMs int64 `json:"pinnedMs"`
+	Archived bool  `json:"archived"`
 }
 
 // picture joins a stored session with its terminal, if it has one.
@@ -95,6 +99,10 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 	s := Session{
 		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Group: usage.ModelGroup(n.Provider, n.Model), Effort: n.Effort, Mode: n.Mode,
 		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed, Version: n.Version,
+		Archived: !n.Archived.IsZero(),
+	}
+	if !n.Pinned.IsZero() {
+		s.PinnedMs = n.Pinned.UnixMilli()
 	}
 	if t == nil {
 		return s

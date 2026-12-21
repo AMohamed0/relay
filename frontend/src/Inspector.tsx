@@ -64,6 +64,14 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
       setProblem(message(error));
     }
   }
+  async function arrange(work: () => Promise<unknown>) {
+    setProblem("");
+    try {
+      await work();
+    } catch (error) {
+      setProblem(message(error));
+    }
+  }
   async function openInVSCode() {
     setProblem("");
     try {
@@ -90,6 +98,14 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <button type="button" className="line" onClick={() => open({ kind: "rename", session })}>
             Rename
           </button>
+          <button type="button" className="line" aria-pressed={session.pinnedMs > 0} onClick={() => void arrange(() => actions.pin(session.id, session.pinnedMs === 0))}>
+            {session.pinnedMs > 0 ? "Unpin" : "Pin"}
+          </button>
+          {(session.archived || !session.live) && (
+            <button type="button" className="line" onClick={() => void arrange(() => actions.archive(session.id, !session.archived))}>
+              {session.archived ? "Unarchive" : "Archive"}
+            </button>
+          )}
           <button type="button" className="line deny" onClick={() => open({ kind: "end", session })}>
             End session
           </button>

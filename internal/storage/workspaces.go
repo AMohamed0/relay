@@ -70,6 +70,10 @@ type Session struct {
 	// Version is the version of the provider's program the session's host
 	// last started. Empty means it is not known.
 	Version string
+	// Pinned is when the person pinned the session to the top of its
+	// workspace, and Archived when they took it out of the list. Zero
+	// means it is not.
+	Pinned, Archived time.Time
 }
 
 // CreateWorkspace stores a new workspace. A second workspace for the same
@@ -214,14 +218,20 @@ func insertSession(ctx context.Context, db interface {
 	return nil
 }
 
-const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms, tool_version`
+const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms, tool_version, pinned_ms, archived_ms`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var n Session
 	var created int64
-	var updated, ended sql.NullInt64
-	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended, &n.Version); err != nil {
+	var updated, ended, pinned, archived sql.NullInt64
+	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended, &n.Version, &pinned, &archived); err != nil {
 		return Session{}, err
+	}
+	if pinned.Valid {
+		n.Pinned = time.UnixMilli(pinned.Int64)
+	}
+	if archived.Valid {
+		n.Archived = time.UnixMilli(archived.Int64)
 	}
 	n.Created = time.UnixMilli(created)
 	if updated.Valid {
@@ -370,6 +380,34 @@ func (s *Store) Conversation(ctx context.Context, session string) (string, error
 }
 
 // SetActiveModel records the provider's resolved choice for routing and resume.
+// PinSession pins a session to the top of its workspace's list, or with a
+// zero time unpins it.
+func (s *Store) PinSession(ctx context.Context, id string, at time.Time) error {
+	return s.markSession(ctx, "pinned_ms", id, at)
+}
+
+// ArchiveSession takes a session out of its workspace's list, or with a
+// zero time puts it back.
+func (s *Store) ArchiveSession(ctx context.Context, id string, at time.Time) error {
+	return s.markSession(ctx, "archived_ms", id, at)
+}
+
+// markSession sets one of a session's times, or clears it for a zero time.
+func (s *Store) markSession(ctx context.Context, column, id string, at time.Time) error {
+	var value any
+	if !at.IsZero() {
+		value = at.UnixMilli()
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET `+column+` = ? WHERE id = ?`, value, id)
+	if err != nil {
+		return fmt.Errorf("storage: session %s: %w", column, err)
+	}
+	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
+		return fmt.Errorf("storage: session %s: %w", id, errors.Join(ErrNotFound, err))
+	}
+	return nil
+}
+
 // SetSessionVersion records the version of the provider's program a
 // session's host has just started.
 func (s *Store) SetSessionVersion(ctx context.Context, id, version string) error {

@@ -333,6 +333,10 @@ var migrations = []string{
 	`ALTER TABLE events ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE events ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE events ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;`,
+	// When the person pinned a session to the top of its workspace, and
+	// when they archived one out of the list.
+	`ALTER TABLE sessions ADD COLUMN pinned_ms INTEGER;
+	ALTER TABLE sessions ADD COLUMN archived_ms INTEGER;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
