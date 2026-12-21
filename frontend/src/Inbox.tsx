@@ -273,6 +273,9 @@ export function Inbox({ s, open }: { s: State; open: (dialog: Dialog) => void })
   const [problem, setProblem] = useState("");
   const count = s.inbox.filter((item) => !item.read).length + s.incidents.filter((item) => !item.read).length;
   const waiting = s.proposals.length;
+  // What Clear read takes off the list: read, and waiting for nothing more.
+  const clearable = s.inbox.filter((item) => item.read && !item.retry).length + s.incidents.filter((item) => item.read && item.status !== "open").length;
+  const after = (done: Promise<void>) => void done.then(() => setProblem(""), (error) => setProblem(message(error)));
   const empty = s.inbox.length === 0 && s.incidents.length === 0 && waiting === 0;
   const summary = [waiting ? waiting + " to approve" : "", count ? count + " unread" : ""].filter(Boolean).join(", ");
   return (
@@ -283,8 +286,14 @@ export function Inbox({ s, open }: { s: State; open: (dialog: Dialog) => void })
             Inbox <span>{empty ? "empty" : summary || "all read"}</span>
           </h1>
           <span className="gap" />
+          {clearable > 0 && (
+            <button type="button" className="line" title="Takes read messages that need nothing more off this list" onClick={() => after(actions.clearRead())}>
+              <Icon name="x" />
+              Clear read
+            </button>
+          )}
           {(s.inbox.length > 0 || s.incidents.length > 0) && (
-            <button type="button" className="line" disabled={!count} onClick={() => void actions.markAllRead().then(() => setProblem(""), (error) => setProblem(message(error)))}>
+            <button type="button" className="line" disabled={!count} onClick={() => after(actions.markAllRead())}>
               <Icon name="check" />
               {count ? "Mark all read" : "All read"}
             </button>
@@ -297,7 +306,7 @@ export function Inbox({ s, open }: { s: State; open: (dialog: Dialog) => void })
           </p>
         )}
         {empty ? (
-          <p>Nothing has been reported yet. Delegate a task from a session’s toolbar and what its worker reports arrives here.</p>
+          <p>Nothing to show. Delegate a task from a session’s toolbar and what its worker reports arrives here.</p>
         ) : (
           <div className="inbox">
             {s.proposals.map((proposal) => (

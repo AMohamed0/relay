@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
@@ -13,6 +14,15 @@ type formReply struct {
 	Action  string         `json:"action"`
 	Content map[string]any `json:"content,omitempty"`
 }
+
+// agy's ask_question sends a form whose message says only that it asks,
+// with the question as the choice field's title, and adds a free-text field
+// that names the question again. The window draws that field as its own
+// free-text box.
+const (
+	agyAsks     = "The agent has a question."
+	agyFreeForm = "Optional free-form answer to: "
+)
 
 func (c *Chat) form(m message, line []byte) {
 	var r struct {
@@ -27,17 +37,29 @@ func (c *Chat) form(m message, line []byte) {
 		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Invalid form request"}})
 		return
 	}
-	questions := r.Schema.Questions(r.Message)
+	said := r.Message
+	if strings.TrimSpace(said) == agyAsks {
+		said = ""
+	}
+	questions := r.Schema.Questions(said)
 	if len(questions) == 0 {
 		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Unsupported form fields"}})
 		return
 	}
+	for i, q := range questions {
+		if len(q.Options) == 0 && strings.HasPrefix(r.Schema.Description(q.ID), agyFreeForm) {
+			questions[i].Header, questions[i].Text = "", ""
+		}
+	}
+	if said == "" {
+		said = questions[0].Text
+	}
 	c.close()
-	ask := chat.Ask{Kind: chat.AskQuestion, Title: "Has a question", Detail: r.Message, Questions: questions}
+	ask := chat.Ask{Kind: chat.AskQuestion, Title: "Has a question", Detail: said, Questions: questions}
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
 	c.asks[id] = approval{id: m.ID, item: item, form: &r.Schema}
 	c.to.Put(item)
-	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: c.session, Tool: "ask_question", Detail: r.Message, Digest: digest(line)})
+	c.to.Report(events.Event{Kind: events.ApprovalRequested, Provider: Provider, Session: c.session, Tool: "ask_question", Detail: said, Digest: digest(line)})
 	c.to.State(chat.State{Status: chat.StatusBlocked, Kind: "question"})
 }
 

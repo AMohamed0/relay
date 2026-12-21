@@ -59,7 +59,7 @@ let tasks: Task[] = [
     text: "Profile the importer on the large fixture and report the three slowest steps." },
 ];
 
-type Item = { id: number; kind: string; text: string; task: string; attempt: string; read: boolean; createdMs: number };
+type Item = { id: number; kind: string; text: string; task: string; attempt: string; read: boolean; createdMs: number; cleared?: boolean };
 
 // Each report names the session that made it, so one from an earlier attempt keeps its worker.
 let reports: Item[] = [
@@ -268,10 +268,12 @@ export const Tasks = {
   Inbox: () =>
     later(
       reports
-        .map(({ attempt, ...item }) => {
+        .map(({ attempt, cleared, ...item }) => {
           const task = tasks.find((one) => one.id === item.task)!;
-          return { ...item, taskText: task.text, worker: attempt, provider: task.provider, parent: task.parent, retry: item.kind === "failure" && task.state === "failed" && task.worker === attempt };
+          return { ...item, cleared, taskText: task.text, worker: attempt, provider: task.provider, parent: task.parent, retry: item.kind === "failure" && task.state === "failed" && task.worker === attempt };
         })
+        .filter(({ cleared, retry }) => !cleared || retry)
+        .map(({ cleared: _cleared, ...item }) => item)
         .reverse(),
     ),
   MarkRead: (id: number) => {
@@ -281,6 +283,15 @@ export const Tasks = {
   },
   MarkAllRead: () => {
     reports = reports.map((one) => ({ ...one, read: true }));
+    told();
+    return later(undefined);
+  },
+  ClearRead: () => {
+    reports = reports.map((one) => {
+      const task = tasks.find((each) => each.id === one.task)!;
+      const retry = one.kind === "failure" && task.state === "failed" && task.worker === one.attempt;
+      return one.read && !retry ? { ...one, cleared: true } : one;
+    });
     told();
     return later(undefined);
   },

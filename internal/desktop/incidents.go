@@ -42,7 +42,8 @@ type IncidentItem struct {
 	CanRemoveFolder      bool   `json:"canRemoveFolder"`
 }
 
-// Incidents returns stored recovery and PR incidents newest first for Inbox.
+// Incidents returns stored recovery and PR incidents newest first for Inbox,
+// but not one the person cleared, unless it changed since.
 func (t *Tasks) Incidents(ctx context.Context) ([]IncidentItem, error) {
 	list, err := t.Backend.Store.Incidents(ctx, "")
 	if err != nil {
@@ -50,6 +51,9 @@ func (t *Tasks) Incidents(ctx context.Context) ([]IncidentItem, error) {
 	}
 	out := make([]IncidentItem, 0, len(list))
 	for _, inc := range list {
+		if !inc.Cleared.IsZero() && inc.Status != storage.IncidentOpen && !inc.Updated.After(inc.Cleared) {
+			continue
+		}
 		item := IncidentItem{
 			ID:                   inc.ID,
 			Kind:                 string(inc.Kind),

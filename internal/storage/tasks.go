@@ -135,6 +135,9 @@ type InboxItem struct {
 	Created time.Time
 	// Read is when the item was marked as read. Zero means it is unread.
 	Read time.Time
+	// Cleared is when the person cleared the item from the Inbox list. Zero
+	// means it is listed.
+	Cleared time.Time
 }
 
 // CreateDelegation stores a new task, its first attempt and the session that
@@ -642,19 +645,22 @@ func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, 
 	return item, true, nil
 }
 
-const itemColumns = `id, task, attempt, kind, text, created_ms, read_ms`
+const itemColumns = `id, task, attempt, kind, text, created_ms, read_ms, cleared_ms`
 
 func scanItem(row interface{ Scan(...any) error }) (InboxItem, error) {
 	var item InboxItem
 	var kind string
 	var created int64
-	var read sql.NullInt64
-	if err := row.Scan(&item.ID, &item.Task, &item.Attempt, &kind, &item.Text, &created, &read); err != nil {
+	var read, cleared sql.NullInt64
+	if err := row.Scan(&item.ID, &item.Task, &item.Attempt, &kind, &item.Text, &created, &read, &cleared); err != nil {
 		return InboxItem{}, err
 	}
 	item.Kind, item.Created = ReportKind(kind), time.UnixMilli(created)
 	if read.Valid {
 		item.Read = time.UnixMilli(read.Int64)
+	}
+	if cleared.Valid {
+		item.Cleared = time.UnixMilli(cleared.Int64)
 	}
 	return item, nil
 }
@@ -700,6 +706,32 @@ func (s *Store) MarkRead(ctx context.Context, id int64, at time.Time) error {
 func (s *Store) MarkAllRead(ctx context.Context, at time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE inbox SET read_ms = ? WHERE read_ms IS NULL`, at.UnixMilli()); err != nil {
 		return fmt.Errorf("storage: inbox: %w", err)
+	}
+	return nil
+}
+
+// ClearRead clears from the Inbox list every read report and incident that
+// waits for nothing more: not a failure its task can still be retried from,
+// and not an incident that is still open. They stay stored.
+func (s *Store) ClearRead(ctx context.Context, at time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("storage: clear read: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE inbox SET cleared_ms = ? WHERE read_ms IS NOT NULL AND cleared_ms IS NULL
+		 AND NOT (kind = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = inbox.task AND tasks.state = ? AND tasks.attempt = inbox.attempt))`,
+		at.UnixMilli(), string(Failure), string(TaskFailed)); err != nil {
+		return fmt.Errorf("storage: clear read: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE incidents SET cleared_ms = ? WHERE read_ms IS NOT NULL AND cleared_ms IS NULL AND status <> ?`,
+		at.UnixMilli(), string(IncidentOpen)); err != nil {
+		return fmt.Errorf("storage: clear read: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("storage: clear read: %w", err)
 	}
 	return nil
 }

@@ -290,6 +290,11 @@ var migrations = []string{
 	ALTER TABLE worktrees ADD COLUMN removed_ms INTEGER;
 	ALTER TABLE workspaces ADD COLUMN setup TEXT NOT NULL DEFAULT '';
 	CREATE INDEX worktrees_by_writer ON worktrees (writer);`,
+	// When the person cleared a read report or incident from the Inbox list.
+	// A cleared row stays: sessions still read their reports, and Relay
+	// still acts on what a task reported.
+	`ALTER TABLE inbox ADD COLUMN cleared_ms INTEGER;
+	ALTER TABLE incidents ADD COLUMN cleared_ms INTEGER;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

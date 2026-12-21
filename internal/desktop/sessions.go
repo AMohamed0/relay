@@ -204,7 +204,7 @@ func (s *Sessions) Start(ctx context.Context, r StartRequest) (Session, error) {
 
 // ownFolder checks that a workspace can give a session a worktree, and
 // returns what makes it once the session is stored: a folder under Relay's
-// own, on a branch named after the session.
+// own, on a branch named after the session, starting from the latest main.
 func (s *Sessions) ownFolder(ctx context.Context, workspace, title string) (func(context.Context, storage.Session) error, error) {
 	w, err := s.Backend.Store.Workspace(ctx, workspace)
 	if err != nil {
@@ -227,7 +227,7 @@ func (s *Sessions) ownFolder(ctx context.Context, workspace, title string) (func
 		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
 			return err
 		}
-		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree); err != nil {
+		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree, task.MainCommit(ctx, program, w.Path)); err != nil {
 			return errors.Join(fmt.Errorf("Relay couldn’t make this session’s folder: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
 		}
 		return nil
