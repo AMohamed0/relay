@@ -383,24 +383,25 @@ func (s *Store) Conversation(ctx context.Context, session string) (string, error
 // PinSession pins a session to the top of its workspace's list, or with a
 // zero time unpins it.
 func (s *Store) PinSession(ctx context.Context, id string, at time.Time) error {
-	return s.markSession(ctx, "pinned_ms", id, at)
+	return s.markSession(ctx, `UPDATE sessions SET pinned_ms = ? WHERE id = ?`, id, at)
 }
 
 // ArchiveSession takes a session out of its workspace's list, or with a
 // zero time puts it back.
 func (s *Store) ArchiveSession(ctx context.Context, id string, at time.Time) error {
-	return s.markSession(ctx, "archived_ms", id, at)
+	return s.markSession(ctx, `UPDATE sessions SET archived_ms = ? WHERE id = ?`, id, at)
 }
 
-// markSession sets one of a session's times, or clears it for a zero time.
-func (s *Store) markSession(ctx context.Context, column, id string, at time.Time) error {
+// markSession runs update, which sets one of a session's times, with the time
+// or with null for a zero time.
+func (s *Store) markSession(ctx context.Context, update, id string, at time.Time) error {
 	var value any
 	if !at.IsZero() {
 		value = at.UnixMilli()
 	}
-	result, err := s.db.ExecContext(ctx, `UPDATE sessions SET `+column+` = ? WHERE id = ?`, value, id)
+	result, err := s.db.ExecContext(ctx, update, value, id)
 	if err != nil {
-		return fmt.Errorf("storage: session %s: %w", column, err)
+		return fmt.Errorf("storage: session %s: %w", id, err)
 	}
 	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
 		return fmt.Errorf("storage: session %s: %w", id, errors.Join(ErrNotFound, err))
