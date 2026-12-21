@@ -15,6 +15,7 @@ type Session = {
   createdMs: number; ended: boolean; terminal: string; live: boolean; status: string; kind: string; message: string; asks: string;
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
   parent: string; task: string; worktree: string; branch: string; version: string; update: string;
+  spent: { inputTokens: number; outputTokens: number; costUsd: number; turns: number; tokens: string; cost: string };
 };
 
 // The version of each provider's program the demo sessions run.
@@ -22,7 +23,8 @@ const toolVersions: Record<string, string> = { claude: "2.1.353", codex: "0.179.
 const session = (id: string, workspace: string, provider: string, title: string, mode: string, status: string, agoMinutes: number, more: Partial<Session> = {}): Session => ({
   id, workspace, provider, title, model: "", effort: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
   status, kind: "", message: "", asks: "", reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, resumable: true,
-  parent: "", task: "", worktree: "", branch: "", version: toolVersions[provider] ?? "", update: "", ...more,
+  parent: "", task: "", worktree: "", branch: "", version: toolVersions[provider] ?? "", update: "",
+  spent: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0, tokens: "", cost: "" }, ...more,
 });
 
 // "Field notes" was added and never trusted, so its New session form asks first.
@@ -35,7 +37,7 @@ const workspaces = [
 ];
 
 let sessions: Session[] = [
-  session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", legacy ? "done" : "blocked", 2, legacy ? { legacy } : { kind: "permission", asks: "git stash drop" }),
+  session("a1b2c3d4e5f60001", "w1", "claude", "Session recovery", "acceptEdits", legacy ? "done" : "blocked", 2, legacy ? { legacy } : { kind: "permission", asks: "git stash drop", spent: { inputTokens: 1_840_000, outputTokens: 41_000, costUsd: 3.86, turns: 14, tokens: "1.8M in · 41K out", cost: "$3.86" } }),
   session("a1b2c3d4e5f60002", "w1", "codex", "Reset timestamps", "workspace-write", "blocked", 1, { kind: "question", asks: "Which time zone should reset times be shown in?" }),
   session("a1b2c3d4e5f60003", "w1", "antigravity", "Usage adapters", "accept-edits", "done", 14, { parked: true }),
   session("a1b2c3d4e5f60004", "w2", "claude", "Import pipeline", "manual", "working", 52, { update: "2.1.360" }),
@@ -496,6 +498,13 @@ const history = (key: string) => {
 export const Usage = {
   List: () => later(allowances),
   History: (key: string) => later(history(key)),
+  Spending: () =>
+    later([
+      { session: "a1b2c3d4e5f60001", title: "Session recovery", provider: "claude", workspace: "w1", spent: { inputTokens: 1_840_000, outputTokens: 41_000, costUsd: 3.86, turns: 14, tokens: "1.8M in · 41K out", cost: "$3.86" } },
+      { session: "a1b2c3d4e5f60007", title: "Regression test", provider: "claude", workspace: "w1", spent: { inputTokens: 612_000, outputTokens: 9_400, costUsd: 1.12, turns: 6, tokens: "612K in · 9.4K out", cost: "$1.12" } },
+      { session: "a1b2c3d4e5f60002", title: "Reset timestamps", provider: "codex", workspace: "w1", spent: { inputTokens: 2_300_000, outputTokens: 28_000, costUsd: 0, turns: 11, tokens: "2.3M in · 28K out", cost: "" } },
+      { session: "a1b2c3d4e5f60008", title: "Map the CSV columns", provider: "antigravity", workspace: "w2", spent: { inputTokens: 184_000, outputTokens: 3_100, costUsd: 0, turns: 3, tokens: "184K in · 3.1K out", cost: "" } },
+    ]),
 };
 
 // Checkpoints and handoffs. "Session recovery" has been to Codex and back,

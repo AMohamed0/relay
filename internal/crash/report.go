@@ -24,10 +24,10 @@ import (
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
 	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|window)|autopilot/(?:deliver|engine|gate|recovery|returns|review|router|routing)|` +
 	`chat/(?:chat|draft|earlier|form|host|peer_darwin|run|setup|shell|typed)|crash/(?:monitor|report)|` +
-	`desktop/(?:autopilot|capture|capture_darwin|capture_other|chat_files|chats|crashes|desktop|folders|handoffs|incidents|models|providers|pull|pull_monitor|repositories|reveal|sessions|settings|skills|sound|sound_darwin|tasks|updates|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
+	`desktop/(?:autopilot|capture|capture_darwin|capture_other|chat_files|chats|crashes|desktop|folders|handoffs|incidents|models|providers|pull|pull_monitor|repositories|reveal|sessions|settings|skills|sound|sound_darwin|spending|tasks|updates|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
 	`events/events|handoff/(?:checkpoint|handoff|local|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|mcpserver/server|models/models|` +
-	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|earlier|form|models|modes|parity|rules|shell|usage)|claude/(?:ask|cards|chat|commands|controls|draft|earlier|elicit|extras|launch|limits|manage|models|modes|notices|rewind|settings|shell)|codex/(?:ask|chat|codex|draft|earlier|models|modes|parity|shell|slash|usage))|` +
-	`repo/repo|session/(?:deliver|environment|launcher|tell|version)|storage/(?:autopilot|checkpoints|handoffs|incidents|models|proposals|pulls|store|tasks|usage|workspaces)|` +
+	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|earlier|form|models|modes|parity|rules|shell|usage)|claude/(?:ask|cards|chat|commands|controls|draft|earlier|elicit|extras|launch|limits|manage|models|modes|notices|rewind|settings|shell|spent)|codex/(?:ask|chat|codex|draft|earlier|models|modes|parity|shell|slash|spent|usage))|` +
+	`repo/repo|session/(?:deliver|environment|launcher|tell|version)|storage/(?:autopilot|checkpoints|handoffs|incidents|models|proposals|pulls|spent|store|tasks|usage|workspaces)|` +
 	`task/(?:proposal|reconcile|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|workspace/workspace` +
 	`))\.go:[1-9][0-9]{0,5}`
 

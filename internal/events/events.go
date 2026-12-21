@@ -72,6 +72,12 @@ type Event struct {
 	Helper string
 	// Digest identifies the exact payload this event came from.
 	Digest string
+	// InputTokens and OutputTokens are what a turn used, as its provider
+	// counted them, on the report that ends the turn. Input counts what was
+	// read from a cache too. CostUSD is what the turn would cost at API
+	// prices, when the provider says: zero when it does not.
+	InputTokens, OutputTokens int64
+	CostUSD                   float64
 }
 
 // Key is the identity a provider gives an event, or empty when it gives none.

@@ -48,6 +48,10 @@ type Chat struct {
 	Now func() time.Time
 
 	to chat.Sink
+	// seen is the thread's token count as Codex last told it, and spent
+	// what each turn used since it started. Both are kept under mu.
+	seen  tokenCount
+	spent map[string]tokenCount
 
 	mu    sync.Mutex
 	stdin io.Writer
@@ -862,6 +866,7 @@ func (c *Chat) told(m message, line []byte) {
 	main := p.Thread == c.thread
 	if main && m.Method == "thread/tokenUsage/updated" {
 		c.commands.usage = p.TokenUsage
+		c.counted(p.TurnID, p.TokenUsage)
 	}
 	c.mu.Unlock()
 	if main && m.Method == "thread/tokenUsage/updated" {
@@ -1428,6 +1433,11 @@ func (c *Chat) ended(t turn, line []byte) {
 	for id := range writing {
 		c.to.Finish(id)
 	}
+	in, out := c.turnSpent(t.ID)
+	spent := func(e events.Event) events.Event {
+		e.InputTokens, e.OutputTokens = in, out
+		return e
+	}
 	switch t.Status {
 	case "interrupted":
 		why := "interrupted"
@@ -1435,7 +1445,7 @@ func (c *Chat) ended(t turn, line []byte) {
 			why = "stopped by the person"
 		}
 		c.notice("notice:"+t.ID, stoppedNote)
-		c.to.Report(events.Event{Kind: events.Interrupted, Provider: Provider, Session: session, Turn: t.ID, Detail: why, Digest: digest(line)})
+		c.to.Report(spent(events.Event{Kind: events.Interrupted, Provider: Provider, Session: session, Turn: t.ID, Detail: why, Digest: digest(line)}))
 	case "failed":
 		text := t.Error.text()
 		if t.Error == nil && problem != "" {
@@ -1446,13 +1456,13 @@ func (c *Chat) ended(t turn, line []byte) {
 			text = signedOut
 		}
 		c.notice("notice:"+t.ID, text)
-		c.to.Report(events.Event{Kind: events.TurnFailed, Provider: Provider, Session: session, Turn: t.ID, Detail: text, Digest: digest(line)})
+		c.to.Report(spent(events.Event{Kind: events.TurnFailed, Provider: Provider, Session: session, Turn: t.ID, Detail: text, Digest: digest(line)}))
 		if unsigned {
 			c.to.State(chat.State{Status: chat.StatusError, Kind: "auth", Message: signedOut})
 			return
 		}
 	default:
-		c.to.Report(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: session, Turn: t.ID, Result: said, Digest: digest(line)})
+		c.to.Report(spent(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: session, Turn: t.ID, Result: said, Digest: digest(line)}))
 	}
 	c.to.State(chat.State{Status: chat.StatusDone})
 }

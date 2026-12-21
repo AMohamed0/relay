@@ -1431,6 +1431,12 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	}
 	_ = json.Unmarshal(result, &r)
 	event := events.Event{Provider: Provider, Session: c.session, Turn: turn.id, Digest: digest(line)}
+	// What the turn used: agy's own count of it, or the protocol's.
+	if used := r.Meta.Antigravity.TurnUsage; used != nil {
+		event.InputTokens, event.OutputTokens = used.InputTokens, used.OutputTokens
+	} else if used := r.Usage; used != nil {
+		event.InputTokens, event.OutputTokens = used.InputTokens, used.OutputTokens
+	}
 	text := short(r.Stop)
 	switch {
 	case r.Stop == "cancelled" || (turn.stopping && failed != nil):

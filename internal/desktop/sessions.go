@@ -82,6 +82,8 @@ type Session struct {
 	// session moves to once it is at rest. Empty means none is waiting.
 	Version string `json:"version"`
 	Update  string `json:"update"`
+	// Spent is what the session's turns used, as its provider counted them.
+	Spent Spending `json:"spent"`
 }
 
 // picture joins a stored session with its terminal, if it has one.
@@ -494,6 +496,11 @@ func (s *Sessions) reported(ctx context.Context, one *Session) error {
 	} else if !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
+	spent, err := s.Backend.Store.SessionSpent(ctx, one.ID)
+	if err != nil {
+		return err
+	}
+	one.Spent = spending(spent)
 	latest, any, err := s.Backend.Store.LatestEvent(ctx, one.ID)
 	if err != nil || !any {
 		return err
