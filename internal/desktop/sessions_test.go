@@ -140,6 +140,7 @@ func (b *bench) answer(t *testing.T, session string) {
 }
 
 func TestTheWindowFollowsASessionFromStartToEnd(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -227,6 +228,7 @@ func TestTheWindowFollowsASessionFromStartToEnd(t *testing.T) {
 }
 
 func TestWorkspacePreviewSpeaksPlainly(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	b := newBench(t, ctx)
 	workspaces := &Workspaces{Backend: b.backend}
@@ -246,6 +248,7 @@ func TestWorkspacePreviewSpeaksPlainly(t *testing.T) {
 }
 
 func TestTheFirstMessageWaitsUntilTheProviderIsReady(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -312,6 +315,7 @@ func TestTheFirstMessageWaitsUntilTheProviderIsReady(t *testing.T) {
 }
 
 func TestAMessageThatWaitsIsTypedWhenATurnEnds(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -367,6 +371,7 @@ func TestAMessageThatWaitsIsTypedWhenATurnEnds(t *testing.T) {
 }
 
 func TestEveryListedModeIsOneTheLaunchAccepts(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -398,6 +403,7 @@ func TestEveryListedModeIsOneTheLaunchAccepts(t *testing.T) {
 }
 
 func TestTheWindowIsToldWhatAProviderAsksToDo(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -438,6 +444,7 @@ func TestTheWindowIsToldWhatAProviderAsksToDo(t *testing.T) {
 // An earlier Relay put an entry in the person's Antigravity hooks file.
 // Antigravity is ready without it, and the entry is only ever taken out.
 func TestAnEarlierHookIsOnlyEverTakenOut(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -497,6 +504,7 @@ func TestAnEarlierHookIsOnlyEverTakenOut(t *testing.T) {
 }
 
 func TestProvidersListTheModelsAndEffortsTheyTake(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -523,6 +531,7 @@ func TestProvidersListTheModelsAndEffortsTheyTake(t *testing.T) {
 }
 
 func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -582,6 +591,7 @@ func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
 }
 
 func TestNothingStartsInAFolderThePersonHasNotTrusted(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -606,6 +616,7 @@ func TestNothingStartsInAFolderThePersonHasNotTrusted(t *testing.T) {
 }
 
 func TestAStoredConversationCanMoveFromTheOldTerminalToChat(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -640,5 +651,60 @@ func TestAStoredConversationCanMoveFromTheOldTerminalToChat(t *testing.T) {
 	}
 	if _, err := b.sessions.RecoverLegacy(ctx, resumed.ID, resumed.Terminal); err == nil {
 		t.Fatal("recovery tried to replace a current host")
+	}
+}
+
+func TestSessionChangedMsTracksMessagesAndEvents(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	b := newBench(t, ctx)
+
+	// A session with no live terminal still reflects its latest stored event.
+	created := time.UnixMilli(1_797_165_000_000)
+	if err := b.backend.Store.CreateSession(ctx, storage.Session{
+		ID: "s-old", Workspace: b.workspace.ID, Provider: "claude", Title: "Older", Mode: "manual", Created: created,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	eventAt := created.Add(2 * time.Hour)
+	if _, err := b.backend.Store.Record(ctx, "s-old", events.Event{
+		Kind: events.TurnEnded, Provider: "claude", Session: "conv-1", Digest: "turn-1",
+	}, eventAt); err != nil {
+		t.Fatal(err)
+	}
+	got, err := b.sessions.current(ctx, "s-old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ChangedMs != eventAt.UnixMilli() {
+		t.Fatalf("ChangedMs with stored event = %d, want %d", got.ChangedMs, eventAt.UnixMilli())
+	}
+
+	// Messaging a session in chat immediately advances ChangedMs and emits SessionChanged.
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Active chat", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = b.hosted(t, ctx, started.ID)
+	chats := &Chats{Backend: b.backend}
+	defer chats.ServiceShutdown()
+	view, err := chats.Open(ctx, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(5 * time.Millisecond)
+	if err := chats.Send(ctx, view, "follow up"); err != nil {
+		t.Fatal(err)
+	}
+	updated := b.change(t, "ChangedMs after sending a chat message", func(s Session) bool {
+		return s.ID == started.ID && s.ChangedMs > started.ChangedMs
+	})
+	stored, err := b.backend.Store.Session(ctx, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Updated.UnixMilli() != updated.ChangedMs {
+		t.Errorf("stored Updated = %d, emitted ChangedMs = %d", stored.Updated.UnixMilli(), updated.ChangedMs)
 	}
 }

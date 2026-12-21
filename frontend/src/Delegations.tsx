@@ -10,14 +10,21 @@ import type { IconName } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State, Task } from "./state";
 
-// nested puts each worker straight after the session that delegated to it.
+// nested puts each worker straight after the session that delegated to it,
+// ordering top-level sessions by the newest activity in each group.
 // A worker whose parent has been ended stands on its own.
 export function nested(rows: Session[]): { session: Session; child: boolean }[] {
   const shown = new Set(rows.map((one) => one.id));
   const own = (one: Session) => one.parent !== "" && shown.has(one.parent);
-  return rows
+  const groups = rows
     .filter((one) => !own(one))
-    .flatMap((top) => [{ session: top, child: false }, ...rows.filter((one) => one.parent === top.id).map((session) => ({ session, child: true }))]);
+    .map((top) => {
+      const children = rows.filter((one) => one.parent === top.id);
+      const latest = children.reduce((max, one) => Math.max(max, one.changedMs), top.changedMs);
+      return { top, children, latest };
+    });
+  groups.sort((a, b) => b.latest - a.latest || b.top.createdMs - a.top.createdMs || a.top.id.localeCompare(b.top.id));
+  return groups.flatMap(({ top, children }) => [{ session: top, child: false }, ...children.map((session) => ({ session, child: true }))]);
 }
 
 // delegatedBy says who gave a worker its task, or nothing for an ordinary session.
