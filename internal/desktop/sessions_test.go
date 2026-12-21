@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/session/sessiontest"
 	"github.com/AMohamed0/relay/internal/storage"
@@ -375,7 +376,7 @@ func TestEveryListedModeIsOneTheLaunchAccepts(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
-	providers := (&Providers{Backend: b.backend}).List()
+	providers := (&Providers{Backend: b.backend}).List(ctx)
 	if len(providers) != 3 {
 		t.Fatalf("providers = %+v, want three", providers)
 	}
@@ -395,7 +396,7 @@ func TestEveryListedModeIsOneTheLaunchAccepts(t *testing.T) {
 		}
 	}
 	b.backend.Launcher.Executable = func(string) (string, error) { return "", os.ErrNotExist }
-	for _, p := range (&Providers{Backend: b.backend}).List() {
+	for _, p := range (&Providers{Backend: b.backend}).List(ctx) {
 		if p.Installed {
 			t.Errorf("%s is listed as installed when its program cannot be found", p.Name)
 		}
@@ -459,11 +460,11 @@ func TestAnEarlierHookIsOnlyEverTakenOut(t *testing.T) {
 		return Provider{}
 	}
 	file := filepath.Join(b.home, ".gemini", "config", "hooks.json")
-	if before := find(providers.List()); !before.Installed || before.Hooked {
+	if before := find(providers.List(ctx)); !before.Installed || before.Hooked {
 		t.Fatalf("with no hooks file: %+v, want Antigravity ready and nothing to take out", before)
 	}
 	// Listing never writes, and neither does disconnecting with nothing there.
-	if _, err := providers.DisconnectAntigravity(); err != nil {
+	if _, err := providers.DisconnectAntigravity(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(file); !os.IsNotExist(err) {
@@ -482,11 +483,11 @@ func TestAnEarlierHookIsOnlyEverTakenOut(t *testing.T) {
 	if err := os.WriteFile(file, []byte(earlier), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if with := find(providers.List()); !with.Installed || !with.Hooked {
+	if with := find(providers.List(ctx)); !with.Installed || !with.Hooked {
 		t.Fatalf("with the earlier entry: %+v, want it found in the person's own hooks file", with)
 	}
 	// Disconnecting takes Relay's entry out and leaves the rest of the file.
-	disconnected, err := providers.DisconnectAntigravity()
+	disconnected, err := providers.DisconnectAntigravity(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +497,7 @@ func TestAnEarlierHookIsOnlyEverTakenOut(t *testing.T) {
 	if raw, err := os.ReadFile(file); err != nil || strings.Contains(string(raw), "hook antigravity") || !strings.Contains(string(raw), "./lint.sh") {
 		t.Errorf("the hooks file holds %q, %v; want Relay's entry gone and the person's own kept", raw, err)
 	}
-	for _, p := range providers.List() {
+	for _, p := range providers.List(ctx) {
 		if p.ID != "antigravity" && p.Hooked {
 			t.Errorf("%s never had a hook of Relay's, but lists %+v", p.Name, p)
 		}
@@ -508,14 +509,28 @@ func TestProvidersListTheModelsAndEffortsTheyTake(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
-	for _, p := range (&Providers{Backend: b.backend}).List() {
-		if len(p.Models) == 0 || len(p.Efforts) == 0 {
-			t.Errorf("%s lists %d models and %d efforts, want both", p.Name, len(p.Models), len(p.Efforts))
+	// Before a tool has said what it offers, a provider lists no models,
+	// and the window offers only its default.
+	for _, p := range (&Providers{Backend: b.backend}).List(ctx) {
+		if p.Models == nil || len(p.Models) != 0 || p.DefaultModel != "" || len(p.Efforts) == 0 {
+			t.Errorf("%s lists %+v, default %q and %d efforts before its tool said; want no models and some efforts", p.Name, p.Models, p.DefaultModel, len(p.Efforts))
 		}
-		for _, m := range p.Models {
-			if m.ID == "" || m.Name == "" {
-				t.Errorf("%s lists a model without an ID or a name: %+v", p.Name, m)
-			}
+	}
+	said := models.List{Provider: "claude", Default: "claude-opus-5-5", Models: []models.Model{
+		{ID: "claude-opus-5-5", Label: "Opus 5.5", Exact: "claude-opus-5-5"},
+		{ID: "claude-fable-5-2", Label: "Fable 5.2", Exact: "claude-fable-5-2"},
+		{ID: "claude-fable-5-1", Label: "Fable 5.1", Exact: "claude-fable-5-1", Older: true},
+	}}
+	if err := b.backend.Store.SetModels(ctx, said); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range (&Providers{Backend: b.backend}).List(ctx) {
+		if p.ID != "claude" {
+			continue
+		}
+		want := []ModelOption{{ID: "claude-opus-5-5", Name: "Opus 5.5", Exact: "claude-opus-5-5"}, {ID: "claude-fable-5-2", Name: "Fable 5.2", Exact: "claude-fable-5-2"}, {ID: "claude-fable-5-1", Name: "Fable 5.1", Exact: "claude-fable-5-1", Older: true}}
+		if !slices.Equal(p.Models, want) || p.DefaultModel != "Opus 5.5" {
+			t.Errorf("Claude Code lists %+v with default %q; want the tool's own list %+v with default Opus 5.5", p.Models, p.DefaultModel, want)
 		}
 	}
 	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Think harder", Model: "opus", Effort: "high", Mode: "manual"})

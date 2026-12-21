@@ -13,6 +13,7 @@ import (
 	"slices"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -503,6 +504,8 @@ type Sink interface {
 	Report(events.Event)
 	// Usage tells of the subscription limits the provider reported.
 	Usage([]usage.Reading)
+	// Models tells of the models the provider's tool said it offers.
+	Models(models.List)
 }
 
 // Socket is where a session's host listens, in the folder Relay keeps for them.

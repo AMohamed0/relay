@@ -46,10 +46,10 @@ type tokenUsage struct {
 }
 
 type modelOption struct {
-	Model, DisplayName        string
-	Hidden                    bool
-	SupportedReasoningEfforts []struct{ ReasoningEffort string }
-	ServiceTiers              []struct{ ID, Name, Description string }
+	Model, DisplayName, Description string
+	Hidden, IsDefault               bool
+	SupportedReasoningEfforts       []struct{ ReasoningEffort string }
+	ServiceTiers                    []struct{ ID, Name, Description string }
 }
 
 type skill struct {
@@ -85,6 +85,7 @@ func (c *Chat) loadModels(cursor string, previous []modelOption) {
 		c.mu.Lock()
 		c.commands.models = all
 		c.mu.Unlock()
+		c.to.Models(modelList(all, userAgentVersion(c.version), c.now()))
 		c.publishCommands()
 	})
 }

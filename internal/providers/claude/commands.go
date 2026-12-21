@@ -62,8 +62,11 @@ func choices(values ...string) []chat.Choice {
 }
 
 type commandModel struct {
-	Value, DisplayName, ResolvedModel string
-	SupportsFastMode                  bool
+	Value, DisplayName, ResolvedModel, Description string
+	SupportsFastMode                               bool
+	// Overflow marks a version Claude Code lists apart from its current ones.
+	Overflow            bool
+	SupportsThinkingOff *bool
 }
 
 // Claude Code parses @agent- references as tokens, trimming punctuation at
@@ -153,6 +156,8 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 				c.pickers["model"] = append(c.pickers["model"], chat.Choice{ID: m.Value, Label: cmp.Or(m.DisplayName, m.Value)})
 			}
 		}
+		c.settings.models = modelList(info.Models, info.Version, c.now())
+		c.to.Models(c.settings.models)
 	}
 	sandboxState := "off"
 	if info.SandboxEnabled {

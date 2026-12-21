@@ -1,10 +1,11 @@
 package desktop
 
 import (
-	"github.com/AMohamed0/relay/internal/chat"
+	"context"
 	"path/filepath"
 
-	"github.com/AMohamed0/relay/internal/autopilot"
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/providers/codex"
@@ -21,9 +22,13 @@ type Provider struct {
 	// carries the provider's own warning, which the window shows before the
 	// person can pick it.
 	Modes []chat.Mode `json:"modes"`
-	// Models are the models Relay names for the provider. The window adds a
-	// "Default" entry of its own: an empty model is the provider's default.
+	// Models are the models the provider's own tool last said it offers, in
+	// its order and its words. The window adds a "Default" entry of its own:
+	// an empty model is the provider's default.
 	Models []ModelOption `json:"models"`
+	// DefaultModel is the tool's name for the model it starts with when
+	// given none, such as "Opus 5.5". Empty when it did not say.
+	DefaultModel string `json:"defaultModel"`
 	// Efforts are the thinking levels the provider can start at, mildest first.
 	Efforts []string `json:"efforts"`
 	// Hooked means an entry an earlier Relay wrote is still in the person's
@@ -36,6 +41,10 @@ type Provider struct {
 type ModelOption struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Exact is the full model ID, such as claude-fable-5-2.
+	Exact string `json:"exact"`
+	// Older marks a version the tool lists apart from its current ones.
+	Older bool `json:"older"`
 }
 
 // Providers lists the tools Relay knows how to start.
@@ -49,33 +58,35 @@ var catalogue = []struct {
 	Provider
 	program string
 }{
-	{Provider{ID: claude.Provider, Name: "Claude Code", Modes: claude.LaunchModes(), Models: modelsOf(claude.Provider), Efforts: claude.Efforts()}, "claude"},
-	{Provider{ID: codex.Provider, Name: "Codex", Modes: codex.LaunchModes(), Models: modelsOf(codex.Provider), Efforts: codex.Efforts()}, "codex"},
-	{Provider{ID: antigravity.Provider, Name: "Antigravity", Modes: antigravity.LaunchModes(), Models: modelsOf(antigravity.Provider), Efforts: antigravity.Efforts()}, "agy"},
+	{Provider{ID: claude.Provider, Name: "Claude Code", Modes: claude.LaunchModes(), Efforts: claude.Efforts()}, "claude"},
+	{Provider{ID: codex.Provider, Name: "Codex", Modes: codex.LaunchModes(), Efforts: codex.Efforts()}, "codex"},
+	{Provider{ID: antigravity.Provider, Name: "Antigravity", Modes: antigravity.LaunchModes(), Efforts: antigravity.Efforts()}, "agy"},
 }
 
-// modelsOf lists the models the routing names for a provider, in the order
-// the roles of work first name them. Every model in the catalogue is routed
-// for some kind of work.
-func modelsOf(provider string) []ModelOption {
-	var out []ModelOption
-	seen := map[string]bool{}
-	for _, role := range []autopilot.Role{autopilot.Plan, autopilot.Hard, autopilot.Feature, autopilot.Quick, autopilot.Review} {
-		for _, m := range autopilot.Route(role) {
-			if m.Provider == provider && !seen[m.ID] {
-				seen[m.ID] = true
-				out = append(out, ModelOption{ID: m.ID, Name: m.Name})
-			}
-		}
+// modelsOf lists the models a provider's tool last said it offers, with the
+// name of the one it starts by default. A tool not asked yet offers none.
+func (b *Backend) modelsOf(ctx context.Context, provider string) ([]ModelOption, string) {
+	out := []ModelOption{}
+	list, found, err := b.Store.Models(ctx, provider)
+	if err != nil || !found {
+		return out, ""
 	}
-	return out
+	for _, m := range list.Models {
+		out = append(out, ModelOption{ID: m.ID, Name: m.Label, Exact: m.Exact, Older: m.Older})
+	}
+	defaultName := ""
+	if m, ok := models.Find(list.Models, list.Default); ok {
+		defaultName = m.Label
+	}
+	return out, defaultName
 }
 
 // List returns every provider and whether it is installed.
-func (p *Providers) List() []Provider {
+func (p *Providers) List(ctx context.Context) []Provider {
 	out := make([]Provider, 0, len(catalogue))
 	for _, entry := range catalogue {
 		one := entry.Provider
+		one.Models, one.DefaultModel = p.Backend.modelsOf(ctx, one.ID)
 		_, err := p.Backend.Launcher.Executable(entry.program)
 		one.Installed = err == nil
 		if one.ID == antigravity.Provider {
@@ -97,9 +108,9 @@ func (p *Providers) antigravityHooks() string {
 // DisconnectAntigravity removes the entry an earlier Relay left in the
 // person's Antigravity hooks file and leaves their other hooks as they are.
 // The window calls it only when the person asks.
-func (p *Providers) DisconnectAntigravity() ([]Provider, error) {
+func (p *Providers) DisconnectAntigravity(ctx context.Context) ([]Provider, error) {
 	if err := antigravity.Remove(p.antigravityHooks()); err != nil {
 		return nil, err
 	}
-	return p.List(), nil
+	return p.List(ctx), nil
 }

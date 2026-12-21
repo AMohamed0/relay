@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Only keep the settings the picker and /status need. Other fields in a
@@ -14,6 +15,20 @@ type settings struct {
 	version, mode, style string
 	model, effort        string
 	resolved             map[string]string
+	// models is what Claude Code said it offers, with its own names for them.
+	models models.List
+}
+
+// label is Claude Code's own name for a model, such as "Fable 5.2" for
+// claude-fable-5-2 or for fable, or the model as given when it did not list it.
+func (s settings) label(model string) string {
+	if exact, ok := s.resolved[model]; ok && exact != "" {
+		model = exact
+	}
+	if m, ok := models.Find(s.models.Models, model); ok {
+		return m.Label
+	}
+	return model
 }
 
 func (c *Chat) requestSettings() error {
@@ -89,7 +104,7 @@ func (c *Chat) publishAround() {
 	var items []string
 	var modelParts []string
 	if c.statusItemOn("model") && c.settings.model != "" {
-		modelParts = append(modelParts, c.settings.model)
+		modelParts = append(modelParts, c.settings.label(c.settings.model))
 	}
 	if c.statusItemOn("effort") && c.settings.effort != "" {
 		modelParts = append(modelParts, c.settings.effort)

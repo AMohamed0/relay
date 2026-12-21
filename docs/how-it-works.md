@@ -67,7 +67,7 @@ sequenceDiagram
 
 ## Autopilot routing
 
-Fixed lists by kind of work. `--role` accepts `feature`, `quick`, `hard`, `review` or `security`.
+Fixed lists of model families by kind of work. Each family takes the newest version its provider's tool lists, so Fable means Fable 5.2 today and the next Fable once Claude Code offers it. `--role` accepts `feature`, `quick`, `hard`, `review` or `security`.
 
 | Kind | `--role` | Models (in order) | Notes |
 |---|---|---|---|

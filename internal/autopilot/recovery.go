@@ -241,6 +241,7 @@ func (e *Engine) tryRecoveryHandoff(ctx context.Context, inc storage.Incident, w
 	if err != nil {
 		return err
 	}
+	next = versioned(ctx, e.Store, next)
 	if _, err := e.Handoffs.SnapshotLocal(ctx, worker.ID, ""); err != nil {
 		return err
 	}

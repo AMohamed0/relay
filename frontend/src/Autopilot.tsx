@@ -42,7 +42,7 @@ function Chip({ model }: { model: RouteModel }) {
   return (
     <span className={"model" + (model.blocked ? " off" : model.next ? " next" : "")}>
       <Agent provider={model.provider} />
-      <b>{model.name}</b>
+      <b>{model.version || model.name}</b>
       <small className={model.low ? "amber" : undefined}>{left}</small>
     </span>
   );

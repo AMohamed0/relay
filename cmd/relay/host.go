@@ -12,6 +12,7 @@ import (
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/mcpserver"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
@@ -128,6 +129,18 @@ func host(ctx context.Context, args []string) error {
 					notify.Send(told, notify.Turn)
 				}
 			}
+		},
+		Catalogue: func(list models.List) {
+			// A session's tool speaks for its own models only.
+			from, err := store.Session(ctx, session)
+			if err != nil || from.Provider != list.Provider {
+				return
+			}
+			if err := store.SetModels(ctx, list); err != nil {
+				fmt.Fprintln(os.Stderr, "relay host:", err)
+				return
+			}
+			notify.Send(told, notify.Models)
 		},
 		Limits: func(readings []usage.Reading) {
 			// A provider speaks for its own limits only, and only while its

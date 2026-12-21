@@ -14,6 +14,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -24,6 +25,7 @@ type record struct {
 	states  []string
 	reports []events.Event
 	limits  []usage.Reading
+	models  []models.List
 }
 
 func (r *record) Put(item chat.Item) {
@@ -63,6 +65,7 @@ func (r *record) State(s chat.State) {
 }
 func (r *record) Report(e events.Event)   { r.reports = append(r.reports, e) }
 func (r *record) Usage(l []usage.Reading) { r.limits = append(r.limits, l...) }
+func (r *record) Models(l models.List)    { r.models = append(r.models, l) }
 
 // shown lists the conversation one line an item, in order.
 func (r *record) shown() []string {

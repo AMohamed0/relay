@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 const controlsRequest = "relay-control-"
@@ -24,9 +25,9 @@ func (c *Chat) changeControl(name, value string) error {
 		req = map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{"sandbox": map[string]bool{"enabled": value == "on"}}}
 	case "thinking":
 		c.mu.Lock()
-		model := strings.ToLower(c.settings.model)
+		always := alwaysThinks(c.settings)
 		c.mu.Unlock()
-		if strings.HasPrefix(model, "claude-fable") || strings.Contains(model, "-5-5") {
+		if always {
 			return errors.New("this model always uses extended thinking")
 		}
 		// A null budget restores the provider's session default.
@@ -37,6 +38,21 @@ func (c *Chat) changeControl(name, value string) error {
 		req = map[string]any{"subtype": "set_max_thinking_tokens", "max_thinking_tokens": budget}
 	}
 	return c.write(map[string]any{"type": "control_request", "request_id": controlsRequest + name + ":" + value + ":" + rand.Text(), "request": req})
+}
+
+// alwaysThinks reports whether the session's model cannot run without
+// extended thinking, as Claude Code says of each model it lists. A model it
+// did not say that of is judged by its name.
+func alwaysThinks(s settings) bool {
+	model := s.model
+	if exact, ok := s.resolved[model]; ok && exact != "" {
+		model = exact
+	}
+	if m, ok := models.Find(s.models.Models, model); ok && m.ThinkingOff != nil {
+		return !*m.ThinkingOff
+	}
+	model = strings.ToLower(model)
+	return strings.HasPrefix(model, "claude-fable") || strings.Contains(model, "-5-5")
 }
 
 func (c *Chat) controlApplied(id string, ok bool, problem string) {

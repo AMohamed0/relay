@@ -52,7 +52,9 @@ type Chat struct {
 	// pickers are read and changed only by the reader of Claude Code's output.
 	pickers map[string][]chat.Choice
 	// session settings reported by the running program, and its skill names.
-	settings   settings
+	settings settings
+	// answering is the model the last reply came from.
+	answering  string
 	skills     []string
 	agents     []string
 	agentInfos []agentInfo
@@ -537,6 +539,7 @@ func (c *Chat) read(conversation string, line []byte) {
 		if m.Local != nil && m.Parent == "" {
 			c.localCommand(m.UUID, *m.Local)
 		}
+		c.answeredBy(m)
 		c.assistant(conversation, m, line, true)
 	case "stream_event":
 		if m.Parent == "" {

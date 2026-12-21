@@ -16,6 +16,7 @@ import type { Action } from "./Slash";
 import { useModes } from "./Modes";
 import { useRewind } from "./Rewind";
 import { useVoice } from "./Voice";
+import { modelChoices } from "./models";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
 // working takes a message and keeps it for its next turn, and one that waits for an answer takes
@@ -136,7 +137,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const provider = s.providers.find((p) => p.id === session.provider);
   const controls = remote.map((cmd) => {
     if (cmd.choices?.length || cmd.name !== "model") return cmd;
-    return { ...cmd, choices: provider?.models.map((m) => ({ id: m.id, label: m.name })) };
+    return { ...cmd, choices: provider ? modelChoices(provider, false) : undefined };
   });
   const local: Action[] = [
     { name: "new", description: "Start a session in this workspace", run: actions.newSession },

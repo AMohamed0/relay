@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -32,6 +33,9 @@ type Host struct {
 	Record      func(events.Event)
 	ActiveModel func(string)
 	Limits      func([]usage.Reading)
+	// Catalogue stores the models the provider's tool said it offers. Nil
+	// means they are not kept.
+	Catalogue func(models.List)
 	// Allow says whether a connection may follow the conversation and act
 	// in it. An answer to an ask is the person's alone to give, so the app
 	// lets in the window and nothing else: least of all the provider, which
@@ -210,6 +214,13 @@ func (h *Host) Report(e events.Event) {
 func (h *Host) Usage(readings []usage.Reading) {
 	if h.Limits != nil && len(readings) > 0 {
 		h.Limits(readings)
+	}
+}
+
+// Models passes the models the provider's tool offers on to be stored.
+func (h *Host) Models(list models.List) {
+	if h.Catalogue != nil && len(list.Models) > 0 {
+		h.Catalogue(list)
 	}
 }
 
