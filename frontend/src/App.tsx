@@ -69,7 +69,8 @@ function SessionRow({ s, session, child, now }: { s: State; session: Session; ch
   const state = stateOf(session);
   const on = s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id;
   const branch = session.branch || s.repos[session.workspace]?.branch || "No branch";
-  const label = [session.title, providerName(s, session.provider), delegatedBy(s, session), states[state].name].filter(Boolean).join(" · ");
+  const update = session.update ? `Update to ${session.update} ready` : "";
+  const label = [session.title, providerName(s, session.provider), delegatedBy(s, session), states[state].name, update].filter(Boolean).join(" · ");
   return (
     <button type="button" className={"session" + (child ? " child" : "") + (on ? " on" : "")} aria-label={label} title={label} aria-current={on || undefined} onClick={() => actions.pick(session)}>
       <Agent provider={session.provider} />
@@ -77,6 +78,7 @@ function SessionRow({ s, session, child, now }: { s: State; session: Session; ch
         <b>{session.title}</b>
         <small>
           <span className="branch">{branch}</span> <span>· {since(session.changedMs, now)}</span>
+          {update && <span className="update">· update ready</span>}
         </small>
       </span>
       <StatusMark state={state} word />

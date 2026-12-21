@@ -10,6 +10,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
@@ -94,6 +95,13 @@ type Backend struct {
 	// freshened is when each workspace's main branch was last fetched, or
 	// tried, and fetched when it last worked, by workspace ID.
 	freshened, fetched sync.Map
+	// tools are the providers' programs' versions as last read. moving marks
+	// the sessions being moved to a newer program now, and moved when each
+	// was last moved.
+	tools         tools
+	moving, moved sync.Map
+	// HostShows overrides reading what a session's host shows, in tests.
+	HostShows func(ctx context.Context, session string) (chat.Snapshot, error)
 
 	activeMu      sync.RWMutex
 	activeSession string

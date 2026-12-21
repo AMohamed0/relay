@@ -422,6 +422,12 @@ func run(o Options) error {
 		log.Printf("reading the providers' models: %v", err)
 	})
 
+	// Each provider's program is asked its version now and every ten
+	// minutes, so sessions move to a newer one once they are at rest.
+	go desktop.WatchTools(app.Context(), backend, func(err error) {
+		log.Printf("reading the providers' versions: %v", err)
+	})
+
 	// Poll task-linked GitHub PRs in Go (one stream per PR, silent when GitHub is off).
 	go pullMonitor.Watch(app.Context())
 

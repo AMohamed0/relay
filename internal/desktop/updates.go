@@ -1,0 +1,194 @@
+package desktop
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/terminal"
+)
+
+const (
+	// toolsEvery is how often each provider's program is asked its version
+	// when nothing else asks: Homebrew and the tools' own updaters replace
+	// them while sessions run.
+	toolsEvery = 10 * time.Minute
+	// toolsAgain bounds how often the window coming to the front asks again.
+	toolsAgain = time.Minute
+	// moveAgain is how long a session that was moved to a newer program is
+	// left before it may be moved again, should the move not have taken.
+	moveAgain = 10 * time.Minute
+)
+
+// tools are the versions of the providers' programs as installed now.
+type tools struct {
+	mu        sync.Mutex
+	installed map[string]string
+	read      time.Time
+}
+
+// installedVersion is the version of a provider's program as last read,
+// or "" when it is not known.
+func (b *Backend) installedVersion(provider string) string {
+	b.tools.mu.Lock()
+	defer b.tools.mu.Unlock()
+	return b.tools.installed[provider]
+}
+
+// toolsRead says whether any provider's program has said its version.
+func (b *Backend) toolsRead() bool {
+	b.tools.mu.Lock()
+	defer b.tools.mu.Unlock()
+	return len(b.tools.installed) > 0
+}
+
+// stampUpdate marks a running session whose program is older than the one
+// installed now, with the installed version.
+func (b *Backend) stampUpdate(one *Session) {
+	if !one.Live || one.Ended || one.Version == "" {
+		return
+	}
+	if now := b.installedVersion(one.Provider); now != "" && now != one.Version {
+		one.Update = now
+	}
+}
+
+// readTools asks each installed provider's program its version, and reports
+// whether any is not what was read before. A program that cannot say keeps
+// what was read before.
+func readTools(ctx context.Context, b *Backend) bool {
+	read := map[string]string{}
+	for _, p := range catalogue {
+		if !b.Launcher.Installed(p.ID) {
+			continue
+		}
+		if version, err := b.Launcher.ToolVersion(ctx, p.ID); err == nil {
+			read[p.ID] = version
+		}
+	}
+	b.tools.mu.Lock()
+	defer b.tools.mu.Unlock()
+	b.tools.read = time.Now()
+	if b.tools.installed == nil {
+		b.tools.installed = map[string]string{}
+	}
+	changed := false
+	for provider, version := range read {
+		if b.tools.installed[provider] != version {
+			b.tools.installed[provider], changed = version, true
+		}
+	}
+	return changed
+}
+
+// checkTools reads the programs' versions and, when one changed, tells the
+// window which sessions run an older one and moves those at rest.
+func checkTools(ctx context.Context, b *Backend) error {
+	if !readTools(ctx, b) {
+		return nil
+	}
+	s := &Sessions{Backend: b}
+	all, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, one := range all {
+		if b.Emit != nil && one.Live {
+			b.Emit(SessionChanged, one)
+		}
+		if one.Update != "" && atRest(one.Status) {
+			s.moveOn(ctx, one.ID)
+		}
+	}
+	return nil
+}
+
+// WatchTools reads the providers' programs' versions when the app starts and
+// every ten minutes after, until the context ends.
+func WatchTools(ctx context.Context, b *Backend, failed func(error)) {
+	ticker := time.NewTicker(toolsEvery)
+	defer ticker.Stop()
+	for {
+		if err := checkTools(ctx, b); err != nil && failed != nil && ctx.Err() == nil {
+			failed(err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// CheckTools reads the providers' programs' versions again, as the window
+// asks when it comes to the front. Within a minute of the last reading it
+// does nothing.
+func (p *Providers) CheckTools(ctx context.Context) error {
+	b := p.Backend
+	b.tools.mu.Lock()
+	due := time.Since(b.tools.read) >= toolsAgain
+	b.tools.mu.Unlock()
+	if !due {
+		return nil
+	}
+	return checkTools(ctx, b)
+}
+
+// atRest says whether a program says of itself that it is idle or done.
+func atRest(status string) bool {
+	return status == chat.StatusIdle || status == chat.StatusDone
+}
+
+// moveOn starts a session's program again, carrying on its conversation,
+// when a newer version is installed and the session is at rest: nothing
+// running, nothing waiting to be answered or sent, and no background task.
+// A delegation's worker whose task still runs is left for the person, as
+// its program stopping would count as the task's worker exiting.
+func (s *Sessions) moveOn(ctx context.Context, id string) {
+	b := s.Backend
+	if _, busy := b.moving.LoadOrStore(id, struct{}{}); busy {
+		return
+	}
+	defer b.moving.Delete(id)
+	if last, ok := b.moved.Load(id); ok && time.Since(last.(time.Time)) < moveAgain {
+		return
+	}
+	one, err := s.current(ctx, id)
+	if err != nil || one.Update == "" || !atRest(one.Status) || one.Parked || one.Legacy || !one.Resumable {
+		return
+	}
+	n, err := b.Store.Session(ctx, id)
+	if err != nil || n.Prompt != "" {
+		return
+	}
+	if attempt, err := b.Store.WorkerAttempt(ctx, id); err == nil && attempt.State == storage.AttemptRunning {
+		return
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return
+	}
+	shown, err := b.hostShows(ctx, id)
+	if err != nil || !atRest(shown.State.Status) || (shown.Around != nil && (len(shown.Around.Tasks) > 0 || len(shown.Around.Queue) > 0)) {
+		return
+	}
+	client, err := terminal.Dial(ctx, b.Socket)
+	if err != nil {
+		return
+	}
+	defer client.Close()
+	// Asked once more just before: a message may have been sent meanwhile.
+	t, err := client.Get(ctx, one.Terminal)
+	if err != nil || !t.Live() || t.Status == nil || !atRest(t.Status.State) {
+		return
+	}
+	b.moved.Store(id, time.Now())
+	if _, err := client.Kill(ctx, one.Terminal); err != nil && !terminal.IsKind(err, terminal.KindNotFound) {
+		return
+	}
+	// A program that could not be started again shows as not running, with
+	// Resume, as after any exit.
+	_ = b.Launcher.Resume(ctx, id)
+	_, _ = s.tell(ctx, id)
+}

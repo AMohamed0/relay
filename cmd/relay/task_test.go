@@ -108,11 +108,12 @@ func TestAWorkerReportsThroughTheCommandWithNoWindowOpen(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	reports := "#!/bin/sh\n" +
+	// Each says a version when asked, as the real programs do.
+	reports := "#!/bin/sh\n[ \"$1\" = --version ] && { echo 0.1.0; exit 0; }\n" +
 		"'" + reporter + "' task complete 'The parser misses empty input.' >&2\n" +
 		"'" + reporter + "' task complete 'The parser misses empty input.' >&2\n" +
 		"echo reported >&2\nsleep 600\n"
-	for name, script := range map[string]string{"codex": reports, "claude": "#!/bin/sh\necho waiting\nsleep 600\n"} {
+	for name, script := range map[string]string{"codex": reports, "claude": "#!/bin/sh\n[ \"$1\" = --version ] && { echo 0.1.0; exit 0; }\necho waiting\nsleep 600\n"} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}

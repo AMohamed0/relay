@@ -395,3 +395,26 @@ func TestSlashCommandsFollowTheSession(t *testing.T) {
 		t.Fatalf("driver received %v", got)
 	}
 }
+
+func TestOpeningNoticesFollowTheEarlierConversation(t *testing.T) {
+	h := &Host{Driver: &driver{}}
+	h.Open(Item{ID: "version", Kind: KindNotice, Text: "Now on Claude Code 2.1.360, was 2.1.353", Done: true})
+	// A carried-on conversation is told first, while the provider starts.
+	h.Put(Item{ID: "u1", Kind: KindUser, Text: "Make reattach safe.", Done: true})
+	h.State(State{Status: StatusWorking})
+	if got := h.Snapshot().Items; len(got) != 1 {
+		t.Fatalf("before the provider is at rest the conversation is %+v, want the earlier message alone", got)
+	}
+	h.State(State{Status: StatusIdle})
+	h.State(State{Status: StatusDone})
+	got := h.Snapshot().Items
+	if len(got) != 2 || got[1].ID != "version" || got[1].Kind != KindNotice {
+		t.Fatalf("once at rest the conversation is %+v, want the notice once, after the earlier message", got)
+	}
+	// One that comes after the provider was at rest is added at once.
+	h.State(State{Status: StatusWorking})
+	h.Open(Item{ID: "later", Kind: KindNotice, Text: "Later", Done: true})
+	if got := h.Snapshot().Items; len(got) != 3 || got[2].ID != "later" {
+		t.Fatalf("a notice after rest left the conversation %+v, want it added at once", got)
+	}
+}

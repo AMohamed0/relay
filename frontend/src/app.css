@@ -37,6 +37,7 @@
 /* In a session's row a long branch name gives way, and its age stays in view. */
 .session .st small{display:flex;gap:.6ch}
 .session .st small .branch{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.session .st small .update{flex:none;white-space:nowrap;color:var(--blue)}
 .session .st small span:last-child{flex:none}
 
 /* In a narrow pane a long line in the message field ends in dots, not in half a letter. */

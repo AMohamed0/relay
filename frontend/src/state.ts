@@ -244,6 +244,8 @@ export async function load() {
       void refreshRepo(state.workspace);
       void freshen(state.workspace);
       void lookForVSCode();
+      // A provider's program may have been updated meanwhile.
+      void Providers.CheckTools().catch(() => undefined);
     });
     // A merged pull request moves main on.
     Events.On(RelayPullChanged, (event) => {

@@ -67,6 +67,9 @@ type Session struct {
 	// Ended is when Relay stopped expecting a terminal for the session. Zero
 	// means it has not ended.
 	Ended time.Time
+	// Version is the version of the provider's program the session's host
+	// last started. Empty means it is not known.
+	Version string
 }
 
 // CreateWorkspace stores a new workspace. A second workspace for the same
@@ -211,13 +214,13 @@ func insertSession(ctx context.Context, db interface {
 	return nil
 }
 
-const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms`
+const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms, tool_version`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var n Session
 	var created int64
 	var updated, ended sql.NullInt64
-	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended); err != nil {
+	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended, &n.Version); err != nil {
 		return Session{}, err
 	}
 	n.Created = time.UnixMilli(created)
@@ -367,6 +370,15 @@ func (s *Store) Conversation(ctx context.Context, session string) (string, error
 }
 
 // SetActiveModel records the provider's resolved choice for routing and resume.
+// SetSessionVersion records the version of the provider's program a
+// session's host has just started.
+func (s *Store) SetSessionVersion(ctx context.Context, id, version string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET tool_version = ? WHERE id = ?`, version, id); err != nil {
+		return fmt.Errorf("storage: session version: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) SetActiveModel(ctx context.Context, id, model string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE sessions SET model = ? WHERE id = ? AND model <> ? AND ended_ms IS NULL", model, id, model)
 	return err

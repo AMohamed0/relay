@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -171,9 +172,37 @@ func host(ctx context.Context, args []string) error {
 		},
 	}
 
+	go recordVersion(ctx, store, one, provider, session, *executable)
+
 	// RELAY_APP names the app's own program, as the app set it when it
 	// started this session. It is the only program the host lets in.
 	return one.Run(ctx, chats, session, os.Getenv("RELAY_APP"))
+}
+
+// recordVersion keeps the version of the program a session's host starts,
+// so the app can tell when a newer one has been installed since, and says in
+// the conversation when it is not the version the session ran before. It is
+// read beside the provider starting, which never waits for it.
+func recordVersion(ctx context.Context, store *storage.Store, one *chat.Host, provider, id, executable string) {
+	version, _ := session.Version(ctx, executable)
+	from, err := store.Session(ctx, id)
+	if err != nil {
+		return
+	}
+	if from.Version != "" && version != "" && from.Version != version {
+		one.Open(chat.Item{ID: "version:" + version, Kind: chat.KindNotice, Text: moved(provider, from.Version, version), Done: true})
+	}
+	if err := store.SetSessionVersion(ctx, id, version); err != nil {
+		fmt.Fprintln(os.Stderr, "relay host:", err)
+	}
+}
+
+// toolNames are the providers' programs as the window names them.
+var toolNames = map[string]string{claude.Provider: "Claude Code", codex.Provider: "Codex", antigravity.Provider: "Antigravity"}
+
+// moved says in the conversation that its program is now another version.
+func moved(provider, from, to string) string {
+	return fmt.Sprintf("Now on %s %s, was %s", cmp.Or(toolNames[provider], provider), to, from)
 }
 
 // setupFor returns the workspace's setup command when this session works in

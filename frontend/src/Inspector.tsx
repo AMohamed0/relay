@@ -131,6 +131,15 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
         <dl>
           <dt>Started</dt>
           <dd>{since(session.createdMs, now)} ago</dd>
+          {session.version && (
+            <>
+              <dt>Version</dt>
+              <dd className="code" title={`${providerName(s, session.provider)} ${session.version}` + (session.update ? `, moving to ${session.update} once at rest` : "")}>
+                {session.version}
+                {session.update && ` · ${session.update} ready`}
+              </dd>
+            </>
+          )}
           <dt>Branch</dt>
           <dd className="code">{session.branch || repo?.branch || "None"}</dd>
           <dt>Folder</dt>

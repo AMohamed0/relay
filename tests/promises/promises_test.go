@@ -96,6 +96,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/providers/codex/usage.go":         1, // codex app-server, for its limits
 		"internal/repo/repo.go":                     1, // git, to look
 		"internal/session/environment.go":           1, // the login shell, for its PATH
+		"internal/session/version.go":               1, // a provider's program with --version, which only prints it
 		"internal/task/task.go":                     1, // git, to make a worktree
 		"internal/terminal/core.go":                 2, // Herdr Core: its version, and its own commands
 	}
