@@ -10,6 +10,14 @@ on:
 permissions:
   contents: read
 
+# One event can start two runs for the same commit: Dependabot pushes and edits
+# the description at once. The second waits for the first instead of cancelling
+# its jobs, so neither ends with half its checks cancelled and a failed Gate.
+# A run for a newer commit still cuts the older commit's jobs short, below.
+concurrency:
+  group: ci-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: false
+
 jobs:
   title:
     name: Conventional PR title
@@ -126,55 +134,3 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
-
-  merge:
-    name: Merge when green
-    needs: [gate]
-    # Only the owner's own pull requests merge themselves, and only in a run the owner
-    # started. Drafts wait. Pull requests from forks, bots and anyone else, and runs
-    # that someone else's push or re-run started, are merged by the owner.
-    if: >-
-      !github.event.pull_request.draft &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login == github.repository_owner &&
-      github.actor == github.repository_owner &&
-      github.triggering_actor == github.repository_owner
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    concurrency:
-      group: ci-merge-${{ github.event.pull_request.number }}
-      cancel-in-progress: false
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      # This job runs no code from the pull request. It only calls the GitHub API.
-      - name: Squash-merge the tested commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          if [ "$(gh pr view "$PR" --json state --jq .state)" != "OPEN" ]; then
-            echo "::notice::This pull request is already merged or closed."
-            exit 0
-          fi
-          # The workflow token may not change workflow files, so the owner merges those.
-          files=$(gh pr diff "$PR" --name-only)
-          if grep -q '^\.github/' <<< "$files"; then
-            echo "::notice::This pull request changes what is in .github. Merge it by hand."
-            exit 0
-          fi
-          # The checks cover main as it was when they started.
-          behind=$(gh api "repos/$GH_REPO/compare/$HEAD_SHA...main" --jq .ahead_by)
-          if [ "$behind" != "0" ]; then
-            echo "::error::main has $behind newer commits. Update the branch to test against them."
-            exit 1
-          fi
-          # Merge the commit and the title that were checked, even if either changed since.
-          # GitHub's own branch cleanup skips merges made with the workflow token.
-          # The commit is the title alone. The description stays on the pull request.
-          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" \
-            --subject "$TITLE (#$PR)" --body ""

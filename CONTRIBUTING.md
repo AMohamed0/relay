@@ -37,7 +37,7 @@ A test that skips fails the run unless `tests/ci` lists it. The only ones listed
 
 `tests/promises` reads the source and fails if Relay gains a flag that removes a provider's checks, a Git command other than the ones it uses to look and to make a worktree, a new place that starts a program, a network call, or published data that is not a stand-in. Each has a list in that file. Adding to a list is how a change says it meant to.
 
-The owner's own pull request merges itself once the gate is green. It must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
+The owner's own pull request merges itself once the gate is green, through GitHub's auto-merge, which the Auto-merge workflow turns on. So does a Dependabot update to Go or npm packages that changes no major version and no package's maintainers. Either must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`, a major update, or one to GitHub Actions. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
 
 ## Rules a change must keep
 

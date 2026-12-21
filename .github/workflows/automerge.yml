@@ -1,0 +1,107 @@
+name: Auto-merge
+
+# Turns GitHub's auto-merge on for a pull request that may merge itself, and
+# off for one that may not. GitHub then squash-merges it once the Gate check
+# passes on its latest commit and it is up to date with main, as the rule on
+# main asks. Nothing here runs code from the pull request: it reads the event
+# and calls the GitHub API.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+
+permissions: {}
+
+concurrency:
+  group: automerge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  decide:
+    name: Auto-merge
+    # A pull request from a fork never merges itself.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      # Dependabot's own action reads what its pull request updates. It says
+      # nothing about a pull request holding commits Dependabot did not make.
+      - name: Read the Dependabot update
+        id: update
+        if: github.event.pull_request.user.login == 'dependabot[bot]'
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Turn auto-merge on or off
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TITLE: ${{ github.event.pull_request.title }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          OWNER: ${{ github.repository_owner }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          ECOSYSTEM: ${{ steps.update.outputs.package-ecosystem }}
+          UPDATE: ${{ steps.update.outputs.update-type }}
+          MAINTAINERS: ${{ steps.update.outputs.maintainer-changes }}
+        run: |
+          # why stays empty for a pull request that may merge itself.
+          why=""
+          if [ "$DRAFT" = "true" ]; then
+            why="it is a draft"
+          elif [ "$AUTHOR" = "$OWNER" ]; then
+            # The owner's own pull request, in a run the owner started.
+            if [ "$ACTOR" != "$OWNER" ] || [ "$TRIGGERING_ACTOR" != "$OWNER" ]; then
+              why="someone other than the owner started this run"
+            fi
+          elif [ "$AUTHOR" = "dependabot[bot]" ]; then
+            # A Go or npm update that changes no major version and no package's
+            # maintainers. A group is held back by its largest change.
+            case "$ACTOR|$TRIGGERING_ACTOR" in
+              "dependabot[bot]|dependabot[bot]" | "dependabot[bot]|$OWNER" | "$OWNER|$OWNER") ;;
+              *) why="someone other than Dependabot or the owner started this run" ;;
+            esac
+            case "$ECOSYSTEM" in
+              gomod | go_modules | npm | npm_and_yarn) ;;
+              "") why="${why:-the Dependabot action could not read it, so it may hold commits Dependabot did not make}" ;;
+              *) why="${why:-only Go and npm updates merge themselves (this one is \"$ECOSYSTEM\")}" ;;
+            esac
+            case "$UPDATE" in
+              version-update:semver-patch | version-update:semver-minor) ;;
+              *) why="${why:-it includes a major or unknown version change (\"$UPDATE\")}" ;;
+            esac
+            if [ "$MAINTAINERS" = "true" ]; then
+              why="${why:-a package it updates changed maintainers}"
+            fi
+          else
+            why="only the owner's and Dependabot's pull requests merge themselves"
+          fi
+          # The workflow token may not change workflow files, so the owner merges those.
+          if [ -z "$why" ]; then
+            files=$(gh pr diff "$PR" --name-only)
+            if grep -q '^\.github/' <<< "$files"; then
+              why="it changes what is in .github"
+            fi
+          fi
+
+          enabled=$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ -n "$why" ]; then
+            echo "::notice::This pull request does not merge itself: $why. Merge it by hand."
+            if [ "$enabled" = "true" ]; then
+              gh pr merge "$PR" --disable-auto
+            fi
+            exit 0
+          fi
+          # Turned on again, auto-merge takes the title as it is now.
+          if [ "$enabled" = "true" ]; then
+            gh pr merge "$PR" --disable-auto
+          fi
+          # The commit is the title alone. The description stays on the pull request.
+          gh pr merge "$PR" --auto --squash --match-head-commit "$HEAD_SHA" \
+            --subject "$TITLE (#$PR)" --body ""
