@@ -295,6 +295,9 @@ var migrations = []string{
 	// still acts on what a task reported.
 	`ALTER TABLE inbox ADD COLUMN cleared_ms INTEGER;
 	ALTER TABLE incidents ADD COLUMN cleared_ms INTEGER;`,
+	// When the person last interacted with a session, so recent activity stays
+	// at the top of the sidebar even after a terminal record is gone.
+	`ALTER TABLE sessions ADD COLUMN updated_ms INTEGER;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

@@ -15,6 +15,7 @@ import (
 )
 
 func TestCheckpointsNeedANextStepAndAcknowledgementsSayWhy(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -32,6 +33,7 @@ func TestCheckpointsNeedANextStepAndAcknowledgementsSayWhy(t *testing.T) {
 }
 
 func TestWorkGoesToAnotherProviderAndBackOnlyOnApproval(t *testing.T) {
+	t.Parallel()
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git is not installed")

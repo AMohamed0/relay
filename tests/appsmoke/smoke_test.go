@@ -226,7 +226,7 @@ func (p *page) until(what, expression string) {
 			p.t.Fatalf("the window never showed %s.\nSidebar: %s\nMain: %s", what,
 				p.read(`document.querySelector(".rail")?.innerText ?? ""`), p.read(`document.querySelector(".workspace")?.innerText ?? ""`))
 		}
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond)
 	}
 }
 
@@ -374,21 +374,23 @@ func build(t *testing.T, ctx context.Context) (program, reporter string) {
 			}
 			return nil
 		}
-		if err := run("../..", "make", "frontend"); err != nil {
-			builtErr = err
-			return
+		if os.Getenv("RELAY_PREBUILT_FRONTEND") == "" {
+			if err := run("../..", "make", "frontend"); err != nil {
+				builtErr = err
+				return
+			}
 		}
 		builtProgram, builtReporter = filepath.Join(dir, "appsmoke"), filepath.Join(dir, "relay")
-		if err := run(".", "go", "build", "-tags", "appsmoke,production", "-o", builtProgram, "."); err != nil {
+		if err := run(".", "go", "build", "-tags", "appsmoke,production", "-trimpath", "-o", builtProgram, "."); err != nil {
 			builtErr = err
 			return
 		}
-		if err := run("../..", "go", "build", "-o", builtReporter, "./cmd/relay"); err != nil {
+		if err := run("../..", "go", "build", "-trimpath", "-o", builtReporter, "./cmd/relay"); err != nil {
 			builtErr = err
 			return
 		}
 		// The host that runs the tests' stand-in providers.
-		if err := run(".", "go", "build", "-tags", "appsmoke", "-o", filepath.Join(dir, "standin"), "./standin"); err != nil {
+		if err := run(".", "go", "build", "-tags", "appsmoke", "-trimpath", "-o", filepath.Join(dir, "standin"), "./standin"); err != nil {
 			builtErr = err
 			return
 		}
@@ -759,7 +761,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.do(`smoke.click("Codex"); `)
 	p.until("Codex chosen", `document.querySelector('[aria-label="What should Codex work on?"]')`)
 	p.do(`smoke.fill("What should Codex work on?", "review the change"); smoke.submit(smoke.field("What should Codex work on?"))`)
-	p.until("two sessions", `smoke.text(".session b").length === 2`)
+	p.until("two sessions, newest updated at the top", `smoke.text(".session b").join() === "review the change,Reconnect test"`)
 	// The split is offered once the second session is known to the open one.
 	p.until("the split offered", `[...document.querySelectorAll("button")].some((b) => b.getAttribute("aria-label") === "Split view" || b.textContent.trim() === "Split view")`)
 	p.do(`smoke.click("Split view")`)
@@ -819,8 +821,15 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("one match", `smoke.text(".searchResult").length === 1`)
 	p.do(`document.querySelector(".searchResult").click()`)
 	p.until("the found session on screen", `document.querySelector(".crumb b").textContent === "Reconnect test" && !document.querySelector("dialog[open]")`)
-	// Coming back to a session repaints its screen from the core.
+	// Coming back to a session repaints its screen from the core without reordering the sidebar.
 	p.until("its screen again", `smoke.screen().includes("heard edit the notes")`)
+	if order := p.read(`smoke.text(".session b").join()`); order != `"review the change,Reconnect test"` {
+		t.Errorf("opening an older session reordered the sidebar to %s", order)
+	}
+	// Messaging the older session moves it to the top of the sidebar.
+	p.do(`smoke.fill("Message Claude Code in Reconnect test", "bump older session"); smoke.submit(smoke.field("Message Claude Code in Reconnect test"))`)
+	p.until("the messaged session moved to the top", `smoke.text(".session b").join() === "Reconnect test,review the change"`)
+	p.until("the reply on screen", `smoke.screen().includes("heard bump older session")`)
 
 	// The theme switches and is remembered.
 	p.do(`smoke.click("Switch theme")`)
@@ -1232,7 +1241,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 	p.do(openInbox)
 	p.until("the failure without its ended worker", `smoke.text(".event:first-child button").join("|") === "Retry|Open parent"`)
 	p.do(`smoke.click("Retry")`)
-	p.until("a new worker on the same task", `smoke.text(".session b").join() === "plan the parser,Review the parser.,Profile the importer." && document.querySelectorAll(".session.child").length === 2`)
+	p.until("a new worker on the same task", `smoke.text(".session b").join() === "plan the parser,Profile the importer.,Review the parser." && document.querySelectorAll(".session.child").length === 2`)
 	p.until("the failure settled", `smoke.text(".event:first-child button").join("|") === "Open parent"`)
 	failed, err := store.Task(ctx, strings.TrimPrefix(second[1], "RELAY_TASK="))
 	if err != nil || failed.State != storage.TaskRunning || failed.Attempt == strings.TrimPrefix(second[2], "RELAY_ATTEMPT=") {
@@ -1248,7 +1257,7 @@ func TestADelegationFromTheWindowToItsReportInTheInbox(t *testing.T) {
 		t.Errorf("the database holds %+v, %v; want the result and the failure", stored, err)
 	}
 	// Relay typed nothing but each worker's first message.
-	p.do(`[...document.querySelectorAll(".session.child")][0].click()`)
+	p.do(`[...document.querySelectorAll(".session.child")].find((row) => row.querySelector("b")?.textContent === "Review the parser.").click()`)
 	p.until("the first worker's screen again", `document.querySelector(".crumb b").textContent === "Review the parser." && smoke.screen().includes("Relay gave you this task")`)
 	var screen string
 	if err := json.Unmarshal([]byte(p.read(`smoke.screen()`)), &screen); err != nil {
@@ -1636,8 +1645,8 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.do(`smoke.answer("allow")`)
 	p.until("the approved text on the receiver's screen", `smoke.screen().includes("heard") && smoke.screen().includes("plan.md")`)
 
-	// The parked session says where its work went, takes no messages, and offers the way back.
-	p.do(`[...document.querySelectorAll(".session")][0].click()`)
+	// The parked session sits below the active receiver, says where its work went, takes no messages, and offers the way back.
+	p.do(`[...document.querySelectorAll(".session")][1].click()`)
 	p.until("the parked session", `document.querySelector(".panehead strong").textContent === "Claude Code" && smoke.text(".inspect .point p").some((line) => line.startsWith("Handed to Codex")) && smoke.button("Review return")`)
 	if held := p.read(`document.querySelector(".pane .composer textarea").disabled + "|" + document.querySelector(".pane .composer textarea").placeholder.startsWith("Parked")`); held != `"true|true"` {
 		t.Errorf("a parked session's message box is %s, want it off and saying why", held)

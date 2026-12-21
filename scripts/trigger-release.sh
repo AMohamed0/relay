@@ -4,7 +4,7 @@
 # Environment:
 #   VERSION  Optional MAJOR.MINOR.PATCH version (default: computed from commits)
 #   DRY_RUN  Set to 1 or true to plan without tagging or publishing
-#   FULL     Set to 1 or true to re-run the full Linux and Mac check suite first
+#   FULL     Set to 0 or false to skip the pre-release full Linux and Mac check suite (default: 1)
 set -eu
 
 version=${VERSION:-}
@@ -18,10 +18,10 @@ case "${DRY_RUN:-}" in
         ;;
 esac
 
-full_checks=false
+full_checks=true
 case "${FULL:-}" in
-    1|true|yes|TRUE|YES) full_checks=true ;;
-    ""|0|false|no|FALSE|NO) full_checks=false ;;
+    ""|1|true|yes|TRUE|YES) full_checks=true ;;
+    0|false|no|FALSE|NO) full_checks=false ;;
     *)
         printf 'FULL must be 1/true or 0/false, got %s\n' "$FULL" >&2
         exit 2

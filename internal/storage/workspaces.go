@@ -55,6 +55,9 @@ type Session struct {
 	// the person's own default.
 	Effort  string
 	Created time.Time
+	// Updated is when the person last messaged or interacted with the session.
+	// Zero means nothing beyond creation was recorded on the row itself.
+	Updated time.Time
 	// Ended is when Relay stopped expecting a terminal for the session. Zero
 	// means it has not ended.
 	Ended time.Time
@@ -202,16 +205,19 @@ func insertSession(ctx context.Context, db interface {
 	return nil
 }
 
-const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, ended_ms`
+const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var n Session
 	var created int64
-	var ended sql.NullInt64
-	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &ended); err != nil {
+	var updated, ended sql.NullInt64
+	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended); err != nil {
 		return Session{}, err
 	}
 	n.Created = time.UnixMilli(created)
+	if updated.Valid {
+		n.Updated = time.UnixMilli(updated.Int64)
+	}
 	if ended.Valid {
 		n.Ended = time.UnixMilli(ended.Int64)
 	}
@@ -314,6 +320,13 @@ func (s *Store) LeavePrompt(ctx context.Context, id, prompt string) (bool, error
 		}
 	}
 	return changed == 1, nil
+}
+
+// TouchSession records that a session had new activity at the given time.
+// The timestamp only moves forward.
+func (s *Store) TouchSession(ctx context.Context, id string, at time.Time) error {
+	ms := at.UnixMilli()
+	return s.changeSession(ctx, id, `UPDATE sessions SET updated_ms = CASE WHEN updated_ms IS NULL OR updated_ms < ? THEN ? ELSE updated_ms END WHERE id = ?`, ms, ms, id)
 }
 
 // EndSession records that a session is over. The first time is the one kept.

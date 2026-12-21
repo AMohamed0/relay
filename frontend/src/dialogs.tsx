@@ -6,7 +6,7 @@ import { Providers, Repositories, Workspaces } from "../bindings/github.com/AMoh
 import type { Earlier } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 import type { DiffLine } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { actions, message } from "./state";
+import { actions, byRecent, message } from "./state";
 import type { Session, State, Workspace } from "./state";
 import { StatusMark, since, states } from "./status";
 import type { StateKey } from "./status";
@@ -172,11 +172,13 @@ export function SearchDialog({ s, close }: { s: State; close: () => void }) {
   const [query, setQuery] = useState("");
   const boxRef = useRef<HTMLDivElement>(null);
   const wanted = query.trim().toLowerCase();
-  const matches = s.sessions.filter((session) => {
-    if (session.ended) return false;
-    const workspace = s.workspaces.find((w) => w.id === session.workspace)?.name ?? "";
-    return [session.title, workspace, providerName(s, session.provider)].join(" ").toLowerCase().includes(wanted);
-  });
+  const matches = s.sessions
+    .filter((session) => {
+      if (session.ended) return false;
+      const workspace = s.workspaces.find((w) => w.id === session.workspace)?.name ?? "";
+      return [session.title, workspace, providerName(s, session.provider)].join(" ").toLowerCase().includes(wanted);
+    })
+    .sort(byRecent);
   const pick = (session: Session) => {
     actions.pick(session);
     close();

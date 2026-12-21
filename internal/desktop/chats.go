@@ -208,6 +208,7 @@ func (c *Chats) Send(ctx context.Context, view, text string) error {
 		return err
 	}
 	c.remember(ctx, view, text)
+	c.touchView(ctx, view)
 	return nil
 }
 
@@ -221,10 +222,33 @@ func (c *Chats) remember(ctx context.Context, view, text string) {
 	}
 }
 
+// touch records recent interaction with a session and informs the window so
+// the sidebar moves it to the top immediately.
+func (c *Chats) touch(ctx context.Context, session string) {
+	if session == "" {
+		return
+	}
+	_ = c.Backend.Store.TouchSession(ctx, session, time.Now())
+	_, _ = (&Sessions{Backend: c.Backend}).tell(ctx, session)
+}
+
+func (c *Chats) touchView(ctx context.Context, view string) {
+	c.mu.Lock()
+	one := c.views[view]
+	c.mu.Unlock()
+	if one != nil {
+		c.touch(ctx, one.session)
+	}
+}
+
 // Slash invokes a provider command explicitly. Typed messages from the core
 // cannot enter this path, even if they start with a slash.
 func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
-	return c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args})
+	if err := c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args}); err != nil {
+		return err
+	}
+	c.touchView(ctx, view)
+	return nil
 }
 
 // Rewind takes the conversation, the files or both back to before a message
@@ -234,7 +258,11 @@ func (c *Chats) Rewind(ctx context.Context, view, item, what string) error {
 	if item == "" {
 		return errors.New("pick the message to go back to")
 	}
-	return c.submit(ctx, view, chat.Command{Op: chat.OpRewind, Ask: item, Option: what})
+	if err := c.submit(ctx, view, chat.Command{Op: chat.OpRewind, Ask: item, Option: what}); err != nil {
+		return err
+	}
+	c.touchView(ctx, view)
+	return nil
 }
 
 // Unqueue takes back a message the person sent that still waits for the
@@ -243,13 +271,27 @@ func (c *Chats) Unqueue(ctx context.Context, view, id string) error {
 	return c.submit(ctx, view, chat.Command{Op: chat.OpUnqueue, Name: id})
 }
 
+// SteerQueued sends messages waiting in the provider's queue straight into
+// the running turn instead of waiting for it to finish.
+func (c *Chats) SteerQueued(ctx context.Context, view string) error {
+	if err := c.submit(ctx, view, chat.Command{Op: chat.OpSteerQueued}); err != nil {
+		return err
+	}
+	c.touchView(ctx, view)
+	return nil
+}
+
 // Shell runs a command the person typed after "!" in the message box, the
 // way the provider's own terminal runs one. Nothing else in Relay does.
 func (c *Chats) Shell(ctx context.Context, view, command string) error {
 	if strings.TrimSpace(command) == "" {
 		return errors.New("write a command after the exclamation mark")
 	}
-	return c.submit(ctx, view, chat.Command{Op: chat.OpShell, Text: command})
+	if err := c.submit(ctx, view, chat.Command{Op: chat.OpShell, Text: command}); err != nil {
+		return err
+	}
+	c.touchView(ctx, view)
+	return nil
 }
 
 // Mode changes how much the provider may do without asking, to a mode the
@@ -309,6 +351,7 @@ func (c *Chats) SendDraft(ctx context.Context, view string, draft chat.Draft) er
 			return errors.New(problem)
 		}
 		c.Backend.remember(ctx, one.session, draft.Text)
+		c.touch(ctx, one.session)
 		return nil
 	case <-one.done:
 		return errors.New("the conversation closed before Relay could confirm delivery")
@@ -324,7 +367,13 @@ func (c *Chats) Answer(view, ask, option string, answers map[string][]string, te
 	if ask == "" {
 		return errors.New("that is not something the provider asked")
 	}
-	return c.do(view, chat.Command{Op: chat.OpAnswer, Ask: ask, Option: option, Answers: answers, Text: text})
+	if err := c.do(view, chat.Command{Op: chat.OpAnswer, Ask: ask, Option: option, Answers: answers, Text: text}); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	c.touchView(ctx, view)
+	return nil
 }
 
 // Stop ends the turn the provider is in. The provider stays.

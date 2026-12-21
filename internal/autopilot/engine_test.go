@@ -51,6 +51,7 @@ func (b *bench) steps(t *testing.T, ctx context.Context) []string {
 }
 
 func TestAutopilotHandsWorkOnWhenItsProviderRunsOut(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -107,6 +108,7 @@ func TestAutopilotHandsWorkOnWhenItsProviderRunsOut(t *testing.T) {
 // A session that may only read stays that way when its work is handed on:
 // the receiver starts in its own provider's mode for reading.
 func TestAHandoffGivesTheReceiverNoMoreThanTheSenderHad(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -135,6 +137,7 @@ func TestAHandoffGivesTheReceiverNoMoreThanTheSenderHad(t *testing.T) {
 }
 
 func TestAutopilotStopsWhenNobodyCanTakeOver(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -165,6 +168,7 @@ func TestAutopilotStopsWhenNobodyCanTakeOver(t *testing.T) {
 }
 
 func TestAFeatureThatCannotBeFinishedMovesUpOnce(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -232,6 +236,7 @@ func TestAFeatureThatCannotBeFinishedMovesUpOnce(t *testing.T) {
 }
 
 func TestQuickWorkStartsAtMediumThinking(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)

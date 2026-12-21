@@ -49,7 +49,7 @@ const shortcuts: Record<string, [string, string][]> = {
   ],
   antigravity: [
     ["/", "commands"], ["@", "file paths"], ["!", "shell command"], ["shift + tab", "cycle modes"],
-    ["enter", "send"], ["alt + m", "send into the running turn"],
+    ["enter", "send"], ["alt + m", "send now or steer the running turn"],
     ["esc", "interrupt"], ["esc esc", "clear the prompt"], ["ctrl + c", "interrupt, or clear the prompt"],
     ["shift + enter", "new line"], ["alt + enter", "new line"], ["ctrl + j", "new line"], ["\\ enter", "new line"],
     ["up, down", "earlier prompts"], ["alt + up", "take back the last queued message"], ["f5, /voice, /record", "voice dictation"],
@@ -251,6 +251,44 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   // A draft that starts with "!" is a shell command, as in the providers' terminals.
   const shell = text.startsWith("!") && !attachments.length;
   const canSteer = !shell && doing.status === "working" && (session.provider === "codex" || session.provider === "antigravity");
+  const canSteerQueued = session.provider === "antigravity" && canSteer && !!around?.queue?.length;
+
+  async function steerQueued() {
+    if (!canSteerQueued || busy || held || !view) return;
+    setBusy(true);
+    setProblem("");
+    onSent();
+    try {
+      await Chats.SteerQueued(view);
+    } catch (error) {
+      setProblem(message(error));
+    } finally {
+      setBusy(false);
+      field.current?.focus();
+    }
+  }
+
+  function steerNow() {
+    if (textRef.current.trim() || attachmentsRef.current.length) void send("steer");
+    else if (canSteerQueued) void steerQueued();
+  }
+
+  const steerNowRef = useRef(steerNow);
+  steerNowRef.current = steerNow;
+
+  // Option+M sends Antigravity's draft or queued messages straight into the
+  // running turn even when focus moved out of the composer box.
+  useEffect(() => {
+    if (!focused || session.provider !== "antigravity" || !canSteer) return;
+    const onWindowKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.code !== "KeyM") return;
+      if (event.target === field.current || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      steerNowRef.current();
+    };
+    window.addEventListener("keydown", onWindowKey);
+    return () => window.removeEventListener("keydown", onWindowKey);
+  }, [focused, session.provider, canSteer]);
 
   // send passes the draft on. While Codex works, a message is steered into
   // the running turn or queued behind it, as its terminal does with Enter
@@ -381,9 +419,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       if (effort && next) void Chats.Slash(view, "effort", next.id).catch((error) => setProblem(message(error)));
       return done();
     }
-    if (provider === "antigravity" && event.altKey && event.code === "KeyM" && canSteer) {
-      // Alt+M sends into the running turn in place of waiting for it.
-      void send("steer");
+    if (provider === "antigravity" && event.altKey && !event.metaKey && !event.ctrlKey && event.code === "KeyM" && canSteer) {
+      // Option+M sends the draft or queued messages straight into the running turn.
+      steerNow();
       return done();
     }
     if (event.key === "ArrowUp" && event.altKey && !event.metaKey && !event.ctrlKey && around?.queue?.length) {
@@ -512,7 +550,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       )}
       {!!around?.queue?.length && (
         <div className="queued" role="group" aria-label={around.queueTitle || "Queued messages"}>
-          <p>{around.queueTitle || "Queued messages"}</p>
+          <p>{around.queueTitle || "Queued messages"}{canSteerQueued ? " · Option+M to send now" : ""}</p>
           <ul>
             {around.queue.map((waiting) => (
               <li key={waiting.id}>
@@ -567,7 +605,17 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           <Icon name="mic" />
         </button>
         {draft.picker}
-        {canSteer && <button type="button" className="line steer" title={session.provider === "codex" ? "Steer the running turn (Return). Tab queues the message behind it" : "Steer the running turn (Option+M)"} disabled={cannotSend} onClick={() => void send("steer")}>Steer</button>}
+        {canSteer && (
+          <button
+            type="button"
+            className="line steer"
+            title={session.provider === "codex" ? "Steer the running turn (Return). Tab queues the message behind it" : "Send draft or queued messages now (Option+M)"}
+            disabled={session.provider === "antigravity" && canSteerQueued && !drafting ? (!!held || busy || !view) : cannotSend}
+            onClick={steerNow}
+          >
+            Steer
+          </button>
+        )}
         <button type="submit" className="solid send" aria-label="Send" disabled={cannotSend}>
           <Icon name="up" width={2.2} />
         </button>

@@ -121,6 +121,7 @@ func (b *bench) started(t *testing.T, ctx context.Context, made storage.Task) []
 }
 
 func TestAutopilotGivesWorkToTheFirstModelWithRoom(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -163,6 +164,7 @@ func TestAutopilotGivesWorkToTheFirstModelWithRoom(t *testing.T) {
 }
 
 func TestAutopilotStopsRatherThanGuess(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)

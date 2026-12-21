@@ -45,13 +45,14 @@ jobs:
       code: ${{ steps.files.outputs.code }}
       workflows: ${{ steps.files.outputs.workflows }}
       mac_build: ${{ steps.files.outputs.mac_build }}
-      mac_window: ${{ steps.files.outputs.mac_window }}
     steps:
       # Decide which jobs and Mac steps this pull request needs. A pull request
       # that changes only docs, or only docs and .github, skips static analysis,
       # Go tests and Mac, and runs the fast privacy check on published files.
       # Changes to how those jobs run (checks.yml and the setup action) still
       # run them, since that is the only way to see the changed jobs work.
+      # Pull requests build and verify the signed Mac app without driving the
+      # slow real-window suite; releases and manual runs run window-ci.
       - name: Look at the files
         id: files
         env:
@@ -65,11 +66,9 @@ jobs:
           workflows_re='^(\.github/|scripts/)'
           github_re='^\.github/'
           runner_re='^\.github/(workflows/checks\.yml$|actions/)'
-          window_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|tests/appsmoke/|tests/wailsproof/|tests/ci/skips-window\.txt$|scripts/ci-test\.sh$|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
-          build_re='^build/'
+          mac_re='^(frontend/|cmd/relay-desktop/|cmd/relay/|internal/app/|internal/desktop/|build/|Makefile$|go\.(mod|sum)$|\.github/workflows/checks\.yml$|\.github/actions/setup/)'
           code=false
           workflows=false
-          mac_window=false
           mac_build=false
           rest=$(grep -vE "$docs_re" <<< "$files" | grep -vE "$github_re" || true)
           if [ -n "$rest" ] || grep -qE "$runner_re" <<< "$files"; then
@@ -78,16 +77,12 @@ jobs:
           if grep -qE "$workflows_re" <<< "$files"; then
             workflows=true
           fi
-          if grep -qE "$window_re" <<< "$files"; then
-            mac_window=true
-            mac_build=true
-          elif grep -qE "$build_re" <<< "$files"; then
+          if grep -qE "$mac_re" <<< "$files"; then
             mac_build=true
           fi
           {
             echo "code=$code"
             echo "workflows=$workflows"
-            echo "mac_window=$mac_window"
             echo "mac_build=$mac_build"
           } >> "$GITHUB_OUTPUT"
 
@@ -99,7 +94,7 @@ jobs:
       code: ${{ needs.changes.outputs.code == 'true' }}
       workflows: ${{ needs.changes.outputs.workflows == 'true' }}
       mac_build: ${{ needs.changes.outputs.mac_build == 'true' }}
-      mac_window: ${{ needs.changes.outputs.mac_window == 'true' }}
+      mac_window: false
 
   gate:
     name: Gate

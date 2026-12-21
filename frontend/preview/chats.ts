@@ -443,6 +443,7 @@ export function conversations(host: Host) {
 
   const service = {
     Unqueue: async (_view: string, _id: string) => {},
+    SteerQueued: async (_view: string) => {},
     // Going back: the message and everything after it leave the conversation.
     Rewind: async (view: string, item: string, way: string) => {
       const session = views.get(view);

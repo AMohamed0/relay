@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/handoff"
 	"github.com/AMohamed0/relay/internal/storage"
@@ -217,6 +218,7 @@ func (h *Handoffs) Approve(ctx context.Context, id string) (Session, error) {
 		return Session{}, errors.New(say(err))
 	}
 	sessions := &Sessions{Backend: h.Backend}
+	_ = h.Backend.Store.TouchSession(ctx, done.Receiver, time.Now())
 	if _, err := sessions.tell(ctx, done.Sender); err != nil {
 		return Session{}, err
 	}

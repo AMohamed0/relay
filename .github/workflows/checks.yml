@@ -1,11 +1,8 @@
 name: Checks
 
-# The checks themselves. Every pull request runs them through CI, main runs
-# them again each night, and a release runs them once more before it tags.
-#
-# Linux does everything it can: its runners start at once. A Mac is asked only
-# for what needs one, because GitHub has few of them and a job can wait a long
-# time, or be given up on, before it gets one.
+# The checks themselves. Pull requests run the fast Linux suite and the signed
+# Mac app build through CI. Releases (and manual runs) run the full Linux and
+# Mac suite, including real-window tests, before anything is tagged or shipped.
 on:
   workflow_call:
     inputs:
@@ -25,10 +22,6 @@ on:
         description: Drive the real window on a Mac with make window-ci.
         type: boolean
         default: true
-  schedule:
-    # Every night, to catch what no pull request caused: a new Herdr Core, a
-    # new runner image, a newly published vulnerability.
-    - cron: "17 9 * * *"
   workflow_dispatch:
 
 permissions:
@@ -107,27 +100,29 @@ jobs:
           shellcheck scripts/*.sh
           zizmor --offline .github
 
-  static:
-    name: Static analysis
+  static-go:
+    name: Static analysis (Go)
     if: inputs.code != false
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up the build tools
+      - name: Set up Go
         uses: ./.github/actions/setup
 
-      - name: Format, vet and type checks
-        run: make check
-
-      - name: The module files are tidy and what they name is unchanged
-        run: |
-          go mod tidy -diff
-          go mod verify
+      - name: Cache golangci-lint
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/golangci-lint
+            ~/.local/bin/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ runner.arch }}-2.15.0-${{ hashFiles('go.sum', '.golangci.yml') }}
+          restore-keys: |
+            golangci-lint-${{ runner.os }}-${{ runner.arch }}-2.15.0-
 
       # Dependabot does not track this pin. Raise the version with its checksum.
       - name: Install golangci-lint
@@ -135,58 +130,217 @@ jobs:
           VERSION: 2.15.0
           SHA256: 9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
         run: |
-          cd "$RUNNER_TEMP"
-          curl -fsSLo golangci-lint.tar.gz \
-            "https://github.com/golangci/golangci-lint/releases/download/v$VERSION/golangci-lint-$VERSION-linux-amd64.tar.gz"
-          echo "$SHA256  golangci-lint.tar.gz" | sha256sum -c -
-          tar -xzf golangci-lint.tar.gz
-          echo "$RUNNER_TEMP/golangci-lint-$VERSION-linux-amd64" >> "$GITHUB_PATH"
+          if [ ! -x "$HOME/.local/bin/golangci-lint" ]; then
+            cd "$RUNNER_TEMP"
+            curl -fsSLo golangci-lint.tar.gz \
+              "https://github.com/golangci/golangci-lint/releases/download/v$VERSION/golangci-lint-$VERSION-linux-amd64.tar.gz"
+            echo "$SHA256  golangci-lint.tar.gz" | sha256sum -c -
+            tar -xzf golangci-lint.tar.gz
+            mkdir -p "$HOME/.local/bin"
+            mv "golangci-lint-$VERSION-linux-amd64/golangci-lint" "$HOME/.local/bin/golangci-lint"
+          fi
 
-      - name: Deeper static analysis
+      # golangci-lint runs govet alongside errcheck, staticcheck, gosec, and the rest.
+      # Wails' purego build tag lets Linux analyze desktop packages without GTK headers.
+      - name: Format, tidy, verify and lint
         run: |
-          golangci-lint version
-          golangci-lint config verify
-          golangci-lint run ./...
+          test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+          go mod tidy -diff
+          go mod verify
+          "$HOME/.local/bin/golangci-lint" version
+          "$HOME/.local/bin/golangci-lint" config verify
+          "$HOME/.local/bin/golangci-lint" run --build-tags=purego ./...
 
-      # Fails only for a vulnerability in code Relay actually calls.
-      - name: Known vulnerabilities in the Go code
-        env:
-          VERSION: v1.10.0
-        run: go run "golang.org/x/vuln/cmd/govulncheck@$VERSION" ./...
-
-      - name: Known vulnerabilities in the window's packages
-        run: |
-          (cd frontend && npm audit --audit-level=high)
-          (cd tests/wailsproof/frontend && npm audit --package-lock-only --audit-level=high)
-
-  test:
-    name: Tests
+  vet-go:
+    name: Tagged vet (Go)
     if: inputs.code != false
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Set up the build tools
+      - name: Set up Go
+        uses: ./.github/actions/setup
+
+      - name: Vet tagged window test packages
+        run: |
+          go vet -tags purego,wailsproof ./tests/wailsproof/ & p1=$!
+          go vet -tags purego,appsmoke ./tests/appsmoke/ & p2=$!
+          s1=0; wait "$p1" || s1=$?
+          s2=0; wait "$p2" || s2=$?
+          test "$s1" -eq 0 && test "$s2" -eq 0
+
+  vuln-go:
+    name: Vulnerability check (Go)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: ./.github/actions/setup
+
+      - name: Cache govulncheck
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/go/bin/govulncheck
+          key: govulncheck-${{ runner.os }}-${{ runner.arch }}-v1.10.0
+
+      # Fails only for a vulnerability in code Relay actually calls.
+      - name: Known vulnerabilities in the Go code
+        env:
+          GOVULNCHECK_VERSION: v1.10.0
+          GOFLAGS: -tags=purego
+        run: |
+          govulncheck="$(go env GOPATH)/bin/govulncheck"
+          if [ ! -x "$govulncheck" ]; then
+            go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+          fi
+          "$govulncheck" ./...
+
+  static-frontend:
+    name: Static analysis (Frontend)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Wails' purego build tag generates identical bindings on Linux with no GTK headers.
+      - name: Set up Go, Node and Wails
+        uses: ./.github/actions/setup
+        with:
+          node: "true"
+          wails: "true"
+
+      - name: Generate bindings, typecheck, preview and audit
+        run: |
+          GOFLAGS=-tags=purego make bindings
+          make frontend/node_modules/.package-lock.json
+          (cd frontend && npx tsc)
+          (cd frontend && npm run preview >/dev/null)
+          (cd frontend && npm audit --audit-level=high)
+          (cd tests/wailsproof/frontend && npm audit --package-lock-only --audit-level=high)
+
+  test-autopilot:
+    name: Tests (autopilot)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go and Herdr Core
         uses: ./.github/actions/setup
         with:
           herdr-core: "true"
+          cache-scope: "test"
 
-      # Under the race detector, in shuffled order, with real sessions in a
-      # real Herdr Core. A test that skips fails the run unless tests/ci lists
-      # it: the ones listed need a provider signed in to an account, or a Mac.
-      - name: Test
-        run: PATH="$HOME/.local/bin:$PATH" make test-ci SKIPS=tests/ci/skips-test-linux.txt
+      - name: Test autopilot package
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on ./internal/autopilot
+
+  test-cli:
+    name: Tests (cli)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go and Herdr Core
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+          cache-scope: "test"
+
+      - name: Test relay CLI package
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on ./cmd/relay
+
+  test-core:
+    name: Tests (core)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Core packages do not import Wails, so Linux needs no GTK headers, Node, or wails3 here.
+      - name: Set up Go and Herdr Core
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+          cache-scope: "test"
+
+      - name: Test core packages
+        run: |
+          pkgs=$(go list ./... | grep -Ev '/(cmd/relay|cmd/relay-desktop|internal/app|internal/autopilot|internal/desktop|tests/appsmoke|tests/delegation|tests/roundtrip|tests/wailsproof)$')
+          # shellcheck disable=SC2086
+          PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -race -count=1 -shuffle=on $pkgs
+
+  test-desktop:
+    name: Tests (desktop)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go and Herdr Core
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+          cache-scope: "test"
+
+      - name: Test desktop packages
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -tags purego -race -count=1 -shuffle=on ./internal/app ./internal/desktop
+
+  test-integration:
+    name: Tests (integration)
+    if: inputs.code != false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go and Herdr Core
+        uses: ./.github/actions/setup
+        with:
+          herdr-core: "true"
+          cache-scope: "test"
+
+      - name: Test delegation and roundtrip integration packages
+        run: PATH="$HOME/.local/bin:$PATH" sh scripts/ci-test.sh tests/ci/skips-test-linux.txt -tags purego -race -count=1 -shuffle=on ./tests/delegation ./tests/roundtrip
 
   mac:
     name: Mac build and window tests
-    # What needs a Mac: the real app driven through its window, and the build
-    # with its signature. Nightly runs stay on Linux; releases and manual runs
-    # run every test here on a Mac.
-    if: github.event_name != 'schedule' && (inputs.mac_build != false || inputs.mac_window != false)
+    # One Mac runner per run. Pull requests build and verify the signed app;
+    # releases and manual runs also drive the real window and full Mac tests.
+    if: inputs.mac_build != false || inputs.mac_window != false
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -198,24 +352,38 @@ jobs:
       - name: Set up the build tools
         uses: ./.github/actions/setup
         with:
-          herdr-core: ${{ (inputs.mac_window != false || github.event_name != 'pull_request') && 'true' || 'false' }}
+          node: "true"
+          wails: "true"
+          herdr-core: ${{ (inputs.mac_window != false || github.event_name == 'workflow_dispatch') && 'true' || 'false' }}
+
+      - name: Build the window pages once
+        if: inputs.mac_window != false
+        run: make frontend
 
       # The real app, hidden, driven from first launch to a finished session
       # with stand-in providers.
       - name: Drive the real window
         if: inputs.mac_window != false
+        env:
+          RELAY_PREBUILT_FRONTEND: "1"
         run: make window-ci
 
       - name: Every test, on a Mac
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         run: |
           make check
           make test-ci
 
       - name: Build the app from this checkout
         if: inputs.mac_build != false
+        env:
+          PREBUILT_FRONTEND: ${{ inputs.mac_window != false }}
         run: |
-          make app
+          if [ "$PREBUILT_FRONTEND" = "true" ]; then
+            make app-only
+          else
+            make app
+          fi
           if grep -q '__VERSION__' bin/Relay.app/Contents/Info.plist; then
             echo "::error::Info.plist version was not stamped."
             exit 1

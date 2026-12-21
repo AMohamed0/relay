@@ -14,7 +14,7 @@ endif
 WAILS := $(shell go env GOPATH)/bin/wails3
 APP := bin/Relay.app
 
-.PHONY: help app run check test window test-ci window-ci bindings frontend preview release clean
+.PHONY: help app app-only run check test window test-ci window-ci bindings frontend preview release clean
 
 help: ## Show this list
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | sed -E 's/^([a-z-]+):.*## (.*)/  make \1\t\2/'
@@ -33,11 +33,15 @@ frontend: bindings frontend/node_modules/.package-lock.json ## Check and build t
 preview: frontend/node_modules/.package-lock.json ## Build the window with demo data into frontend/dist-preview, for a browser
 	cd frontend && npm run preview
 
-app: frontend ## Build bin/Relay.app
+app: frontend app-only ## Build bin/Relay.app
+
+app-only:
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Helpers $(APP)/Contents/Resources
-	go build -tags production -trimpath -o $(APP)/Contents/MacOS/Relay ./cmd/relay-desktop
-	go build -trimpath -o $(APP)/Contents/Helpers/relay ./cmd/relay
+	@go build -tags production -trimpath -o $(APP)/Contents/MacOS/Relay ./cmd/relay-desktop & p1=$$!; \
+	go build -trimpath -o $(APP)/Contents/Helpers/relay ./cmd/relay & p2=$$!; \
+	s1=0; wait $$p1 || s1=$$?; s2=0; wait $$p2 || s2=$$?; \
+	test $$s1 -eq 0 && test $$s2 -eq 0
 	@version=$$(sh scripts/release.sh app-version); \
 	sed "s/__VERSION__/$$version/g" build/Info.plist > $(APP)/Contents/Info.plist
 	cp frontend/assets/icon/Relay.icns $(APP)/Contents/Resources/Relay.icns

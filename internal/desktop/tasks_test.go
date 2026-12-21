@@ -69,6 +69,7 @@ func (b *bench) reports(t *testing.T, ctx context.Context, worker Session, kind 
 }
 
 func TestTheWindowDelegatesATaskAndReadsItsReport(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, tasks, parent := delegating(t, ctx)
@@ -155,6 +156,7 @@ func TestTheWindowDelegatesATaskAndReadsItsReport(t *testing.T) {
 }
 
 func TestADelegationThatCannotBeMadeIsRefusedInPlainWords(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	_, tasks, parent := delegating(t, ctx)
@@ -181,6 +183,7 @@ func TestADelegationThatCannotBeMadeIsRefusedInPlainWords(t *testing.T) {
 }
 
 func TestAWritingWorkerIsShownInItsOwnWorktree(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, tasks, parent := delegating(t, ctx)
@@ -222,6 +225,7 @@ func TestAWritingWorkerIsShownInItsOwnWorktree(t *testing.T) {
 }
 
 func TestAFailedTaskCanBeRetriedOnceItsWorkerHasGone(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, tasks, parent := delegating(t, ctx)
@@ -267,6 +271,7 @@ func TestAFailedTaskCanBeRetriedOnceItsWorkerHasGone(t *testing.T) {
 }
 
 func TestARequestToDelegateWaitsForApproval(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)

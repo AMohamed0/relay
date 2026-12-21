@@ -87,6 +87,7 @@ func (b *bench) inbox(t *testing.T, ctx context.Context) []string {
 }
 
 func TestAFinishedFeatureIsReviewedByAnotherModel(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b, engine := reviewing(t, ctx)
@@ -158,6 +159,7 @@ func TestAFinishedFeatureIsReviewedByAnotherModel(t *testing.T) {
 }
 
 func TestFindingsGoBackAndTwoFailedRoundsMoveTheFeatureUp(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	b, engine := reviewing(t, ctx)
@@ -245,6 +247,7 @@ func TestFindingsGoBackAndTwoFailedRoundsMoveTheFeatureUp(t *testing.T) {
 }
 
 func TestFindingsWaitForAnImplementerThatIsInATurn(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b, engine := reviewing(t, ctx)
@@ -269,6 +272,7 @@ func TestFindingsWaitForAnImplementerThatIsInATurn(t *testing.T) {
 }
 
 func TestFindingsStartANewAttemptWhenTheImplementerHasGone(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b, engine := reviewing(t, ctx)
@@ -323,6 +327,7 @@ func TestFindingsStartANewAttemptWhenTheImplementerHasGone(t *testing.T) {
 }
 
 func TestAReviewWaitsForAModelThatDidNotWriteTheChange(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -357,6 +362,7 @@ func TestAReviewWaitsForAModelThatDidNotWriteTheChange(t *testing.T) {
 }
 
 func TestAReviewThatCannotBeDoneStopsTheLoop(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	b, engine := reviewing(t, ctx)

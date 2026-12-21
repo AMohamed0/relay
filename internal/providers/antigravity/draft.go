@@ -150,6 +150,36 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	return nil
 }
 
+// SteerQueued sends all queued messages straight into the active turn instead
+// of waiting for the turn to end.
+func (c *Chat) SteerQueued() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stdin == nil {
+		return errGone
+	}
+	if c.menu.changing {
+		return errChanging
+	}
+	if !c.ready || c.turn == nil || c.turn.stopping || len(c.asks) > 0 {
+		return errors.New("you can steer only while Antigravity is working and has no unanswered request")
+	}
+	if len(c.queue) == 0 {
+		return errors.New("there are no queued messages to send")
+	}
+	for len(c.queue) > 0 {
+		d := c.queue[0]
+		if err := c.dispatch(d); err != nil {
+			c.publishAround()
+			return err
+		}
+		c.queue[0] = chat.Draft{}
+		c.queue = c.queue[1:]
+	}
+	c.publishAround()
+	return nil
+}
+
 func (c *Chat) advance() {
 	for c.ready && c.turn == nil && len(c.queue) > 0 {
 		d := c.queue[0]

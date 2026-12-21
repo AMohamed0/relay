@@ -110,3 +110,37 @@ func TestConversationIsTheOneTheProviderLastNamed(t *testing.T) {
 		t.Errorf("after another provider's report: %q, %v; want c-new still", got, err)
 	}
 }
+
+func TestTouchSessionUpdatesMonotonicallyAndSurvivesReopening(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relay.db")
+	ctx := context.Background()
+	at := time.UnixMilli(1_797_165_000_000)
+	first := open(t, path)
+	if err := first.CreateWorkspace(ctx, Workspace{ID: "w-1", Name: "Work", Path: "/work", Created: at}); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.CreateSession(ctx, Session{ID: "s-1", Workspace: "w-1", Provider: "claude", Title: "Fix", Mode: "manual", Created: at}); err != nil {
+		t.Fatal(err)
+	}
+	newer := at.Add(5 * time.Minute)
+	if err := first.TouchSession(ctx, "s-1", newer); err != nil {
+		t.Fatal(err)
+	}
+	// An earlier timestamp must never move the recorded update backwards.
+	if err := first.TouchSession(ctx, "s-1", at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.TouchSession(ctx, "missing", newer); !errors.Is(err, ErrNotFound) {
+		t.Errorf("touching a missing session: %v, want ErrNotFound", err)
+	}
+	first.Close()
+
+	second := open(t, path)
+	got, err := second.Session(ctx, "s-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Updated.Equal(newer) {
+		t.Errorf("Updated = %v, want %v", got.Updated, newer)
+	}
+}

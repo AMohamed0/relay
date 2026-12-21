@@ -71,7 +71,7 @@ func TestSessionChangeReachesTypeScriptTyped(t *testing.T) {
 	}
 	run("frontend", "npm", "run", "build")
 	program := filepath.Join(t.TempDir(), "wailsproof")
-	run(".", "go", "build", "-tags", "wailsproof,production", "-o", program, ".")
+	run(".", "go", "build", "-tags", "wailsproof,production", "-trimpath", "-o", program, ".")
 
 	client := core.Dial(ctx, t)
 	defer client.Close()

@@ -1,7 +1,8 @@
 name: Release
 
 # Only the owner may release from main. Dry runs build the same archive
-# without publishing it. Pass full_checks=true to repeat the PR checks.
+# without publishing it. The full Linux and Mac check suite (including real-window
+# tests) runs before publishing by default so no broken window can ship.
 on:
   workflow_dispatch:
     inputs:
@@ -16,10 +17,10 @@ on:
         required: false
         default: false
       full_checks:
-        description: Re-run the full Linux and Mac check suite before publishing.
+        description: Run the full Linux and Mac check suite (including window tests) before publishing.
         type: boolean
         required: false
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -116,6 +117,10 @@ jobs:
 
       - name: Set up the build tools
         uses: ./.github/actions/setup
+        with:
+          node: "true"
+          wails: "true"
+          use-cache: "false"
 
       - name: Build and package Relay
         env:

@@ -50,8 +50,9 @@ type Session struct {
 	Reason   string `json:"reason"`
 	ExitCode *int   `json:"exitCode"`
 	Signal   *int   `json:"signal"`
-	// ChangedMs is when the session last changed state: its status word, its
-	// program ending, or failing those its start.
+	// ChangedMs is when the session last had activity: a message sent to it,
+	// its status changing, a provider report, its program ending, or failing
+	// those its start.
 	ChangedMs int64 `json:"changedMs"`
 	// Resumable means the provider has named its conversation, so a program
 	// that has gone can carry on where it left off.
@@ -74,9 +75,13 @@ type Session struct {
 
 // picture joins a stored session with its terminal, if it has one.
 func picture(n storage.Session, t *terminal.Terminal) Session {
+	changed := n.Created.UnixMilli()
+	if !n.Updated.IsZero() {
+		changed = max(changed, n.Updated.UnixMilli())
+	}
 	s := Session{
 		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Effort: n.Effort, Mode: n.Mode,
-		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: n.Created.UnixMilli(),
+		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed,
 	}
 	if t == nil {
 		return s
@@ -365,6 +370,7 @@ func (s *Sessions) Resume(ctx context.Context, id string) (Session, error) {
 		}
 		return Session{}, err
 	}
+	_ = s.Backend.Store.TouchSession(ctx, id, time.Now())
 	return s.current(ctx, id)
 }
 
@@ -373,6 +379,7 @@ func (s *Sessions) RecoverLegacy(ctx context.Context, id, address string) (Sessi
 	if err := s.Backend.Launcher.RecoverLegacy(ctx, id, address); err != nil {
 		return Session{}, err
 	}
+	_ = s.Backend.Store.TouchSession(ctx, id, time.Now())
 	return s.tell(ctx, id)
 }
 
@@ -382,6 +389,7 @@ func (s *Sessions) Restart(ctx context.Context, id string) (Session, error) {
 	if err := s.Backend.Launcher.Restart(ctx, id); err != nil {
 		return Session{}, err
 	}
+	_ = s.Backend.Store.TouchSession(ctx, id, time.Now())
 	return s.current(ctx, id)
 }
 
@@ -434,6 +442,8 @@ func (s *Sessions) Send(ctx context.Context, id, text string) error {
 		}
 		return err
 	}
+	_ = s.Backend.Store.TouchSession(ctx, id, time.Now())
+	_, _ = s.tell(ctx, id)
 	return nil
 }
 
@@ -469,6 +479,7 @@ func (s *Sessions) reported(ctx context.Context, one *Session) error {
 	if err != nil || !any {
 		return err
 	}
+	one.ChangedMs = max(one.ChangedMs, latest.Received.UnixMilli())
 	one.Resumable = latest.Session != ""
 	// Only the newest report counts: once anything follows a request for
 	// approval, that request has been answered.

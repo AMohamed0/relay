@@ -202,6 +202,7 @@ func milestone(next string) Milestone {
 }
 
 func TestAnAssembledCheckpointSaysWhatIsGitsAndWhatIsOld(t *testing.T) {
+	t.Parallel()
 	now := repo.State{Repository: true, Branch: "fix/recovery", Revision: "9f8e7d", Files: []repo.File{
 		{Path: "session.go", Kind: "modified", Added: 9, Removed: 1}, {Path: "session_test.go", Kind: "untracked", Added: 32},
 	}}
@@ -272,6 +273,7 @@ func sameCheckpoint(a, b storage.Checkpoint) bool {
 }
 
 func TestSavingACheckpointReadsTheRestFromGit(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -337,6 +339,7 @@ func TestSavingACheckpointReadsTheRestFromGit(t *testing.T) {
 }
 
 func TestAPreviewHoldsTheExactTextAndMovesNothing(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -426,6 +429,7 @@ To read an earlier checkpoint in full, run '/Applications/Relay.app/Contents/Hel
 }
 
 func TestApprovalStartsTheNewSessionAsTheOnlyWriter(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -515,6 +519,7 @@ func TestApprovalStartsTheNewSessionAsTheOnlyWriter(t *testing.T) {
 }
 
 func TestAPreviewGoesStaleWhenTheWorkChangesBeforeApproval(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -593,6 +598,7 @@ func TestAPreviewGoesStaleWhenTheWorkChangesBeforeApproval(t *testing.T) {
 }
 
 func TestApprovalChangesNothingUnlessTheWriterIsShownToHaveStopped(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -676,6 +682,7 @@ func TestApprovalChangesNothingUnlessTheWriterIsShownToHaveStopped(t *testing.T)
 }
 
 func TestAReturnTellsTheSessionWhatItHasNotSeen(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -810,6 +817,7 @@ func TestAReturnTellsTheSessionWhatItHasNotSeen(t *testing.T) {
 // A receiver is told who decided. Autopilot's handoff never claims that a
 // person approved it, and a person cannot approve one in Autopilot's name.
 func TestTheReceiverIsToldWhetherAPersonOrAutopilotDecided(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
@@ -840,6 +848,7 @@ func TestTheReceiverIsToldWhetherAPersonOrAutopilotDecided(t *testing.T) {
 }
 
 func TestOnlyManualPreviewsIncludeGeneratedSummaries(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	b := newBench(t, ctx)
 	s := b.start(t, ctx, "claude", "Recover sessions")
@@ -869,6 +878,7 @@ func TestOnlyManualPreviewsIncludeGeneratedSummaries(t *testing.T) {
 }
 
 func TestCodexFullAccessRequiresManualConfirmation(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	b := newBench(t, ctx)
 	main := b.start(t, ctx, "claude", "Permissions")
@@ -895,6 +905,7 @@ func TestCodexFullAccessRequiresManualConfirmation(t *testing.T) {
 // work. The receiver runs there as its one writer, and the sender can no
 // longer be started in it.
 func TestAHandoffCarriesASessionsOwnFolder(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)

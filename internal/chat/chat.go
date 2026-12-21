@@ -443,15 +443,16 @@ type Append struct {
 
 // Operations a listener may ask for.
 const (
-	OpSend      = "send"
-	OpDraft     = "draft"
-	OpSlash     = "slash"
-	OpMode      = "mode"
-	OpShell     = "shell"
-	OpUnqueue   = "unqueue"
-	OpRewind    = "rewind"
-	OpAnswer    = "answer"
-	OpInterrupt = "interrupt"
+	OpSend        = "send"
+	OpDraft       = "draft"
+	OpSlash       = "slash"
+	OpMode        = "mode"
+	OpShell       = "shell"
+	OpUnqueue     = "unqueue"
+	OpSteerQueued = "steer_queued"
+	OpRewind      = "rewind"
+	OpAnswer      = "answer"
+	OpInterrupt   = "interrupt"
 )
 
 // Command is what the person does in the window. Relay passes it on as it

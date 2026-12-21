@@ -131,9 +131,15 @@ export function message(error: unknown): string {
   return text.replace(/^(Error: )+/, "");
 }
 
-// Open sessions are the ones the person has not ended, oldest first.
+// byRecent orders sessions by most recent activity first, then newest created,
+// then ID so ties never jump around.
+export function byRecent(a: Session, b: Session): number {
+  return b.changedMs - a.changedMs || b.createdMs - a.createdMs || a.id.localeCompare(b.id);
+}
+
+// Open sessions are the ones the person has not ended, most recently updated first.
 export function sessionsIn(s: State, workspace: string): Session[] {
-  return s.sessions.filter((one) => one.workspace === workspace && !one.ended);
+  return s.sessions.filter((one) => one.workspace === workspace && !one.ended).sort(byRecent);
 }
 
 export function placeOf(s: State, workspace: string | null): Place {
@@ -364,9 +370,9 @@ export const actions = {
     const ended = await Sessions.End(id);
     merge(ended);
     const remaining = sessionsIn(state, ended.workspace);
-    // The window moves on to a session that is still open, if the workspace has one.
+    // The window moves on to the most recently used open session, if the workspace has one.
     if (placeOf(state, ended.workspace).active === id) {
-      place(ended.workspace, { active: remaining.at(-1)?.id ?? null, split: false });
+      place(ended.workspace, { active: remaining[0]?.id ?? null, split: false });
     } else if (remaining.length < 2 && placeOf(state, ended.workspace).split) {
       place(ended.workspace, { split: false });
     }
