@@ -145,7 +145,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 
 | Boundary | Reality |
 |---|---|
-| **Sessions run as you** | Every program Relay starts runs under your macOS account with whatever its provider's mode allows. A worker in an editing mode can delete files in its worktree and run Git if its provider lets it. Relay's rules govern Relay, not the provider. |
+| **Sessions run as you** | Every program Relay starts runs under your macOS account with whatever its provider's mode allows. It reads your own settings folders, so tools such as `gh` find your sign-in. A worker in an editing mode can delete files in its worktree and run Git if its provider lets it. Relay's rules govern Relay, not the provider. |
 | **Sessions can reach Relay** | Sessions receive Relay's database and socket paths so they can report. Relay checks that a report comes from the worker it is about, and a session's conversation lets in only Relay's own window, but nothing stops a process running as you from going around either. Do not treat sessions as isolated from each other. |
 | **Opening a folder runs Git** | Read-only checks switch off `core.fsmonitor`, hooks (`core.hooksPath=/dev/null`), external diff tools and text converters. A repository's clean filter can still run, and making a worktree for a writing worker runs the folder's checkout hook. Open only folders you trust. |
 | **Cross-session text** | Review findings are typed into the implementing session, and handoffs carry checkpoint text. Treat cross-session text like any other text a model reads. |
