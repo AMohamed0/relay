@@ -13,9 +13,11 @@ on:
 
 permissions: {}
 
+# Runs for one pull request take turns, so the newest event has the last word.
+# One cancelled in the middle would show as a failed check.
 concurrency:
   group: automerge-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   decide:
