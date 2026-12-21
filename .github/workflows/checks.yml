@@ -42,9 +42,6 @@ jobs:
     if: inputs.code == false
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: ci-docs-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,9 +62,6 @@ jobs:
     if: inputs.workflows != false
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: ci-workflows-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -117,9 +111,6 @@ jobs:
     if: inputs.code != false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    concurrency:
-      group: ci-static-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,9 +163,6 @@ jobs:
     if: inputs.code != false
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    concurrency:
-      group: ci-test-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -200,9 +188,6 @@ jobs:
     if: github.event_name != 'schedule' && (inputs.mac_build != false || inputs.mac_window != false)
     runs-on: macos-26
     timeout-minutes: 45
-    concurrency:
-      group: ci-mac-${{ github.event.pull_request.number || github.run_id }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -5,47 +5,24 @@ on:
   pull_request:
     branches:
       - main
-    types: [opened, edited, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review]
 
 permissions:
   contents: read
 
-# One event can start two runs for the same commit: Dependabot pushes and edits
-# the description at once. The second waits for the first instead of cancelling
-# its jobs, so neither ends with half its checks cancelled and a failed Gate.
-# A run for a newer commit still cuts the older commit's jobs short, below.
+# One run at a time per pull request. A new commit cancels the run for the
+# older one, whose result no longer counts. Other events wait their turn, since
+# they are for the same commit and cancelling would leave it a failed Gate.
+# The title is checked in title.yml, so that editing it starts no run here.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-  cancel-in-progress: false
+  group: ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 jobs:
-  title:
-    name: Conventional PR title
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    concurrency:
-      group: ci-title-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    steps:
-      # The title becomes the squash commit, and a release reads it to work out
-      # the next version. No code from the pull request runs here.
-      - name: Check the title
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        run: |
-          pattern='^(feat|fix|perf|refactor|docs|test|chore|ci|build|revert)(\([a-z0-9][a-z0-9 ,./-]*\))?!?: [^ ].*$'
-          if ! grep -Eq "$pattern" <<< "$TITLE"; then
-            echo "::error::The title must be a Conventional Commit, such as 'fix: keep the sidebar clear of the window buttons'."
-            exit 1
-          fi
-
   dependencies:
     name: Dependency review
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: ci-dependencies-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -124,7 +101,7 @@ jobs:
     # The one result the rule on main asks for. It runs even when a job before
     # it failed, so that a failure is a red result and never a missing one.
     if: always()
-    needs: [title, dependencies, changes, checks]
+    needs: [dependencies, changes, checks]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

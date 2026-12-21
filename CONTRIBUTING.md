@@ -22,7 +22,7 @@ You need what the [README](README.md#requirements) lists, and the build tools un
 
 ## What a pull request goes through
 
-`main` changes only through pull requests, and each one must pass the gate. The gate is one required result made of these checks, run by GitHub Actions with read-only access and no account credentials:
+`main` changes only through pull requests, and each one must pass the title check and the gate, the one required result made of the other checks. All run on GitHub Actions with read-only access and no account credentials. A new commit cancels the run for the one before it:
 
 | Check | What it does |
 |---|---|
