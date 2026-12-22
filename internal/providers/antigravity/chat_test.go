@@ -140,6 +140,7 @@ func resting(t *testing.T, made int) (*Chat, *record, *bytes.Buffer) {
 	c, told, typed := began(t, Launch{Mode: "accept-edits"})
 	clear(c.calls)
 	c.greeted, c.ready, c.session, c.last = true, true, conversation, made
+	c.rest = chat.State{Status: chat.StatusIdle}
 	typed.Reset()
 	return c, told, typed
 }

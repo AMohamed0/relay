@@ -234,7 +234,7 @@ func (s *Sessions) moveOn(ctx context.Context, id string) {
 		return
 	}
 	shown, err := b.hostShows(ctx, id)
-	if err != nil || !atRest(shown.State.Status) || (shown.Around != nil && (len(shown.Around.Tasks) > 0 || len(shown.Around.Queue) > 0)) {
+	if err != nil || !atRest(shown.State.Status) || shown.State.Background || (shown.Around != nil && (len(shown.Around.Tasks) > 0 || len(shown.Around.Queue) > 0)) {
 		return
 	}
 	client, err := terminal.Dial(ctx, b.Socket)

@@ -79,8 +79,6 @@ func (c *Chat) formAnswer(p approval, a chat.Command) error {
 		return err
 	}
 	c.settle(a.Ask, said)
-	if len(c.asks) == 0 {
-		c.to.State(chat.State{Status: chat.StatusWorking})
-	}
+	c.resume()
 	return nil
 }

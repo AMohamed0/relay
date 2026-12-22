@@ -120,9 +120,16 @@ func TestASessionAtRestMovesToANewerProgram(t *testing.T) {
 		t.Fatalf("a session with a background task was moved: %+v", now)
 	}
 
+	// So does something its last turn left running that is no task the host lists.
+	shows.Around, shows.State.Background = nil, true
+	b.sessions.moveOn(ctx, one.ID)
+	if now, _ := b.sessions.current(ctx, one.ID); now.Terminal != ready.Terminal {
+		t.Fatalf("a session that is still at work was moved: %+v", now)
+	}
+
 	// With nothing running, it still stays while the person uses it: on
 	// screen, or off it only lately.
-	shows.Around = nil
+	shows.State.Background = false
 	b.backend.quiet = time.Hour
 	b.sessions.Showing([]string{one.ID})
 	b.sessions.moveOn(ctx, one.ID)

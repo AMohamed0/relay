@@ -73,6 +73,8 @@ type Chat struct {
 	inputs promptCapabilities
 	// turn is the prompt agy is working on. Nil means it is at rest.
 	turn *turn
+	// rest is the state agy was last in with no turn open.
+	rest chat.State
 	// forked means the conversation to carry on has been copied already.
 	forked bool
 	// running is the context agy runs in. A command the person typed is
@@ -569,7 +571,7 @@ func (c *Chat) configure(step int) {
 	default:
 		c.ready = true
 		c.publish()
-		c.to.State(chat.State{Status: chat.StatusIdle})
+		c.rested(chat.State{Status: chat.StatusIdle})
 		// A message sent while the session was opening is sent now.
 		c.advance()
 	}
@@ -587,7 +589,45 @@ func (c *Chat) unsent() {
 	}
 	c.queue = nil
 	c.publishAround()
-	c.to.State(signedOut)
+	c.rested(signedOut)
+}
+
+// rested says agy is at rest, and how.
+func (c *Chat) rested(s chat.State) {
+	c.rest = s
+	c.to.State(s)
+}
+
+// resume says what agy is doing once it waits for no answer. A side question
+// asks for approval with no turn open, so agy may be back at rest.
+func (c *Chat) resume() {
+	switch {
+	case len(c.asks) > 0:
+	case c.turn != nil:
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	case len(c.steps) > 0:
+		c.to.State(chat.State{Status: chat.StatusDone, Background: true})
+	default:
+		c.to.State(c.rest)
+	}
+}
+
+// stirred says agy did something with no turn open: a command outlived its
+// turn, or agy goes on by itself. It never says when it is through, so once
+// no step runs the host is told so each time, and it calls the session
+// finished when nothing more has come for a moment.
+func (c *Chat) stirred() {
+	if c.recalling || !c.ready || c.turn != nil {
+		return
+	}
+	c.rest = chat.State{Status: chat.StatusDone}
+	if len(c.asks) > 0 {
+		return
+	}
+	c.to.State(chat.State{Status: chat.StatusDone, Background: true})
+	if len(c.steps) == 0 {
+		c.to.State(c.rest)
+	}
 }
 
 // unsigned reports whether a request failed because nobody is signed in.
@@ -614,7 +654,7 @@ func (c *Chat) stop() error {
 	}{c.session}})
 	if len(c.asks) > 0 {
 		c.dismiss()
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.resume()
 	}
 	return err
 }
@@ -695,9 +735,7 @@ func (c *Chat) Answer(a chat.Command) error {
 			c.notice("Antigravity did not receive what to do differently. "+err.Error(), true)
 		}
 	}
-	if len(c.asks) == 0 {
-		c.to.State(chat.State{Status: chat.StatusWorking})
-	}
+	c.resume()
 	return nil
 }
 
@@ -801,8 +839,8 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 	if json.Unmarshal(raw, &u) != nil || u.Content.Type != "text" || u.Content.Text == "" {
 		return
 	}
-	if !c.recalling && c.ready && c.turn == nil && kind == chat.KindText {
-		c.to.State(chat.State{Status: chat.StatusWorking})
+	if kind == chat.KindText {
+		c.stirred()
 	}
 	// agy 1.5.30 gives the person's messages no ID and tells each in one
 	// piece, so two in a row are two messages.
@@ -930,9 +968,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	tool := c.shown(*known)
 	c.trackSubagentAndTasks(*known, &tool)
 	if !running && live {
-		if c.ready && c.turn == nil {
-			c.to.State(chat.State{Status: chat.StatusWorking})
-		}
+		c.stirred()
 		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Digest: digest(line)})
 	}
 	if running && tool.Equal(known.told) {
@@ -955,6 +991,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 			kind = events.ToolFailed
 		}
 		c.to.Report(events.Event{Kind: kind, Provider: Provider, Session: c.session, ToolUse: u.ID, Digest: digest(line)})
+		c.stirred()
 	}
 }
 
@@ -1450,7 +1487,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		// agy already displayed its warning as the final assistant message.
 		event.Kind, event.Detail = events.TurnFailed, "Individual quota reached"
 		c.to.Report(event)
-		c.to.State(chat.State{Status: chat.StatusDone})
+		c.rested(chat.State{Status: chat.StatusDone})
 		return
 	case failed != nil || text != "":
 		if failed != nil {
@@ -1463,7 +1500,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		event.Kind, event.Detail = events.TurnFailed, text
 		c.to.Report(event)
 		if event.QuotaRejected() {
-			c.to.State(chat.State{Status: chat.StatusDone})
+			c.rested(chat.State{Status: chat.StatusDone})
 			return
 		}
 		if failed != nil && unsigned(failed) {
@@ -1474,7 +1511,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		event.Kind, event.Result = events.TurnEnded, strings.TrimSpace(turn.said)
 		c.to.Report(event)
 	}
-	c.to.State(chat.State{Status: chat.StatusDone})
+	c.rested(chat.State{Status: chat.StatusDone})
 	// A message that waited for this turn is sent now.
 	c.advance()
 }

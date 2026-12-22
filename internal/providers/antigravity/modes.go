@@ -124,7 +124,6 @@ func (c *Chat) SetMode(id string) error {
 // person switches a running session into Skip permissions. The caller holds
 // the lock.
 func (c *Chat) approvePending() {
-	settled := false
 	for _, id := range slices.Sorted(maps.Keys(c.asks)) {
 		req := c.asks[id]
 		if req.form != nil || req.allow == "" {
@@ -136,10 +135,7 @@ func (c *Chat) approvePending() {
 			continue
 		}
 		c.settle(id, "Allowed (Skip permissions)")
-		settled = true
-	}
-	if settled && len(c.asks) == 0 {
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.resume()
 	}
 }
 
