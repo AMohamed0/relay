@@ -2,6 +2,8 @@ package codex
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
@@ -11,6 +13,7 @@ import (
 const (
 	optionAllow  = "allow"
 	optionAlways = "always"
+	optionSaved  = "saved"
 	optionAmend  = "amend"
 	optionHost   = "allowhost"
 	optionBlock  = "blockhost"
@@ -135,9 +138,75 @@ var older = []chat.Option{
 	{ID: optionCancel, Label: "No, and tell Codex what to do differently", Style: chat.StyleDeny, Key: "n"},
 }
 
+// toolCall is what Codex says, beside the form, of a tool of an MCP server it
+// wants to run. It asks for the person's word with a form that has no fields.
+type toolCall struct {
+	Kind      string                     `json:"codex_approval_kind"`
+	Persist   json.RawMessage            `json:"persist"`
+	Tool      string                     `json:"tool_name"`
+	Connector string                     `json:"connector_name"`
+	Params    map[string]json.RawMessage `json:"tool_params"`
+	Shown     []struct {
+		Name  string          `json:"display_name"`
+		Value json.RawMessage `json:"value"`
+	} `json:"tool_params_display"`
+}
+
+// given lists what the tool would be given, a line each, by the names Codex
+// shows for it when it has them.
+func (t toolCall) given() string {
+	var lines []string
+	add := func(name string, value json.RawMessage) {
+		text := string(value)
+		_ = json.Unmarshal(value, &text)
+		lines = append(lines, name+": "+text)
+	}
+	for _, one := range t.Shown {
+		add(one.Name, one.Value)
+	}
+	if len(lines) == 0 {
+		for _, name := range slices.Sorted(maps.Keys(t.Params)) {
+			add(name, t.Params[name])
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// remembers says whether Codex offers to keep a yes for as long as named. It
+// names one length of time, or lists them.
+func (t toolCall) remembers(long string) bool {
+	var one string
+	var all []string
+	if json.Unmarshal(t.Persist, &one) != nil {
+		_ = json.Unmarshal(t.Persist, &all)
+	}
+	return one == long || slices.Contains(all, long)
+}
+
+// answers are those Codex's terminal gives for the tool, with the reply each
+// one stands for.
+func (t toolCall) answers() ([]chat.Option, map[string]json.RawMessage) {
+	options := []chat.Option{{ID: optionAllow, Label: "Allow", Hint: "Run the tool and continue", Style: chat.StyleAllow, Default: true}}
+	wire := map[string]json.RawMessage{
+		optionAllow:  json.RawMessage(`{"action":"accept","content":null,"_meta":null}`),
+		optionCancel: json.RawMessage(`{"action":"cancel","content":null,"_meta":{"codex_approval_cancellation_reason":"user"}}`),
+	}
+	if t.remembers("session") {
+		options = append(options, chat.Option{ID: optionAlways, Label: "Allow for this session", Hint: "Run the tool and remember this choice for this session", Style: chat.StyleAlways})
+		wire[optionAlways] = json.RawMessage(`{"action":"accept","content":null,"_meta":{"persist":"session"}}`)
+	}
+	if t.remembers("always") {
+		options = append(options, chat.Option{ID: optionSaved, Label: "Always allow", Hint: "Run the tool and remember this choice for future tool calls", Style: chat.StyleAlways})
+		wire[optionSaved] = json.RawMessage(`{"action":"accept","content":null,"_meta":{"persist":"always"}}`)
+	}
+	return append(options, chat.Option{ID: optionCancel, Label: "Cancel", Hint: "Cancel this tool call", Style: chat.StyleDeny}), wire
+}
+
 // elicitation takes in a form or a link an MCP server asks the person to
-// fill in or open, through Codex. A form Relay can lay out is asked as
-// questions; a link is shown with the server's message. Anything else is
+// fill in or open, through Codex, and Codex's own request to run a tool of
+// such a server. A form Relay can lay out is asked as questions; a link is
+// shown with the server's message, and a tool with what it would be given
+// and the answers Codex offers. Anything else is
 // turned down at once, so that the server and Codex do not wait on an
 // answer that will never come, and the person is told.
 func (c *Chat) elicitation(m message, line []byte) {
@@ -149,11 +218,16 @@ func (c *Chat) elicitation(m message, line []byte) {
 		Message string     `json:"message"`
 		URL     string     `json:"url"`
 		Schema  *chat.Form `json:"requestedSchema"`
+		// Meta is anything the server likes, so it is read apart.
+		Meta json.RawMessage `json:"_meta"`
 	}
 	if json.Unmarshal(m.Params, &p) != nil {
 		c.refuse(m)
 		return
 	}
+	var tool toolCall
+	_ = json.Unmarshal(p.Meta, &tool)
+	name := "mcp_elicitation"
 	waiting := request{id: m.ID, method: m.Method, labels: map[string]string{}}
 	ask := chat.Ask{Kind: chat.AskQuestion, Title: "Has a question from " + p.Server, Detail: p.Message}
 	switch {
@@ -164,6 +238,11 @@ func (c *Chat) elicitation(m message, line []byte) {
 			{ID: "decline", Label: "Decline and continue", Style: chat.StyleDeny},
 			{ID: "cancel", Label: "Cancel this request", Style: chat.StyleDeny},
 		}
+	case p.Mode == "form" && p.Schema != nil && tool.Kind == "mcp_tool_call" && len(p.Schema.Properties)+len(p.Schema.Required) == 0:
+		name = "mcp__" + p.Server + "__" + tool.Tool
+		ask.Kind, ask.Title, ask.Detail = chat.AskPermission, "Asks before using "+firstText(tool.Connector, p.Server), p.Server+": "+tool.Tool
+		ask.Note, ask.Prompt = tool.given(), p.Message
+		ask.Options, waiting.wire = tool.answers()
 	case p.Mode == "form" && p.Schema != nil:
 		ask.Questions = p.Schema.Questions(p.Message)
 		waiting.form, waiting.asked = p.Schema, &chat.Ask{Questions: ask.Questions}
@@ -176,7 +255,7 @@ func (c *Chat) elicitation(m message, line []byte) {
 	for _, o := range ask.Options {
 		waiting.labels[o.ID] = o.Label
 	}
-	c.put(m, waiting, ask, p.Thread, p.Turn, "mcp_elicitation", "", line)
+	c.put(m, waiting, ask, p.Thread, p.Turn, name, "", line)
 }
 
 // secure says a link is a web address over HTTPS, the only kind shown.
