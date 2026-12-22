@@ -137,7 +137,7 @@ export function Side({ s, comparison, session, open }: { s: State; comparison: C
         changed.map((file) => (
           <button type="button" className="file" key={file.path} title={"Show changes in " + file.path} onClick={() => open({ kind: "diff", workspace: session.workspace, path: file.path, session: session.id, opener: session.id })}>
             <Icon name="file" />
-            <span className="name">{file.path}</span>
+            <span className="name"><bdi>{file.path}</bdi></span>
             <span className="gap" />
             <span className="green">+{file.added}</span>
             <span className="red">−{file.removed}</span>

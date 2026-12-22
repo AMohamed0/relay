@@ -957,6 +957,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("its own folder turned off", `document.querySelector(".start .ownfolder input")?.checked === false && smoke.text(".start .ownfolder small").some((line) => line.startsWith("Edits land in your checkout"))`)
 	p.do(`smoke.fill("What should Claude Code work on?", "tidy the plan"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the session with its branch", `smoke.text(".session.on small").some((line) => line.startsWith("feat/import ·"))`)
+	p.until("the changed files folded away", `smoke.text(".inspect .fold").some((line) => line.includes("1 file")) && !document.querySelector(".inspect button.file")`)
+	p.do(`document.querySelector(".inspect .fold").click()`)
 	p.until("the changed file in the inspector", `smoke.text(".inspect button.file").some((line) => line.includes("plan.md") && line.includes("+1") && line.includes("−1"))`)
 	p.do(`document.querySelector(".inspect button.file").click()`)
 	p.until("the file's diff", `smoke.text("dialog[open] .diff .plus").some((line) => line.includes("second line, revised")) && smoke.text("dialog[open] .diff .minus").length === 1`)

@@ -126,6 +126,7 @@ const providers = [
 
 const repos: Record<string, { repository: boolean; branch: string; files: { path: string; kind: string; added: number; removed: number }[] }> = {
   w1: { repository: true, branch: "feat/session-recovery", files: [
+    { path: ".github/workflows/ci.yml", kind: "modified", added: 10, removed: 0 },
     { path: "internal/session/session.go", kind: "modified", added: 9, removed: 1 },
     { path: "internal/session/session_test.go", kind: "modified", added: 32, removed: 0 },
     { path: "docs/recovery.md", kind: "untracked", added: 18, removed: 0 },

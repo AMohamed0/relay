@@ -70,7 +70,7 @@ If an earlier version of Relay connected Antigravity, select it on the New sessi
 |---|---|
 | **Workspaces** | Open an existing folder in place or create a new one. Removing it from Relay never touches disk. |
 | **Live sessions** | Relay draws each conversation itself: messages, tool steps with their output, the provider's thinking, approvals and questions. The provider's own screen is never shown. Providers stay alive in Herdr Core after you quit; exited sessions resume the same conversation. |
-| **Git changes** | Inspector lists files changed since the last commit with diffs, and opens a session's folder or one file in VS Code. A session in its own folder shows how far it is behind main, and Update from main asks its agent to merge main in. Writing workers stay in their own worktree, separate from this list. |
+| **Git changes** | Inspector lists files changed since the last commit with diffs, in a list you can fold away, and opens a session's folder or one file in VS Code. A session in its own folder shows how far it is behind main, and Update from main asks its agent to merge main in. Writing workers stay in their own worktree, separate from this list. |
 | **Pull requests** | Inspector shows the branch's open GitHub PR with its review decision, mergeable state and CI checks. On by default; switch it off in Settings. |
 | **Updates** | Settings and the Relay menu check GitHub for a newer release when you ask. Nothing is checked in the background. |
 | **Session helpers** | Optional and off by default: auto-title sessions and draft checkpoint summaries, using a provider you pick in Settings. |
