@@ -95,9 +95,12 @@ func (c *Chat) modes(current string) chat.Modes {
 // is what the window shows.
 func (c *Chat) SetMode(id string) error {
 	c.mu.Lock()
-	offered := c.modes(c.mode)
+	offered := slices.ContainsFunc(c.modes(c.mode).Options, func(m chat.Mode) bool { return m.ID == id })
+	if offered {
+		c.picked = id
+	}
 	c.mu.Unlock()
-	if !slices.ContainsFunc(offered.Options, func(m chat.Mode) bool { return m.ID == id }) {
+	if !offered {
 		return errors.New("Claude Code has no permission mode named " + id)
 	}
 	return c.write(map[string]any{
@@ -106,23 +109,31 @@ func (c *Chat) SetMode(id string) error {
 	})
 }
 
-// moded takes in the permission mode Claude Code says it is in.
+// moded takes in the permission mode Claude Code says it is in, which it
+// repeats at the start of every turn. As in its terminal, a change to
+// bypassPermissions that the person made says yes to what waits. Nothing else
+// does: what Claude Code asks in that mode, it asks because of a rule of the
+// person's or a safety check, and only they answer it.
 func (c *Chat) moded(mode string) {
 	if mode == "" {
 		return
 	}
 	c.mu.Lock()
 	changed := c.mode != mode
+	bypassed := changed && mode == skipping && c.picked == skipping
+	if mode == c.picked {
+		c.picked = ""
+	}
 	c.mode = mode
 	modes := c.modes(mode)
 	var pending []struct {
 		key string
 		req request
 	}
-	if mode == skipping {
+	if bypassed {
 		for _, key := range slices.Sorted(maps.Keys(c.asks)) {
 			req := c.asks[key]
-			if req.form != nil || req.tool == "AskUserQuestion" || req.tool == "ExitPlanMode" {
+			if req.held {
 				continue
 			}
 			pending = append(pending, struct {
@@ -160,6 +171,9 @@ func (c *Chat) moded(mode string) {
 // is told in its own words, and the mode shown stays the one it is in.
 func (c *Chat) modeAnswer(id string, ok bool, raw json.RawMessage, problem string) {
 	if !ok {
+		c.mu.Lock()
+		c.picked = ""
+		c.mu.Unlock()
 		text := "Claude Code did not change the permission mode."
 		if problem = strings.TrimSpace(problem); problem != "" {
 			text = "Claude Code did not change the permission mode: " + problem

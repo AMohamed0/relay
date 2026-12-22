@@ -84,8 +84,9 @@ type Chat struct {
 	// another. A turn it begins by itself, such as when a background task it
 	// started finishes, comes with no message to say so: its reply does.
 	resting bool
-	// mode is the permission mode Claude Code last said it is in.
-	mode string
+	// mode is the permission mode Claude Code last said it is in, and picked
+	// the one the person asked for that it has not changed to yet.
+	mode, picked string
 	// running is the context Claude Code runs in. A command the person
 	// typed is stopped with it.
 	running context.Context
@@ -127,6 +128,8 @@ type request struct {
 	// subagent, and labels how each remembering answer reads.
 	main   bool
 	labels map[string]string
+	// held says the request needs the person whatever the permission mode.
+	held bool
 	// rules are what Claude Code offered to remember, already limited to
 	// this session.
 	rules []json.RawMessage
@@ -441,6 +444,12 @@ func (c *Chat) Answer(a chat.Command) error {
 		if found {
 			response = map[string]any{"behavior": "allow", "updatedInput": asked.input, "updatedPermissions": []json.RawMessage{offer}}
 			said = asked.labels[a.Option]
+			var o offered
+			if json.Unmarshal(offer, &o) == nil && o.Type == "setMode" {
+				c.mu.Lock()
+				c.picked = o.Mode
+				c.mu.Unlock()
+			}
 			break
 		}
 		c.mu.Lock()
@@ -861,6 +870,9 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		Why         string            `json:"decision_reason"`
 		NoRule      bool              `json:"suppress_always_allow_rule"`
 		DefaultNo   bool              `json:"default_to_no"`
+		Because     string            `json:"decision_reason_type"`
+		Safety      *bool             `json:"classifier_approvable"`
+		Person      bool              `json:"requires_user_interaction"`
 	}
 	if json.Unmarshal(m.Request, &r) != nil {
 		return
@@ -953,6 +965,10 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		waiting.labels[o.ID] = o.Label
 	}
 	waiting.kind = state.Kind
+	// The person's own ask rules and hooks, and Claude Code's safety checks,
+	// ask in every mode, and so do a question and a plan.
+	waiting.held = r.Tool == "AskUserQuestion" || r.Tool == "ExitPlanMode" || r.Person || r.Safety != nil ||
+		slices.Contains([]string{"rule", "hook", "safetyCheck", "classifier"}, r.Because)
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
 	c.mu.Lock()
 	c.asks[id], c.shown[id] = waiting, item

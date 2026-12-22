@@ -106,3 +106,45 @@ func TestATurnEndedByAPlainNoIsStoppedNotFailed(t *testing.T) {
 		t.Errorf("a turn that failed after a no with a reason says %q", notice.Text)
 	}
 }
+
+// In Bypass permissions Claude Code still asks where a rule of the person's
+// or a safety check says so. Only the person's own change to that mode says
+// yes to what waited before it: a turn that begins in it, or a change they
+// did not make, answers nothing.
+func TestOnlyThePersonsOwnChangeToBypassAnswersWhatWaits(t *testing.T) {
+	mode := func(name string) []byte {
+		return []byte(`{"type":"system","subtype":"init","permissionMode":"` + name + `"}`)
+	}
+	c, told, typed := asking()
+	c.read("s", mode(skipping))
+	c.read("s", approval("p1", ""))
+	c.read("s", mode(skipping))
+	if err := c.SetMode(skipping); err != nil {
+		t.Fatal(err)
+	}
+	c.read("s", mode(skipping))
+	c.read("s", mode("plan"))
+	c.read("s", mode(skipping))
+	if strings.Contains(typed.String(), `"behavior":"allow"`) || told.items["ask:p1"].Done {
+		t.Fatalf("nobody clicked, and it was answered: %q", told.items["ask:p1"].Ask.Answer)
+	}
+
+	// The change is the person's now. What Claude Code asks in every mode
+	// goes on waiting, and so does what an MCP server asks.
+	c.read("s", mode("default"))
+	c.read("s", approval("rule", `,"decision_reason_type":"rule"`))
+	c.read("s", approval("safety", `,"decision_reason_type":"subcommandResults","classifier_approvable":false`))
+	c.read("s", []byte(`{"type":"control_request","request_id":"link","request":{"subtype":"elicitation","mcp_server_name":"tickets","message":"Sign in","mode":"url","url":"https://example.com/auth"}}`))
+	if err := c.SetMode(skipping); err != nil {
+		t.Fatal(err)
+	}
+	c.read("s", mode(skipping))
+	for id, answered := range map[string]bool{"p1": true, "rule": false, "safety": false, "link": false} {
+		if told.items["ask:"+id].Done != answered {
+			t.Errorf("after the person's change to bypass, %s is answered: %v, want %v", id, !answered, answered)
+		}
+	}
+	if last := told.states[len(told.states)-1]; last != "blocked:permission" {
+		t.Errorf("with asks still waiting the session says it is %q", last)
+	}
+}
