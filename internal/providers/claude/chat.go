@@ -430,6 +430,9 @@ func (c *Chat) Answer(a chat.Command) error {
 			response["message"], said = text, "No: "+text
 		} else if asked.main {
 			response["interrupt"] = true
+			c.mu.Lock()
+			c.stopping = true
+			c.mu.Unlock()
 		}
 	default:
 		// A yes that also has Claude Code remember what it offered, as it

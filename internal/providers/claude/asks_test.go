@@ -2,10 +2,12 @@ package claude
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 // asking is a session in a turn, and what was told and typed so far.
@@ -78,5 +80,29 @@ func TestABackgroundSubagentsAskOutlivesTheTurn(t *testing.T) {
 	}
 	if last := seen.told[len(seen.told)-1]; last != "done+" {
 		t.Errorf("once it is answered the session says it is %q", last)
+	}
+}
+
+// A plain no stops the turn because the person said so. Claude Code ends it
+// the way it ends any interrupted turn, and that is no failure.
+func TestATurnEndedByAPlainNoIsStoppedNotFailed(t *testing.T) {
+	c, told, _ := asking()
+	c.read("s", approval("p1", ""))
+	if err := c.Answer(chat.Command{Ask: "ask:p1", Option: optionDeny}); err != nil {
+		t.Fatal(err)
+	}
+	const interrupted = `{"type":"result","subtype":"error_during_execution","is_error":true,"uuid":"`
+	c.read("s", []byte(interrupted+`r1"}`))
+	if notice := told.items["notice:r1"]; notice.Warn || notice.Text != "Stopped." || !slices.Equal(told.kinds(), []events.Kind{events.ApprovalRequested, events.Interrupted}) {
+		t.Errorf("after a plain no the chat says %q and records %v", notice.Text, told.kinds())
+	}
+	// A no with a reason lets the turn go on, so one that then fails has failed.
+	c.read("s", approval("p2", ""))
+	if err := c.Answer(chat.Command{Ask: "ask:p2", Option: optionDeny, Text: "use make -j"}); err != nil {
+		t.Fatal(err)
+	}
+	c.read("s", []byte(interrupted+`r2"}`))
+	if notice := told.items["notice:r2"]; !notice.Warn {
+		t.Errorf("a turn that failed after a no with a reason says %q", notice.Text)
 	}
 }
