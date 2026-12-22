@@ -524,10 +524,10 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	}
 	offered := models.List{Provider: Provider, Read: c.now()}
 	for _, m := range r.Models.Available {
-		c.menu.models = append(c.menu.models, chat.Choice{ID: m.ID, Label: m.Name})
 		offered.Models = append(offered.Models, model(m.ID, m.Name))
 	}
 	models.MarkOlder(offered.Models)
+	c.menu.models = Offered(offered.Models)
 	c.to.Models(offered)
 	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
 	given := settings{model: c.Launch.Model, effort: c.Launch.Effort, mode: c.Launch.Mode}
@@ -561,8 +561,8 @@ func (c *Chat) configure(step int, given settings) {
 	var err error
 	switch {
 	case step == 0 && given.model != "":
-		// A model ID names the model and its thinking level in one, as
-		// "agy models" lists them.
+		// The ID may name the thinking level too, as "agy models" lists
+		// them. agy takes a model with and without it.
 		err = c.call("session/set_model", modelRequest{c.session, given.model}, func(_ json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_model", failed)

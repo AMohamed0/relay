@@ -45,7 +45,8 @@ const offered: Record<string, SlashCommand[]> = {
     { name: "test-plan", description: "Write a test plan for the change in hand", argument: "[task]" },
   ],
   antigravity: [
-    { name: "model", description: "Switch the model for this session", argument: "", current: "gemini-4-neon-high", choices: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }, { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" }] },
+    { name: "model", description: "Switch the model for this session", argument: "", current: "gemini-4-neon", choices: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }] },
+    { name: "effort", description: "Change the thinking level", argument: "", current: "high", choices: pick("low", "medium", "high", "xhigh") },
     { name: "status", description: "Show the model, thinking level and mode", argument: "" },
     { name: "goal", description: "Run until the specified goal is completely finished.", argument: "goal" },
     { name: "compact", description: "Compact the conversation now", argument: "" },
@@ -192,7 +193,15 @@ type Talk = { items: Item[]; state: Doing };
 function opening(): Record<string, Talk> {
   const survey = step("Delegated", "Survey the CSV exports", { agentType: "Explore", progress: "Compared 3 CSV schemas", toolsUsed: 2, tokens: 4200 });
   const stash = permission("Asks before running", "git stash drop");
+  const findings = "relay task findings '\n1. internal/providers/codex/chat.go:1490 counts helper threads only, so a command that outlives the turn still shows as Complete. Track terminal starts and exits before the completion alert.\n2. internal/usage/limits.go:134 reads the weekly limit twice when both windows reset at once.'";
+  const report = permission("Asks before running", findings, [
+    { id: "allow", label: "Yes, proceed", style: "allow", default: true, key: "y" },
+    { id: "always", label: "Yes, and don't ask again for commands that start with `" + findings + "`", style: "always", key: "p" },
+    { id: "cancel", label: "No, and tell Codex what to do differently", style: "deny", key: "n" },
+  ]);
+  report.ask = { ...report.ask!, heading: "", note: "Reason: May I send the review findings to the session that asked?", prompt: "Would you like to run the following command?", reason: "Tell Codex what to do differently" };
   return {
+    e0a1b2c3d4e5f601: { state: doing("blocked", "permission"), items: [report] },
     a1b2c3d4e5f60001: {
       state: doing("blocked", "permission"),
       items: [

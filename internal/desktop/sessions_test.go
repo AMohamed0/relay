@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -531,10 +532,35 @@ func TestProvidersListTheModelsAndEffortsTheyTake(t *testing.T) {
 		if p.ID != "claude" {
 			continue
 		}
-		want := []ModelOption{{ID: "claude-opus-5-5", Name: "Opus 5.5", Exact: "claude-opus-5-5"}, {ID: "claude-fable-5-2", Name: "Fable 5.2", Exact: "claude-fable-5-2"}, {ID: "claude-fable-5-1", Name: "Fable 5.1", Exact: "claude-fable-5-1", Older: true}}
-		if !slices.Equal(p.Models, want) || p.DefaultModel != "Opus 5.5" {
+		// Claude Code names no levels for a model, so each takes all of them.
+		want := []ModelOption{{ID: "claude-opus-5-5", Name: "Opus 5.5", Exact: "claude-opus-5-5", Efforts: p.Efforts}, {ID: "claude-fable-5-2", Name: "Fable 5.2", Exact: "claude-fable-5-2", Efforts: p.Efforts}, {ID: "claude-fable-5-1", Name: "Fable 5.1", Exact: "claude-fable-5-1", Older: true, Efforts: p.Efforts}}
+		if !reflect.DeepEqual(p.Models, want) || p.DefaultModel != "Opus 5.5" {
 			t.Errorf("Claude Code lists %+v with default %q; want the tool's own list %+v with default Opus 5.5", p.Models, p.DefaultModel, want)
 		}
+	}
+	// agy lists a model once for each level. The window lists it once, with the levels it can run at.
+	var listed []models.Model
+	for _, id := range []string{"gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-low", "claude-opus-5-5-low", "claude-opus-5-5-high", "gemini-pro-orchestrator"} {
+		listed = append(listed, models.Model{ID: id, Label: id, Exact: id})
+	}
+	if err := b.backend.Store.SetModels(ctx, models.List{Provider: "antigravity", Models: listed}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range (&Providers{Backend: b.backend}).List(ctx) {
+		if p.ID != "antigravity" {
+			continue
+		}
+		got := map[string][]string{}
+		for _, m := range p.Models {
+			got[m.ID] = m.Efforts
+		}
+		want := map[string][]string{"gemini-4-neon": {"low", "high", "xhigh"}, "claude-opus-5-5": {"low", "high"}, "gemini-pro-orchestrator": {}}
+		if !reflect.DeepEqual(got, want) || !slices.Equal(p.Efforts, []string{"low", "high"}) {
+			t.Errorf("Antigravity lists %+v, and %v for its default; want %+v, and the levels every model has", got, p.Efforts, want)
+		}
+	}
+	if s := picture(storage.Session{Provider: "antigravity", Model: "gemini-4-neon-high"}, nil); s.Model != "gemini-4-neon" || s.Effort != "high" {
+		t.Errorf("a session on a model named with its level shows %q at %q", s.Model, s.Effort)
 	}
 	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Think harder", Model: "opus", Effort: "high", Mode: "manual"})
 	if err != nil {

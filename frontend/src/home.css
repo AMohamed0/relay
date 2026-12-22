@@ -1,67 +1,65 @@
-/* The Home page. The cards, the marks and what a provider asks come from design.css and chat.css. */
+/* The Home page. The marks and what a provider asks come from design.css and chat.css. */
 .rail nav .note{margin-left:auto;font:11px var(--code);color:var(--blue)}
 .rail nav .note+.badge{margin-left:0}
 
-.page.home{width:min(100%,1280px)}
-.home h1{font-size:28px;margin-bottom:20px}
-.home :is(.agent,.homecard time,.newsrow time){flex:none}
-.home time{font:11.5px var(--code);color:var(--dim);white-space:nowrap}
+.page.home{width:min(100%,1060px)}
+.home h1{font-size:28px}
+.home .sum{display:flex;flex-wrap:wrap;align-items:center;gap:2px 18px;min-height:28px;margin:4px 0 0;color:var(--muted)}
+.home .away{display:inline-flex;align-items:center;gap:4px;color:var(--blue)}
+.homegroup{margin-top:22px}
+.homegroup>h2{margin:0 0 8px;padding:0 2px;font:600 13.5px var(--sans);letter-spacing:0}
+.homegroup>h2 span{margin-left:5px;font-weight:500;color:var(--muted)}
+.homegroup>.line{margin-top:10px}
 
-.news{padding:12px 8px 8px;margin-bottom:22px}
-.news header{display:flex;align-items:center;gap:9px;padding:0 4px 6px 10px}
-.news h2{font:600 14px var(--sans);letter-spacing:0}
-.news .mini{margin-left:auto}
-.news ul{list-style:none;margin:0;padding:0}
-.newsrow{display:grid;grid-template-columns:16px minmax(110px,190px) minmax(0,1fr) auto auto 30px;align-items:center;gap:11px;width:100%;padding:8px 10px;font-weight:400;font-size:13.5px;text-align:left;white-space:normal}
-.newsrow :is(b,.what,.name){overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.newsrow b{font-weight:600;color:var(--text)}
-.newsrow .what.asks{color:var(--text)}
-.newsrow .changed{display:flex;align-items:center;gap:6px;max-width:230px;font:12px var(--code)}
-.newsrow .changed .icon{width:13px;height:13px}
-.newsrow .more{color:var(--dim)}
-.newsrow time{text-align:right}
-.news>.tiny{margin:2px 0 0 4px}
+.homerows,.helpers{list-style:none;margin:0;padding:0}
+.homerows{border-radius:13px;background:var(--card);border:1px solid var(--card-line);box-shadow:var(--card-glow)}
+.homerows.asks{border-color:color-mix(in srgb,var(--orange) 45%,var(--card-line))}
+.homerow+.homerow{border-top:1px solid var(--card-line)}
+.rowtop{position:relative;display:grid;grid-template-columns:16px minmax(0,1fr) auto auto;align-items:center;gap:4px 12px;padding:10px 14px}
+.rowtext h3{display:flex;align-items:baseline;gap:9px;min-width:0}
+.homerow .title{min-width:0;display:block;padding:0;font:600 14px/1.45 var(--sans);color:var(--text);overflow:hidden;text-overflow:ellipsis;text-align:left}
+.homerow .title:enabled:hover{background:none;text-decoration:underline;text-underline-offset:3px}
+/* A row with nothing to answer opens its session wherever it is clicked. */
+.homerow .title.whole:after{content:"";position:absolute;inset:0;border-radius:8px}
+.homerow .title.whole:enabled:hover{text-decoration:none}
+.homerow .title.whole:enabled:active{transform:none}
+.homerow .title.whole:focus-visible{outline:0}
+.homerow .title.whole:focus-visible:after{outline:2px solid var(--focus);outline-offset:-2px}
+.homerow .rowtop:has(.title.whole:hover){background:color-mix(in srgb,var(--fg) 4%,transparent)}
+.homerows>.homerow:first-child>.rowtop{border-radius:12px 12px 0 0}
+.homerows>.homerow:last-child>.rowtop:last-child{border-radius:0 0 12px 12px}
+.homerows>.homerow:only-child>.rowtop:last-child{border-radius:12px}
+.homerow .fresh{flex:none;font-size:12px;font-weight:600;color:var(--blue);position:relative}
+.homerow .said{margin:0;font-size:13px;color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homerow .said.red{color:var(--red)}
+.homerow time{min-width:26px;font:11.5px var(--code);color:var(--dim);text-align:right;white-space:nowrap}
+.rowside,.rowacts{display:flex;align-items:center;gap:8px}
+.rowacts{justify-content:flex-end;gap:6px}
+.rowside .tiny,.rowacts button{position:relative}
+.rowacts :is(.line,.solid){height:30px;padding:0 12px}
+.rowside .tiny .icon{transition:transform 140ms var(--ease)}
+.rowside .tiny.open .icon{transform:rotate(90deg)}
+/* The answers keep one width, so that what fits beside them does not depend on which are shown. */
+.homerow.asks>.rowtop>.rowacts{width:166px}
+.asked p{margin:0;font-size:13px;color:var(--fg);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;overflow-wrap:anywhere}
+.asked code{display:block;font:12px/1.6 var(--code);color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:pre}
+.helpers{margin:0 0 8px 28px;border-left:1px solid var(--line2)}
+.homerow>.problem{margin:0;padding:0 14px 10px 42px;color:var(--red);font-size:13px}
 
-.homecols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));grid-template-rows:auto 1fr;gap:22px 18px;align-items:start}
-/* With room for two columns, the third stands under the second and not under all that waits. */
-.homecol:first-child:has(~.homecol~.homecol){grid-row:span 2}
-.homecol{display:grid;gap:10px;min-width:0;max-width:640px}
-.homecol>h2{font:600 13.5px var(--sans);letter-spacing:0;padding:0 2px}
-.homecol>h2 span{margin-left:5px;font-weight:500;color:var(--muted)}
-.homecol>.line{justify-self:start}
-.homecard{display:grid;gap:8px;min-width:0;font-size:13.5px;line-height:1.5;color:var(--fg)}
-.homecard.asks{border-color:color-mix(in srgb,var(--orange) 45%,var(--card-line))}
-.homecard header{display:flex;align-items:center;gap:9px;min-width:0}
-.homecard h3{flex:1;min-width:0;display:flex}
-.homecard .title{min-width:0;display:block;padding:0;font:600 14px/1.4 var(--sans);color:var(--text);overflow:hidden;text-overflow:ellipsis;text-align:left}
-.homecard .title:enabled:hover{background:none;text-decoration:underline;text-underline-offset:3px}
-/* A card with nothing to answer opens its session wherever it is clicked. */
-.homecard .title.whole:after{content:"";position:absolute;inset:0;border-radius:12px}
-.homecard .title.whole:enabled:hover{text-decoration:none}
-.homecard .title.whole:enabled:active{transform:none}
-.homecard:has(.title.whole:hover){border-color:var(--line2)}
-.homecard:has(.title.whole:focus-visible){outline:2px solid var(--focus);outline-offset:-1px}
-.homecard .title.whole:focus-visible{outline:0}
-.homecard .said{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.homecard footer{display:flex;align-items:center;gap:10px;min-width:0}
-.homecard footer small{flex:1;min-width:0;font:11.5px var(--code);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.homecard footer .line{height:30px;flex:none}
-.homecard .problem{color:var(--red);font-size:13px}
+/* The question stands in the row itself, so it is not a second card inside it. */
+.homerow .chat{padding:2px 14px 14px 42px;overflow:visible;font-size:14px;line-height:1.5}
+.homerow .callout{margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
+.homerow .chat .ask :is(legend,.pick){font-size:14px}
+/* A long command, plan or answer scrolls in its own place, so the answers stay near. */
+.homerow .callout>:is(code,.askdiff,.md){max-height:240px;overflow:auto}
+.homerow .approval .answers button span{max-height:4.1em;overflow:auto}
 
-/* The question stands in the card itself, so it is not a second card inside it. */
-.homecard .chat{padding:0;overflow:visible;font-size:14px;line-height:1.5}
-.homecard .callout{margin:0;padding:0;border:0;border-radius:0;background:none;box-shadow:none}
-.homecols .homecard .chat .ask :is(legend,.pick){font-size:14px}
-/* A column is too narrow for an answer and its hint side by side. */
-.homecard .approval .answers button{flex-wrap:wrap;row-gap:1px}
-.homecard .approval .answers button span{flex:1}
-.homecard .approval .answers button small{flex:0 0 100%;margin:0;padding-left:23px;text-align:left;overflow-wrap:anywhere}
-/* A long plan or diff scrolls in its own place, so the answers stay near. */
-.homecard .callout>:is(code,.askdiff,.md){max-height:240px;overflow:auto}
-
-@media(max-width:1150px){.newsrow{grid-template-columns:16px minmax(90px,150px) minmax(0,1fr) auto 30px;row-gap:3px}.newsrow .changed{grid-area:2/3/3/4;max-width:none}.newsrow .changed:empty{display:none}.home h1{font-size:25px}}
 @media(max-width:800px){
- .newsrow{grid-template-columns:16px minmax(0,1fr) auto 30px;gap:3px 9px}
- .newsrow .what{grid-area:2/2/3/-1;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
- .newsrow .changed{grid-area:3/2/4/-1}
+ .home h1{font-size:25px}
+ .homerow.asks>.rowtop{grid-template-columns:16px minmax(0,1fr) auto}
+ .homerow.asks>.rowtop>.agent{align-self:start;margin-top:2px}
+ .homerow.asks>.rowtop>.rowacts{grid-column:2/-1;width:auto;justify-content:flex-start}
+ .homerow .chat,.homerow>.problem{padding-left:14px}
+ .helpers{margin-left:14px}
 }
+@media(prefers-reduced-motion:reduce){.rowside .tiny .icon{transition:none}}

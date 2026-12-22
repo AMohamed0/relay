@@ -129,7 +129,9 @@ func ModelOf(session storage.Session) Model {
 func modelOf(session storage.Session) Model {
 	family := models.Family(session.Model)
 	for _, model := range routed {
-		if model.Provider == session.Provider && (model.ID == session.Model || model.Family == family) {
+		// Antigravity's models are listed by level, and a session may name
+		// the model alone: "neon" is the routing's "neon-high".
+		if model.Provider == session.Provider && (model.ID == session.Model || model.Family == family || strings.HasPrefix(model.Family, family+"-")) {
 			return model
 		}
 	}

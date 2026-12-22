@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"path/filepath"
+	"slices"
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/models"
@@ -29,7 +30,8 @@ type Provider struct {
 	// DefaultModel is the tool's name for the model it starts with when
 	// given none, such as "Opus 5.5". Empty when it did not say.
 	DefaultModel string `json:"defaultModel"`
-	// Efforts are the thinking levels the provider can start at, mildest first.
+	// Efforts are the thinking levels the provider can start at while the
+	// model is left to it, mildest first.
 	Efforts []string `json:"efforts"`
 	// Hooked means an entry an earlier Relay wrote is still in the person's
 	// own hooks file for the provider. Relay no longer needs it, and the
@@ -45,6 +47,10 @@ type ModelOption struct {
 	Exact string `json:"exact"`
 	// Older marks a version the tool lists apart from its current ones.
 	Older bool `json:"older"`
+	// Efforts are the thinking levels this model can run at, mildest first.
+	// They are the provider's own where the tool did not say, and empty where it
+	// said there are none. The window reads nil as empty, so nil is never sent.
+	Efforts []string `json:"efforts"`
 }
 
 // Providers lists the tools Relay knows how to start.
@@ -65,14 +71,23 @@ var catalogue = []struct {
 
 // modelsOf lists the models a provider's tool last said it offers, with the
 // name of the one it starts by default. A tool not asked yet offers none.
-func (b *Backend) modelsOf(ctx context.Context, provider string) ([]ModelOption, string) {
+// efforts are the levels of a model the tool named none for.
+func (b *Backend) modelsOf(ctx context.Context, provider string, efforts []string) ([]ModelOption, string) {
 	out := []ModelOption{}
 	list, found, err := b.Store.Models(ctx, provider)
 	if err != nil || !found {
 		return out, ""
 	}
-	for _, m := range list.Models {
-		out = append(out, ModelOption{ID: m.ID, Name: m.Label, Exact: m.Exact, Older: m.Older})
+	listed := list.Models
+	if provider == antigravity.Provider {
+		listed = antigravity.Offered(listed)
+	}
+	for _, m := range listed {
+		levels := m.Levels
+		if levels == nil {
+			levels = efforts
+		}
+		out = append(out, ModelOption{ID: m.ID, Name: m.Label, Exact: m.Exact, Older: m.Older, Efforts: levels})
 	}
 	defaultName := ""
 	if m, ok := models.Find(list.Models, list.Default); ok {
@@ -86,7 +101,13 @@ func (p *Providers) List(ctx context.Context) []Provider {
 	out := make([]Provider, 0, len(catalogue))
 	for _, entry := range catalogue {
 		one := entry.Provider
-		one.Models, one.DefaultModel = p.Backend.modelsOf(ctx, one.ID)
+		one.Models, one.DefaultModel = p.Backend.modelsOf(ctx, one.ID, one.Efforts)
+		if one.ID == antigravity.Provider {
+			// Which model agy starts by itself is not known here, so only what suits any is offered.
+			one.Efforts = slices.DeleteFunc(antigravity.Efforts(), func(level string) bool {
+				return slices.ContainsFunc(one.Models, func(m ModelOption) bool { return len(m.Efforts) > 0 && !slices.Contains(m.Efforts, level) })
+			})
+		}
 		_, err := p.Backend.Launcher.Executable(entry.program)
 		one.Installed = err == nil
 		if one.ID == antigravity.Provider {

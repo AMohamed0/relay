@@ -6,7 +6,7 @@ import { Modal } from "./dialogs";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
 import { providerName } from "./App";
-import { ModelOptions } from "./models";
+import { EffortOptions, ModelOptions, effortFor, effortsOf } from "./models";
 
 export function DelegateDialog({ s, session, close }: { s: State; session: Session; close: () => void }) {
   const installed = s.providers.filter((p) => p.installed);
@@ -16,11 +16,12 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
   const [writes, setWrites] = useState(false);
   // An empty model or effort means the provider's default, so it is the first choice.
   const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
+  const [effortPick, setEffort] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
   const workspace = s.workspaces.find((w) => w.id === session.workspace);
   const worker = s.providers.find((p) => p.id === provider);
+  const effort = effortFor(worker, model, effortPick);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -72,16 +73,11 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
             </select>
           </label>
         )}
-        {worker && worker.efforts.length > 0 && (
+        {worker && effortsOf(worker, model).length > 0 && (
           <label>
             Effort
             <select name="effort" value={effort} onChange={(event) => setEffort(event.target.value)}>
-              <option value="">Default effort</option>
-              {worker.efforts.map((e) => (
-                <option key={e} value={e}>
-                  {e}
-                </option>
-              ))}
+              <EffortOptions provider={worker} model={model} />
             </select>
           </label>
         )}

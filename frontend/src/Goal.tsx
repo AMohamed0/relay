@@ -118,7 +118,7 @@ export function GoalNotice({ s, session }: { s: State; session: Session }) {
   );
 }
 
-// GoalLine is the check on a session's card on Home.
+// GoalLine is the check on a session's row on Home.
 export function GoalLine({ s, session }: { s: State; session: Session }) {
   const check = session.goal;
   if (!check || check.state === "open") return null;

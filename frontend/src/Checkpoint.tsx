@@ -12,7 +12,7 @@ import { Mini, providerName } from "./App";
 import type { Dialog } from "./App";
 import { Warning } from "./Modes";
 import { Modal } from "./dialogs";
-import { ModelOptions } from "./models";
+import { EffortOptions, ModelOptions, effortFor, effortsOf } from "./models";
 
 // workChanged asks every card and history on screen to read the work again.
 const workChanged = () => window.dispatchEvent(new Event("relay:work-changed"));
@@ -214,7 +214,8 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
   const [mode, setMode] = useState("");
   // An empty model or effort means the receiving provider's default.
   const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
+  const [effortPick, setEffort] = useState("");
+  const effort = effortFor(chosen, model, effortPick);
   const [title, setTitle] = useState("");
   const [preview, setPreview] = useState<HandoffPreview | null>(null);
   const [agreed, setAgreed] = useState(false);
@@ -309,16 +310,11 @@ export function HandoffDialog({ s, session, back, close }: { s: State; session: 
               </select>
             </label>
           )}
-          {chosen && chosen.efforts.length > 0 && (
+          {chosen && effortsOf(chosen, model).length > 0 && (
             <label>
               Effort
               <select value={effort} onChange={(event) => setEffort(event.target.value)}>
-                <option value="">Default effort</option>
-                {chosen.efforts.map((e) => (
-                  <option key={e} value={e}>
-                    {e}
-                  </option>
-                ))}
+                <EffortOptions provider={chosen} model={model} />
               </select>
             </label>
           )}
