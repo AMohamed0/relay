@@ -101,8 +101,23 @@ func TestASessionAtRestMovesToANewerProgram(t *testing.T) {
 		t.Fatalf("a session with a background task was moved: %+v", now)
 	}
 
-	// With nothing running, it moves, carrying on its conversation.
+	// With nothing running, it still stays while the person uses it: on
+	// screen, or off it only lately.
 	shows.Around = nil
+	b.backend.quiet = time.Hour
+	b.sessions.Showing([]string{one.ID})
+	b.sessions.moveOn(ctx, one.ID)
+	if now, _ := b.sessions.current(ctx, one.ID); now.Terminal != ready.Terminal {
+		t.Fatalf("a session on screen was moved: %+v", now)
+	}
+	b.sessions.Showing(nil)
+	b.sessions.moveOn(ctx, one.ID)
+	if now, _ := b.sessions.current(ctx, one.ID); now.Terminal != ready.Terminal {
+		t.Fatalf("a session just taken off screen was moved: %+v", now)
+	}
+
+	// Off screen and unchanged for long enough, it moves, carrying on its conversation.
+	b.backend.quiet = time.Nanosecond
 	b.sessions.moveOn(ctx, one.ID)
 	now, err := b.sessions.current(ctx, one.ID)
 	if err != nil || now.Terminal == ready.Terminal || !now.Live {
@@ -178,6 +193,7 @@ func TestASessionAnOlderRelayStartedMovesToo(t *testing.T) {
 
 	// Started before the app opened, it was an older Relay's, and moves.
 	b.backend.Opened = time.Now().Add(time.Hour)
+	b.backend.quiet = time.Nanosecond
 	before, err := b.sessions.current(ctx, one.ID)
 	if err != nil || before.Update != "1.7.0" {
 		t.Fatalf("a session an older Relay started reads %+v, %v; want it marked for 1.7.0", before, err)

@@ -218,6 +218,7 @@ export const Sessions = {
     return change(id, { ended: true, live: false });
   },
   Rename: (id: string, title: string) => change(id, { title }),
+  Showing: (_ids: string[]) => later(undefined),
   Comparisons: () => later(comparisons),
   Compare: async (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt: string; other: { provider: string; model: string; effort: string; mode: string } }) => {
     if (r.provider === r.other.provider && r.model === r.other.model) throw new Error("Pick two different models to compare.");

@@ -3,7 +3,7 @@
 // Sessions and workspaces come from Go and are never invented here. The
 // layout (theme, open panels, the session picked in each workspace) is kept
 // in this browser's storage so the window reopens as it was closed.
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
 import { RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
@@ -117,6 +117,28 @@ function set(change: Partial<State>) {
     void Settings.SetActiveSession(active).catch(() => undefined);
   }
   for (const listener of listeners) listener();
+}
+
+// onScreen counts the panes showing each session. Relay moves a session to a
+// newer provider program only once it has been off screen for a while, so one
+// the person is using never restarts under them. A hidden window shows none.
+const onScreen = new Map<string, number>();
+
+function tellShowing() {
+  void Sessions.Showing(document.hidden ? [] : [...onScreen.keys()]).catch(() => undefined);
+}
+
+export function useOnScreen(id: string) {
+  useEffect(() => {
+    onScreen.set(id, (onScreen.get(id) ?? 0) + 1);
+    tellShowing();
+    return () => {
+      const left = (onScreen.get(id) ?? 1) - 1;
+      if (left > 0) onScreen.set(id, left);
+      else onScreen.delete(id);
+      tellShowing();
+    };
+  }, [id]);
 }
 
 export function useRelay(): State {
@@ -242,6 +264,7 @@ export async function load() {
     Events.On(RelayComparisonsChanged, (event) => set({ comparisons: event.data ?? [] }));
     // Files may have changed while the person was in another app.
     // Main may also have moved on, so each session's folder says again how far behind it is.
+    document.addEventListener("visibilitychange", tellShowing);
     window.addEventListener("focus", () => {
       if (!state.workspace) return;
       void refreshRepo(state.workspace);

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { actions, message } from "./state";
+import { actions, message, useOnScreen } from "./state";
 import type { Session, State } from "./state";
 import { since, states, stateOf, useNow } from "./status";
 import { providerName } from "./App";
@@ -181,6 +181,7 @@ function StaleNotice({ s, session }: { s: State; session: Session }) {
 }
 
 export function Pane({ s, session, split, focused, open }: { s: State; session: Session; split: boolean; focused: boolean; open: (dialog: Dialog) => void }) {
+  useOnScreen(session.id);
   const state = stateOf(session);
   // view is the open conversation, which the message box sends through. sent counts the messages sent from here.
   const [conversation] = useState(() => new Conversation());
@@ -203,7 +204,7 @@ export function Pane({ s, session, split, focused, open }: { s: State; session: 
         <span className="muted">{detail}</span>
         <span className="gap" />
         {session.update && (
-          <span className="behind" title={`${provider} ${session.update} is installed. This session moves to it once it is at rest, carrying on its conversation.`}>
+          <span className="behind" title={`${provider} ${session.update} is installed. This session moves to it once you have left it for a while, carrying on its conversation.`}>
             Update ready
           </span>
         )}

@@ -21,7 +21,54 @@ const (
 	// moveAgain is how long a session that was moved to a newer program is
 	// left before it may be moved again, should the move not have taken.
 	moveAgain = 10 * time.Minute
+	// quietFor is how long a session must be off screen and unchanged before
+	// it is moved to a newer program, so that one the person is using stays.
+	quietFor = 10 * time.Minute
 )
+
+// screen is which sessions the window shows now, and when each one it no
+// longer shows was last on it.
+type screen struct {
+	mu    sync.Mutex
+	shown map[string]bool
+	left  map[string]time.Time
+}
+
+// Showing tells Relay which sessions the window shows now: the panes on
+// screen, or none while the window is hidden. A session on screen, or on it
+// in the last ten minutes, is not moved to a newer program.
+func (s *Sessions) Showing(ids []string) {
+	b := s.Backend
+	now := time.Now()
+	b.screen.mu.Lock()
+	defer b.screen.mu.Unlock()
+	if b.screen.left == nil {
+		b.screen.left = map[string]time.Time{}
+	}
+	shown := map[string]bool{}
+	for _, id := range ids {
+		shown[id] = true
+	}
+	for id := range b.screen.shown {
+		if !shown[id] {
+			b.screen.left[id] = now
+		}
+	}
+	b.screen.shown = shown
+}
+
+// inUse says whether the person is using a session: it is on screen, was
+// on it lately, or changed lately.
+func (b *Backend) inUse(one Session, now time.Time) bool {
+	quiet := b.quiet
+	if quiet == 0 {
+		quiet = quietFor
+	}
+	b.screen.mu.Lock()
+	shown, left := b.screen.shown[one.ID], b.screen.left[one.ID]
+	b.screen.mu.Unlock()
+	return shown || now.Sub(left) < quiet || now.Sub(time.UnixMilli(one.ChangedMs)) < quiet
+}
 
 // tools are the versions of the providers' programs as installed now.
 type tools struct {
@@ -93,18 +140,18 @@ func readTools(ctx context.Context, b *Backend) bool {
 }
 
 // checkTools reads the programs' versions and, when one changed, tells the
-// window which sessions run an older one and moves those at rest.
+// window which sessions run an older one. Each time, it moves those at rest
+// that the person is not using: a session left on screen moves once it has
+// been off it for a while.
 func checkTools(ctx context.Context, b *Backend) error {
-	if !readTools(ctx, b) {
-		return nil
-	}
+	changed := readTools(ctx, b)
 	s := &Sessions{Backend: b}
 	all, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
 	for _, one := range all {
-		if b.Emit != nil && one.Live {
+		if changed && b.Emit != nil && one.Live {
 			b.Emit(SessionChanged, one)
 		}
 		if one.Update != "" && atRest(one.Status) {
@@ -165,7 +212,7 @@ func (s *Sessions) moveOn(ctx context.Context, id string) {
 		return
 	}
 	one, err := s.current(ctx, id)
-	if err != nil || one.Update == "" || !atRest(one.Status) || one.Parked || one.Legacy || !one.Resumable {
+	if err != nil || one.Update == "" || !atRest(one.Status) || one.Parked || one.Legacy || !one.Resumable || b.inUse(one, time.Now()) {
 		return
 	}
 	n, err := b.Store.Session(ctx, id)

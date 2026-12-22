@@ -80,7 +80,7 @@ If an earlier version of Relay connected Antigravity, select it on the New sessi
 | **Search** | Finds sessions by title, workspace, provider or what was said in them. Claude Code's and Codex's conversations are read where those tools keep them, and Antigravity's closing messages from Relay's record. Nothing more is stored. |
 | **Compare models** | Gives one task to two models, each in a folder of its own made from the same commit of main, side by side. Once both finish, a model that wrote neither reads both changes and says which it would keep. You keep one: it carries on as a normal session, and the other ends and its folder is removed. |
 | **Pin and archive** | Pins a session to the top of its workspace, or folds one that isn't running into Archived. Starting it again brings it back. |
-| **Tool updates** | When a newer Claude Code, Codex or agy is installed, a session moves to it once it is at rest, carries on its conversation and says so in it. A busy session shows that an update is ready. |
+| **Tool updates** | When a newer Claude Code, Codex or agy is installed, a session moves to it once it is at rest and you have left it, off screen and untouched for ten minutes, carries on its conversation and says so in it. Until then it shows that an update is ready. |
 | **Usage limits** | Reads each provider's subscription limits, including ones kept for a single model such as Claude Code's weekly Fable limit, finds the limit in charge for the session's model, and shows it in the inspector and Usage page. |
 | **Autopilot** | Off by default per workspace. Routes delegations, hands off on low allowance, reviews features and logs every step. |
 
@@ -134,7 +134,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 | **GitHub** | Reads the branch's PR and checks through your signed-in `gh`, or a token you set in Settings. Can be switched off | Push, or change a PR, review or check |
 | **Helper calls** | Only with a helper switched on: sends the opening message for a title, or the objective and tracked changes for a summary, to the provider you chose. Keys you enter are stored in macOS Keychain | Call a provider because a key exists, or pass your keys to sessions |
 | **Crash reports** | Keeps the time, build and Relay source locations of a crash on this Mac | Upload a report by itself, or record prompts, code, keys or paths |
-| **Provider updates** | Runs each provider's program with `--version` when Relay opens, every ten minutes and when the window comes to the front. With a newer one installed, restarts a session at rest on it: no turn, question, queued message or background task, and no running task for a worker | Install or update a provider's program, or stop a session that is busy |
+| **Provider updates** | Runs each provider's program with `--version` when Relay opens, every ten minutes and when the window comes to the front. With a newer one installed, restarts a session at rest on it: no turn, question, queued message or background task, no running task for a worker, and off screen and unchanged for ten minutes | Install or update a provider's program, or stop a session that is busy or that you are using |
 | **Updates** | Asks GitHub for the latest release's version and page, when you ask | Download or install an update by itself |
 | **Provider settings** | Leaves your settings files alone. Removes its own entry from Antigravity's `~/.gemini/config/hooks.json`, if an earlier version put one there, when you click Disconnect | Change your provider settings |
 

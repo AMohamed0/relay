@@ -109,6 +109,11 @@ type Backend struct {
 	// was last moved.
 	tools         tools
 	moving, moved sync.Map
+	// screen is which sessions the window shows, and when each last left it.
+	screen screen
+	// quiet overrides how long a session must go unused before it is moved
+	// to a newer program, in tests. Zero means quietFor.
+	quiet time.Duration
 	// HostShows overrides reading what a session's host shows, in tests.
 	HostShows func(ctx context.Context, session string) (chat.Snapshot, error)
 
