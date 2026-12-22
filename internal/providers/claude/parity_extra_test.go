@@ -222,3 +222,44 @@ func TestGoalWatchWaitsForActiveCondition(t *testing.T) {
 		t.Fatal(told.reports)
 	}
 }
+
+// A goal met at the first look is never named: the notice only says that no
+// goal is left. It is still the person's goal, and still to be checked.
+func TestAGoalMetAtTheFirstLookIsChecked(t *testing.T) {
+	const met = `{"value":null}`
+	start := func(resting bool, goal string) (*Chat, *parityRecord) {
+		told := &parityRecord{}
+		c := &Chat{to: told, stdin: &bytes.Buffer{}, commands: []chat.SlashCommand{{Name: "goal"}}, resting: resting, goal: goal}
+		if err := c.GoalCommand("B", events.GoalChange{Check: true}); err != nil {
+			t.Fatal(err)
+		}
+		c.resting = false
+		return c, told
+	}
+	confirmed := func(when string, reports []events.Event) {
+		t.Helper()
+		if len(reports) != 2 || reports[0].Kind != events.GoalChanged || !reports[0].Goal.Check || reports[0].Goal.Objective != "B" ||
+			reports[1].Kind != events.GoalEnded || reports[1].Goal.Objective != "B" {
+			t.Errorf("%s: %+v", when, reports)
+		}
+	}
+	c, told := start(true, "")
+	c.goalEvent("s", []byte(met))
+	confirmed("a first goal", told.reports)
+
+	c, told = start(true, "A")
+	c.goalEvent("s", []byte(met))
+	confirmed("in place of another goal", told.reports)
+
+	// Typed while A was still worked on, the end of A is A's own.
+	c, told = start(false, "A")
+	c.goalEvent("s", []byte(met))
+	if len(told.reports) != 1 || told.reports[0].Kind != events.GoalEnded || told.reports[0].Goal.Objective != "A" {
+		t.Fatalf("A's end: %+v", told.reports)
+	}
+	c.ended("s", message{UUID: "one", Result: "A is done."}, []byte("{}"))
+	told.reports = nil
+	c.resting = false
+	c.goalEvent("s", []byte(met))
+	confirmed("in the turn after", told.reports)
+}

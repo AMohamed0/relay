@@ -253,13 +253,13 @@ func (c *Chat) GoalCommand(args string, change events.GoalChange) error {
 		c.mu.Unlock()
 		return fmt.Errorf("wait for Claude Code to confirm the previous goal")
 	}
-	c.pendingGoal = &change
+	c.pendingGoal, c.pendingNext = &change, !c.resting
 	c.mu.Unlock()
 	err := c.slash("goal", args)
 	if err != nil {
 		c.mu.Lock()
 		if c.pendingGoal == &change {
-			c.pendingGoal = nil
+			c.pendingGoal, c.pendingNext = nil, false
 		}
 		c.mu.Unlock()
 	}

@@ -254,3 +254,27 @@ func TestGoalWatchWaitsForConfirmedMutation(t *testing.T) {
 		t.Fatal(rec.reports)
 	}
 }
+
+// A goal that replaces another can be checked too, and one that was not set
+// because another is in place says that nothing will be checked.
+func TestAGoalInPlaceOfAnotherCanBeChecked(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	if err := c.GoalCommand("B", events.GoalChange{Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":1,"result":{"goal":{"objective":"A","status":"complete"}}}`))
+	said := false
+	for _, item := range rec.Snapshot().Items {
+		said = said || item.Card != nil && strings.Contains(item.Card.Lead, "nothing will be checked")
+	}
+	if !said || len(rec.reports) != 0 {
+		t.Fatalf("said %t, reported %+v", said, rec.reports)
+	}
+	if err := c.GoalCommand("edit B", events.GoalChange{Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":2,"result":{"goal":{"objective":"B","status":"active"}}}`))
+	if len(rec.reports) != 1 || !rec.reports[0].Goal.Check || rec.reports[0].Goal.Objective != "B" {
+		t.Fatalf("replaced: %+v", rec.reports)
+	}
+}

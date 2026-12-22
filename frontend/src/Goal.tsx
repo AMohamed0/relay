@@ -10,10 +10,11 @@ import "./goal.css";
 // These words after /goal ask about the goal or change its course. They set none.
 const words = ["status", "edit", "pause", "resume", "clear", "stop", "off", "reset", "none", "cancel"];
 
-// goalIn is the goal a draft sets, or empty.
-export function goalIn(text: string): string {
+// goalIn is the goal a draft sets, or empty. Only Codex replaces a goal with edit.
+function goalIn(text: string, provider: string): string {
   const goal = /^\/goal\s+(\S[\s\S]*)$/i.exec(text)?.[1].trim() ?? "";
-  return words.includes(goal.toLowerCase()) || /^edit\s/i.test(goal) ? "" : goal;
+  if (/^edit\s/i.test(goal)) return provider === "codex" && goal.startsWith("edit ") ? goal.slice(5).trim() : "";
+  return words.includes(goal.toLowerCase()) ? "" : goal;
 }
 
 // checkers names the other tools that can check a session's goal.
@@ -26,7 +27,7 @@ function checkers(s: State, provider: string): string {
 export function useGoalTick({ s, provider, text, offered }: { s: State; provider: string; text: string; offered: boolean }) {
   const [on, set] = useState(false);
   const who = checkers(s, provider);
-  const goal = goalIn(text) !== "";
+  const goal = goalIn(text, provider) !== "";
   const shown = offered && who !== "" && goal;
   useEffect(() => {
     if (!text.trim()) set(false);

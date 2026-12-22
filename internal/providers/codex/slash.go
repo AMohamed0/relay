@@ -632,6 +632,9 @@ func (c *Chat) goal(thread, args string, change events.GoalChange) error {
 			lead := ""
 			if method == "thread/goal/get" {
 				lead = "Use /goal edit <objective> to replace it."
+				if change.Check {
+					lead = "This goal is still in place, so yours was not set and nothing will be checked. Use /goal edit <objective>, ticked again, to replace it."
+				}
 			}
 			c.to.Put(chat.Item{
 				ID:   "card:goal:" + strconv.Itoa(c.next()),

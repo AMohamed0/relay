@@ -282,15 +282,23 @@ func (c *Chat) goalEvent(conversation string, line []byte) {
 	c.mu.Lock()
 	previous := c.goal
 	pending := c.pendingGoal
-	if pending != nil && pending.Objective == goal {
+	over = over && !c.resting
+	switch {
+	case pending == nil:
+	case pending.Objective == goal:
 		c.pendingGoal = nil
 		over = false
-	} else {
+	case over && pending.Objective != "" && (previous == "" || !c.pendingNext):
+		// Claude Code names a goal only when it judges it not met yet. One
+		// met at the first look is never named, and this is all it says. A
+		// goal typed during another's turn is not what that turn met.
+		c.pendingGoal = nil
+		previous = pending.Objective
+	default:
 		pending = nil
 	}
 	changed := c.goal != goal
 	c.goal = goal
-	over = over && !c.resting
 	c.mu.Unlock()
 	if pending != nil {
 		c.to.Report(events.Event{Kind: events.GoalChanged, Provider: Provider, Session: conversation, Goal: *pending})
