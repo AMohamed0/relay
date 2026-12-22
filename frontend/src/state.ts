@@ -187,6 +187,19 @@ function place(workspace: string, change: Partial<Place>) {
   set({ places: { ...state.places, [workspace]: { ...placeOf(state, workspace), ...change } } });
 }
 
+// arrival remembers where the person is before something slow, such as a session that takes a
+// while to start, and returns what shows a session once it is there. Someone who has gone
+// elsewhere meanwhile is left where they are, so what they type stays where they type it.
+function arrival(): (session: Session) => boolean {
+  const here = () => JSON.stringify([state.screen, state.workspace, placeOf(state, state.workspace).active]);
+  const from = here();
+  return (session) => {
+    if (here() !== from) return false;
+    actions.pick(session);
+    return true;
+  };
+}
+
 function merge(changed: Session) {
   const before = state.sessions.find((one) => one.id === changed.id);
   set({ sessions: before ? state.sessions.map((one) => (one.id === changed.id ? changed : one)) : [...state.sessions, changed] });
@@ -427,42 +440,42 @@ export const actions = {
     const prompt = request.prompt.trim();
     const named = (request.title ?? prompt).trim();
     const title = named.length > 48 ? named.slice(0, 47).trimEnd() + "…" : named;
+    const arrive = arrival();
     const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", ownFolder: request.ownFolder ?? false, prompt: command || draft ? "" : prompt, title });
     if (command) firstCommands.set(started.id, command);
     if (draft) firstDrafts.set(started.id, draft);
     merge(started);
-    actions.pick(started);
+    arrive(started);
   },
   // compare gives one task to two models, each in a folder of its own, and shows both side by side.
   async compare(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, other: CompareSide) {
     const prompt = request.prompt.trim();
     const title = prompt.length > 40 ? prompt.slice(0, 39).trimEnd() + "…" : prompt;
+    const arrive = arrival();
     const made = await Sessions.Compare({ ...request, prompt, title, conversation: "", ownFolder: true, other });
     if (!made) return;
     merge(made.first);
     merge(made.second);
     set({ comparisons: [made.comparison, ...state.comparisons.filter((one) => one.id !== made.comparison.id)] });
-    actions.pick(made.first);
-    place(made.first.workspace, { split: true });
+    if (arrive(made.first)) place(made.first.workspace, { split: true });
   },
   // keep settles a comparison on one of its two sessions. The other and the reviewer end.
   async keep(comparison: string, session: string) {
+    const arrive = arrival();
     await Sessions.Keep(comparison, session);
     set({ comparisons: state.comparisons.filter((one) => one.id !== comparison) });
     const kept = state.sessions.find((one) => one.id === session);
-    if (kept) {
-      actions.pick(kept);
-      place(kept.workspace, { split: false });
-    }
+    if (kept && arrive(kept)) place(kept.workspace, { split: false });
   },
   async resume(id: string) {
     merge(await Sessions.Resume(id));
   },
   // fork starts a session on a copy of another session's conversation, and shows it.
   async fork(id: string) {
+    const arrive = arrival();
     const copy = await Sessions.Fork(id);
     merge(copy);
-    actions.pick(copy);
+    arrive(copy);
   },
   async recoverLegacy(session: Session) {
     merge(await Sessions.RecoverLegacy(session.id, session.terminal));
@@ -494,9 +507,10 @@ export const actions = {
   },
   // delegate hands a task to a new session and shows that session.
   async delegate(request: { session: string; provider: string; task: string; writes: boolean; model: string; effort: string }) {
+    const arrive = arrival();
     const worker = await Tasks.Delegate({ ...request, mode: "" });
     merge(worker);
-    actions.pick(worker);
+    arrive(worker);
   },
   // retry starts a new worker on a task. The inbox stays on screen.
   async retry(task: string) {
@@ -514,15 +528,17 @@ export const actions = {
   },
   // approveHandoff carries out a handoff or a return the person has read, and shows the receiver.
   async approveHandoff(id: string) {
+    const arrive = arrival();
     const receiver = await Handoffs.Approve(id);
     merge(receiver);
-    actions.pick(receiver);
+    arrive(receiver);
   },
   // approve says yes to a delegation a session asked for, and shows its worker.
   async approve(id: number) {
+    const arrive = arrival();
     const worker = await Tasks.Approve(id);
     merge(worker);
-    actions.pick(worker);
+    arrive(worker);
   },
   async decline(id: number) {
     await Tasks.Decline(id);
