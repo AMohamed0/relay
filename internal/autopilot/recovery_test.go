@@ -224,7 +224,7 @@ func TestWorkThatKeepsStoppingGoesToAnotherTool(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	b, _ := reviewing(t, ctx)
+	b, _ := ready(t, ctx)
 	clock := now
 	engine := b.clocked(&clock)
 	made, model, err := b.router.Delegate(ctx, "planner", Feature, "Restore sessions", "", "")

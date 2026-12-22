@@ -34,9 +34,9 @@ const session = (id: string, workspace: string, provider: string, title: string,
 const legacy = new URLSearchParams(location.search).has("legacy");
 const mainView = new URLSearchParams(location.search).get("main");
 const workspaces = [
-  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: true, setup: "cd frontend && npm ci --no-audit --no-fund" },
-  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: true, setup: "" },
-  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, autopilot: false, autoReview: true, autoSecurity: true, trusted: false, setup: "" },
+  { id: "w1", name: "Relay", path: "/Users/sam/Developer/relay", createdMs: now - 9 * 86_400_000, autopilot: false, trusted: true, setup: "cd frontend && npm ci --no-audit --no-fund" },
+  { id: "w2", name: "Atlas", path: "/Users/sam/Developer/atlas", createdMs: now - 3 * 86_400_000, autopilot: false, trusted: true, setup: "" },
+  { id: "w3", name: "Field notes", path: "/Users/sam/Documents/field-notes", createdMs: now - 86_400_000, autopilot: false, trusted: false, setup: "" },
 ];
 
 let sessions: Session[] = [
@@ -514,11 +514,6 @@ export const Autopilot = {
   Set: (workspace: string, on: boolean) => {
     const one = workspaces.find((w) => w.id === workspace)!;
     Object.assign(one, { autopilot: on });
-    return later(one);
-  },
-  SetGates: (workspace: string, autoReview: boolean, autoSecurity: boolean) => {
-    const one = workspaces.find((w) => w.id === workspace)!;
-    Object.assign(one, { autoReview, autoSecurity });
     return later(one);
   },
   Steps: (_workspace: string) =>

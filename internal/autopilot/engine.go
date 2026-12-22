@@ -68,17 +68,16 @@ func (e *Engine) now() time.Time {
 }
 
 // Settle hands work on from providers that are down to their last 5%,
-// brings it back once their limit has verifiably refilled, tells sessions
-// what the checks before their push found, and moves failed work to the next
-// list. It also has another model check each finished goal the person asked
-// that for, whether or not Autopilot is on. What it could not do, it returns, after trying
-// everything else.
+// brings it back once their limit has verifiably refilled, delivers workers'
+// reports, and moves failed work to the next list. It also has another model
+// check each finished goal the person asked that for, whether or not Autopilot
+// is on. What it could not do, it returns, after trying everything else.
 func (e *Engine) Settle(ctx context.Context) error {
 	return errors.Join(
 		e.handOff(ctx),
 		e.bringBack(ctx),
 		e.endLostGoalChecks(ctx),
-		e.readGates(ctx),
+		e.readGoals(ctx),
 		e.checkGoals(ctx),
 		e.deliverToParent(ctx),
 		e.moveUp(ctx),

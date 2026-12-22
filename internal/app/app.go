@@ -183,11 +183,6 @@ func run(o Options) error {
 	if _, err := tasks.ReconcileExits(ctx); err != nil {
 		log.Printf("reconciling worker exits: %v", err)
 	}
-	// Checks that were being started when the app last stopped are freed, so
-	// that the session can ask for them again.
-	if _, err := store.ReleaseGateClaims(ctx); err != nil {
-		log.Printf("freeing unfinished check starts: %v", err)
-	}
 	if err := store.ReleaseGoalClaims(ctx, time.Now()); err != nil {
 		log.Printf("settling unfinished goal checks: %v", err)
 	}

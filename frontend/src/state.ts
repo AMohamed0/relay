@@ -598,10 +598,6 @@ export const actions = {
     const changed = await Autopilot.Set(workspace, on);
     set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
   },
-  async autopilotGates(workspace: string, autoReview: boolean, autoSecurity: boolean) {
-    const changed = await Autopilot.SetGates(workspace, autoReview, autoSecurity);
-    set({ workspaces: state.workspaces.map((one) => (one.id === changed.id ? changed : one)) });
-  },
   // disconnectAntigravity removes the entry an earlier Relay left in the person's Antigravity hooks file and leaves the others.
   async disconnectAntigravity() {
     set({ providers: await Providers.DisconnectAntigravity() });

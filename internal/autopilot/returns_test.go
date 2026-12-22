@@ -355,22 +355,24 @@ func TestLiveQuotaRejectionOverridesCachedAllowanceOnce(t *testing.T) {
 	}
 }
 
-// What a session delegated, and the check before its push, go with its work:
+// What a session delegated goes with its work:
 // the session that took over is told, and the parked one stays parked.
 func TestReportsReachTheSessionThatTookTheWorkOver(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	b, _ := reviewing(t, ctx)
+	b, _ := ready(t, ctx)
 	clock := now
 	engine := b.clocked(&clock)
-	main := b.pushing(t, ctx)
+	main := b.resting(t, ctx)
 	feature, _, err := b.router.Delegate(ctx, main.ID, Feature, "Add sign-in", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b.writes(t, ctx, "table.go", 240)
-	review := b.asks(t, ctx, engine, main.ID, waits, 2)[1]
+	review, _, err := b.router.Delegate(ctx, main.ID, Review, "Review the table", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	clock = clock.Add(time.Minute)
 	b.read(t, ctx, usageOf("claude", 4, clock), clock)
 	if err := engine.Settle(ctx); err != nil {
@@ -386,14 +388,11 @@ func TestReportsReachTheSessionThatTookTheWorkOver(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The review still runs, so asking again starts no second one.
-	b.asks(t, ctx, engine, holder, "already running", 2)
 	b.reports(t, ctx, engine, feature.ID, storage.Result, "Sign-in is added.")
 	b.shows(t, ctx, holder, "Sign-in is added.")
 	b.reports(t, ctx, engine, review.ID, storage.Result, "Looks solid.")
-	b.shows(t, ctx, holder, "go on with the push")
-	b.asks(t, ctx, engine, holder, "done already", 2)
-	if screen := b.screen(t, ctx, main.ID); strings.Contains(screen, "Sign-in is added.") || strings.Contains(screen, "Relay check before push") {
+	b.shows(t, ctx, holder, "Looks solid.")
+	if screen := b.screen(t, ctx, main.ID); strings.Contains(screen, "Sign-in is added.") || strings.Contains(screen, "Looks solid.") {
 		t.Errorf("the parked session was told as well:\n%s", screen)
 	}
 	if reports, err := b.store.Inbox(ctx, holder); err != nil || len(reports) != 2 {

@@ -40,19 +40,6 @@ func (s *Store) SetAutopilot(ctx context.Context, workspace string, on bool) err
 	return nil
 }
 
-// SetAutopilotGates updates per-workspace automatic review and security gate
-// toggles. Both take effect only while Autopilot is on.
-func (s *Store) SetAutopilotGates(ctx context.Context, workspace string, autoReview, autoSecurity bool) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE workspaces SET auto_review = ?, auto_security = ? WHERE id = ?`, autoReview, autoSecurity, workspace)
-	if err != nil {
-		return fmt.Errorf("storage: set autopilot gates: %w", err)
-	}
-	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
-		return fmt.Errorf("storage: workspace %s: %w", workspace, errors.Join(ErrNotFound, err))
-	}
-	return nil
-}
-
 // Step is one thing Relay did in a workspace without asking.
 type Step struct {
 	ID        int64
@@ -110,10 +97,11 @@ type RoutedWork struct {
 	Model string
 	// MovedUp is true once the work has moved up to the Hard list. It moves once.
 	MovedUp bool
-	// GateSession names the main session this task checks: before its push,
-	// or once its goal is met. Empty otherwise.
+	// GateSession names the main session whose goal this task checks, and is
+	// empty otherwise.
 	GateSession string
-	// GateKind is "review", "security" or GateGoal when GateSession is set.
+	// GateKind is GateGoal when GateSession is set. An earlier Relay also
+	// checked work before a push, as "review" and "security".
 	GateKind string
 }
 
@@ -185,20 +173,17 @@ func (s *Store) FailedWork(ctx context.Context) ([]RoutedWork, error) {
 	return s.routed(ctx, "failed work", `t.state = ? AND w.role NOT IN ('review', 'security')`, string(TaskFailed))
 }
 
-// ReportedGates returns the checks of a main session's work that have
-// reported and that Relay has not yet acted on, oldest first.
-func (s *Store) ReportedGates(ctx context.Context) ([]RoutedWork, error) {
-	return s.routed(ctx, "reported gates", `w.gate_session != '' AND t.state IN (?, ?, ?)`,
-		string(TaskCompleted), string(TaskFailed), string(TaskAwaitingInput))
+// ReportedGoalChecks returns the checks of goals that have reported and that
+// Relay has not yet acted on, oldest first.
+func (s *Store) ReportedGoalChecks(ctx context.Context) ([]RoutedWork, error) {
+	return s.routed(ctx, "reported goal checks", `w.gate_kind = ? AND t.state IN (?, ?, ?)`,
+		GateGoal, string(TaskCompleted), string(TaskFailed), string(TaskAwaitingInput))
 }
 
-// OpenGates returns the checks of a main session's work that have not reported.
-func (s *Store) OpenGates(ctx context.Context) ([]RoutedWork, error) {
-	return s.routed(ctx, "open gates", `w.gate_session != '' AND t.state = ?`, string(TaskRunning))
+// OpenGoalChecks returns the checks of goals that have not reported.
+func (s *Store) OpenGoalChecks(ctx context.Context) ([]RoutedWork, error) {
+	return s.routed(ctx, "open goal checks", `w.gate_kind = ? AND t.state = ?`, GateGoal, string(TaskRunning))
 }
-
-// StartingReview stands in for a check's task while that task is being made.
-const StartingReview = "starting"
 
 // SettleWork records that Autopilot dealt with a routed task's outcome. It
 // reports false when another pass had already done so, which is how two
@@ -306,8 +291,10 @@ func (s *Store) EndReturn(ctx context.Context, handoff, status string) (bool, er
 }
 
 // DeliverableTasks returns finished delegated tasks whose final report has not
-// yet been auto-delivered back to their parent session. The checks before a
-// push are excluded: Autopilot tells the session their outcome itself.
+// yet been auto-delivered back to their parent session. A goal's check is
+// excluded: Relay tells the session its outcome itself. A check before a push
+// that an earlier Relay started and never read is delivered like any other
+// report, because its session still waits for it.
 func (s *Store) DeliverableTasks(ctx context.Context) ([]Task, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT t.id, t.workspace, t.parent, t.provider, t.text, t.criteria, t.worktree, t.state, t.attempt, t.created_ms, t.parent_delivered_ms, t.unattended
@@ -316,8 +303,8 @@ func (s *Store) DeliverableTasks(ctx context.Context) ([]Task, error) {
 		 WHERE t.parent_delivered_ms IS NULL
 		   AND t.state = ?
 		   AND COALESCE(w.reviews, '') = ''
-		   AND COALESCE(w.gate_session, '') = ''
-		 ORDER BY t.created_ms, t.id`, string(TaskCompleted))
+		   AND (COALESCE(w.gate_kind, '') = '' OR (w.gate_kind != ? AND w.settled = 0))
+		 ORDER BY t.created_ms, t.id`, string(TaskCompleted), GateGoal)
 	if err != nil {
 		return nil, fmt.Errorf("storage: deliverable tasks: %w", err)
 	}
@@ -345,93 +332,4 @@ func (s *Store) MarkParentDelivered(ctx context.Context, task string, at time.Ti
 	}
 	changed, err := result.RowsAffected()
 	return changed == 1, err
-}
-
-// GateState is the latest check of one kind before a session's push.
-type GateState struct {
-	Session     string
-	Kind        string
-	Fingerprint string
-	// Task is the check that runs now, or empty.
-	Task string
-	// Lines is how large the change was, Since the commit it was counted
-	// from and Head the commit that was checked out.
-	Lines       int
-	Since, Head string
-	// Failed means the check ended without a verdict, so it covers nothing.
-	Failed  bool
-	Updated time.Time
-}
-
-// Gate returns the gate state for a session and kind ("review" or "security").
-// Missing rows return a zero GateState without error.
-func (s *Store) Gate(ctx context.Context, session, kind string) (GateState, error) {
-	g := GateState{Session: session, Kind: kind}
-	var updated int64
-	err := s.db.QueryRowContext(ctx,
-		`SELECT fingerprint, task, lines, since, head, failed, updated_ms FROM autopilot_gates WHERE session = ? AND kind = ?`,
-		session, kind).Scan(&g.Fingerprint, &g.Task, &g.Lines, &g.Since, &g.Head, &g.Failed, &updated)
-	if errors.Is(err, sql.ErrNoRows) {
-		return g, nil
-	}
-	if err != nil {
-		return GateState{}, fmt.Errorf("storage: gate %s/%s: %w", session, kind, err)
-	}
-	g.Updated = time.UnixMilli(updated)
-	return g, nil
-}
-
-// ClaimGate claims a check of the change g describes, so that asking twice at
-// once starts one. It returns false when a check of that kind runs already,
-// covered the same content, or is switched off.
-func (s *Store) ClaimGate(ctx context.Context, g GateState, at time.Time) (bool, error) {
-	result, err := s.db.ExecContext(ctx,
-		`INSERT INTO autopilot_gates (session, kind, fingerprint, task, lines, since, head, updated_ms)
-		 SELECT s.id, ?2, ?3, ?4, ?5, ?6, ?7, ?8 FROM sessions s JOIN workspaces w ON w.id = s.workspace
-		 WHERE s.id = ?1 AND w.autopilot AND CASE ?2 WHEN 'security' THEN w.auto_security ELSE w.auto_review END
-		 ON CONFLICT (session, kind) DO UPDATE SET fingerprint = excluded.fingerprint, task = excluded.task, lines = excluded.lines,
-		   since = excluded.since, head = excluded.head, failed = 0, updated_ms = excluded.updated_ms
-		 WHERE task = '' AND fingerprint != excluded.fingerprint`,
-		g.Session, g.Kind, g.Fingerprint, StartingReview, g.Lines, g.Since, g.Head, at.UnixMilli())
-	if err != nil {
-		return false, fmt.Errorf("storage: claim gate: %w", err)
-	}
-	changed, err := result.RowsAffected()
-	return changed == 1, err
-}
-
-// SetGateTask records the task that carries a claimed check out.
-func (s *Store) SetGateTask(ctx context.Context, session, kind, task string, at time.Time) error {
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE autopilot_gates SET task = ?, updated_ms = ? WHERE session = ? AND kind = ?`, task, at.UnixMilli(), session, kind); err != nil {
-		return fmt.Errorf("storage: set gate task: %w", err)
-	}
-	return nil
-}
-
-// FinishGate records that a check has ended, and whether it failed to give a
-// verdict. What it looked at stays, so that the same change is not checked twice.
-func (s *Store) FinishGate(ctx context.Context, session, kind string, failed bool, at time.Time) error {
-	if _, err := s.db.ExecContext(ctx,
-		`UPDATE autopilot_gates SET task = '', failed = ?, updated_ms = ? WHERE session = ? AND kind = ?`, failed, at.UnixMilli(), session, kind); err != nil {
-		return fmt.Errorf("storage: finish gate: %w", err)
-	}
-	return nil
-}
-
-// DropGate forgets a check that never reported, so that it can start again.
-func (s *Store) DropGate(ctx context.Context, session, kind string) error {
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM autopilot_gates WHERE session = ? AND kind = ?`, session, kind); err != nil {
-		return fmt.Errorf("storage: drop gate: %w", err)
-	}
-	return nil
-}
-
-// ReleaseGateClaims frees checks that were being started and never were.
-func (s *Store) ReleaseGateClaims(ctx context.Context) (int64, error) {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM autopilot_gates WHERE task = ?`, StartingReview)
-	if err != nil {
-		return 0, fmt.Errorf("storage: release gate claims: %w", err)
-	}
-	return result.RowsAffected()
 }

@@ -593,12 +593,8 @@ func TestAutopilotShowsWhoWouldTakeTheWorkNow(t *testing.T) {
 
 	// Autopilot is off until the person turns it on, for one workspace.
 	on, err := pilot.Set(ctx, b.workspace.ID, true)
-	if err != nil || !on.Autopilot || !on.AutoReview || !on.AutoSecurity {
+	if err != nil || !on.Autopilot {
 		t.Fatalf("turning Autopilot on: %+v, %v", on, err)
-	}
-	gated, err := pilot.SetGates(ctx, b.workspace.ID, true, false)
-	if err != nil || !gated.AutoReview || gated.AutoSecurity {
-		t.Fatalf("updating Autopilot gates: %+v, %v", gated, err)
 	}
 	if err := b.backend.Store.LogStep(ctx, storage.Step{Workspace: b.workspace.ID, Kind: "feature", Text: `"Session recovery" went to Opus, alone`, At: now}); err != nil {
 		t.Fatal(err)

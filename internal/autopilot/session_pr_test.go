@@ -94,7 +94,7 @@ func TestAnEndedSessionIsNotStartedForItsPullRequest(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	b, engine := reviewing(t, ctx)
+	b, engine := ready(t, ctx)
 	launcher := b.router.Tasks.Launcher
 	n, err := launcher.Start(ctx, session.Request{
 		Workspace: "w-1", Provider: "claude", Title: "Speed up the parser", Mode: "acceptEdits",

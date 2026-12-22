@@ -13,13 +13,7 @@ type stubBackend struct {
 	delegated DelegateArgs
 	inbox     InboxArgs
 	reported  ReportArgs
-	pushes    int
 	err       error
-}
-
-func (b *stubBackend) BeforePush(context.Context) (string, error) {
-	b.pushes++
-	return "Go ahead.", b.err
 }
 
 func (b *stubBackend) Delegate(_ context.Context, args DelegateArgs) (string, error) {
@@ -76,18 +70,17 @@ func TestMainSessionToolsAndInstructions(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"relay_delegate","arguments":{"role":"security","task":"Audit auth middleware","criteria":"No bypasses"}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"relay_report","arguments":{"kind":"complete","text":"nope"}}}`,
-		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"relay_before_push","arguments":{}}}`,
 	)
-	if len(resps) != 5 {
-		t.Fatalf("responses = %d, want 5 (notifications ignored)", len(resps))
+	if len(resps) != 4 {
+		t.Fatalf("responses = %d, want 4 (notifications ignored)", len(resps))
 	}
 	initResult := resps[0]["result"].(map[string]any)
-	if said := initResult["instructions"].(string); !strings.Contains(said, "relay_delegate") || !strings.Contains(said, "call relay_before_push") {
+	if said := initResult["instructions"].(string); !strings.Contains(said, "relay_delegate") || !strings.Contains(said, "only when the user asks for one") {
 		t.Fatalf("missing policy instructions: %v", initResult["instructions"])
 	}
 	tools := resps[1]["result"].(map[string]any)["tools"].([]any)
-	if len(tools) != 3 {
-		t.Fatalf("main tools = %d, want 3", len(tools))
+	if len(tools) != 2 {
+		t.Fatalf("main tools = %d, want 2", len(tools))
 	}
 	if b.delegated.Role != "security" || b.delegated.Criteria != "No bypasses" {
 		t.Fatalf("delegated = %+v", b.delegated)
@@ -95,9 +88,6 @@ func TestMainSessionToolsAndInstructions(t *testing.T) {
 	reportRes := resps[3]["result"].(map[string]any)
 	if reportRes["isError"] != true {
 		t.Fatalf("main session should not be allowed to call relay_report: %v", reportRes)
-	}
-	if push := resps[4]["result"].(map[string]any); push["isError"] == true || b.pushes != 1 {
-		t.Fatalf("asking before a push = %v, asked %d times", push, b.pushes)
 	}
 }
 
@@ -108,11 +98,7 @@ func TestWorkerSessionRestrictsDelegation(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"relay_delegate","arguments":{"role":"feature","task":"recurse"}}}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"relay_report","arguments":{"kind":"findings","text":"SQL injection in login.go"}}}`,
-		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"relay_before_push","arguments":{}}}`,
 	)
-	if resps[3]["result"].(map[string]any)["isError"] != true || b.pushes != 0 {
-		t.Fatalf("a worker may not ask to push: %v", resps[3])
-	}
 	tools := resps[0]["result"].(map[string]any)["tools"].([]any)
 	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "relay_report" {
 		t.Fatalf("worker tools = %+v, want only relay_report", tools)

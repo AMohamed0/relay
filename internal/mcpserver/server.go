@@ -44,9 +44,6 @@ type Backend interface {
 	Delegate(ctx context.Context, args DelegateArgs) (string, error)
 	Inbox(ctx context.Context, args InboxArgs) (string, error)
 	Report(ctx context.Context, args ReportArgs) (string, error)
-	// BeforePush says whether the session may push now, or has to wait for
-	// a check of its change that it started.
-	BeforePush(ctx context.Context) (string, error)
 }
 
 // Server serves MCP JSON-RPC 2.0 requests over newline-delimited stdio.
@@ -79,7 +76,7 @@ func PolicyInstructions(isWorker bool, installed []string) string {
 		"role=\"review\" for an independent cross-model code review, and " +
 		"role=\"security\" for a focused cross-model security audit (auth, SQL, shell/exec, crypto, permissions, network, secrets). " +
 		"You may also pass `provider` (claude, codex, antigravity) instead of `role` to target a specific harness directly. " +
-		"Before you push to a remote or open a pull request, call relay_before_push and do what it says: Relay has a large or sensitive change checked by another model at that point, and only then, so do not ask for a review or an audit of your own work unless the user wants one. To push work a delegated session did, bring its branch into your own folder first, so that the check covers it. " +
+		"Start a review or a security audit only when the user asks for one, never by yourself, not even before a push or a pull request: checking the change there is left to the project's own CI. To push work a delegated session did, bring its branch into your own folder first. " +
 		"To show the user a plan or a review page, write one self-contained HTML file (styles, scripts and pictures inside it) in a temporary folder and link its full path in your reply. It opens beside the conversation, and what it sends with fetch or a form comes back as the user's message, so it needs no server. " +
 		"Do not delegate trivial single-file edits. Do not poll or wait for workers: Relay automatically delivers completed results and findings back to this session when you are at rest, and you can inspect unread reports anytime via relay_inbox."
 }
@@ -264,11 +261,6 @@ func (s *Server) tools() []toolSpec {
 			},
 		},
 		{
-			Name:        "relay_before_push",
-			Description: "Call this before every push to a remote and before opening a pull request, once the work is finished. It answers either to go ahead, or that another model is checking the change first: then end your turn without pushing, and Relay sends you the outcome.",
-			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
-		},
-		{
 			Name:        "relay_inbox",
 			Description: "Read reports returned by tasks this session delegated. Relay also delivers completed reports automatically when this session is at rest.",
 			InputSchema: map[string]any{
@@ -301,15 +293,6 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 			return errResult("invalid arguments: " + err.Error())
 		}
 		out, err := s.Backend.Delegate(ctx, args)
-		if err != nil {
-			return errResult(err.Error())
-		}
-		return okResult(out)
-	case "relay_before_push":
-		if s.IsWorker {
-			return errResult("leave pushing to the session that delegated this task")
-		}
-		out, err := s.Backend.BeforePush(ctx)
 		if err != nil {
 			return errResult(err.Error())
 		}

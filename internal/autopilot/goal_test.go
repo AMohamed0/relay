@@ -19,7 +19,7 @@ func aiming(t *testing.T, ctx context.Context, codex float64) (*bench, *Engine, 
 	b := newBench(t, ctx)
 	b.left(t, ctx, "claude", "", 60)
 	b.left(t, ctx, "codex", "", codex)
-	s := b.pushing(t, ctx)
+	s := b.resting(t, ctx)
 	b.aims(t, ctx, s.ID, "Every endpoint has a test")
 	return b, b.engine(), s
 }
@@ -202,4 +202,82 @@ func TestTheOutcomeForAnEarlierGoalIsNotShownForTheNext(t *testing.T) {
 	if _, err := b.store.GoalCheck(ctx, s.ID); !errors.Is(err, storage.ErrNotFound) {
 		t.Errorf("a closed session's goal: %v, want it forgotten", err)
 	}
+}
+
+// However a checker's turn comes to its end, and whatever its provider then
+// says of itself, a goal is not shown as being checked for good.
+func TestACheckerThatNeverReportsLeavesTheGoalUnchecked(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]struct {
+		rests string
+		event events.Event
+	}{
+		"usage limit": {"done", events.Event{Kind: events.TurnFailed, Turn: "t-1", Detail: "You've hit your usage limit."}},
+		"API error":   {"done", events.Event{Kind: events.TurnFailed, Turn: "t-1", Detail: "API Error: 500 internal error"}},
+		"signed out":  {"error", events.Event{Kind: events.TurnFailed, Turn: "t-1", Detail: "Codex is signed out."}},
+		"stopped":     {"done", events.Event{Kind: events.Interrupted, Detail: "stopped by the person"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			b, engine, s := aiming(t, ctx, 70)
+			b.arrives(t, ctx, s.ID, "t-1")
+			settles(t, ctx, engine)
+			check := b.checks(t, ctx, s.ID, 1)[0]
+			checker := b.worker(t, ctx, check.ID).Session
+			b.atRest(t, ctx, checker)
+			word := map[string]string{"done": "stand-in-rests", "error": "stand-in-errs"}[end.rests]
+			b.says(t, ctx, checker, word, end.rests)
+			end.event.Provider, end.event.Session, end.event.Digest = "codex", "conv-2", "t-1"
+			if _, err := b.store.Record(ctx, checker, end.event, now); err != nil {
+				t.Fatal(err)
+			}
+			late := *engine
+			late.Now = func() time.Time { return time.Now().Add(2 * silence) }
+			settles(t, ctx, &late)
+			b.goal(t, ctx, s.ID, storage.GoalUnchecked)
+			b.checks(t, ctx, s.ID, 1)
+		})
+	}
+}
+
+// A check stays with the model that began it when that model runs low: the
+// lists would hand it to another, which may be the one that did the work.
+func TestAGoalsCheckIsNotHandedOn(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	b, _, s := aiming(t, ctx, 70)
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	clock := now
+	engine := b.clocked(&clock)
+	b.arrives(t, ctx, s.ID, "t-1")
+	settles(t, ctx, engine)
+	check := b.checks(t, ctx, s.ID, 1)[0]
+	checker := b.worker(t, ctx, check.ID).Session
+	b.atRest(t, ctx, checker)
+	clock = clock.Add(time.Minute)
+	b.read(t, ctx, usageOf("codex", 4, clock), clock)
+	settles(t, ctx, engine)
+	if after := b.worker(t, ctx, check.ID).Session; after != checker {
+		t.Fatalf("the check was handed on: %q", b.steps(t, ctx))
+	}
+
+	// Its program then stops, with too little left to start it again. The
+	// check still goes to nobody else, and the goal does not wait for it.
+	if _, err := b.store.Record(ctx, checker, events.Event{Kind: events.SessionStarted, Provider: "codex", Session: "conv-2", Digest: "s-1"}, clock); err != nil {
+		t.Fatal(err)
+	}
+	killAndWait(t, ctx, b.client, checker)
+	if n, err := b.router.Tasks.ReconcileExits(ctx); err != nil || n != 1 {
+		t.Fatalf("the exit was recorded %d times, %v; want once", n, err)
+	}
+	settles(t, ctx, engine)
+	if after := b.worker(t, ctx, check.ID).Session; after != checker {
+		t.Fatalf("the check was handed on after its program stopped: %q", b.steps(t, ctx))
+	}
+	b.goal(t, ctx, s.ID, storage.GoalUnchecked)
 }
