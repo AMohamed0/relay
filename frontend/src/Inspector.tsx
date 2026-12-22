@@ -150,7 +150,7 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           {session.version && (
             <>
               <dt>Version</dt>
-              <dd className="code" title={`${providerName(s, session.provider)} ${session.version}` + (session.update ? `, moving to ${session.update} once at rest` : "")}>
+              <dd className="code" title={`${providerName(s, session.provider)} ${session.version}` + (session.update ? `, moving to ${session.update} once you have left this session for a while` : "")}>
                 {session.version}
                 {session.update && ` · ${session.update} ready`}
               </dd>

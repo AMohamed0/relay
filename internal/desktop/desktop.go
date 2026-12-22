@@ -7,6 +7,7 @@ package desktop
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -92,6 +93,10 @@ type Backend struct {
 	SettingsChanged func()
 	// OnCoreExit is called when Core reports a terminal finished, removed, or reconnected.
 	OnCoreExit func()
+	// Opened is when the app started. A session whose program was started
+	// before then with no version recorded was started by an older Relay,
+	// which kept no versions. Zero leaves such sessions where they are.
+	Opened time.Time
 	// ModelReaders ask a provider's tool for its models again once a new
 	// version of it is installed, since that is when new models appear.
 	// Nil means the list waits for the next regular reading.
@@ -108,6 +113,11 @@ type Backend struct {
 	// was last moved.
 	tools         tools
 	moving, moved sync.Map
+	// screen is which sessions the window shows, and when each last left it.
+	screen screen
+	// quiet overrides how long a session must go unused before it is moved
+	// to a newer program, in tests. Zero means quietFor.
+	quiet time.Duration
 	// HostShows overrides reading what a session's host shows, in tests.
 	HostShows func(ctx context.Context, session string) (chat.Snapshot, error)
 
