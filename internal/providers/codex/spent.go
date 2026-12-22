@@ -18,18 +18,22 @@ func (c *Chat) counted(turn string, u tokenUsage) {
 		return
 	}
 	if c.spent == nil {
-		c.spent = map[string]tokenCount{}
+		c.spent, c.before = map[string]tokenCount{}, map[string]tokenCount{}
 	}
-	was := c.spent[turn]
+	was, begun := c.spent[turn]
+	if !begun {
+		c.before[turn] = tokenCount{InputTokens: max(0, u.Total.InputTokens-add.InputTokens), OutputTokens: max(0, u.Total.OutputTokens-add.OutputTokens)}
+	}
 	c.spent[turn] = tokenCount{TotalTokens: was.TotalTokens + add.TotalTokens, InputTokens: was.InputTokens + add.InputTokens, OutputTokens: was.OutputTokens + add.OutputTokens}
 }
 
-// turnSpent is what a turn that has ended used. Turns run one at a time, so
-// what is counted for any other is let go too.
-func (c *Chat) turnSpent(turn string) (in, out int64) {
+// turnSpent is what a turn that has ended used, and what the thread had used
+// before it. Turns run one at a time, so what is counted for any other is let
+// go too.
+func (c *Chat) turnSpent(turn string) (used, before tokenCount) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	used := c.spent[turn]
-	c.spent = nil
-	return used.InputTokens, used.OutputTokens
+	used, before = c.spent[turn], c.before[turn]
+	c.spent, c.before = nil, nil
+	return used, before
 }

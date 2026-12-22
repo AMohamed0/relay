@@ -252,7 +252,9 @@ func (c *Chat) publishAround() {
 		}
 	}
 	if size := c.menu.context.Size; size > 0 {
-		around.Meter = "ctx " + strconv.FormatInt((c.menu.context.Used*100+size/2)/size, 10) + "%"
+		used := (c.menu.context.Used*100 + size/2) / size
+		around.Meter = "ctx " + strconv.FormatInt(used, 10) + "%"
+		around.Window = chat.WindowLeft(100-used, size)
 	}
 	chat.PublishAround(c.to, around)
 }

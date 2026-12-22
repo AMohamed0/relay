@@ -274,7 +274,7 @@ func (h *Host) Around(around Around) {
 	around.Agents = slices.Clone(around.Agents)
 	around.Rewind = slices.Clone(around.Rewind)
 	around.Tasks = slices.Clone(around.Tasks)
-	if h.around != nil && slices.Equal(h.around.Agents, around.Agents) && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Empty == around.Empty &&
+	if h.around != nil && slices.Equal(h.around.Agents, around.Agents) && h.around.Placeholder == around.Placeholder && h.around.Meter == around.Meter && h.around.Window == around.Window && h.around.Empty == around.Empty &&
 		h.around.Drafting == around.Drafting && h.around.Working == around.Working && h.around.QueueTitle == around.QueueTitle && h.around.Suggestion == around.Suggestion &&
 		h.around.Goal == around.Goal && h.around.Title == around.Title &&
 		slices.Equal(h.around.Items, around.Items) && slices.Equal(h.around.Queue, around.Queue) && slices.Equal(h.around.Rewind, around.Rewind) && slices.Equal(h.around.Tasks, around.Tasks) {

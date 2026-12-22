@@ -131,15 +131,19 @@ func (c *Chat) hooked(line []byte) {
 }
 
 // contextRequest is the ID of the request for how full the context is,
-// asked after each turn.
+// asked when a conversation is carried on and after each turn.
 const contextRequest = "relay-context"
+
+func (c *Chat) askContext() {
+	_ = c.write(map[string]any{"type": "control_request", "request_id": contextRequest, "request": map[string]string{"subtype": "get_context_usage", "detail": "summary"}})
+}
 
 // warnAt is how much of the context is left, in percent, when Claude Code's
 // terminal starts to warn that it will compact.
 const warnAt = 20
 
-// leftAfter reads how full the context is after a turn, and shows Claude
-// Code's warning by the box once little is left before it compacts.
+// leftAfter reads how full the context is and shows by the box how much is
+// left, in Claude Code's own warning once it will compact soon.
 func (c *Chat) leftAfter(raw json.RawMessage, ok bool) {
 	var usage struct {
 		Percentage float64 `json:"percentage"`
@@ -149,12 +153,12 @@ func (c *Chat) leftAfter(raw json.RawMessage, ok bool) {
 		return
 	}
 	left := 100 - int(usage.Percentage+0.5)
-	meter := ""
+	meter := fmt.Sprintf("%d%% context left", left)
 	if left <= warnAt {
 		meter = fmt.Sprintf("Context left until auto-compact: %d%%", max(0, left))
 	}
 	c.mu.Lock()
-	c.meter = meter
+	c.meter, c.window = meter, chat.WindowLeft(int64(left), usage.Max)
 	c.mu.Unlock()
 	c.publishAround()
 }

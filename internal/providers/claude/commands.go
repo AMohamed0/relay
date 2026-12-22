@@ -47,6 +47,7 @@ func (c *Chat) controlResponse(raw json.RawMessage) {
 	case reply.ID == commandRequest && reply.Subtype == "success":
 		c.updateCommands(reply.Response)
 	case reply.ID == usageRequest && reply.Subtype == "success":
+		c.usedBefore(reply.Response)
 		c.to.Usage(planReadings(reply.Response, c.now()))
 	case reply.ID == contextRequest:
 		c.leftAfter(reply.Response, reply.Subtype == "success")

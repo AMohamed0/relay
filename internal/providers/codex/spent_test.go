@@ -35,6 +35,9 @@ func TestEachTurnReportsTheTokensItAloneUsed(t *testing.T) {
 	if turns[0].InputTokens != 8800+9200 || turns[0].OutputTokens != 200+300 {
 		t.Errorf("the first turn used %d in and %d out, want 18000 and 500", turns[0].InputTokens, turns[0].OutputTokens)
 	}
+	if turns[0].Before.InputTokens != 60000-8800 || turns[0].Before.OutputTokens != 1000-200 || turns[1].Before.InputTokens != 69200 {
+		t.Errorf("before the turns the thread had used %+v and %+v", turns[0].Before, turns[1].Before)
+	}
 	if turns[1].InputTokens != 10000 || turns[1].OutputTokens != 100 {
 		t.Errorf("the stopped turn used %d in and %d out, want 10000 and 100", turns[1].InputTokens, turns[1].OutputTokens)
 	}

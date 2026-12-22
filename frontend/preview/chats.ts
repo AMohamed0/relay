@@ -421,12 +421,14 @@ export function conversations(host: Host) {
 
   // What each provider's terminal shows around its box.
   const around = (provider: string, hint = "") => provider === "codex"
-    ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
+    ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", window: "72% left of 272K", empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
     : provider === "antigravity"
-      ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", working: "esc to interrupt" }
+      ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", window: "58% left of 1M", working: "esc to interrupt" }
       : {
         agents: ["Explore", "Plan", "reviewer"],
         items: ["claude-opus-5-5 high"],
+        meter: "64% context left",
+        window: "64% left of 1M",
         empty: "? for shortcuts",
         working: "esc to interrupt",
         goal: "Ship harness parity",

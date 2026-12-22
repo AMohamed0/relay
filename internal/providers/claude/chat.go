@@ -57,9 +57,11 @@ type Chat struct {
 	answering string
 	// usageAsked is when the session last asked for every limit.
 	usageAsked time.Time
-	// costSoFar is the cost the program's last result gave, which counts
-	// every turn since it started.
-	costSoFar  float64
+	// soFar is what the program last said the whole conversation used.
+	// unsure is set while a carried-on conversation's earlier use is not
+	// known yet.
+	soFar      events.Tally
+	unsure     bool
 	skills     []string
 	agents     []string
 	agentInfos []agentInfo
@@ -105,7 +107,7 @@ type Chat struct {
 	// compaction is the notice of a compaction under way, turnName names
 	// the turn under way, meter is the context-left warning shown by the
 	// box, and suggestion the prompt Claude Code suggests next.
-	compaction, turnName, meter, suggestion string
+	compaction, turnName, meter, window, suggestion string
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.
@@ -211,6 +213,13 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	source := "startup"
 	if launch.Resume != "" {
 		source = "resume"
+		// What the conversation used before is asked now, so that it is not
+		// taken for part of the next turn.
+		c.mu.Lock()
+		c.unsure = true
+		c.mu.Unlock()
+		c.askUsage()
+		c.askContext()
 	}
 	to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: conversation, Detail: source, Digest: digest([]byte("start " + conversation + c.now().String()))})
 	// It reads its first message as soon as it runs, so it is at rest now.
@@ -942,9 +951,7 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	stopped := c.stopping
 	c.stopping, c.turnName = false, ""
 	c.mu.Unlock()
-	// How full the context is after the turn says whether to warn that
-	// Claude Code will compact soon.
-	_ = c.write(map[string]any{"type": "control_request", "request_id": contextRequest, "request": map[string]string{"subtype": "get_context_usage", "detail": "summary"}})
+	c.askContext()
 	c.mu.Lock()
 	// Whatever was still waiting or running when the turn ended is over.
 	waiting, running := c.shown, c.steps
@@ -963,9 +970,9 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 		c.to.Put(item)
 	}
 	failed := m.IsError || (m.Subtype != "" && m.Subtype != "success")
-	in, out, cost := c.turnSpent(line)
+	used, before := c.turnSpent(line)
 	spent := func(e events.Event) events.Event {
-		e.InputTokens, e.OutputTokens, e.CostUSD = in, out, cost
+		e.InputTokens, e.OutputTokens, e.CostUSD, e.Before = used.InputTokens, used.OutputTokens, used.CostUSD, before
 		return e
 	}
 	switch {

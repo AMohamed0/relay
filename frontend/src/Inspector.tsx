@@ -11,6 +11,8 @@ import { CheckpointCard } from "./Checkpoint";
 import { Delegations } from "./Delegations";
 import { Allowance } from "./Allowance";
 import { PullRequestCard } from "./PullRequest";
+import { useAround } from "./conversation";
+import type { Conversation } from "./conversation";
 
 // twoTone sets the second half of a title in the muted colour, as the design does.
 function TwoTone({ text }: { text: string }) {
@@ -26,7 +28,19 @@ function TwoTone({ text }: { text: string }) {
 
 const kinds: Record<string, string> = { added: "new", untracked: "new", deleted: "deleted", renamed: "renamed" };
 
-export function Inspector({ s, session, open }: { s: State; session: Session; open: (dialog: Dialog) => void }) {
+// ContextWindow is the row that says how much of the context window is left, once the provider has told.
+function ContextWindow({ conversation }: { conversation: Conversation }) {
+  const left = useAround(conversation)?.window;
+  if (!left) return null;
+  return (
+    <>
+      <dt>Context window</dt>
+      <dd>{left}</dd>
+    </>
+  );
+}
+
+export function Inspector({ s, session, conversation, open }: { s: State; session: Session; conversation: Conversation | null; open: (dialog: Dialog) => void }) {
   const now = useNow();
   const provider = s.providers.find((p) => p.id === session.provider);
   const mode = provider?.modes.find((m) => m.id === session.mode)?.label ?? session.mode;
@@ -94,6 +108,21 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <Icon name={readOnly ? "eye" : "pencil"} />
           {providerName(s, session.provider)} · {mode}
         </div>
+        <dl>
+          {session.spent.cost && (
+            <>
+              <dt>Session cost</dt>
+              <dd title="What the whole session would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
+            </>
+          )}
+          {session.spent.tokens && (
+            <>
+              <dt>Session tokens</dt>
+              <dd title="What the whole session used, with what was read from the cache">{session.spent.tokens}</dd>
+            </>
+          )}
+          {conversation && <ContextWindow conversation={conversation} />}
+        </dl>
         <div className="actions">
           <button type="button" className="line" onClick={() => open({ kind: "rename", session })}>
             Rename
@@ -154,18 +183,6 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
                 {session.version}
                 {session.update && ` · ${session.update} ready`}
               </dd>
-            </>
-          )}
-          {session.spent.tokens && (
-            <>
-              <dt>Tokens</dt>
-              <dd className="code">{session.spent.tokens}</dd>
-            </>
-          )}
-          {session.spent.cost && (
-            <>
-              <dt>Cost</dt>
-              <dd title="What these turns would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
             </>
           )}
           <dt>Branch</dt>

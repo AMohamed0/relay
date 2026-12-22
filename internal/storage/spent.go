@@ -12,19 +12,36 @@ type Spent struct {
 	InputTokens, OutputTokens int64
 	// CostUSD is at API prices, for the turns whose provider said.
 	CostUSD float64
-	// Turns counts the turns that said what they used.
+	// Turns counts the recorded turns that said what they used.
 	Turns int
 }
 
 // spentRows are the events that say what a turn used.
 const spentRows = `(input_tokens > 0 OR output_tokens > 0 OR cost_usd > 0)`
 
-// SessionSpent is what one session's turns used.
+// SessionSpent is what one session used in all: the turns recorded here, and
+// whatever its provider counted for the conversation that no recorded turn
+// accounts for. Such turns were made in a terminal, or before Relay kept
+// count.
 func (s *Store) SessionSpent(ctx context.Context, session string) (Spent, error) {
 	out := Spent{Session: session}
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0), COALESCE(SUM(cost_usd), 0), COUNT(*)
-		 FROM events WHERE relay_session = ? AND `+spentRows, session).
+		`WITH turns AS (
+			SELECT session, input_tokens, output_tokens, cost_usd,
+				input_before - SUM(input_tokens) OVER earlier + input_tokens AS input_missed,
+				output_before - SUM(output_tokens) OVER earlier + output_tokens AS output_missed,
+				cost_before - SUM(cost_usd) OVER earlier + cost_usd AS cost_missed
+			FROM events WHERE relay_session = ? AND `+spentRows+`
+			WINDOW earlier AS (PARTITION BY session ORDER BY id)
+		), conversations AS (
+			SELECT SUM(input_tokens) + MAX(0, MAX(input_missed)) AS input,
+				SUM(output_tokens) + MAX(0, MAX(output_missed)) AS output,
+				SUM(cost_usd) + MAX(0, MAX(cost_missed)) AS cost,
+				COUNT(*) AS turns
+			FROM turns GROUP BY session
+		)
+		SELECT COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cost), 0), COALESCE(SUM(turns), 0)
+		FROM conversations`, session).
 		Scan(&out.InputTokens, &out.OutputTokens, &out.CostUSD, &out.Turns)
 	if err != nil {
 		return Spent{}, fmt.Errorf("storage: session spent: %w", err)

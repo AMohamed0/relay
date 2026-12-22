@@ -15,7 +15,7 @@ type Spending struct {
 	// InputTokens counts what was read from a cache too.
 	InputTokens  int64 `json:"inputTokens"`
 	OutputTokens int64 `json:"outputTokens"`
-	// CostUSD is what the turns would cost at API prices, for the turns
+	// CostUSD is what that would cost at API prices, for the turns
 	// whose provider says: Claude Code does, Codex and agy do not.
 	CostUSD float64 `json:"costUsd"`
 	Turns   int     `json:"turns"`
