@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
@@ -167,6 +170,88 @@ func (e *Engine) endLostGoalChecks(ctx context.Context) error {
 		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
+}
+
+// readGoals takes in what the checks of goals found.
+func (e *Engine) readGoals(ctx context.Context) error {
+	if err := e.endSilentChecks(ctx); err != nil {
+		return err
+	}
+	reported, err := e.Store.ReportedGoalChecks(ctx)
+	if err != nil || len(reported) == 0 {
+		return err
+	}
+	var problems []error
+	for _, routed := range reported {
+		check, err := e.Store.Task(ctx, routed.Task)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		problems = append(problems, e.readGoal(ctx, routed, check))
+	}
+	return errors.Join(problems...)
+}
+
+// silence is how long a checker may sit at rest without having reported.
+const silence = time.Minute
+
+// endSilentChecks fails each goal's check whose model is out of its turn and never
+// reported, however that turn came to its end, so that no goal is shown
+// as being checked for good.
+func (e *Engine) endSilentChecks(ctx context.Context) error {
+	open, err := e.Store.OpenGoalChecks(ctx)
+	if err != nil || len(open) == 0 {
+		return err
+	}
+	running, err := e.running(ctx)
+	if err != nil {
+		return err
+	}
+	var problems []error
+	for _, routed := range open {
+		check, err := e.Store.Task(ctx, routed.Task)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		attempt, err := e.Store.Attempt(ctx, check.Attempt)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		program, live := running[attempt.Session]
+		// A provider that is signed out rests in an error.
+		resting := atRest(program) || (program.Status != nil && program.Status.State == "error")
+		if !live || !resting || e.now().Sub(time.UnixMilli(program.StatusMS)) < silence {
+			continue
+		}
+		last, err := e.Store.RecentSessionEvents(ctx, attempt.Session, 1)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		if len(last) == 0 || !slices.Contains([]events.Kind{events.TurnEnded, events.TurnFailed, events.Interrupted}, last[0].Kind) {
+			continue
+		}
+		_, _, err = e.Router.Tasks.Fail(ctx, task.Worker{Session: attempt.Session, Task: check.ID, Attempt: attempt.ID}, "It ended its turn without reporting.")
+		problems = append(problems, err)
+	}
+	return errors.Join(problems...)
+}
+
+// failCheck ends a goal's check whose program stopped and that nothing will finish
+// by itself. Any other task is left as it is, for the person.
+func (e *Engine) failCheck(ctx context.Context, attempt storage.Attempt) error {
+	routed, err := e.Store.Routed(ctx, attempt.Task)
+	if errors.Is(err, storage.ErrNotFound) || (err == nil && routed.GateKind != storage.GateGoal) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = e.Router.Tasks.Fail(ctx, task.Worker{Session: attempt.Session, Task: attempt.Task, Attempt: attempt.ID}, "Its program stopped before it reported.")
+	return err
 }
 
 // readGoal records what the check of a goal found and, when something is

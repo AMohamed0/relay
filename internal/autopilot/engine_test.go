@@ -37,6 +37,69 @@ func (b *bench) atRest(t *testing.T, ctx context.Context, id string) terminal.Te
 	}
 }
 
+// ready is a bench in a workspace where Autopilot is on and every
+// provider has room.
+func ready(t *testing.T, ctx context.Context) (*bench, *Engine) {
+	t.Helper()
+	b := newBench(t, ctx)
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	b.left(t, ctx, "claude", "", 60)
+	b.left(t, ctx, "codex", "", 70)
+	return b, b.engine()
+}
+
+// worker is who reports on a task now.
+func (b *bench) worker(t *testing.T, ctx context.Context, id string) task.Worker {
+	t.Helper()
+	made, err := b.store.Task(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := b.store.Attempt(ctx, made.Attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return task.Worker{Session: attempt.Session, Task: made.ID, Attempt: attempt.ID}
+}
+
+// settles lets Autopilot act twice, to show that the second pass adds nothing.
+func settles(t *testing.T, ctx context.Context, engine *Engine) {
+	t.Helper()
+	for range 2 {
+		if err := engine.Settle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// reports takes in a report as a task's worker would send it.
+func (b *bench) reports(t *testing.T, ctx context.Context, engine *Engine, id string, kind storage.ReportKind, text string) {
+	t.Helper()
+	take := map[storage.ReportKind]func(context.Context, task.Worker, string) (storage.InboxItem, bool, error){
+		storage.Result: b.router.Tasks.Complete, storage.Findings: b.router.Tasks.Findings,
+		storage.Question: b.router.Tasks.Block, storage.Failure: b.router.Tasks.Fail,
+	}[kind]
+	if _, stored, err := take(ctx, b.worker(t, ctx, id), text); err != nil || !stored {
+		t.Fatalf("the %s for task %s: stored %v, %v", kind, id, stored, err)
+	}
+	settles(t, ctx, engine)
+}
+
+// resting is a session at rest in the workspace's checkout, on Fable.
+func (b *bench) resting(t *testing.T, ctx context.Context) storage.Session {
+	t.Helper()
+	s, err := b.router.Tasks.Launcher.Start(ctx, session.Request{
+		Workspace: "w-1", Provider: "claude", Title: "Table", Model: "fable", Mode: "acceptEdits",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.atRest(t, ctx, s.ID)
+	return s
+}
+
 func (b *bench) steps(t *testing.T, ctx context.Context) []string {
 	t.Helper()
 	steps, err := b.store.Steps(ctx, "w-1", now.Add(-time.Hour))
@@ -274,12 +337,33 @@ func TestAFeatureThatCannotBeFinishedMovesUpOnce(t *testing.T) {
 	}
 }
 
+// A finished feature goes to its parent, and nothing is started to check it.
+func TestAFinishedFeatureGoesToItsParentUnchecked(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	b, engine := ready(t, ctx)
+	main := b.resting(t, ctx)
+	feature, _, err := b.router.Delegate(ctx, main.ID, Feature, "Add sign-in", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feature.Unattended {
+		t.Error("a worker that writes runs unattended")
+	}
+	b.reports(t, ctx, engine, feature.ID, storage.Result, "Sign-in is added.")
+	b.shows(t, ctx, main.ID, "Sign-in is added.")
+	if made, err := b.store.Delegated(ctx, main.ID); err != nil || len(made) != 1 {
+		t.Errorf("%d tasks, %v; want the feature alone", len(made), err)
+	}
+}
+
 // Work that moves up is held to the same criteria, under the same name.
 func TestWorkThatMovesUpKeepsItsCriteria(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	b, engine := reviewing(t, ctx)
+	b, engine := ready(t, ctx)
 	const criteria = "Quote every field that holds a comma."
 	feature, _, err := b.router.DelegateWith(ctx, Delegation{Parent: "planner", Role: Feature, Text: "Export the table as CSV", Criteria: criteria, Title: "CSV export"})
 	if err != nil {
@@ -303,7 +387,7 @@ func TestReportsFromBeforeAutopilotAreNotTyped(t *testing.T) {
 	defer cancel()
 	b := newBench(t, ctx)
 	engine := b.engine()
-	main := b.pushing(t, ctx)
+	main := b.resting(t, ctx)
 	report := func(text string) {
 		t.Helper()
 		made, err := b.router.Tasks.Delegate(ctx, task.Request{Parent: main.ID, Provider: "codex", Text: "Look at the parser"})

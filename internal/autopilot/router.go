@@ -65,8 +65,7 @@ type order struct {
 	author string
 	// movedUp is true for work that has moved up to the Hard list already.
 	movedUp bool
-	// gateSession and gateKind are set for a check of a session's own work:
-	// before its push, or once its goal is met.
+	// gateSession and gateKind are set for the check of a session's goal.
 	gateSession string
 	gateKind    string
 }

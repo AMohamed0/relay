@@ -9,15 +9,14 @@ import type { State } from "./state";
 
 // Only what Relay does today is listed.
 const may = [
-  "Give sessions Relay's built-in MCP tools so Claude Code, Codex and Antigravity can delegate work, ask for reviews, or run security checks on other harnesses",
+  "Give sessions Relay's built-in MCP tools so Claude Code, Codex and Antigravity can delegate work to other harnesses, and have it reviewed or audited there when you ask for that",
   "Start a delegation a session asks for, without waiting for your yes. One that names its provider goes there as asked, and is not routed",
   "Give one feature to one model: the first on the list with room",
   "Let that model use its own helpers inside the feature",
   "Send easy, clearly defined work to the Quick list, at medium thinking",
   "Send very difficult, time-consuming work to the Hard list",
-  "Right before a session pushes, have a model that did not write the change review it when it is large, and audit it when it touches sign-in, secrets, permissions or running programs",
-  "Run those checks without a question to you: their provider's own automatic mode decides what they may run",
-  "Deliver completed worker reports and the outcome of each check back to the session when at rest",
+  "Run a review or an audit you asked for without a question to you: its provider's own automatic mode decides what it may run",
+  "Deliver completed worker reports back to the session when at rest",
   "Move a feature up to the Hard list once, when its model cannot finish it",
   "Hand off at 5% of the limit in charge, from a checkpoint of the work as it stands",
   "Bring work back once a fresh reading shows the limit has reset, with more than 10% left",
@@ -28,7 +27,6 @@ const stops = [
   "Every listed model for a role out of allowance: the work stays where it is",
   "More than 3 moves of one piece of work, handoffs and returns together",
   "A task that still fails after moving up to the Hard list",
-  "A check that cannot be done: the session asks you before it pushes",
   "A reset no fresh reading has shown. The clock alone brings nothing back",
   "A limit for one group of models. You review that return",
   "Merging, pushing and deleting. Relay does none of them. What a worker may do is its own provider's mode to decide",
@@ -57,8 +55,6 @@ export function Autopilot({ s }: { s: State }) {
   const [steps, setSteps] = useState<AutopilotStep[]>([]);
   const [problem, setProblem] = useState("");
   const on = workspace?.autopilot ?? false;
-  const autoReview = workspace?.autoReview ?? true;
-  const autoSecurity = workspace?.autoSecurity ?? true;
   const parked = s.sessions
     .filter((one) => one.parked)
     .map((one) => one.id)
@@ -94,16 +90,6 @@ export function Autopilot({ s }: { s: State }) {
     setProblem("");
     try {
       await actions.autopilot(workspace.id, next);
-    } catch (error) {
-      setProblem(message(error));
-    }
-  }
-
-  async function setGates(nextReview: boolean, nextSecurity: boolean) {
-    if (!workspace || (nextReview === autoReview && nextSecurity === autoSecurity)) return;
-    setProblem("");
-    try {
-      await actions.autopilotGates(workspace.id, nextReview, nextSecurity);
     } catch (error) {
       setProblem(message(error));
     }
@@ -151,35 +137,6 @@ export function Autopilot({ s }: { s: State }) {
                   <small>{route.hint}</small>
                 </div>
               ))}
-            </section>
-            <section className="card">
-              <h3>
-                Checks before a push<small>{on ? "active for " + workspace?.name : "turns on with Autopilot"}</small>
-              </h3>
-              <div className="gate">
-                <b>Review</b>
-                <span className="seg" role="group" aria-label="Review before a push">
-                  <button type="button" className={autoReview ? "chosen" : undefined} aria-pressed={autoReview} disabled={!workspace || !on} onClick={() => void setGates(true, autoSecurity)}>
-                    On
-                  </button>
-                  <button type="button" className={autoReview ? undefined : "chosen"} aria-pressed={!autoReview} disabled={!workspace || !on} onClick={() => void setGates(false, autoSecurity)}>
-                    Off
-                  </button>
-                </span>
-                <small>Another model reviews a change of 200 lines or more, tests not counted. Once, and again only after 200 more.</small>
-              </div>
-              <div className="gate">
-                <b>Security audit</b>
-                <span className="seg" role="group" aria-label="Security audit before a push">
-                  <button type="button" className={autoSecurity ? "chosen" : undefined} aria-pressed={autoSecurity} disabled={!workspace || !on} onClick={() => void setGates(autoReview, true)}>
-                    On
-                  </button>
-                  <button type="button" className={autoSecurity ? undefined : "chosen"} aria-pressed={!autoSecurity} disabled={!workspace || !on} onClick={() => void setGates(autoReview, false)}>
-                    Off
-                  </button>
-                </span>
-                <small>Another model audits a change of 50 lines or more that touches sign-in, secrets, permissions or running programs, and reports only high and medium risks. Once, and again only after 50 more.</small>
-              </div>
             </section>
             <section className="card">
               <h3>Relay may, without asking</h3>

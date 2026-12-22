@@ -48,7 +48,7 @@ A review or security audit runs by itself in Claude Code and Codex, without aski
 |---|---|---|
 | **Claude Code** | `auto` mode, without its file editing tools, permission prompts, your other MCP servers, or `git commit` and `git push` | What auto mode clears, and reporting to Relay |
 | **Codex** | `read-only`, with Codex's own reviewer deciding what it would ask | What that reviewer clears, and reporting to Relay |
-| **Antigravity** | `plan`; asks as usual, so checks before a push never go to it | None |
+| **Antigravity** | `plan`; asks as usual | None |
 
 ## Checkpoints, handoff and return
 
@@ -110,10 +110,10 @@ Fixed lists of model families by kind of work. Each family takes the newest vers
 | Rule | Behaviour |
 |---|---|
 | **Selection** | Picks the first installed model with over 5% left on its governing limit. Unknown allowance is treated as having room; uninstalled providers are skipped. |
-| **Session MCP tools** | Every session gets Relay's built-in session-scoped `relay mcp` server (`relay_delegate`, `relay_before_push`, `relay_inbox`, and `relay_report` for workers) without touching user provider config files. |
+| **Session MCP tools** | Every session gets Relay's built-in session-scoped `relay mcp` server (`relay_delegate`, `relay_inbox`, and `relay_report` for workers) without touching user provider config files. |
 | **Named `--provider`** | Runs on that provider as asked. |
-| **Checks before a push** | Nothing is checked while work is being done. Before a session pushes or opens a pull request it asks Relay, which has another model review a change of 200 lines or more, and audit one of 50 or more that touches sign-in, secrets, permissions or running programs. An audit reports only high and medium risks. Tests do not count, and neither does what main already has. The session waits for the outcome, fixes what was found and pushes. A change is checked once, and again only after growing by as much. A check that could not be done never counts as done: the session tells you, and pushes only if you say so. Workers leave pushing to the session that delegated. A push you run yourself is not held. |
-| **Auto-return** | Completed worker reports and the outcome of each check deliver back to the session automatically once it is at rest. Reports from before Autopilot was switched on stay in the Inbox. |
+| **Reviews and audits** | Sessions are told to start one only when you ask for it. Nothing is reviewed or audited by itself before a push: that is left to the project's own CI. Workers leave pushing to the session that delegated. |
+| **Auto-return** | Completed worker reports deliver back to the session automatically once it is at rest. Reports from before Autopilot was switched on stay in the Inbox. |
 | **Escalation** | Failed `quick` moves to `feature`. Failed `feature` moves to `hard` (once). Failure on `hard` stops in the Inbox. |
 | **Auto-handoff & return** | Hands off at 5% left or less (at most 3 moves total, handoffs and returns together). A review or security audit stays with the model that began it. A session that asks before each edit, or only reads, hands on to one that does the same. Returns automatically only after a verified reading of the exhausted limit taken after reset, within 10 minutes, with over 10% left. Limits scoped to a model group (`Gemini Models`) or without a reset time return manually. |
 

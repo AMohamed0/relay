@@ -66,78 +66,11 @@ func planned(t *testing.T, s *Store) {
 	}
 }
 
-func TestAutopilotGatesDeliverablesAndCriteria(t *testing.T) {
+func TestAFinishedFeatureGoesToItsParentWithItsCriteria(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "relay.db"))
 	ctx := context.Background()
 	at := time.UnixMilli(1_797_165_000_000)
 	planned(t, s)
-
-	// New workspaces default AutoReview and AutoSecurity on, and can toggle independently.
-	w, err := s.Workspace(ctx, "w-1")
-	if err != nil || !w.AutoReview || !w.AutoSecurity {
-		t.Fatalf("workspace defaults = %+v, %v", w, err)
-	}
-	if err := s.SetAutopilotGates(ctx, "w-1", true, false); err != nil {
-		t.Fatal(err)
-	}
-	w, _ = s.Workspace(ctx, "w-1")
-	if !w.AutoReview || w.AutoSecurity {
-		t.Fatalf("after SetAutopilotGates = %+v", w)
-	}
-
-	if err := s.SetAutopilot(ctx, "w-1", true); err != nil {
-		t.Fatal(err)
-	}
-	claim := func(fingerprint string) bool {
-		t.Helper()
-		claimed, err := s.ClaimGate(ctx, GateState{Session: "planner", Kind: "security", Fingerprint: fingerprint, Lines: 60, Since: "base", Head: "tip"}, at)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return claimed
-	}
-	if claim("fp-1") {
-		t.Fatal("a check that was switched off was claimed")
-	}
-	if err := s.SetAutopilotGates(ctx, "w-1", true, true); err != nil {
-		t.Fatal(err)
-	}
-
-	// One change is checked once, however often the session asks.
-	if !claim("fp-1") {
-		t.Fatal("the first claim was refused")
-	}
-	if claim("fp-1") || claim("fp-2") {
-		t.Fatal("a second check was claimed beside one that is starting")
-	}
-	if err := s.SetGateTask(ctx, "planner", "security", "gate-1", at); err != nil {
-		t.Fatal(err)
-	}
-	if freed, err := s.ReleaseGateClaims(ctx); err != nil || freed != 0 {
-		t.Fatalf("freeing with a check under way: %d, %v; want nothing freed", freed, err)
-	}
-	if err := s.FinishGate(ctx, "planner", "security", true, at); err != nil {
-		t.Fatal(err)
-	}
-	if last, err := s.Gate(ctx, "planner", "security"); err != nil || last.Task != "" || !last.Failed || last.Lines != 60 || last.Since != "base" || last.Head != "tip" {
-		t.Fatalf("the finished check = %+v, %v; want what it covered kept", last, err)
-	}
-	if claim("fp-1") {
-		t.Fatal("the change that was checked was claimed again")
-	}
-	if !claim("fp-2") {
-		t.Fatal("another change was refused")
-	}
-	if next, err := s.Gate(ctx, "planner", "security"); err != nil || next.Failed {
-		t.Fatalf("the next check = %+v, %v; want the last one's failure gone", next, err)
-	}
-	// Relay stopped before the check had a task. The next start frees it.
-	if freed, err := s.ReleaseGateClaims(ctx); err != nil || freed != 1 {
-		t.Fatalf("freeing the claim: %d, %v; want the one", freed, err)
-	}
-	if !claim("fp-2") {
-		t.Fatal("a freed check was refused")
-	}
 
 	// Criteria persists on tasks, and a finished feature goes to its parent at once.
 	worker := Session{ID: "worker-1", Workspace: "w-1", Provider: "codex", Title: "Add login", Mode: "workspace-write", Created: at}
@@ -166,6 +99,37 @@ func TestAutopilotGatesDeliverablesAndCriteria(t *testing.T) {
 	}
 	if ready, _ := s.DeliverableTasks(ctx); len(ready) != 0 {
 		t.Fatalf("after MarkParentDelivered = %+v, want empty", ready)
+	}
+}
+
+// An earlier Relay checked work before a push. A check it started and never
+// read still reaches the session that waits for it, and one it read does not
+// come twice.
+func TestAnUnreadCheckFromAnEarlierRelayIsDelivered(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "relay.db"))
+	ctx := context.Background()
+	at := time.UnixMilli(1_797_165_000_000)
+	planned(t, s)
+	for name, kind := range map[string]string{"unread": "review", "read": "security", "goal": GateGoal} {
+		worker := Session{ID: "worker-" + name, Workspace: "w-1", Provider: "codex", Title: name, Mode: "read-only", Created: at}
+		if err := s.CreateDelegation(ctx, Task{ID: name, Workspace: "w-1", Parent: "planner", Provider: "codex", Text: name, Attempt: "a-" + name, Created: at}, worker, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.RouteWork(ctx, RoutedWork{Task: name, Role: "review", Model: "Astra", GateSession: "planner", GateKind: kind}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Report(ctx, Report{Session: worker.ID, Task: name, Attempt: "a-" + name, Kind: Result, Text: "Done."}, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mine, err := s.SettleWork(ctx, "read"); err != nil || !mine {
+		t.Fatalf("settling = %v, %v", mine, err)
+	}
+	if ready, err := s.DeliverableTasks(ctx); err != nil || len(ready) != 1 || ready[0].ID != "unread" {
+		t.Errorf("to deliver = %+v, %v; want the unread check alone", ready, err)
+	}
+	if goals, err := s.ReportedGoalChecks(ctx); err != nil || len(goals) != 1 || goals[0].Task != "goal" {
+		t.Errorf("goal checks = %+v, %v; want the goal's alone", goals, err)
 	}
 }
 

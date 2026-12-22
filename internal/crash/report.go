@@ -22,7 +22,7 @@ import (
 // arguments, environment values, credentials, prompts and code all drop
 // out. Only known Relay source locations can cross this boundary.
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
-	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|window)|autopilot/(?:deliver|engine|gate|goal|push|recovery|returns|router|routing)|` +
+	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|window)|autopilot/(?:deliver|engine|goal|recovery|returns|router|routing)|` +
 	`chat/(?:chat|draft|earlier|form|host|peer_darwin|run|setup|shell|typed)|crash/(?:monitor|report)|` +
 	`desktop/(?:appearance|arrange|autopilot|capture|capture_darwin|capture_other|chat_files|chats|compare|crashes|desktop|find|folders|goals|handoffs|incidents|models|providers|pull|pull_monitor|recap|repositories|reveal|reviews|reviews_darwin|sessions|settings|skills|sound|sound_darwin|spending|tasks|updates|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
 	`events/events|handoff/(?:checkpoint|handoff|local|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|mcpserver/server|models/(?:models|prices)|` +

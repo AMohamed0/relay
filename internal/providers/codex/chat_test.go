@@ -1082,7 +1082,7 @@ func TestAnUnattendedThreadIsReviewedByCodexAndStaysReadOnly(t *testing.T) {
 		if p.Sandbox != "read-only" || p.Policy != "on-request" || (p.Reviewer == "auto_review") != unattended {
 			t.Errorf("unattended %v: the thread opens with %+v", unattended, p)
 		}
-		if tools["relay_before_push"].Mode != "approve" || (tools["relay_report"].Mode == "approve") != unattended || len(tools) > 2 {
+		if (tools["relay_report"].Mode == "approve") != unattended || len(tools) > 1 {
 			t.Errorf("unattended %v: tools allowed without asking = %+v", unattended, tools)
 		}
 	}

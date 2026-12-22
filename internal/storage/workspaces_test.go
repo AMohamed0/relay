@@ -15,7 +15,7 @@ func TestWorkspacesAndSessionsSurviveReopening(t *testing.T) {
 	ctx := context.Background()
 	at := time.UnixMilli(1_797_165_000_000)
 	first := open(t, path)
-	relay := Workspace{ID: "w-1", Name: "Relay", Path: "/work/relay", Created: at, AutoReview: true, AutoSecurity: true}
+	relay := Workspace{ID: "w-1", Name: "Relay", Path: "/work/relay", Created: at}
 	if err := first.CreateWorkspace(ctx, relay); err != nil {
 		t.Fatal(err)
 	}

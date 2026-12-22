@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -267,16 +266,6 @@ func (r Reader) MergeBase(ctx context.Context, dir, other string) (string, error
 	return strings.TrimSpace(string(out)), nil
 }
 
-// Root returns the top folder of the repository dir is in, or dir itself
-// when Git does not say.
-func (r Reader) Root(ctx context.Context, dir string) string {
-	out, err := r.run(ctx, dir, "rev-parse", "--show-toplevel")
-	if root := strings.TrimSuffix(string(out), "\n"); err == nil && root != "" {
-		return root
-	}
-	return dir
-}
-
 // Unmerged returns where the work in dir that origin's main branch does not
 // have starts: since, or the newest commit shared with main when that came
 // later, as it does once main was merged into the branch or the branch into
@@ -488,12 +477,6 @@ type Line struct {
 // maxDiff keeps one file's diff to a size the window can show.
 const maxDiff = 2000
 
-// maxWhole is the largest new file WholeDiff reads.
-const maxWhole = 16 << 20
-
-// errTooLarge means a new file is over the size its reader takes.
-var errTooLarge = errors.New("repo: this new file is too large to read")
-
 // Diff returns a changed file's lines against the last commit. A new file
 // that Git does not track yet comes back whole, as added lines.
 func (r Reader) Diff(ctx context.Context, dir, path string) ([]Line, error) {
@@ -504,26 +487,6 @@ func (r Reader) Diff(ctx context.Context, dir, path string) ([]Line, error) {
 // last commit when since is empty. It stops where the window does: a long
 // diff is cut short, and a huge new file is only named as one.
 func (r Reader) DiffSince(ctx context.Context, dir, since, path string) ([]Line, error) {
-	lines, err := r.diff(ctx, dir, since, path, maxDiff, maxUntracked)
-	if errors.Is(err, errTooLarge) {
-		return tooLarge, nil
-	}
-	return lines, err
-}
-
-// WholeDiff is DiffSince with nothing left out, for deciding on a change
-// rather than showing it. It reports false for a new file too large to read.
-func (r Reader) WholeDiff(ctx context.Context, dir, since, path string) (lines []Line, whole bool, err error) {
-	lines, err = r.diff(ctx, dir, since, path, math.MaxInt, maxWhole)
-	if errors.Is(err, errTooLarge) {
-		return nil, false, nil
-	}
-	return lines, err == nil, err
-}
-
-// diff reads at most limit lines, and no new file over size bytes. With no
-// limit on the lines there is none on the length of one either.
-func (r Reader) diff(ctx context.Context, dir, since, path string, limit int, size int64) ([]Line, error) {
 	if filepath.IsAbs(path) || strings.HasPrefix(filepath.Clean(path), "..") {
 		return nil, errors.New("repo: a diff needs a path inside the folder")
 	}
@@ -542,18 +505,14 @@ func (r Reader) diff(ctx context.Context, dir, since, path string, limit int, si
 		return nil, err
 	}
 	if len(out) == 0 {
-		return untracked(filepath.Join(dir, path), limit, size)
+		return untracked(filepath.Join(dir, path))
 	}
 	lines := []Line{}
 	var old, new int
-	longest := 1 << 20
-	if limit == math.MaxInt {
-		longest = len(out) + 1
-	}
 	scanner := bufio.NewScanner(bytes.NewReader(out))
-	scanner.Buffer(nil, longest)
+	scanner.Buffer(nil, 1<<20)
 	started := false
-	for len(lines) < limit && scanner.Scan() {
+	for len(lines) < maxDiff && scanner.Scan() {
 		text := scanner.Text()
 		switch {
 		case strings.HasPrefix(text, "@@"):
@@ -593,9 +552,8 @@ func hunkStart(header string) (old, new int) {
 // tooLarge stands in for the lines of a new file that is not shown.
 var tooLarge = []Line{{Kind: "hunk", Text: "This new file is too large to show."}}
 
-// untracked reads a new file as added lines, at most limit of them. A text
-// file over size bytes is errTooLarge.
-func untracked(path string, limit int, size int64) ([]Line, error) {
+// untracked reads a new file as added lines, no more of them than the window shows.
+func untracked(path string) ([]Line, error) {
 	info, err := os.Lstat(path)
 	if err != nil || info.IsDir() {
 		// A file that went away since it was listed has no lines to show.
@@ -610,19 +568,19 @@ func untracked(path string, limit int, size int64) ([]Line, error) {
 		return nil, fmt.Errorf("repo: %w", err)
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, size+1))
+	data, err := io.ReadAll(io.LimitReader(file, maxUntracked+1))
 	if err != nil {
 		return nil, fmt.Errorf("repo: %w", err)
 	}
 	if bytes.IndexByte(data, 0) >= 0 {
 		return []Line{{Kind: "hunk", Text: "This new file is not text."}}, nil
 	}
-	if int64(len(data)) > size {
-		return nil, errTooLarge
+	if len(data) > maxUntracked {
+		return tooLarge, nil
 	}
 	lines := []Line{}
 	for i, text := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
-		if i >= limit {
+		if i >= maxDiff {
 			break
 		}
 		lines = append(lines, Line{Kind: "plus", New: i + 1, Text: text})
@@ -652,10 +610,7 @@ func (r Reader) Change(ctx context.Context, dir, since string, limit int) (patch
 		if path == "" || out.Len() > limit {
 			continue
 		}
-		lines, err := untracked(filepath.Join(dir, path), maxDiff, maxUntracked)
-		if errors.Is(err, errTooLarge) {
-			lines, err = tooLarge, nil
-		}
+		lines, err := untracked(filepath.Join(dir, path))
 		if err != nil {
 			return "", false, err
 		}

@@ -380,9 +380,9 @@ func (c *Chat) open() {
 		params["developerInstructions"] = c.Launch.DeveloperInstructions
 	}
 	if c.Launch.MCPCommand != "" {
-		// Asking about a push, and a checker's report, change nothing
-		// outside Relay, so Codex does not ask the person first.
-		approved := map[string]any{"relay_before_push": map[string]string{"approval_mode": "approve"}}
+		// A checker's report changes nothing outside Relay, so Codex does
+		// not ask the person first.
+		approved := map[string]any{}
 		if c.Launch.Unattended {
 			approved["relay_report"] = map[string]string{"approval_mode": "approve"}
 		}
