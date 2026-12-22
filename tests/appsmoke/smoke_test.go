@@ -655,9 +655,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.until("attachment menu closed", `!document.querySelector(".pane .attachmenu")`)
 	p.do(`smoke.submit(` + box + `)`)
 	p.until("the message sent with both", `smoke.screen().includes("heard draft read +mention:notes.txt +image:shot.png")`)
-	if left := p.read(`document.querySelectorAll(".pane .draftfiles li").length + "|" + ` + box + `.value`); left != `"0|"` {
-		t.Errorf("after sending, the draft still holds %s", left)
-	}
+	// The provider can answer before the window hears that the message went.
+	p.until("the sent draft cleared", `document.querySelectorAll(".pane .draftfiles li").length === 0 && `+box+`.value === ""`)
 
 	// A line that starts with "!" is a shell command of the person's own. It
 	// goes to the provider as a command, never as a message.
