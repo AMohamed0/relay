@@ -298,10 +298,22 @@ func (c *Chat) localCommand(id string, run localCommand) {
 		switch run.Command {
 		case "model":
 			c.settings.model = run.Args
+			// Kept by its exact ID, as a session is started with it.
+			c.kept.Model = cmp.Or(c.settings.resolved[run.Args], run.Args)
+			if run.Args == "default" {
+				c.kept.Model = ""
+			}
 		case "effort":
 			c.settings.effort = run.Args
+			if run.Args == "auto" {
+				c.kept.Effort = ""
+			} else if slices.Contains(efforts, run.Args) {
+				c.kept.Effort = run.Args
+			}
 		}
+		kept := c.kept
 		c.mu.Unlock()
+		chat.PublishSettings(c.to, kept)
 		c.publishAround()
 		_ = c.requestSettings()
 	}

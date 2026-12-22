@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +229,212 @@ func TestASessionAnOlderRelayStartedMovesToo(t *testing.T) {
 	after, err := b.sessions.current(ctx, one.ID)
 	if err != nil || after.Terminal == before.Terminal || !after.Live {
 		t.Fatalf("the session reads %+v, %v; want a new program running", after, err)
+	}
+	if _, err := b.sessions.End(ctx, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ctx, one.ID, b.backend.Socket)
+}
+
+// conversing is a stand-in for Claude Code in the mode Relay's host starts it
+// in. It writes down what it was started with, and changes its permission mode
+// and its model when it is told to.
+const conversing = `#!/bin/sh
+here=$(dirname "$0")
+if [ "$1" = "--version" ]; then cat "$here/claude.version"; exit 0; fi
+echo "$*" >> "$here/started"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --permission-mode) mode=$2;;
+    --model) model=$2;;
+  esac
+  shift
+done
+if [ "$mode" = manual ]; then mode=default; fi
+answer() { printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$id" "$1"; }
+while read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"subtype":"initialize"'*)
+      answer '{"commands":[{"name":"model","description":"Set the model","builtin":true}],"models":[{"value":"haiku","displayName":"Haiku","resolvedModel":"haiku"},{"value":"opus","displayName":"Opus","resolvedModel":"opus"}],"current_permission_mode":"'$mode'"}';;
+    *'"subtype":"set_permission_mode"'*)
+      mode=$(printf '%s' "$line" | sed -n 's/.*"mode":"\([^"]*\)".*/\1/p')
+      answer '{"mode":"'$mode'"}';;
+    *'"subtype":"get_settings"'*)
+      answer '{"applied":{"model":"'$model'","effort":"high"}}';;
+    *'"control_request"'*)
+      answer '{}';;
+    *'/model opus'*)
+      model=opus
+      echo '{"type":"assistant","uuid":"l1","local_command_run":{"command":"model","args":"opus","form":"note"},"message":{"id":"m1","content":[{"type":"text","text":"Set model to opus"}]}}'
+      echo '{"type":"result","subtype":"success","is_error":false,"result":"ok","uuid":"r1"}';;
+  esac
+done
+`
+
+// A session comes back from Relay's own restart as the person left it, not as
+// they started it: here one started without checks and set to ask since.
+func TestARestartKeepsTheModeAndModelThePersonChangedTo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	dir := t.TempDir()
+	relay := filepath.Join(dir, "relay")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", relay, "github.com/AMohamed0/relay/cmd/relay").CombinedOutput(); err != nil {
+		t.Fatalf("building relay: %v\n%s", err, out)
+	}
+	claude := filepath.Join(dir, "claude")
+	for name, content := range map[string]string{"claude": conversing, "claude.version": "2.1.353 (Claude Code)\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A socket's path has to be short.
+	chats, err := os.MkdirTemp("/tmp", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(chats) })
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := b.backend.Launcher
+	l.Host, l.Reporter, l.ChatsDir, l.App = nil, relay, chats, self
+	l.Env = map[string]string{"HOME": b.home, "PATH": "/usr/bin:/bin"}
+	others := l.Executable
+	l.Executable = func(name string) (string, error) {
+		if name == "claude" {
+			return claude, nil
+		}
+		return others(name)
+	}
+
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Parser", Mode: "bypassPermissions", Model: "haiku"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shows := func(what string, settles func(chat.Snapshot) bool) {
+		t.Helper()
+		var last chat.Snapshot
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			if shown, err := b.backend.hostShows(ctx, one.ID); err == nil {
+				if last = shown; settles(shown) {
+					return
+				}
+			}
+		}
+		t.Fatalf("the session never %s: %+v", what, last)
+	}
+	in := func(mode, model string) func(chat.Snapshot) bool {
+		return func(s chat.Snapshot) bool {
+			return atRest(s.State.Status) && s.Modes != nil && s.Modes.Current == mode &&
+				slices.ContainsFunc(s.Commands, func(c chat.SlashCommand) bool { return c.Name == "model" && c.Current == model })
+		}
+	}
+	shows("started", in("bypassPermissions", "haiku"))
+	c := &Chats{Backend: b.backend}
+	defer c.ServiceShutdown()
+	view, err := c.Open(ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Mode(ctx, view, "default"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Slash(ctx, view, "model", "opus"); err != nil {
+		t.Fatal(err)
+	}
+	shows("changed", in("default", "opus"))
+	before, err := b.sessions.current(ctx, one.ID)
+	if err != nil || before.Mode != "manual" || before.Model != "opus" {
+		t.Fatalf("the session reads %+v, %v; want the mode and model it was changed to", before, err)
+	}
+	if err := os.WriteFile(claude+".version", []byte("2.1.354 (Claude Code)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Providers{Backend: b.backend}).CheckTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.backend.quiet = time.Nanosecond
+	b.sessions.moveOn(ctx, one.ID)
+	shows("came back as it was", in("default", "opus"))
+	raw, err := os.ReadFile(filepath.Join(dir, "started"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(runs) != 2 || !strings.Contains(runs[1], "--resume ") || strings.Contains(runs[1], "bypassPermissions") {
+		t.Errorf("Claude Code was started with %q; want it started again, asking", runs)
+	}
+	if _, err := b.sessions.End(ctx, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ctx, one.ID, b.backend.Socket)
+}
+
+// The host an earlier Relay started stores no change of mode, so Relay takes
+// it from what that host shows, before it stops it.
+func TestASessionMovesInTheModeItsHostShows(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	agy, err := b.backend.Launcher.Executable("agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(filepath.Dir(agy), "claude-host")
+	b.backend.Launcher.Executable = func(string) (string, error) { return bin, nil }
+	for name, content := range map[string]string{"claude-host": versioned, "agy.version": "2.1.354 (Claude Code)\n"} {
+		if err := os.WriteFile(filepath.Join(filepath.Dir(bin), name), []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.backend.HostShows = func(context.Context, string) (chat.Snapshot, error) {
+		return chat.Snapshot{State: chat.State{Status: chat.StatusIdle}, Modes: &chat.Modes{Current: "plan"}}, nil
+	}
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Parser", Mode: "bypassPermissions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if now, err := b.sessions.current(ctx, one.ID); err == nil && now.Status == "idle" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the provider never came to rest")
+		}
+	}
+	if err := b.backend.Store.SetSessionVersion(ctx, one.ID, "2.1.353"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.SessionStarted, Provider: "claude", Session: "conv-1", Digest: "d-conv-1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Providers{Backend: b.backend}).CheckTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b.backend.quiet = time.Nanosecond
+	before, err := b.sessions.current(ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.sessions.moveOn(ctx, one.ID)
+	after, err := b.sessions.current(ctx, one.ID)
+	if err != nil || after.Terminal == before.Terminal || !after.Live {
+		t.Fatalf("the session reads %+v, %v; want a new program running", after, err)
+	}
+	client, err := terminal.Dial(ctx, b.backend.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	moved, err := client.Get(ctx, after.Terminal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if argv := strings.Join(moved.Argv, " "); !strings.Contains(argv, "plan") || strings.Contains(argv, "bypassPermissions") {
+		t.Errorf("the session moved with %q, want the plan mode its host showed", argv)
 	}
 	if _, err := b.sessions.End(ctx, one.ID); err != nil {
 		t.Fatal(err)

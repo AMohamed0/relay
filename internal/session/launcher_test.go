@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"path/filepath"
@@ -187,6 +188,67 @@ func TestThePersonsOwnPickStartsASessionThatSkipsChecks(t *testing.T) {
 	}
 	if running := b.terminalOf(t, ctx, n.ID); !slices.Contains(running.Argv, "danger-full-access") {
 		t.Errorf("started %q, want the sandbox the person picked", running.Argv)
+	}
+}
+
+// A session is started again in the mode, model and thinking level kept for it.
+// For one from before Relay kept them, only what it was started with is known.
+// The person may have left a mode that skips checks since, so that one asks.
+func TestASessionStartsAgainInWhatWasKeptForIt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	database, err := sql.Open("sqlite", "file:"+b.launcher.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	for name, c := range map[string]struct {
+		provider, started, kept, want string
+		earlier                       bool
+	}{
+		"left a mode that skips checks":              {provider: "claude", started: "bypassPermissions", kept: "plan", want: "plan"},
+		"picked a mode that skips checks":            {provider: "claude", started: "manual", kept: "bypassPermissions", want: "bypassPermissions"},
+		"Claude Code from an earlier Relay":          {provider: "claude", started: "bypassPermissions", want: "manual", earlier: true},
+		"Codex from an earlier Relay":                {provider: "codex", started: "danger-full-access", want: "read-only", earlier: true},
+		"Antigravity from an earlier Relay":          {provider: "antigravity", started: "always-proceed", want: "default", earlier: true},
+		"an asking mode from an earlier Relay stays": {provider: "claude", started: "acceptEdits", want: "acceptEdits", earlier: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, err := b.launcher.Start(ctx, Request{Workspace: "w-1", Provider: c.provider, Title: "Port the tests", Mode: c.started, Model: "first", Effort: "low", Open: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			model, effort := "first", "low"
+			if c.earlier {
+				if _, err := database.ExecContext(ctx, "UPDATE sessions SET unkept = 1 WHERE id = ?", n.ID); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				model, effort = "second", "high"
+				if _, err := b.launcher.Store.KeepSettings(ctx, n.ID, c.kept, model, effort); err != nil {
+					t.Fatal(err)
+				}
+			}
+			first := b.terminalOf(t, ctx, n.ID)
+			if _, err := b.client.Kill(ctx, first.Address); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.launcher.Restart(ctx, n.ID); err != nil {
+				t.Fatal(err)
+			}
+			running := mustList(t, ctx, b.client, n.ID)
+			at := slices.IndexFunc(running, func(one terminal.Terminal) bool { return one.Live() })
+			if at < 0 {
+				t.Fatal("nothing was started again")
+			}
+			argv := running[at].Argv
+			for flag, want := range map[string]string{"--mode": c.want, "--model": model, "--effort": effort} {
+				if i := slices.Index(argv, flag); i < 0 || argv[i+1] != want {
+					t.Errorf("started again with %q, want %s %s", argv, flag, want)
+				}
+			}
+		})
 	}
 }
 

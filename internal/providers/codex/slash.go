@@ -135,6 +135,17 @@ func (c *Chat) settingsUpdated(raw json.RawMessage) {
 	}
 	s := p.ThreadSettings
 	c.mu.Lock()
+	// Codex tells every setting whichever changed. One that did not stays as
+	// the session was started, so the person's own default is not pinned.
+	if s.Model != c.commands.model {
+		c.kept.Model = s.Model
+	}
+	if s.Effort != c.commands.effort {
+		c.kept.Effort = ""
+		if startable(s.Effort) {
+			c.kept.Effort = s.Effort
+		}
+	}
 	c.commands.model, c.commands.effort, c.commands.tier, c.commands.mode = s.Model, s.Effort, s.ServiceTier, s.CollaborationMode.Mode
 	c.commands.initialEffort = ""
 	c.mu.Unlock()

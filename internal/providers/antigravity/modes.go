@@ -20,6 +20,20 @@ const proceeding = "always-proceed"
 // Open reports whether a launch mode makes agy approve everything by itself.
 func Open(mode string) bool { return mode == proceeding }
 
+// Again is the launch mode that starts a session in the mode shown for it. A
+// session switched to Skip permissions while it runs comes back asking: only
+// agy's own switch could start it skipping, and that one cannot be turned off
+// again while the session runs. A mode this Relay does not know asks too.
+func Again(shown chat.Modes) string {
+	switch {
+	case shown.Flag != "":
+		return proceeding
+	case slices.Contains(modes, shown.Current):
+		return shown.Current
+	}
+	return "default"
+}
+
 // cycle is the order agy's terminal steps through its modes with Shift+Tab.
 // A mode agy does not offer here is left out, as its terminal leaves it out.
 var cycle = []string{"default", "accept-edits", "auto", "plan"}
@@ -199,8 +213,33 @@ func (c *Chat) took(raw json.RawMessage) string {
 	if mode != "" && mode != c.menu.mode {
 		c.menu.mode = mode
 		c.publishModes()
+		c.keep()
 	}
 	return mode
+}
+
+// keep passes on what the session is to be started with again. Until the
+// session is ready agy is in modes and on models of its own choosing. The
+// caller holds the lock.
+func (c *Chat) keep() {
+	if !c.ready {
+		return
+	}
+	kept := chat.Settings{Mode: c.Launch.Mode, Model: c.Launch.Model, Effort: c.Launch.Effort}
+	if !Open(c.Launch.Mode) {
+		kept.Mode = Again(chat.Modes{Current: c.menu.mode})
+	}
+	for _, cmd := range c.menu.controls() {
+		if cmd.Name != "model" || cmd.Current == "" {
+			continue
+		}
+		// A model's ID names its thinking level too, where agy lists it so.
+		kept.Model, kept.Effort = cmd.Current, ""
+		if cmd.Current == c.menu.model && slices.Contains(efforts, c.menu.effort) {
+			kept.Effort = c.menu.effort
+		}
+	}
+	chat.PublishSettings(c.to, kept)
 }
 
 // publishAround tells the window what agy's terminal shows around its box:

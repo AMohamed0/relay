@@ -144,3 +144,46 @@ func TestTouchSessionUpdatesMonotonicallyAndSurvivesReopening(t *testing.T) {
 		t.Errorf("Updated = %v, want %v", got.Updated, newer)
 	}
 }
+
+// What a session is started again with follows its provider. A session from an
+// earlier Relay says that it does not, until its provider confirms something.
+func TestASessionsSettingsAreKept(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := s.CreateWorkspace(ctx, Workspace{ID: "w-1", Name: "Work", Path: "/work", Created: time.UnixMilli(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(ctx, Session{ID: "s-1", Workspace: "w-1", Provider: "claude", Mode: "acceptEdits", Model: "haiku", Effort: "low", Created: time.UnixMilli(1)}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Session(ctx, "s-1"); err != nil || n.Unkept {
+		t.Fatalf("a new session = %+v, %v; want its settings kept", n, err)
+	}
+	if changed, err := s.KeepSettings(ctx, "s-1", "acceptEdits", "haiku", "low"); err != nil || changed {
+		t.Errorf("keeping what is stored already: changed %v, %v", changed, err)
+	}
+	if changed, err := s.KeepSettings(ctx, "s-1", "manual", "opus", ""); err != nil || !changed {
+		t.Errorf("keeping a change: changed %v, %v", changed, err)
+	}
+	if n, err := s.Session(ctx, "s-1"); err != nil || n.Mode != "manual" || n.Model != "opus" || n.Effort != "" {
+		t.Errorf("the session = %+v, %v; want what was kept", n, err)
+	}
+
+	// As the database's upgrade leaves a session that was there before.
+	if _, err := s.db.Exec("UPDATE sessions SET unkept = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Session(ctx, "s-1"); err != nil || !n.Unkept {
+		t.Errorf("an earlier Relay's session = %+v, %v; want it to say nothing was kept", n, err)
+	}
+	if changed, err := s.KeepSettings(ctx, "s-1", "manual", "opus", ""); err != nil || !changed {
+		t.Errorf("the first confirmation: changed %v, %v", changed, err)
+	}
+	if n, err := s.Session(ctx, "s-1"); err != nil || n.Unkept {
+		t.Errorf("once confirmed = %+v, %v; want it kept", n, err)
+	}
+}

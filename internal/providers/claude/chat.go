@@ -87,6 +87,11 @@ type Chat struct {
 	// mode is the permission mode Claude Code last said it is in, and picked
 	// the one the person asked for that it has not changed to yet.
 	mode, picked string
+	// kept is what the session is to be started with again. skips means the
+	// person picked the mode that skips checks for this session: one Claude
+	// Code entered in any other way is not kept.
+	kept  chat.Settings
+	skips bool
 	// running is the context Claude Code runs in. A command the person
 	// typed is stopped with it, and shells are those that still run.
 	running context.Context
@@ -148,6 +153,8 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.to = to
 	c.mu.Lock()
 	c.running = ctx
+	c.kept = chat.Settings{Mode: c.Launch.Mode, Model: c.Launch.Model, Effort: c.Launch.Effort}
+	c.skips = Open(c.Launch.Mode)
 	c.mu.Unlock()
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
 	c.questions = map[string]string{}
@@ -453,10 +460,10 @@ func (c *Chat) Answer(a chat.Command) error {
 		if found {
 			response = map[string]any{"behavior": "allow", "updatedInput": asked.input, "updatedPermissions": []json.RawMessage{offer}}
 			said = asked.labels[a.Option]
-			var o offered
-			if json.Unmarshal(offer, &o) == nil && o.Type == "setMode" {
+			var to offered
+			if json.Unmarshal(offer, &to) == nil && to.Type == "setMode" {
 				c.mu.Lock()
-				c.picked = o.Mode
+				c.picked, c.skips = to.Mode, c.skips || Open(to.Mode)
 				c.mu.Unlock()
 			}
 			break

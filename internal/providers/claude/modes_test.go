@@ -435,3 +435,101 @@ func TestClaudeCodesWorkingNoticesAreShown(t *testing.T) {
 		t.Errorf("with room left and a message sent, around the box: %+v", around)
 	}
 }
+
+type keptRecord struct {
+	menuRecord
+	kept []chat.Settings
+}
+
+func (r *keptRecord) Settings(s chat.Settings) { r.kept = append(r.kept, s) }
+
+// A session is started again as Claude Code last confirmed it, in the words
+// its command line takes, whatever it was started with.
+func TestASessionIsKeptAsClaudeCodeConfirmsIt(t *testing.T) {
+	started := func(l Launch) (*Chat, *keptRecord) {
+		told := &keptRecord{}
+		return &Chat{to: told, stdin: &bytes.Buffer{}, Launch: l, asks: map[string]request{}, shown: map[string]chat.Item{},
+			kept: chat.Settings{Mode: l.Mode, Model: l.Model, Effort: l.Effort}, skips: Open(l.Mode)}, told
+	}
+	says := func(c *Chat, mode string) {
+		c.read("s", []byte(`{"type":"system","subtype":"status","status":null,"permissionMode":"`+mode+`"}`))
+	}
+	last := func(told *keptRecord) chat.Settings {
+		if len(told.kept) == 0 {
+			return chat.Settings{}
+		}
+		return told.kept[len(told.kept)-1]
+	}
+
+	c, told := started(Launch{Mode: skipping, Model: "claude-haiku-5-5", Effort: "low"})
+	says(c, skipping)
+	if err := c.SetMode("default"); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(told).Mode; got != skipping {
+		t.Errorf("before Claude Code confirmed the change the session was kept in %q", got)
+	}
+	says(c, "default")
+	if got := last(told); got != (chat.Settings{Mode: "manual", Model: "claude-haiku-5-5", Effort: "low"}) {
+		t.Errorf("after the change to Manual it is kept as %+v", got)
+	}
+	// Every mode kept is one a session can be started in.
+	for _, mode := range []string{"plan", "acceptEdits", "auto", "dontAsk", "a mode of tomorrow"} {
+		says(c, mode)
+		if _, err := (Launch{Executable: "/bin/claude", Settings: "/s.json", Mode: last(told).Mode}).ChatArgv(); err != nil {
+			t.Errorf("%s is kept as %q: %v", mode, last(told).Mode, err)
+		}
+	}
+	if got := last(told).Mode; got != "manual" {
+		t.Errorf("a mode Relay does not know is kept as %q, want the one that asks", got)
+	}
+
+	// The model is kept by its exact ID, and the person's own default as none.
+	c.settings.resolved = map[string]string{"default": "claude-opus-5-5", "opus": "claude-opus-5-5[1m]"}
+	c.pickers = map[string][]chat.Choice{"model": choices("opus"), "effort": choices("max")}
+	for _, one := range []struct{ command, args, model, effort string }{
+		{"model", "opus", "claude-opus-5-5[1m]", "low"},
+		{"effort", "max", "claude-opus-5-5[1m]", "max"},
+		{"model", "claude-fable-5-2", "claude-fable-5-2", "max"},
+		{"model", "default", "", "max"},
+		{"effort", "auto", "", ""},
+	} {
+		c.localCommand("l", localCommand{Command: one.command, Args: one.args, Form: "note"})
+		if got := last(told); got.Model != one.model || got.Effort != one.effort {
+			t.Errorf("after /%s %s it is kept as %+v", one.command, one.args, got)
+		}
+	}
+
+	// A mode that skips checks is kept only once the person picked it.
+	c, told = started(Launch{Mode: "plan"})
+	says(c, skipping)
+	if got := last(told).Mode; got != "plan" {
+		t.Errorf("a mode that skips checks, picked by nobody, is kept as %q", got)
+	}
+	says(c, "plan")
+	if err := c.SetMode(skipping); err != nil {
+		t.Fatal(err)
+	}
+	says(c, skipping)
+	if got := last(told).Mode; got != skipping {
+		t.Errorf("the mode the person picked is kept as %q", got)
+	}
+	// Saying yes to a plan in that mode's words is a pick too.
+	c, told = started(Launch{Mode: "plan"})
+	says(c, "plan")
+	c.asks["ask"] = request{id: "r", tool: "ExitPlanMode", input: json.RawMessage(`{}`), rules: []json.RawMessage{json.RawMessage(`{"type":"setMode","mode":"bypassPermissions","destination":"session"}`)}}
+	if err := c.Answer(chat.Command{Ask: "ask", Option: optionAlways + ":0"}); err != nil {
+		t.Fatal(err)
+	}
+	says(c, skipping)
+	if got := last(told).Mode; got != skipping {
+		t.Errorf("the mode picked with the plan is kept as %q", got)
+	}
+
+	// An unattended session runs in auto mode and stays kept as it was started.
+	c, told = started(Launch{Mode: "plan", Unattended: true})
+	says(c, "auto")
+	if got := last(told).Mode; got != "plan" {
+		t.Errorf("an unattended session is kept in %q", got)
+	}
+}

@@ -271,8 +271,18 @@ func (t *Tasks) RetryWith(ctx context.Context, id, note string) (storage.Task, e
 	if err != nil {
 		return storage.Task{}, err
 	}
+	// The person may have changed the earlier worker's mode while it ran. That
+	// was for that session: one a worker may not be started in is not carried on.
+	again := Request{Provider: task.Provider, Writes: task.Worktree != "", Mode: earlier.Mode}
+	mode, err := again.mode()
+	if err != nil || session.Open(task.Provider, mode) {
+		again.Mode = ""
+		if mode, err = again.mode(); err != nil {
+			return storage.Task{}, err
+		}
+	}
 	worker, err := t.Launcher.Prepare(ctx, session.Request{
-		Workspace: task.Workspace, Provider: task.Provider, Title: earlier.Title, Model: earlier.Model, Mode: earlier.Mode, Effort: earlier.Effort,
+		Workspace: task.Workspace, Provider: task.Provider, Title: earlier.Title, Model: earlier.Model, Mode: mode, Effort: earlier.Effort,
 		Prompt: Brief(t.Launcher.Reporter, Body(task.Text, task.Criteria)+note, task.Worktree != ""),
 	})
 	if err != nil {

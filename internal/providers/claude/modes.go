@@ -63,6 +63,15 @@ func named(mode string) string {
 	return mode
 }
 
+// Again is the launch mode that starts a session in the mode shown for it. A
+// mode this Relay does not know becomes the one that asks.
+func Again(shown chat.Modes) string {
+	if slices.Contains(modes, shown.Current) || Open(shown.Current) {
+		return shown.Current
+	}
+	return "manual"
+}
+
 // modes lists what the person can change the permission mode to, as Claude
 // Code's terminal offers it. Bypass permissions is always offered in the list
 // (with its confirmation warning) so a running session can enter it, and is
@@ -97,7 +106,7 @@ func (c *Chat) SetMode(id string) error {
 	c.mu.Lock()
 	offered := slices.ContainsFunc(c.modes(c.mode).Options, func(m chat.Mode) bool { return m.ID == id })
 	if offered {
-		c.picked = id
+		c.picked, c.skips = id, c.skips || Open(id)
 	}
 	c.mu.Unlock()
 	if !offered {
@@ -126,6 +135,11 @@ func (c *Chat) moded(mode string) {
 	}
 	c.mode = mode
 	modes := c.modes(mode)
+	// An unattended session runs in a mode of its own, whatever it is started in.
+	if again := Again(modes); !c.Launch.Unattended && (!Open(again) || c.skips) {
+		c.kept.Mode = again
+	}
+	kept := c.kept
 	var pending []struct {
 		key string
 		req request
@@ -146,6 +160,7 @@ func (c *Chat) moded(mode string) {
 	c.mu.Unlock()
 	if changed {
 		chat.PublishModes(c.to, modes)
+		chat.PublishSettings(c.to, kept)
 	}
 	settled := false
 	for _, p := range pending {

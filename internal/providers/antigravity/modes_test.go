@@ -254,3 +254,62 @@ func TestAlwaysAnswersAreSavedToAgysSettingsAndAgyIsAnsweredInItsOwnWords(t *tes
 		t.Errorf("going on in Auto mode sent %s", sent)
 	}
 }
+
+type keptRecord struct {
+	modeRecord
+	kept []chat.Settings
+}
+
+func (r *keptRecord) Settings(s chat.Settings) { r.kept = append(r.kept, s) }
+
+// A session is started again in the mode and on the model agy last confirmed.
+func TestASessionIsKeptAsAgyConfirmsIt(t *testing.T) {
+	last := func(told *keptRecord) chat.Settings {
+		if len(told.kept) == 0 {
+			return chat.Settings{}
+		}
+		return told.kept[len(told.kept)-1]
+	}
+	c, _, _ := resting(t, 0)
+	told := &keptRecord{}
+	c.to = told
+	// Until the session is ready agy is in a mode of its own choosing.
+	c.ready = false
+	c.took([]byte(strings.Replace(options, "%s", "accept-edits", 1)))
+	if len(told.kept) != 0 {
+		t.Fatalf("a mode the session was not asked to be in is kept: %+v", told.kept)
+	}
+	c.ready = true
+	c.took([]byte(strings.Replace(options, "%s", "plan", 1)))
+	if got := last(told).Mode; got != "plan" {
+		t.Errorf("in plan mode it is kept in %q", got)
+	}
+	c.menu.models = []chat.Choice{{ID: "gemini-4-neon-high"}, {ID: "gemini-4-neon-low"}, {ID: "gemini-4-argon"}}
+	c.menu.model, c.menu.effort = "gemini-4-neon", "low"
+	c.publish()
+	if got := last(told); got != (chat.Settings{Mode: "plan", Model: "gemini-4-neon-low"}) {
+		t.Errorf("on a model whose ID names its level it is kept as %+v", got)
+	}
+	c.menu.model, c.menu.effort = "gemini-4-argon", "high"
+	c.publish()
+	if got := last(told); got != (chat.Settings{Mode: "plan", Model: "gemini-4-argon", Effort: "high"}) {
+		t.Errorf("on a model with its level apart it is kept as %+v", got)
+	}
+
+	// Skip permissions picked while it runs can be turned off again. agy's own
+	// switch cannot, so the session is not started again with that.
+	if err := c.SetMode(proceeding); err != nil {
+		t.Fatal(err)
+	}
+	c.publish()
+	if got := last(told).Mode; got != "plan" {
+		t.Errorf("switched to Skip permissions it is kept in %q, want agy's own mode", got)
+	}
+
+	// Started with that switch it skips in every mode, and is kept so.
+	c.skipping, c.Launch.Mode = false, proceeding
+	c.took([]byte(strings.Replace(options, "%s", "default", 1)))
+	if got := last(told).Mode; got != proceeding {
+		t.Errorf("started with agy's switch it is kept in %q", got)
+	}
+}

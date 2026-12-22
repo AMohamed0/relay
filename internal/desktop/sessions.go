@@ -373,7 +373,7 @@ func (s *Sessions) suggestTitle(parent context.Context, id, original, prompt str
 // conversation, as the providers' own fork and branch commands do. The
 // session it was copied from goes on as it is. A session in a folder of its
 // own is forked into a copy of that folder. The copy starts in the mode
-// the first session was started in, unless that mode skips the provider's
+// the first session is in, unless that mode skips the provider's
 // checks: such a mode is picked for one session at a time, so the copy
 // starts in the provider's first mode that asks.
 func (s *Sessions) Fork(ctx context.Context, id string) (Session, error) {
