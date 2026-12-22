@@ -625,18 +625,23 @@ func (c *Chat) unsent() {
 	c.rested(signedOut)
 }
 
-// rested says agy is at rest, and how.
+// rested says agy is at rest, and how. A command the person typed may still
+// run.
 func (c *Chat) rested(s chat.State) {
 	c.rest = s
+	if c.shells.Running() {
+		s = chat.State{Status: chat.StatusWorking}
+	}
 	c.to.State(s)
 }
 
-// resume says what agy is doing once it waits for no answer. A side question
-// asks for approval with no turn open, so agy may be back at rest.
+// resume says what the session is doing once agy waits for no answer. A side
+// question asks for approval with no turn open, so agy may be back at rest. A
+// command the person typed is work too, which they can stop.
 func (c *Chat) resume() {
 	switch {
 	case len(c.asks) > 0:
-	case c.turn != nil:
+	case c.turn != nil || c.shells.Running():
 		c.to.State(chat.State{Status: chat.StatusWorking})
 	case len(c.steps) > 0:
 		c.to.State(chat.State{Status: chat.StatusDone, Background: true})
@@ -654,7 +659,7 @@ func (c *Chat) stirred() {
 		return
 	}
 	c.rest = chat.State{Status: chat.StatusDone}
-	if len(c.asks) > 0 {
+	if len(c.asks) > 0 || c.shells.Running() {
 		return
 	}
 	c.to.State(chat.State{Status: chat.StatusDone, Background: true})

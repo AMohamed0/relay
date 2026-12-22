@@ -14,25 +14,17 @@ func (c *Chat) Shell(command string) error {
 	}
 	ctx, done := c.shells.Begin(c.running)
 	dir := c.Dir
-	// With no turn open the command is what the session works on, and what
-	// a stop ends.
-	c.atRest(chat.State{Status: chat.StatusWorking})
+	if c.ready {
+		c.resume()
+	}
 	go func() {
 		chat.ShellStep(ctx, c.to, dir, c.Env, command)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		done()
-		if c.stdin != nil && !c.shells.Running() {
-			c.atRest(chat.State{Status: chat.StatusDone})
+		if c.stdin != nil && c.ready {
+			c.resume()
 		}
 	}()
 	return nil
-}
-
-// atRest says what the session is doing, unless agy itself is doing
-// something or waits for an answer. The caller holds the lock.
-func (c *Chat) atRest(s chat.State) {
-	if c.ready && c.turn == nil && len(c.asks) == 0 {
-		c.to.State(s)
-	}
 }
