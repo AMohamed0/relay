@@ -147,7 +147,7 @@ func (c *Chat) Rewind(item, what string) error {
 	case point == "":
 		// Without a point agy copies all of it, and would go on knowing what
 		// the window no longer shows.
-		return errors.New("Antigravity cannot go back to just before that message, so nothing was rewound. It can only where its own reply came right before yours")
+		return errors.New("nothing was rewound: Antigravity can go back only to where its own reply came right before your message")
 	}
 	return c.reopen(method, point, c.extraDirs, func(failed *problem) {
 		if failed != nil {
