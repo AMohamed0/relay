@@ -10,6 +10,10 @@
 // subscription is used.
 //
 // It is started as: standin <provider> --executable <script> [other flags].
+//
+// Started as standin serve <folder>, it is the small server an agent starts
+// for a page it wrote: it serves the folder, notes its port and what is sent
+// to it in files there, and stops after the first answers.
 package main
 
 import (
@@ -18,8 +22,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,6 +35,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "serve" {
+		serve(os.Args[2])
+		return
+	}
 	script := ""
 	for i, arg := range os.Args {
 		if arg == "--executable" && i+1 < len(os.Args) {
@@ -43,6 +54,40 @@ func main() {
 		fmt.Fprintln(os.Stderr, "standin:", err)
 		os.Exit(1)
 	}
+}
+
+func serve(folder string) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "standin:", err)
+		os.Exit(1)
+	}
+	note := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(text), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, "standin:", err)
+			os.Exit(1)
+		}
+	}
+	files := http.FileServer(http.Dir(folder))
+	server := &http.Server{}
+	stopped := make(chan struct{})
+	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			files.ServeHTTP(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		note("answers", r.URL.Path+" "+string(body))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"saved":true}`)
+		go func() {
+			_ = server.Shutdown(context.Background())
+			close(stopped)
+		}()
+	})
+	note("port", strconv.Itoa(listener.Addr().(*net.TCPAddr).Port))
+	_ = server.Serve(listener)
+	<-stopped
 }
 
 // bridge is a Driver over a stand-in script.

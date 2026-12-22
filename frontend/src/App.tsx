@@ -17,6 +17,7 @@ import type { Conversation } from "./conversation";
 import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
 import { Facts, Strip } from "./Focus";
+import { Pages } from "./Review";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, ResumeDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
 import { home, pages } from "./pages";
 import type { Page } from "./pages";
@@ -200,7 +201,8 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const session = page ? null : activeSession(s);
   const workspace = s.workspaces.find((w) => w.id === s.workspace);
   const place = placeOf(s, s.workspace);
-  const shown = s.focus ? s.panel : s.inspector;
+  const review = session ? s.reviews[session.id] : undefined;
+  const shown = (s.focus ? s.panel : s.inspector) && !review?.shown;
   const peers = session != null && sessionsIn(s, session.workspace).length > 1;
   return (
     <header className="toolbar">
@@ -236,6 +238,7 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
             </>
           )}
           {peers && <Mini icon="split" label={place.split ? "Close split" : "Split view"} on={place.split} onClick={actions.split} />}
+          {review && <Mini icon="file" label={review.shown && !place.split ? "Hide page" : "Show page"} on={review.shown && !place.split} onClick={() => actions.page(session.id, !review.shown || place.split)} />}
           <Mini icon="inspector" label="Toggle inspector" on={shown && !place.split} onClick={() => actions.inspector()} />
         </>
       )}
@@ -343,7 +346,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       ) : (
         panes
       )}
-      {(s.focus ? s.panel : s.inspector) && !peer && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
+      {(s.focus ? s.panel : s.inspector) && !peer && !s.reviews[session.id]?.shown && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
     </>
   );
 }
@@ -443,6 +446,7 @@ export function App() {
         <CrashBanner />
         <div className="workspace">
           <Workspace s={s} open={setDialog} />
+          <Pages s={s} />
         </div>
       </div>
       {dialog?.kind === "workspace" && <WorkspaceDialog close={close} />}

@@ -339,7 +339,7 @@ func run(o Options) error {
 			window.Center()
 		}
 		installNativeDrop(window, backend.Emit)
-		allowFullFrameRate(window)
+		setUpWebView(window)
 	})
 	place := &placement{support: o.Support, window: window}
 	window.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) { place.changed() })

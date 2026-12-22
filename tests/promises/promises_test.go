@@ -83,6 +83,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/crash/monitor.go":                 1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.
 		"internal/desktop/capture_darwin.go":        1, // macOS screencapture -i -x for an interactive region screenshot the person triggers.
 		"internal/desktop/pull.go":                  1, // gh reads the open PR on GitHub.com with a deadline and a fixed query.
+		"internal/desktop/reviews_darwin.go":        1, // lsof, which only says what listens on one port of this Mac, with a deadline.
 		"internal/integration/cli.go":               1, // Opt-in, ephemeral, restricted helper in an empty folder, prompt on stdin and a deadline.
 		"internal/providers/claude/chat.go":         1, // Claude Code without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/claude/manage.go":       1, // claude plugin and claude auth subcommands with a timeout, only when the person runs them
@@ -669,13 +670,15 @@ func TestAShellCommandRunsOnlyWhenThePersonTypesIt(t *testing.T) {
 }
 
 // Only Post can use HTTP. It checks a closed list of destinations, refuses
-// redirects, and limits both time and response size. The frontend still
-// loads nothing from outside the app.
+// redirects, and limits both time and response size. A page a session made
+// is read from, and answered at, this Mac's own address alone. The frontend
+// still loads nothing from outside the app.
 func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 	const client = "internal/integration/http.go"
 	const report = "internal/crash/report.go"
 	const pull = "internal/desktop/pull.go"
 	const settings = "internal/desktop/settings.go"
+	const reviews = "internal/desktop/reviews.go"
 	// Match exact string literals, including the two links opened by a click
 	// and the read-only matcher for GitHub origin URLs (not a destination).
 	urls := map[string][]string{
@@ -688,6 +691,8 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			"https://api.github.com/repos/AMohamed0/relay/releases/latest",
 		},
 		report: {"https://github.com/AMohamed0/relay/issues/new?"},
+		// The origin a page's own server on this Mac is told its answers come from.
+		reviews: {"http://"},
 		// Links opened by a click, and the scheme check that only lets GitHub pages open.
 		settings: {"https://github.com/AMohamed0/relay/releases/latest", "https://github.com/AMohamed0/relay/releases/"},
 		pull:     {"https://github.com/%s/pull/%d", "https://", `(?i)^(?:https://(?:[^/@\s]+@)?github\.com(?::443)?/|git@github\.com:|ssh://git@github\.com(?::22)?/)([a-z0-9-]+)/([a-z0-9_.-]+)/?$`},
@@ -705,6 +710,7 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			switch {
 			case path == "net" && slices.Contains(sockets, name):
 			case path == "net/http" && name == client && spec.Name == nil:
+			case strings.HasPrefix(path, "net") && name == reviews && spec.Name == nil: // This Mac only, which TestPagesAreReadFromThisMacAlone holds it to.
 			case path == "net/url" && name == report && spec.Name == nil: // Escape the scrubbed issue fields locally.
 			case path == "net/url" && name == "internal/providers/antigravity/draft.go" && spec.Name == nil: // Spell a workspace file's path as a file: link for agy. Nothing is fetched.
 			case path == "net" || strings.HasPrefix(path, "net/") || path == "crypto/tls" || strings.HasPrefix(path, "golang.org/x/net"):
@@ -763,6 +769,83 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 		}
 		if found := calls.Find(data); found != nil {
 			t.Errorf("%s reaches outside the app with %q", filepath.Base(path), found)
+		}
+	}
+}
+
+// The page of a session's own is the one thing Relay fetches by an address it
+// is given. Every request goes through one client, which connects to this
+// Mac's own address and nothing else.
+func TestPagesAreReadFromThisMacAlone(t *testing.T) {
+	_, files := source(t)
+	file := files["internal/desktop/reviews.go"]
+	if file == nil {
+		t.Fatal("reviews.go is gone. Move this check to where pages are read")
+	}
+	clients, dialers := 0, 0
+	for _, decl := range file.Decls {
+		fn, _ := decl.(*ast.FuncDecl)
+		ast.Inspect(decl, func(node ast.Node) bool {
+			sel, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			from, _ := sel.X.(*ast.Ident)
+			if from == nil {
+				return true
+			}
+			switch from.Name + "." + sel.Sel.Name {
+			case "http.Client", "http.Transport":
+				clients++
+			case "net.Dialer":
+				dialers++
+			case "http.Get", "http.Post", "http.PostForm", "http.Head", "http.DefaultClient", "http.DefaultTransport", "http.ProxyFromEnvironment", "net.Dial", "net.DialTimeout", "net.Listen":
+				t.Errorf("reviews.go uses %s.%s, which can reach outside this Mac", from.Name, sel.Sel.Name)
+				return true
+			default:
+				return true
+			}
+			if fn == nil || fn.Name.Name != "local" {
+				t.Errorf("reviews.go makes a client outside local")
+			}
+			return true
+		})
+	}
+	// The type local returns, the client and its transport.
+	if clients != 3 || dialers != 1 {
+		t.Errorf("want one client with one dialer, got %d mentions and %d", clients, dialers)
+	}
+}
+
+// A page an agent wrote is drawn in one place, in a frame with an origin of
+// its own that may only run its scripts and send its forms, and Relay's page
+// lets a frame go to no address. The window test has such a page try to get out.
+func TestAnAgentsPageIsDrawnOnlySealed(t *testing.T) {
+	index, err := os.ReadFile(filepath.Join(root, "frontend", "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(index), `<meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />`) {
+		t.Error("index.html no longer keeps frames from going to an address")
+	}
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	frames := regexp.MustCompile(`<iframe[^>]*>`)
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := filepath.Base(path)
+		found := frames.FindAllString(string(data), -1)
+		if name == "Review.tsx" {
+			if len(found) != 1 || !strings.Contains(found[0], ` sandbox="allow-scripts allow-forms" `) || !strings.Contains(found[0], " srcDoc={page} ") || strings.Contains(found[0], " src=") || !strings.Contains(string(data), "= useMemo(() => sealed(") {
+				t.Errorf("the frame for a page is no longer sealed: %q", found)
+			}
+		} else if len(found) != 0 || strings.Contains(string(data), "dangerouslySetInnerHTML") {
+			t.Errorf("%s draws a page of its own", name)
 		}
 	}
 }

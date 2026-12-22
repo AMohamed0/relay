@@ -37,6 +37,7 @@ const paths = {
   sun: "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1",
   moon: "M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z",
   attach: "m9 13 7-7a3 3 0 0 1 4 4L10 20a5 5 0 0 1-7-7l10-10m-7 13 9-9",
+  outside: "M14 4h6v6M20 4l-9 9M10 5H4v15h15v-6",
   file: "M5 3h9l5 5v13H5zM14 3v6h5M9 13h6m-6 4h4",
   delegate: "M3 12h6m0 0c5 0 2-7 8-7h4m-3-3 3 3-3 3M9 12c5 0 2 7 8 7h4m-3-3 3 3-3 3",
   handoff: "M3 7h18l-4-4M21 17H3l4 4",

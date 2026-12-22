@@ -5,7 +5,9 @@
 // that starts it sends JavaScript on standard input, one JSON string a line,
 // and reads what each piece reports back on standard output.
 //
-// A request to /__smoke/size gives the window a new size.
+// A request to /__smoke/size gives the window a new size. One to
+// /__smoke/reach is counted, for a page that must not reach the app, and
+// /__smoke/reached says how many came.
 //
 // Its environment says where it differs from a real run: RELAY_SMOKE_SUPPORT
 // keeps the database and core out of the person's own data, and the optional
@@ -59,6 +61,7 @@ func main() {
 		}
 	}
 	var printing sync.Mutex
+	var reached atomic.Int64
 	var shown atomic.Pointer[application.WebviewWindow]
 	// What a piece of JavaScript reports comes back as a request to the page's own server.
 	options.Middleware = func(next http.Handler) http.Handler {
@@ -78,6 +81,16 @@ func main() {
 					window.SetSize(width, height)
 				}
 				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if r.URL.Path == "/__smoke/reach" {
+				reached.Add(1)
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			if r.URL.Path == "/__smoke/reached" {
+				io.WriteString(w, strconv.FormatInt(reached.Load(), 10))
 				return
 			}
 			if r.URL.Path != "/__smoke" {

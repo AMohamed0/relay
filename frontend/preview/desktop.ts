@@ -6,6 +6,7 @@ import { Events } from "./runtime";
 import { RelayComparisonsChanged, RelayInboxChanged, RelaySessionChanged } from "./events";
 import { conversations } from "./chats";
 import { launch } from "./modes";
+import page from "./page.html?raw";
 
 const minute = 60_000;
 const now = Date.now();
@@ -694,6 +695,17 @@ export const Settings = {
   async ChooseSound() { return ""; },
   async CustomSounds() { return [...customSounds]; },
   async SetActiveSession(_id: string) {},
+};
+
+// Reviews has one page, which no server of its session's serves any more.
+export const Reviews = {
+  async Open(_session: string, address: string) {
+    return address.endsWith("/reattach-plan.html") ? { address, title: "Reattach plan", html: page } : { address: "", title: "", html: "" };
+  },
+  async Submit(_session: string, _page: string, _target: string, _kind: string, _body: string) {
+    return { delivered: false, status: 0, type: "", body: "" };
+  },
+  async Browser(_session: string, _address: string) {},
 };
 
 export const Voice = {

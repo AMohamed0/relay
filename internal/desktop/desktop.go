@@ -156,5 +156,6 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 		application.NewService(&Usage{Backend: b}),
 		application.NewService(&Crashes{Backend: b}),
 		application.NewService(&Voice{Backend: b}),
+		application.NewService(&Reviews{Backend: b}),
 	}, sessions, workspaces
 }
