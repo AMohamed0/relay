@@ -25,7 +25,6 @@ function placeholder(provider: string, text: string, n: number, same: number): s
 const noSkills: string[] = [];
 const maxMedia = 6 * 1024 * 1024;
 const maxHistory = 10;
-export const maxDraftText = 32768;
 
 function saved(key: string) {
   let entry = drafts.get(key);
@@ -505,11 +504,11 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     requestAnimationFrame(() => box.setSelectionRange(at, at));
   }
 
-  // whole is the draft's text with every long paste put back in full.
-  function whole(content: Content): Content {
-    let full = content.text;
+  // whole is text of the draft with every long paste put back in full.
+  function whole(text: string): string {
+    let full = text;
     for (const [shown, pasted] of stored.pastes ?? []) full = full.split(shown).join(pasted);
-    return { ...content, text: full };
+    return full;
   }
 
   function dragOver(event: DragEvent) {

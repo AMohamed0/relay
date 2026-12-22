@@ -48,11 +48,13 @@ type Box = {
   commands: Action[];
   text: string;
   setText: (value: string) => void;
+  // whole puts back in full the long pastes the text holds as placeholders.
+  whole: (text: string) => string;
   problem: (reason: string) => void;
   disabled: boolean;
 };
 
-export function useSlash({ field, provider, commands, text, setText, problem, disabled }: Box) {
+export function useSlash({ field, provider, commands, text, setText, whole, problem, disabled }: Box) {
   const id = useId();
   const [active, setActive] = useState(0);
   const [dismissed, dismiss] = useState(false);
@@ -100,7 +102,7 @@ export function useSlash({ field, provider, commands, text, setText, problem, di
     if (shortcutPicker) setOpenedPicker(undefined);
     else change("");
     const original = text;
-    Promise.resolve().then(() => cmd.run(arg)).catch((error) => {
+    Promise.resolve().then(() => cmd.run(whole(arg))).catch((error) => {
       if (field.current && !field.current.value) setText(original);
       problem(message(error));
     }).finally(() => { running.current = false; });

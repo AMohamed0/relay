@@ -5,14 +5,18 @@
 // in this browser's storage so the window reopens as it was closed.
 import { useEffect, useSyncExternalStore } from "react";
 import { Events } from "@wailsio/runtime";
-import { RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
-import { Autopilot, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { RelayChatEnded, RelayChatUpdated, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
+import { Autopilot, Chats, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import { Conversation } from "./conversation";
 import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
 export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace };
 
 // Update is what Go answers when asked whether a newer Relay exists.
 export type Update = Awaited<ReturnType<typeof Settings.CheckUpdate>>;
+
+export type Unsent = { draft: Pick<Draft, "text" | "attachments">; problem: string };
 
 type Place = { active: string | null; split: boolean };
 
@@ -62,6 +66,9 @@ export type State = Layout & {
   usage: Allowance[];
   // comparisons are the tasks given to two models that the person has not settled, newest first.
   comparisons: Comparison[];
+  // unsent holds each first message that could not be sent, and why, by session ID, until the
+  // session's message box takes it.
+  unsent: Record<string, Unsent>;
   // update is the last check for a newer Relay, or why it could not be made.
   update: { checking: boolean; result: Update | null; problem: string };
 };
@@ -103,7 +110,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], unsent: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -185,6 +192,19 @@ export function activeSession(s: State): Session | null {
 
 function place(workspace: string, change: Partial<Place>) {
   set({ places: { ...state.places, [workspace]: { ...placeOf(state, workspace), ...change } } });
+}
+
+// arrival remembers where the person is before something slow, such as a session that takes a
+// while to start, and returns what shows a session once it is there. Someone who has gone
+// elsewhere meanwhile is left where they are, so what they type stays where they type it.
+function arrival(): (session: Session) => boolean {
+  const here = () => JSON.stringify([state.screen, state.workspace, placeOf(state, state.workspace).active]);
+  const from = here();
+  return (session) => {
+    if (here() !== from) return false;
+    actions.pick(session);
+    return true;
+  };
 }
 
 function merge(changed: Session) {
@@ -307,10 +327,49 @@ export async function load() {
 }
 
 // A first slash command belongs to the window, never to the terminal paste
-// path for ordinary prompts. Claim it once, after the host advertises it.
+// path for ordinary prompts. The session's message box claims it once, after
+// the host advertises it.
 export type FirstCommand = { name: string; args: string };
-export const firstDrafts = new Map<string, import("../bindings/github.com/AMohamed0/relay/internal/chat").Draft>();
 export const firstCommands = new Map<string, FirstCommand>();
+
+// begin sends a new session's first message, one with attachments or a long text, as soon as its
+// provider is at rest, whatever is on screen by then. A message that could not be sent goes to the
+// session's message box, with the reason.
+async function begin(session: string, draft: Draft) {
+  const conversation = new Conversation();
+  let view = "";
+  // The first events of a view can come before Go has said its ID.
+  let early: { view: string; take: () => void }[] = [];
+  const hear = (from: string, take: () => void) => {
+    if (!view) early.push({ view: from, take });
+    else if (from === view) take();
+  };
+  let stop = () => {};
+  try {
+    await new Promise<void>((ready, fail) => {
+      const offUpdate = Events.On(RelayChatUpdated, (event) => hear(event.data.view, () => conversation.apply(event.data.updates ?? [])));
+      const offEnd = Events.On(RelayChatEnded, (event) => hear(event.data, () => fail(new Error("The session stopped before this message was sent."))));
+      stop = () => {
+        offUpdate();
+        offEnd();
+      };
+      conversation.onChange(() => {
+        if (["idle", "done"].includes(conversation.state().status)) ready();
+      });
+      Chats.Open(session).then((id) => {
+        view = id;
+        for (const one of early) if (one.view === id) one.take();
+        early = [];
+      }, fail);
+    });
+    await Chats.SendDraft(view, draft);
+  } catch (error) {
+    set({ unsent: { ...state.unsent, [session]: { draft, problem: message(error) } } });
+  } finally {
+    stop();
+    if (view) void Chats.Close(view);
+  }
+}
 
 export const actions = {
   reload: load,
@@ -423,46 +482,52 @@ export const actions = {
   },
   // An empty model or effort means the provider's default.
   // A conversation is one the person had with the provider before, which the session carries on.
-  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string; conversation?: string; title?: string; ownFolder?: boolean }, command?: FirstCommand, draft?: import("../bindings/github.com/AMohamed0/relay/internal/chat").Draft) {
+  async start(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string; conversation?: string; title?: string; ownFolder?: boolean }, command?: FirstCommand, draft?: Draft) {
     const prompt = request.prompt.trim();
     const named = (request.title ?? prompt).trim();
     const title = named.length > 48 ? named.slice(0, 47).trimEnd() + "…" : named;
+    const arrive = arrival();
     const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", ownFolder: request.ownFolder ?? false, prompt: command || draft ? "" : prompt, title });
     if (command) firstCommands.set(started.id, command);
-    if (draft) firstDrafts.set(started.id, draft);
     merge(started);
-    actions.pick(started);
+    if (draft) void begin(started.id, draft);
+    arrive(started);
   },
   // compare gives one task to two models, each in a folder of its own, and shows both side by side.
   async compare(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, other: CompareSide) {
     const prompt = request.prompt.trim();
     const title = prompt.length > 40 ? prompt.slice(0, 39).trimEnd() + "…" : prompt;
+    const arrive = arrival();
     const made = await Sessions.Compare({ ...request, prompt, title, conversation: "", ownFolder: true, other });
     if (!made) return;
     merge(made.first);
     merge(made.second);
     set({ comparisons: [made.comparison, ...state.comparisons.filter((one) => one.id !== made.comparison.id)] });
-    actions.pick(made.first);
-    place(made.first.workspace, { split: true });
+    if (arrive(made.first)) place(made.first.workspace, { split: true });
   },
   // keep settles a comparison on one of its two sessions. The other and the reviewer end.
   async keep(comparison: string, session: string) {
+    const arrive = arrival();
     await Sessions.Keep(comparison, session);
     set({ comparisons: state.comparisons.filter((one) => one.id !== comparison) });
     const kept = state.sessions.find((one) => one.id === session);
-    if (kept) {
-      actions.pick(kept);
-      place(kept.workspace, { split: false });
-    }
+    if (kept && arrive(kept)) place(kept.workspace, { split: false });
+  },
+  // takeUnsent hands over, once, a session's first message that could not be sent.
+  takeUnsent(id: string): Unsent | undefined {
+    const { [id]: taken, ...rest } = state.unsent;
+    if (taken) set({ unsent: rest });
+    return taken;
   },
   async resume(id: string) {
     merge(await Sessions.Resume(id));
   },
   // fork starts a session on a copy of another session's conversation, and shows it.
   async fork(id: string) {
+    const arrive = arrival();
     const copy = await Sessions.Fork(id);
     merge(copy);
-    actions.pick(copy);
+    arrive(copy);
   },
   async recoverLegacy(session: Session) {
     merge(await Sessions.RecoverLegacy(session.id, session.terminal));
@@ -494,9 +559,10 @@ export const actions = {
   },
   // delegate hands a task to a new session and shows that session.
   async delegate(request: { session: string; provider: string; task: string; writes: boolean; model: string; effort: string }) {
+    const arrive = arrival();
     const worker = await Tasks.Delegate({ ...request, mode: "" });
     merge(worker);
-    actions.pick(worker);
+    arrive(worker);
   },
   // retry starts a new worker on a task. The inbox stays on screen.
   async retry(task: string) {
@@ -514,15 +580,17 @@ export const actions = {
   },
   // approveHandoff carries out a handoff or a return the person has read, and shows the receiver.
   async approveHandoff(id: string) {
+    const arrive = arrival();
     const receiver = await Handoffs.Approve(id);
     merge(receiver);
-    actions.pick(receiver);
+    arrive(receiver);
   },
   // approve says yes to a delegation a session asked for, and shows its worker.
   async approve(id: number) {
+    const arrive = arrival();
     const worker = await Tasks.Approve(id);
     merge(worker);
-    actions.pick(worker);
+    arrive(worker);
   },
   async decline(id: number) {
     await Tasks.Decline(id);

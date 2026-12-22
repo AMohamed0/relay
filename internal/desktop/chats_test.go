@@ -22,6 +22,8 @@ type provider struct {
 	host *chat.Host
 	mu   sync.Mutex
 	did  []chat.Command
+	// queued is the message that waits, under the ID "q0".
+	queued chat.Draft
 }
 
 func (p *provider) Run(context.Context, chat.Sink) error { return nil }
@@ -40,6 +42,20 @@ func (p *provider) Slash(name, args string) error {
 }
 func (p *provider) Answer(c chat.Command) error { return p.note(c) }
 func (p *provider) Interrupt() error            { return p.note(chat.Command{Op: chat.OpInterrupt}) }
+func (p *provider) SendDraft(d chat.Draft) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.queued = d
+	return nil
+}
+func (p *provider) Unqueue(id string) (chat.Draft, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if id != "q0" {
+		return chat.Draft{}, errors.New("that message is no longer waiting")
+	}
+	return p.queued, nil
+}
 func (p *provider) seen() []chat.Command {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -216,5 +232,46 @@ func TestTheWindowFollowsAConversationAndOnlyPassesOnWhatThePersonDid(t *testing
 	}
 	if now, err := b.sessions.current(ctx, started.ID); err != nil || !now.Live {
 		t.Errorf("closing the view left the session %+v, %v; want it still running", now, err)
+	}
+}
+
+// A queued message that is taken back comes to the window whole, in the form
+// the message box had it, so that it can be changed and sent again.
+func TestAQueuedMessageComesBackAsThePersonWroteIt(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	if err := os.WriteFile(filepath.Join(b.workspace.Path, "notes.md"), []byte("notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "codex", Title: "Fix the parser", Mode: "read-only"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := b.hosted(t, ctx, started.ID)
+	chats := &Chats{Backend: b.backend}
+	defer chats.ServiceShutdown()
+	view, err := chats.Open(ctx, started.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := chat.Draft{Text: strings.Repeat("Rename the store. ", 20) + "\n\nThen run the tests.", Attachments: []chat.Attachment{
+		{Kind: "mention", Name: "notes.md", Path: "notes.md"},
+		{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: "iVBORw0KGgo="},
+	}}
+	want := slices.Clone(draft.Attachments)
+	if err := chats.SendDraft(ctx, view, draft); err != nil {
+		t.Fatal(err)
+	}
+	if p.mu.Lock(); !filepath.IsAbs(p.queued.Attachments[0].Path) {
+		t.Errorf("the provider was given the workspace file as %q", p.queued.Attachments[0].Path)
+	}
+	p.mu.Unlock()
+	if back, err := chats.Unqueue(ctx, view, "q0"); err != nil || back == nil || back.Text != draft.Text || !slices.Equal(back.Attachments, want) {
+		t.Errorf("came back as %+v, %v", back, err)
+	}
+	if back, err := chats.Unqueue(ctx, view, "q9"); err == nil || back != nil || !strings.Contains(err.Error(), "no longer waiting") {
+		t.Errorf("a message that is not waiting came back as %+v, %v", back, err)
 	}
 }

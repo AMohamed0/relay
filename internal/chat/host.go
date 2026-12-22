@@ -396,11 +396,14 @@ func (h *Host) Serve(ctx context.Context, on net.Listener) error {
 	}
 }
 
-// Reply is what a listener is told about a command of its own that failed.
+// Reply is what a listener is told about a command of its own that failed, or
+// that it asked to hear the outcome of.
 type Reply struct {
 	Op      string `json:"op"`
 	Problem string `json:"problem"`
 	Request string `json:"request,omitempty"`
+	// Draft is the message a listener took back out of the queue, whole.
+	Draft *Draft `json:"draft,omitempty"`
 }
 
 // follow serves one listener until it leaves.
@@ -443,7 +446,13 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 			if json.Unmarshal(lines.Bytes(), &c) != nil {
 				continue
 			}
-			err := h.Do(c)
+			var back *Draft
+			var err error
+			if c.Op == OpUnqueue {
+				back, err = h.unqueue(c.Name)
+			} else {
+				err = h.Do(c)
+			}
 			if err != nil || c.Request != "" {
 				var problem string
 				if err != nil {
@@ -451,7 +460,7 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 				}
 				_ = write(struct {
 					Reply Reply `json:"reply"`
-				}{Reply{Op: c.Op, Problem: problem, Request: c.Request}})
+				}{Reply{Op: c.Op, Problem: problem, Request: c.Request, Draft: back}})
 			}
 		}
 	}()
@@ -483,7 +492,24 @@ func (h *Host) follow(ctx context.Context, conn net.Conn) {
 	}
 }
 
-// Do carries out one command from the person.
+// unqueue takes a waiting message back from the provider, whole, so that the
+// person can change it.
+func (h *Host) unqueue(id string) (*Draft, error) {
+	driver, ok := h.Driver.(interface {
+		Unqueue(id string) (Draft, error)
+	})
+	if !ok {
+		return nil, errors.New("this session keeps no queue of messages")
+	}
+	back, err := driver.Unqueue(id)
+	if err != nil {
+		return nil, err
+	}
+	return &back, nil
+}
+
+// Do carries out one command from the person. Taking a message back is not
+// one of them, as it has the message to return.
 func (h *Host) Do(c Command) error {
 	if handled, err := h.setupCommand(c); handled {
 		return err
@@ -518,12 +544,6 @@ func (h *Host) Do(c Command) error {
 			return errors.New("this provider cannot go back to an earlier message")
 		}
 		return driver.Rewind(c.Ask, c.Option)
-	case OpUnqueue:
-		driver, ok := h.Driver.(interface{ Unqueue(id string) error })
-		if !ok {
-			return errors.New("this session keeps no queue of messages")
-		}
-		return driver.Unqueue(c.Name)
 	case OpSteerQueued:
 		driver, ok := h.Driver.(interface{ SteerQueued() error })
 		if !ok {

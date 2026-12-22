@@ -438,14 +438,17 @@ func (c *Chat) queueChanged() {
 	_ = c.lookup("thread/queue/list", map[string]string{"threadId": thread}, func(raw json.RawMessage, no *refusal) {
 		var list struct {
 			Data []struct {
-				ID    string
-				Input []struct{ Type, Text, Name string }
+				ID     string
+				Client string `json:"clientUserMessageId"`
+				Input  []struct{ Type, Text, Name string }
 			}
 		}
 		if no != nil || json.Unmarshal(raw, &list) != nil {
 			return
 		}
 		var queued []chat.Queued
+		written := map[string]chat.Draft{}
+		c.mu.Lock()
 		for _, one := range list.Data {
 			var parts []string
 			unnamed := map[string]int{}
@@ -471,23 +474,35 @@ func (c *Chat) queueChanged() {
 				}
 			}
 			queued = append(queued, chat.Queued{ID: one.ID, Text: chat.Brief(strings.Join(parts, " "))})
+			// Codex can hold a message from before this program started. Its
+			// text is all there is of that one, with attachments by name.
+			draft, known := c.written[one.ID]
+			if !known {
+				draft, known = c.waiting[one.Client]
+				delete(c.waiting, one.Client)
+			}
+			if !known {
+				draft.Text = strings.Join(parts, "\n")
+			}
+			written[one.ID] = draft
 		}
-		c.mu.Lock()
-		c.queued = queued
+		c.queued, c.written = queued, written
 		c.mu.Unlock()
 		c.publishAround()
 	})
 }
 
-// Unqueue takes a message back out of Codex's queue, so that it is never sent.
-func (c *Chat) Unqueue(id string) error {
+// Unqueue takes a message back out of Codex's queue, so that it is never
+// sent, and returns it as the person wrote it.
+func (c *Chat) Unqueue(id string) (chat.Draft, error) {
 	c.mu.Lock()
-	thread, known := c.thread, slices.ContainsFunc(c.queued, func(q chat.Queued) bool { return q.ID == id })
+	thread := c.thread
+	draft, known := c.written[id]
 	c.mu.Unlock()
 	if !known {
-		return errors.New("that message is no longer waiting: Codex has taken it")
+		return chat.Draft{}, errors.New("that message is no longer waiting: Codex has taken it")
 	}
-	return c.call("thread/queue/delete", map[string]string{"threadId": thread, "queuedSubmissionId": id}, func(_ json.RawMessage, no *refusal) {
+	return draft, c.call("thread/queue/delete", map[string]string{"threadId": thread, "queuedSubmissionId": id}, func(_ json.RawMessage, no *refusal) {
 		if no != nil {
 			c.notice("", "Codex did not take the message back: "+no.Message)
 		}
