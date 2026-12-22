@@ -158,7 +158,7 @@ func (c *Chat) leftAfter(raw json.RawMessage, ok bool) {
 		meter = fmt.Sprintf("Context left until auto-compact: %d%%", max(0, left))
 	}
 	c.mu.Lock()
-	c.meter = meter
+	c.meter, c.window = meter, chat.WindowLeft(int64(left), usage.Max)
 	c.mu.Unlock()
 	c.publishAround()
 }

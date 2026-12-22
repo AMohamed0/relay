@@ -11,6 +11,8 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/models"
@@ -332,6 +334,9 @@ type Around struct {
 	Items []string `json:"items,omitempty"`
 	// Meter is how much of the context is left or used, as the terminal words it.
 	Meter string `json:"meter,omitempty"`
+	// Window is the share of the context window that is left and the window's
+	// size, "64% left of 1M", worded the same for every provider.
+	Window string `json:"window,omitempty"`
 	// Empty is the hint under an empty box, Drafting the hint beside a draft
 	// while a turn runs, and Working the hint beside the working mark.
 	Empty    string `json:"empty,omitempty"`
@@ -354,6 +359,22 @@ type Around struct {
 	Title string `json:"title,omitempty"`
 	// Tasks are the live background tasks or shells running in the session.
 	Tasks []BackgroundTask `json:"tasks,omitempty"`
+}
+
+// WindowLeft words how much of a context window of size tokens is left, and
+// says nothing when the size is not known.
+func WindowLeft(percent, size int64) string {
+	if size <= 0 {
+		return ""
+	}
+	room := strconv.FormatInt(size, 10)
+	switch {
+	case size >= 1_000_000:
+		room = strings.TrimSuffix(strconv.FormatFloat(float64(size)/1_000_000, 'f', 1, 64), ".0") + "M"
+	case size >= 1000:
+		room = strconv.FormatInt(size/1000, 10) + "K"
+	}
+	return strconv.FormatInt(min(100, max(0, percent)), 10) + "% left of " + room
 }
 
 // BackgroundTask is one running background shell, terminal or subagent shown

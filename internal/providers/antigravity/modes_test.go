@@ -43,7 +43,7 @@ func TestTheModeFollowsWhatThePersonPicksAndAgyReports(t *testing.T) {
 	// the context in use is told as it is on the terminal's divider.
 	c.menu.model, c.menu.effort = "gemini-4-neon", "high"
 	c.read([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + conversation + `","update":{"sessionUpdate":"usage_update","used":42000,"size":100000}}}`))
-	if told.around.Placeholder != "Accept-edits mode: file edits auto-approved (shift+tab to cycle)" || told.around.Meter != "ctx 42%" || !slices.Equal(told.around.Items, []string{"gemini-4-neon (high)"}) {
+	if told.around.Placeholder != "Accept-edits mode: file edits auto-approved (shift+tab to cycle)" || told.around.Meter != "ctx 42%" || !strings.HasPrefix(told.around.Window, "58% left of ") || !slices.Equal(told.around.Items, []string{"gemini-4-neon (high)"}) {
 		t.Errorf("around the box: %+v", told.around)
 	}
 	if err := c.SetMode("auto"); err == nil || typed.Len() != 0 {

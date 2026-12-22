@@ -155,7 +155,7 @@ func TestWhatCodexShowsAroundItsBox(t *testing.T) {
 	c.read([]byte(`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + threadEdit + `","turnId":"t","tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":77000},"modelContextWindow":272000}}}`))
 	around := rec.Snapshot().Around
 	if around == nil || around.Placeholder != "Ask Codex to do anything" || !slices.Equal(around.Items, []string{"gpt-6-luna low", "~/project"}) ||
-		around.Meter != "75% context left" || around.Empty != "? for shortcuts" || around.Drafting != "tab to queue message" || around.Working != "esc to interrupt" {
+		around.Meter != "75% context left" || around.Window != "75% left of 272K" || around.Empty != "? for shortcuts" || around.Drafting != "tab to queue message" || around.Working != "esc to interrupt" {
 		t.Errorf("around the box: %+v", around)
 	}
 }

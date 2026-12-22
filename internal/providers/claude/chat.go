@@ -107,7 +107,7 @@ type Chat struct {
 	// compaction is the notice of a compaction under way, turnName names
 	// the turn under way, meter is the context-left warning shown by the
 	// box, and suggestion the prompt Claude Code suggests next.
-	compaction, turnName, meter, suggestion string
+	compaction, turnName, meter, window, suggestion string
 }
 
 // request is one thing Claude Code asked the person, kept until it is answered.

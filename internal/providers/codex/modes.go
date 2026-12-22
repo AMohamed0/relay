@@ -241,16 +241,21 @@ const baseline = 12000
 // a share of what the conversation can use, or the tokens used when the
 // size of the window is not known.
 func (u tokenUsage) meter() string {
-	used := u.Last.TotalTokens
 	if u.ModelContextWindow <= baseline {
-		if used <= 0 {
+		if u.Last.TotalTokens <= 0 {
 			return "100% context left"
 		}
-		return compact(used) + " used"
+		return compact(u.Last.TotalTokens) + " used"
 	}
+	return strconv.FormatInt(u.left(), 10) + "% context left"
+}
+
+// left is the share of the context that is left, in percent, for a window
+// whose size is known.
+func (u tokenUsage) left() int64 {
 	room := u.ModelContextWindow - baseline
-	left := room - max(0, used-baseline)
-	return strconv.FormatInt(min(100, max(0, (left*100+room/2)/room)), 10) + "% context left"
+	left := room - max(0, u.Last.TotalTokens-baseline)
+	return min(100, max(0, (left*100+room/2)/room))
 }
 
 // compact writes a count of tokens the short way: 950, 1.2K, 172K, 1.5M.
@@ -288,6 +293,9 @@ func (c *Chat) publishAround() {
 		Empty: "? for shortcuts", Drafting: "tab to queue message", Working: "esc to interrupt",
 		Queue: queued, QueueTitle: "Queued follow-up inputs", Rewind: []string{chat.RewindConversation},
 		Items: items, Goal: goal, Title: title, Tasks: tasks,
+	}
+	if s.usage.ModelContextWindow > baseline {
+		around.Window = chat.WindowLeft(s.usage.left(), s.usage.ModelContextWindow)
 	}
 	chat.PublishAround(c.to, around)
 }
