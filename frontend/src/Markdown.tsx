@@ -1,12 +1,13 @@
 // A provider's text, drawn from its Markdown. Nothing in it can run or load:
 // raw HTML stays text, pictures are named and not fetched, and a link opens
 // in the person's browser and never in this window.
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Browser } from "@wailsio/runtime";
+import { Icon } from "./icons";
 
 const web = (address: string | undefined): address is string => /^https?:\/\//i.test(address ?? "");
 
@@ -54,11 +55,34 @@ function Table({ children }: ComponentProps<"table">) {
     </div>
   );
 }
+
+// A block of code has a button that copies all of it, the part scrolled out of sight too.
 function Pre({ children }: ComponentProps<"pre">) {
+  const code = useRef<HTMLPreElement>(null);
+  const [copied, setCopied] = useState<"" | "done" | "failed">("");
+  useEffect(() => {
+    if (!copied) return;
+    const wait = window.setTimeout(() => setCopied(""), 1600);
+    return () => window.clearTimeout(wait);
+  }, [copied]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText((code.current?.textContent ?? "").replace(/\n$/, ""));
+      setCopied("done");
+    } catch {
+      setCopied("failed");
+    }
+  }
+  const label = copied === "done" ? "Copied" : copied === "failed" ? "Could not copy" : "Copy code";
   return (
-    <pre role="group" aria-label="Code" tabIndex={0}>
-      {children}
-    </pre>
+    <div className="codebox">
+      <pre ref={code} role="group" aria-label="Code" tabIndex={0}>
+        {children}
+      </pre>
+      <button type="button" className={"mini copy " + copied} aria-label={label} title={label} onClick={() => void copy()}>
+        <Icon name={copied === "done" ? "check" : copied === "failed" ? "x" : "copy"} />
+      </button>
+    </div>
   );
 }
 
