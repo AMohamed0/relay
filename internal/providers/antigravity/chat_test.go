@@ -292,12 +292,32 @@ func TestASignedOutAgyIsAskedAgainWhenThePersonSends(t *testing.T) {
 		`{"jsonrpc":"2.0","id":3,"method":"session/new","params":{"cwd":"/Users/sam/project","mcpServers":[]}}`,
 	})
 	play(t, c, told, lines[2:], nil)
-	same(t, "conversation", told.shown(), []string{"notice: Antigravity is signed out, so your message was not sent."})
+	same(t, "conversation", told.shown(), []string{"user: hello", "notice: Antigravity is signed out, so your message was not sent."})
 	if len(c.queue) != 0 {
 		t.Errorf("%d messages still wait to be sent", len(c.queue))
 	}
 	if len(told.reports) != 0 {
 		t.Errorf("reports %q for a session that did not open", told.kinds())
+	}
+}
+
+// The message a session was started with is taken from Relay as agy turns out
+// to be signed out, and shown, since the person is told to send it again.
+func TestASignedOutAgyShowsTheFirstMessageAsNotSent(t *testing.T) {
+	c, told, typed := began(t, Launch{Mode: "auto"})
+	kept := "Add a changelog entry"
+	c.First = func() string { defer func() { kept = "" }(); return kept }
+	lines := recording(t, "signed-out.ndjson")
+	play(t, c, told, lines[:2], nil)
+	unsent := []string{"user: Add a changelog entry", "notice: Antigravity is signed out, so your message was not sent."}
+	same(t, "conversation", told.shown(), unsent)
+	if err := c.Send("Add a changelog entry"); err != nil {
+		t.Fatal(err)
+	}
+	play(t, c, told, lines[2:], nil)
+	same(t, "conversation after another try", told.shown(), append(unsent, unsent...))
+	if kept != "" || len(c.queue) != 0 || strings.Contains(typed.String(), "session/prompt") {
+		t.Errorf("a message is still to be sent: %q kept, %d waiting, agy was asked %q", kept, len(c.queue), written(typed))
 	}
 }
 

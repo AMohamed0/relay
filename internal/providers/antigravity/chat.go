@@ -44,6 +44,9 @@ type Chat struct {
 	Home      string
 	serverPID int
 	serverLog string
+	// First hands over the message the session was started with, when Relay
+	// still keeps it to send once agy is ready. Nil means Relay keeps none.
+	First func() string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
@@ -460,7 +463,14 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 			c.fail(method, failed)
 			return
 		}
-		// agy stays, and is asked again when the person sends a message.
+		// agy stays, and is asked again when the person sends a message. They
+		// are told to send the first one again too, so Relay's copy of it must
+		// not follow theirs.
+		if c.First != nil {
+			if text := c.First(); text != "" {
+				c.queue = slices.Insert(c.queue, 0, chat.Draft{Text: text})
+			}
+		}
 		c.unsent()
 		return
 	}
@@ -581,8 +591,13 @@ func (c *Chat) configure(step int) {
 }
 
 // unsent says that nobody is signed in. A message that waited is not kept
-// for later: the person is told it was not sent, and to send it again.
+// for later: it is shown, and the person is told it was not sent, and to send
+// it again.
 func (c *Chat) unsent() {
+	for _, d := range c.queue {
+		c.items++
+		c.to.Put(chat.Item{ID: "unsent:" + strconv.Itoa(c.items), Kind: chat.KindUser, Text: d.Display(), Done: true})
+	}
 	if len(c.queue) > 0 {
 		c.items++
 		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Warn: true, Done: true})

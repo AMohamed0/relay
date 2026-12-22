@@ -108,6 +108,17 @@ func host(ctx context.Context, args []string) error {
 		return err
 	}
 	defer store.Close()
+	// A worker's brief is Relay's own and nobody sends it again, so it stays
+	// waiting. So does a message for a conversation that is carried on.
+	if agy, ok := driver.(*antigravity.Chat); ok && !isWorker && *resume == "" {
+		agy.First = func() string {
+			text, err := store.TakePrompt(ctx, session)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "relay host:", err)
+			}
+			return text
+		}
+	}
 	told := os.Getenv("RELAY_NOTIFY")
 	one := &chat.Host{
 		Driver:   driver,
