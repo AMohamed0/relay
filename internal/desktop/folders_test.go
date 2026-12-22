@@ -348,6 +348,32 @@ func TestASessionsPullRequestIsFixedInThatSession(t *testing.T) {
 	}
 }
 
+// A mode that skips checks is picked for one session at a time. A copy of a
+// session the person changed to one starts asking.
+func TestAForkDoesNotStartInAModeThatSkipsChecks(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Parser", Mode: "plan", Model: "haiku"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.backend.Store.KeepSettings(ctx, one.ID, "bypassPermissions", "opus", "high"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.SessionStarted, Provider: "claude", Session: "conv-1", Digest: "d-conv-1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	fork, err := b.sessions.Fork(ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := b.backend.Store.Session(ctx, fork.ID); err != nil || n.Mode != "manual" || n.Model != "opus" || n.Effort != "high" {
+		t.Errorf("the copy = %+v, %v; want it asking, on the model and thinking level the first is on", n, err)
+	}
+}
+
 // A fork of a session with a folder of its own gets a copy of that folder,
 // with what is not committed yet, and leaves the first folder as it was.
 func TestAForkCarriesItsFolderOnAsACopy(t *testing.T) {

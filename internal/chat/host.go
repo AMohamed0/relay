@@ -31,9 +31,11 @@ type Host struct {
 	Terminal io.Writer
 	// Record stores a report for Relay's own account of the session, and
 	// Limits stores subscription limits. Either may be nil.
-	Record      func(events.Event)
-	ActiveModel func(string)
-	Limits      func([]usage.Reading)
+	Record func(events.Event)
+	Limits func([]usage.Reading)
+	// Keep stores what the session is to be started with again. Nil means it
+	// is not kept.
+	Keep func(Settings)
 	// Background is told, each time a turn is done, whether something it
 	// started still runs. It is told before the core hears of the turn's end,
 	// so that nobody takes the session for finished in between. Nil means
@@ -338,16 +340,15 @@ func (h *Host) Modes(modes Modes) {
 	h.tell(Update{Modes: h.modes})
 }
 
+// Settings passes what the session is to be started with again on to be stored.
+func (h *Host) Settings(settings Settings) {
+	if h.Keep != nil {
+		h.Keep(settings)
+	}
+}
+
 // Commands updates the menu for current listeners and anyone reconnecting.
 func (h *Host) Commands(commands []SlashCommand) {
-	if h.ActiveModel != nil {
-		for _, cmd := range commands {
-			if cmd.Name == "model" && cmd.Current != "" {
-				h.ActiveModel(cmd.Current)
-				break
-			}
-		}
-	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.commands = append([]SlashCommand{}, commands...)

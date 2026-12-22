@@ -2,11 +2,13 @@ package desktop
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/session"
@@ -236,6 +238,96 @@ func TestAPullRequestFromATasksOwnBranchLinksItself(t *testing.T) {
 	}
 	if state := r.SessionPullRequest(ctx, "parent", false); state.Pull != nil {
 		t.Errorf("a session in the checkout read a PR as its own: %+v", state.Pull)
+	}
+}
+
+// Work often goes on in a folder after its pull request was merged or closed.
+// An open one from the same branch, new or reopened, is found when the person
+// refreshes and when the folders are swept. Only looking at the session asks
+// GitHub nothing.
+func TestAnotherPullRequestFromTheSameBranchIsFound(t *testing.T) {
+	for name, one := range map[string]struct {
+		was    string
+		number int
+		task   bool
+		swept  bool
+	}{
+		"a new one after a merge":             {was: "MERGED", number: 43},
+		"the same one reopened":               {was: "CLOSED", number: 42},
+		"a task's new one":                    {was: "MERGED", number: 43, task: true},
+		"a task's reopened":                   {was: "CLOSED", number: 42, task: true},
+		"a new one, with nobody looking":      {was: "CLOSED", number: 43, swept: true},
+		"a reopened one, with nobody looking": {was: "CLOSED", number: 42, swept: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			dir, folder := t.TempDir(), t.TempDir()
+			db, err := storage.Open(ctx, filepath.Join(dir, "relay.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(db.CreateWorkspace(ctx, storage.Workspace{ID: "w", Path: t.TempDir()}))
+			must(db.CreateSession(ctx, storage.Session{ID: "solo", Workspace: "w"}))
+			linked := storage.LinkedPR{Session: "solo", Workspace: "w", Repo: "upstream/Relay", Number: 42,
+				URL: "https://github.com/upstream/Relay/pull/42", Branch: "refs/heads/relay/work", State: one.was, HeadSHA: "old"}
+			if one.task {
+				must(db.CreateDelegation(ctx, storage.Task{ID: "task", Workspace: "w", Worktree: folder, Parent: "solo", Attempt: "try"}, storage.Session{ID: "worker", Workspace: "w"}, "relay/work"))
+				linked.Task, linked.Session = "task", ""
+			} else {
+				must(db.CreateWorktree(ctx, storage.Worktree{Path: folder, Workspace: "w", Branch: "relay/work", Writer: "solo", Reserved: time.Now()}))
+				must(db.SetWorktreeBase(ctx, folder, strings.Repeat("a", 40)))
+			}
+			for _, args := range [][]string{{"init", "-q", "-b", "relay/work"}, {"remote", "add", "origin", "https://github.com/team/repo.git"}} {
+				if data, err := exec.Command("git", append([]string{"-C", folder}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("%v: %s", err, data)
+				}
+			}
+			_, err = db.LinkPR(ctx, linked)
+			must(err)
+			gh, asked := filepath.Join(dir, "gh"), filepath.Join(dir, "asked")
+			reply := strings.Replace(pullReply, `"number":42,`, fmt.Sprintf(`"number":%d, "state":"OPEN",`, one.number), 1)
+			must(os.WriteFile(gh, []byte("#!/bin/sh\ncat > /dev/null\ntouch '"+asked+"'\ncat <<'JSON'\n"+reply+"\nJSON\n"), 0o700))
+			find := func(name string) (string, error) {
+				if name == "gh" {
+					return gh, nil
+				}
+				return exec.LookPath(name)
+			}
+			b := &Backend{Store: db, Launcher: &session.Launcher{Executable: find}, Preferences: integration.Load(dir, find)}
+			b.PullMonitor = NewPullMonitor(b)
+			r := &Repositories{Backend: b}
+			look := func(refresh bool) PullState {
+				switch {
+				case !one.task:
+					return r.SessionPullRequest(ctx, "solo", refresh)
+				case refresh:
+					return r.RefreshPullRequest(ctx, "w", "task")
+				}
+				return r.PullRequest(ctx, "w", "task")
+			}
+			if state := look(false); state.Pull == nil || state.Pull.State != one.was {
+				t.Fatalf("before a refresh the window shows %+v", state)
+			}
+			if _, err := os.Stat(asked); err == nil {
+				t.Error("GitHub was asked again because the session was looked at")
+			}
+			if one.swept {
+				must(b.PullMonitor.SweepFolders(ctx))
+			}
+			if state := look(!one.swept); state.Pull == nil || state.Pull.Number != one.number || state.Pull.State != "OPEN" || !state.Pull.Linked {
+				t.Errorf("the window shows %+v, want #%d open", state.Pull, one.number)
+			}
+			if open, err := db.LinkedPRs(ctx, true); err != nil || len(open) != 1 || open[0].Number != one.number {
+				t.Errorf("watched: %+v, %v; want #%d", open, err, one.number)
+			}
+		})
 	}
 }
 

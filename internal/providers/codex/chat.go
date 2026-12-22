@@ -70,6 +70,11 @@ type Chat struct {
 	// with, and reviews whether Codex can review approvals itself.
 	permission string
 	reviews    bool
+	// kept is what the session is to be started with again. picked means the
+	// person picked full access for this session: a thread that got it in any
+	// other way is not kept in it.
+	kept   chat.Settings
+	picked bool
 	// looked counts the lookups asked of Codex.
 	looked int
 	// warnings are what Codex warned of in this session, kept for /warnings.
@@ -247,6 +252,8 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 func (c *Chat) attach(to chat.Sink) {
 	c.to = to
 	c.commands.initialEffort = c.Launch.Effort
+	c.kept = chat.Settings{Mode: c.Launch.Sandbox, Model: c.Launch.Model, Effort: c.Launch.Effort}
+	c.picked = Open(c.Launch.Sandbox)
 	c.calls = map[int]func(json.RawMessage, *refusal){}
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
 	c.writing, c.helpers = map[string]string{}, map[string]string{}

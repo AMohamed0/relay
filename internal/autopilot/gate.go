@@ -225,6 +225,9 @@ func (e *Engine) inspectDir(ctx context.Context, dir, since string) (DiffAssessm
 		return DiffAssessment{}, "", nil
 	}
 	reader := repo.Reader{Git: git}
+	// A push takes the whole repository along, not only the folder of it that
+	// is the workspace.
+	dir = reader.Root(ctx, dir)
 	since = reader.Unmerged(ctx, dir, since)
 	state, err := reader.StatusSince(ctx, dir, since)
 	if err != nil || !state.Repository || len(state.Files) == 0 {

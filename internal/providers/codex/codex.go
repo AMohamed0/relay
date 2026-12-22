@@ -57,6 +57,16 @@ var efforts = []string{"low", "medium", "high", "xhigh"}
 // Efforts returns the reasoning efforts Relay passes to Codex.
 func Efforts() []string { return slices.Clone(efforts) }
 
+// further are the efforts Codex offers in a running thread for some models.
+// Relay offers none of them for a new session, and takes one only so that a
+// session the person changed to it can be started again at it.
+var further = []string{"minimal", "max", "ultra"}
+
+// startable reports whether a session can be started at an effort.
+func startable(effort string) bool {
+	return effort == "" || slices.Contains(efforts, effort) || slices.Contains(further, effort)
+}
+
 // Check reports what Relay will not start Codex with, or nil.
 func (l Launch) Check() error {
 	if !filepath.IsAbs(l.Executable) {
@@ -68,7 +78,7 @@ func (l Launch) Check() error {
 	if l.Resume != "" && !events.SafeID(l.Resume) {
 		return fmt.Errorf("codex: launch: %w", events.ErrUnsafeID)
 	}
-	if l.Effort != "" && !slices.Contains(efforts, l.Effort) {
+	if !startable(l.Effort) {
 		return errors.New("codex: launch needs a reasoning effort Relay supports")
 	}
 	return nil

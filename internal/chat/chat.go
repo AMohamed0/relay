@@ -445,6 +445,18 @@ func PublishModes(to Sink, modes Modes) {
 	}
 }
 
+// Settings are what a session is started with again to go on as it is: its
+// mode, model and thinking level, in the words its provider's launch takes.
+// Each is what the provider confirmed, or what the session was started with.
+type Settings struct{ Mode, Model, Effort string }
+
+// PublishSettings passes on what the session is to be started with again.
+func PublishSettings(to Sink, settings Settings) {
+	if listener, ok := to.(interface{ Settings(Settings) }); ok {
+		listener.Settings(settings)
+	}
+}
+
 // Update is one change to a conversation, as a Host tells it. Exactly one
 // field is set.
 type Update struct {

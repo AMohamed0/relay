@@ -411,3 +411,53 @@ func TestFullAccessAutoApprovesPendingPermissionAsk(t *testing.T) {
 		t.Fatalf("pending ask was not auto-approved on Full Access: asks=%d wrote=%q", len(c.asks), wrote.String())
 	}
 }
+
+// A session is started again with what Codex last confirmed, under the names
+// its launch takes, whatever it was started with.
+func TestASessionIsKeptAsCodexConfirmsIt(t *testing.T) {
+	says := func(c *Chat, model, effort, sandbox, reviewer string) {
+		c.read([]byte(`{"method":"thread/settings/updated","params":{"threadId":"` + threadEdit + `","threadSettings":{"model":"` + model + `","effort":"` + effort + `","sandboxPolicy":{"type":"` + sandbox + `"},"approvalsReviewer":"` + reviewer + `","collaborationMode":{"mode":"default"}}}}`))
+	}
+	started := func(l Launch) (*Chat, *chat.Settings) {
+		c, rec, _ := driver(l)
+		kept := &chat.Settings{}
+		rec.Keep = func(s chat.Settings) { *kept = s }
+		c.thread, c.root, c.ready = threadEdit, c.Dir, true
+		c.commands.model, c.commands.effort = "gpt-6-luna", "medium"
+		return c, kept
+	}
+	c, kept := started(Launch{Sandbox: fullAccess})
+	for _, one := range []struct {
+		model, effort, sandbox, reviewer string
+		want                             chat.Settings
+	}{
+		// A model and an effort the person left alone stay their own default.
+		{"gpt-6-luna", "medium", "dangerFullAccess", "user", chat.Settings{Mode: fullAccess}},
+		{"gpt-6-luna", "medium", "readOnly", "user", chat.Settings{Mode: "read-only"}},
+		{"gpt-6-luna", "medium", "workspaceWrite", "auto_review", chat.Settings{Mode: "workspace-write"}},
+		{"gpt-6.2-sol", "ultra", "workspaceWrite", "user", chat.Settings{Mode: "workspace-write", Model: "gpt-6.2-sol", Effort: "ultra"}},
+		{"gpt-6.2-sol", "one of its own", "workspaceWrite", "user", chat.Settings{Mode: "workspace-write", Model: "gpt-6.2-sol"}},
+	} {
+		says(c, one.model, one.effort, one.sandbox, one.reviewer)
+		if *kept != one.want {
+			t.Errorf("in %s on %s at %s it is kept as %+v, want %+v", one.sandbox, one.model, one.effort, *kept, one.want)
+		}
+		if err := (Launch{Executable: "/bin/codex", Sandbox: kept.Mode, Model: kept.Model, Effort: kept.Effort}).Check(); err != nil {
+			t.Errorf("%+v cannot be started again: %v", *kept, err)
+		}
+	}
+
+	// Full access is kept only once the person picked it.
+	c, kept = started(Launch{Sandbox: "read-only"})
+	says(c, "gpt-6-luna", "medium", "dangerFullAccess", "user")
+	if kept.Mode != "read-only" {
+		t.Errorf("full access picked by nobody is kept as %q", kept.Mode)
+	}
+	if err := c.SetMode(fullAccess); err != nil {
+		t.Fatal(err)
+	}
+	says(c, "gpt-6-luna", "medium", "dangerFullAccess", "user")
+	if kept.Mode != fullAccess {
+		t.Errorf("the full access the person picked is kept as %q", kept.Mode)
+	}
+}

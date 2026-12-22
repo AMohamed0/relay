@@ -149,6 +149,7 @@ func (c *Chat) publish() {
 	}
 	chat.Publish(c.to, list)
 	c.publishAround()
+	c.keep()
 }
 
 func (c *Chat) notice(text string, warn bool) {

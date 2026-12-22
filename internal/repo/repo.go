@@ -122,8 +122,9 @@ func (r Reader) StatusSince(ctx context.Context, dir, since string) (State, erro
 		base = since
 	}
 	// Kinds and line counts come from the same comparison, so a rename is a
-	// rename in both.
-	names, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--name-status", "-z", "-M", base)
+	// rename in both. Paths are relative to dir, as a diff of one is asked
+	// for, and a change outside dir is left out.
+	names, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-status", "-z", "-M", base)
 	if err != nil {
 		return State{}, err
 	}
@@ -143,7 +144,7 @@ func (r Reader) StatusSince(ctx context.Context, dir, since string) (State, erro
 		byPath[path] = len(state.Files)
 		state.Files = append(state.Files, File{Path: path, Kind: kind})
 	}
-	counts, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--numstat", "-z", "-M", base)
+	counts, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--numstat", "-z", "-M", base)
 	if err != nil {
 		return State{}, err
 	}
@@ -263,6 +264,16 @@ func (r Reader) MergeBase(ctx context.Context, dir, other string) (string, error
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// Root returns the top folder of the repository dir is in, or dir itself
+// when Git does not say.
+func (r Reader) Root(ctx context.Context, dir string) string {
+	out, err := r.run(ctx, dir, "rev-parse", "--show-toplevel")
+	if root := strings.TrimSuffix(string(out), "\n"); err == nil && root != "" {
+		return root
+	}
+	return dir
 }
 
 // Unmerged returns where the work in dir that origin's main branch does not

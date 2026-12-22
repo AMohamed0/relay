@@ -372,6 +372,10 @@ var migrations = []string{
 	// Whether something a session's last turn started still ran when the turn
 	// was done, so the session has not finished.
 	`ALTER TABLE sessions ADD COLUMN background INTEGER NOT NULL DEFAULT 0;`,
+	// Whether a session's mode, model and thinking level are only what it was
+	// started with, whatever the person changed since. That is so for one from
+	// before Relay kept them, until its provider confirms what it runs with.
+	`ALTER TABLE sessions ADD COLUMN unkept INTEGER NOT NULL DEFAULT 1;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

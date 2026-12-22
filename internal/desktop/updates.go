@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 )
@@ -228,9 +229,14 @@ func (s *Sessions) moveOn(ctx context.Context, id string) {
 	if err != nil || n.Prompt != "" {
 		return
 	}
-	if attempt, err := b.Store.WorkerAttempt(ctx, id); err == nil && attempt.State == storage.AttemptRunning {
-		return
-	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+	unattended := false
+	if attempt, err := b.Store.WorkerAttempt(ctx, id); err == nil {
+		made, err := b.Store.Task(ctx, attempt.Task)
+		if err != nil || attempt.State == storage.AttemptRunning {
+			return
+		}
+		unattended = made.Unattended
+	} else if !errors.Is(err, storage.ErrNotFound) {
 		return
 	}
 	shown, err := b.hostShows(ctx, id)
@@ -246,6 +252,16 @@ func (s *Sessions) moveOn(ctx context.Context, id string) {
 	t, err := client.Get(ctx, one.Terminal)
 	if err != nil || !t.Live() || t.Status == nil || !atRest(t.Status.State) {
 		return
+	}
+	// The session's host keeps each change of mode. One an earlier Relay
+	// started does not, so what it shows is kept before it goes. An unattended
+	// session's mode is not its own.
+	if shown.Modes != nil && !unattended {
+		if mode := session.Again(n, *shown.Modes); mode != n.Mode || n.Unkept {
+			if _, err := b.Store.KeepSettings(ctx, id, mode, n.Model, n.Effort); err != nil {
+				return
+			}
+		}
 	}
 	b.moved.Store(id, time.Now())
 	if _, err := client.Kill(ctx, one.Terminal); err != nil && !terminal.IsKind(err, terminal.KindNotFound) {

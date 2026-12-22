@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
@@ -124,11 +126,15 @@ func host(ctx context.Context, args []string) error {
 		Driver:   driver,
 		Terminal: os.Stdout,
 		Setup:    setupFor(ctx, store, session, dir),
-		ActiveModel: func(model string) {
-			if provider == antigravity.Provider && events.SafeID(model) {
-				if err := store.SetActiveModel(ctx, session, model); err != nil {
-					fmt.Fprintln(os.Stderr, "relay host:", err)
-				}
+		Keep: func(s chat.Settings) {
+			if !startable(s.Model) {
+				s.Model = *model
+			}
+			changed, err := store.KeepSettings(context.WithoutCancel(ctx), session, s.Mode, s.Model, s.Effort)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "relay host:", err)
+			} else if changed {
+				notify.Send(told, session)
 			}
 		},
 		Background: func(running bool) {
@@ -201,6 +207,13 @@ func host(ctx context.Context, args []string) error {
 	// RELAY_APP names the app's own program, as the app set it when it
 	// started this session. It is the only program the host lets in.
 	return one.Run(ctx, chats, session, os.Getenv("RELAY_APP"))
+}
+
+// startable reports whether a model's name can be handed back to the
+// provider's program as an argument. Some hold more than an ID does, such as
+// a size in brackets or a cloud's own path.
+func startable(model string) bool {
+	return !strings.HasPrefix(model, "-") && strings.IndexFunc(model, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) < 0
 }
 
 // recordVersion keeps the version of the program a session's host starts,

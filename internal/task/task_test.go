@@ -604,6 +604,47 @@ func TestAWorkerThatCannotStartLeavesATaskToRetry(t *testing.T) {
 	}
 }
 
+// The person can change a worker's mode while it runs. That is for that worker:
+// the next one starts only in a mode a worker may be started in.
+func TestARetryDoesNotCarryOnAModeAWorkerMayNotStartIn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	for name, c := range map[string]struct {
+		writes        bool
+		changed, want string
+	}{
+		"reading, set to edit":           {changed: "workspace-write", want: "read-only"},
+		"writing, set to skip checks":    {writes: true, changed: "danger-full-access", want: "workspace-write"},
+		"writing, set to ask more often": {writes: true, changed: "read-only", want: "read-only"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			task, err := b.tasks.Delegate(ctx, Request{Parent: "parent", Provider: "codex", Text: "Port the tests", Writes: c.writes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, running := b.worker(t, ctx, task)
+			if _, err := b.store.KeepSettings(ctx, first.Session, c.changed, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := b.tasks.Fail(ctx, Worker{Session: first.Session, Task: task.ID, Attempt: first.ID}, "The tests do not build."); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.client.Kill(ctx, running.Address); err != nil {
+				t.Fatal(err)
+			}
+			retried, err := b.tasks.Retry(ctx, task.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			second, _ := b.worker(t, ctx, retried)
+			if n, err := b.store.Session(ctx, second.Session); err != nil || n.Mode != c.want {
+				t.Errorf("the new worker = %+v, %v; want it in %s", n, err, c.want)
+			}
+		})
+	}
+}
+
 func TestReportsNeedTextAndInboxItemsCanBeRead(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()

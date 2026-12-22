@@ -63,6 +63,21 @@ func LaunchModes() []chat.Mode {
 	return out
 }
 
+// Again is the sandbox that starts a session with the permissions shown for
+// it. "Approve for me" has none of its own: Codex keeps who reviews with the
+// thread, and gives it back when the thread is carried on.
+func Again(shown chat.Modes) string {
+	for _, one := range presets {
+		if one.ID == shown.Current && one.sandbox == "workspaceWrite" {
+			return "workspace-write"
+		}
+		if one.ID == shown.Current {
+			return one.ID
+		}
+	}
+	return sandboxes[0]
+}
+
 // approval is when Codex asks the person, for a session started in a sandbox.
 func approval(sandbox string) string {
 	if Open(sandbox) {
@@ -105,6 +120,18 @@ func (c *Chat) allowed(raw json.RawMessage) {
 	}
 	c.mu.Unlock()
 	c.publishModes()
+	c.keep()
+}
+
+// keep passes on what the session is to be started with again.
+func (c *Chat) keep() {
+	c.mu.Lock()
+	if again := Again(chat.Modes{Current: c.permission}); c.permission != "" && (!Open(again) || c.picked) {
+		c.kept.Mode = again
+	}
+	kept := c.kept
+	c.mu.Unlock()
+	chat.PublishSettings(c.to, kept)
 }
 
 // publishModes tells the window the permissions Codex runs with and the rows
@@ -150,6 +177,9 @@ func (c *Chat) SetMode(id string) error {
 		return errors.New("Codex has no permissions named " + id)
 	}
 	one := presets[at]
+	c.mu.Lock()
+	c.picked = c.picked || Open(one.ID)
+	c.mu.Unlock()
 	params := map[string]any{"threadId": thread, "permissions": one.profile, "approvalPolicy": one.approval, "approvalsReviewer": one.reviewer}
 	return c.call("thread/settings/update", params, func(_ json.RawMessage, no *refusal) {
 		if no != nil {
@@ -163,6 +193,7 @@ func (c *Chat) SetMode(id string) error {
 			c.approvePending()
 		}
 		c.publishModes()
+		c.keep()
 		c.note("", "Permissions updated to "+one.Label, false)
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/providers/claude"
 	"github.com/AMohamed0/relay/internal/providers/codex"
@@ -111,8 +112,8 @@ type Request struct {
 // person did not pick it for the session.
 var ErrOpen = errors.New("session: only the person can start a session in a mode that skips the provider's checks")
 
-// open reports whether a provider asks for nothing in a mode.
-func open(provider, mode string) bool {
+// Open reports whether a provider asks for nothing in a mode.
+func Open(provider, mode string) bool {
 	switch provider {
 	case claude.Provider:
 		return claude.Open(mode)
@@ -122,6 +123,45 @@ func open(provider, mode string) bool {
 		return antigravity.Open(mode)
 	}
 	return false
+}
+
+// Again is the mode to start a stored session in when its host shows it in
+// another than the stored one. A mode that skips the provider's checks is
+// never taken from what is shown: that alone does not say who picked it.
+func Again(n storage.Session, shown chat.Modes) string {
+	mode := n.Mode
+	switch n.Provider {
+	case claude.Provider:
+		mode = claude.Again(shown)
+	case codex.Provider:
+		mode = codex.Again(shown)
+	case antigravity.Provider:
+		mode = antigravity.Again(shown)
+	}
+	if Open(n.Provider, mode) {
+		return n.Mode
+	}
+	return mode
+}
+
+// stored reads a session whose program is to be started again. One from
+// before Relay kept changes of mode may have been taken out of a mode that
+// skips checks since it was started, so it comes back in its provider's first
+// mode that asks. The person can pick the other again.
+func (l *Launcher) stored(ctx context.Context, id string) (storage.Session, error) {
+	n, err := l.Store.Session(ctx, id)
+	if err != nil || !n.Unkept || !Open(n.Provider, n.Mode) {
+		return n, err
+	}
+	switch n.Provider {
+	case claude.Provider:
+		n.Mode = claude.LaunchModes()[0].ID
+	case codex.Provider:
+		n.Mode = codex.LaunchModes()[0].ID
+	case antigravity.Provider:
+		n.Mode = antigravity.LaunchModes()[0].ID
+	}
+	return n, nil
 }
 
 // Start stores a new session and starts its provider in the workspace folder.
@@ -151,7 +191,7 @@ func (l *Launcher) Start(ctx context.Context, r Request) (storage.Session, error
 // or starting it. A request Relay cannot run is refused here, so a caller
 // that stores more than the session can do so before anything starts.
 func (l *Launcher) Prepare(ctx context.Context, r Request) (storage.Session, error) {
-	if open(r.Provider, r.Mode) && !r.Open {
+	if Open(r.Provider, r.Mode) && !r.Open {
 		return storage.Session{}, ErrOpen
 	}
 	workspace, err := l.Store.Workspace(ctx, r.Workspace)
@@ -200,7 +240,7 @@ func (l *Launcher) launch(ctx context.Context, n storage.Session, resume string,
 // Resume starts the provider again for a session whose program has gone,
 // carrying on the conversation the provider itself last named.
 func (l *Launcher) Resume(ctx context.Context, id string) error {
-	n, err := l.Store.Session(ctx, id)
+	n, err := l.stored(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -233,7 +273,7 @@ func LegacyTerminal(provider string, t terminal.Terminal) bool {
 // the saved conversation, launch settings and selected terminal before
 // stopping anything. Ending the old process does not end the Relay session.
 func (l *Launcher) RecoverLegacy(ctx context.Context, id, address string) error {
-	n, err := l.Store.Session(ctx, id)
+	n, err := l.stored(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -298,7 +338,7 @@ func (l *Launcher) RecoverLegacy(ctx context.Context, id, address string) error 
 // Restart starts the provider afresh for a session whose program has gone,
 // in a new conversation. It is for a session with nothing to resume.
 func (l *Launcher) Restart(ctx context.Context, id string) error {
-	n, err := l.Store.Session(ctx, id)
+	n, err := l.stored(ctx, id)
 	if err != nil {
 		return err
 	}

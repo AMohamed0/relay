@@ -29,3 +29,7 @@ tests/wailsproof TestSessionChangeReachesTypeScriptTyped
 # This one gives its viewer a terminal with the Mac's script command. The Mac
 # run covers it.
 internal/terminal TestStalledViewerCannotHoldUpASession
+
+# This one reads what a session's own host shows. A host lets in only the app,
+# which it can tell apart only on a Mac. The Mac run covers it.
+internal/desktop TestARestartKeepsTheModeAndModelThePersonChangedTo
