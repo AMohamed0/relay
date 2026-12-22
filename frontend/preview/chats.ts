@@ -189,7 +189,7 @@ type Talk = { items: Item[]; state: Doing };
 function opening(): Record<string, Talk> {
   const survey = step("Delegated", "Survey the CSV exports", { agentType: "Explore", progress: "Compared 3 CSV schemas", toolsUsed: 2, tokens: 4200 });
   const stash = permission("Asks before running", "git stash drop");
-  const findings = "relay task findings '1. internal/providers/codex/chat.go:1490 counts helper threads only, so a command that outlives the turn still shows as Complete. Track terminal starts and exits before the completion alert. 2. internal/usage/limits.go:134 reads the weekly limit twice when both windows reset at once.'";
+  const findings = "relay task findings '\n1. internal/providers/codex/chat.go:1490 counts helper threads only, so a command that outlives the turn still shows as Complete. Track terminal starts and exits before the completion alert.\n2. internal/usage/limits.go:134 reads the weekly limit twice when both windows reset at once.'";
   const report = permission("Asks before running", findings, [
     { id: "allow", label: "Yes, proceed", style: "allow", default: true, key: "y" },
     { id: "always", label: "Yes, and don't ask again for commands that start with `" + findings + "`", style: "always", key: "p" },

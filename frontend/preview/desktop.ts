@@ -125,7 +125,7 @@ let reports: Item[] = [
     text: "Should rows with an empty customer ID be skipped or reported? The sample file has 14 of them." },
 ];
 
-const model = (id: string, name: string, older = false, efforts: string[] | null = null) => ({ id, name, exact: id, older, efforts });
+const model = (id: string, name: string, older = false, efforts = ["low", "medium", "high"]) => ({ id, name, exact: id, older, efforts });
 
 // ?hooked shows Antigravity with the hook an earlier Relay left in its settings.
 const providers = [

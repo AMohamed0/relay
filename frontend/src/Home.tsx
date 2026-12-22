@@ -99,6 +99,13 @@ function useRun() {
   return { busy, problem, run };
 }
 
+// once leaves out the second click of a double click, which would land on whatever took the row's place.
+function once(act: () => void) {
+  return (event: MouseEvent) => {
+    if (event.detail < 2) act();
+  };
+}
+
 // sentence is the first sentence of what a session said.
 function sentence(text: string): string {
   for (const { segment } of new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)) return segment.trim();
@@ -202,12 +209,12 @@ function RestingRow({ fold, session }: { fold: Fold; session: Session }) {
       buttons={
         <>
           {!session.live && session.resumable && (
-            <button type="button" className="line" aria-label={"Resume " + session.title} disabled={busy} onClick={() => void run(() => actions.resume(session.id))}>
+            <button type="button" className="line" aria-label={"Resume " + session.title} disabled={busy} onClick={once(() => void run(() => actions.resume(session.id)))}>
               Resume
             </button>
           )}
           {!session.live && (
-            <button type="button" className="line" aria-label={"Archive " + session.title} disabled={busy} onClick={() => void run(() => actions.archive(session.id, true))}>
+            <button type="button" className="line" aria-label={"Archive " + session.title} disabled={busy} onClick={once(() => void run(() => actions.archive(session.id, true)))}>
               Archive
             </button>
           )}
@@ -247,17 +254,17 @@ function useFits(box: RefObject<HTMLElement | null>, text: string): boolean {
 
 function Quick({ item, yes, no, tell }: { item: Item; yes: Option; no: Option; tell: (problem: string) => void }) {
   const { send, problem, off } = useAnswer(item);
-  useEffect(() => tell(problem), [problem, tell]);
-  // The second click of a double click must not answer what is asked next.
-  const answer = (option: Option) => (event: MouseEvent) => {
-    if (event.detail < 2) void send(option.id, {}, "");
-  };
+  useEffect(() => {
+    tell(problem);
+    // What went wrong with this answer says nothing about the next ask.
+    return () => tell("");
+  }, [problem, tell]);
   return (
     <>
-      <button type="button" className="line" data-option={no.id} title={no.label} disabled={off} onClick={answer(no)}>
+      <button type="button" className="line" data-option={no.id} title={no.label} disabled={off} onClick={once(() => void send(no.id, {}, ""))}>
         Deny
       </button>
-      <button type="button" className="solid" data-option={yes.id} title={yes.label} disabled={off} onClick={answer(yes)}>
+      <button type="button" className="solid" data-option={yes.id} title={yes.label} disabled={off} onClick={once(() => void send(yes.id, {}, ""))}>
         Allow
       </button>
     </>
@@ -281,6 +288,8 @@ function WaitingRow({ fold, session }: { fold: Fold; session: Session }) {
   const ask = item?.ask ?? undefined;
   const question = ask?.kind === "question";
   const detail = ask?.detail.trim() ?? "";
+  // A command or plan of several lines is told by its first, and read in full in the unfolded row.
+  const [first, ...more] = detail.split("\n");
   const about = question ? ask?.questions[0]?.text || detail : ask?.note?.trim() || ask?.title;
   const box = useRef<HTMLDivElement>(null);
   const fits = useFits(box, item?.id + "\n" + about + "\n" + detail);
@@ -304,7 +313,7 @@ function WaitingRow({ fold, session }: { fold: Fold; session: Session }) {
             <p data-whole title={about}>
               {about || told(stateOf(session), session, "")}
             </p>
-            {ask && !question && detail && <code data-whole>{detail}</code>}
+            {ask && !question && detail && <code data-whole>{first + (more.length > 0 ? " …" : "")}</code>}
           </div>
         }
         buttons={
