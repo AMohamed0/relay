@@ -618,7 +618,7 @@ var outcomes = map[ReportKind]TaskState{
 //
 // An attempt has at most one inbox item of each kind, so a repeated report
 // changes nothing and is not an error. A new question from the same attempt
-// takes the place of its earlier one and is unread again. A report from an
+// takes the place of its earlier one, and is unread and listed again. A report from an
 // attempt the task has moved on from is refused with ErrStale, and one that
 // would follow the task's outcome with ErrClosed.
 func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, bool, error) {
@@ -668,7 +668,7 @@ func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, 
 	item := InboxItem{Task: r.Task, Attempt: r.Attempt, Kind: r.Kind, Text: r.Text, Created: time.UnixMilli(at.UnixMilli())}
 	err = tx.QueryRowContext(ctx,
 		`INSERT INTO inbox (task, attempt, kind, text, created_ms) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (task, attempt, kind) DO UPDATE SET text = excluded.text, created_ms = excluded.created_ms, read_ms = NULL
+		 ON CONFLICT (task, attempt, kind) DO UPDATE SET text = excluded.text, created_ms = excluded.created_ms, read_ms = NULL, cleared_ms = NULL
 		 RETURNING id`,
 		item.Task, item.Attempt, string(item.Kind), item.Text, at.UnixMilli()).Scan(&item.ID)
 	if err != nil {

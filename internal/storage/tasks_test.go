@@ -252,7 +252,10 @@ func TestAQuestionCanBeFollowedByAnotherAndByTheResult(t *testing.T) {
 	if again, stored := report(t, s, Question, "Which parser?"); stored || again.ID != asked.ID || again.Read.IsZero() {
 		t.Errorf("the question again = %+v, stored %v; want the read item", again, stored)
 	}
-	// A new question takes its place, and is unread.
+	if err := s.ClearRead(ctx, taskTime.Add(2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// A new question takes its place, unread and back in the list.
 	next, stored := report(t, s, Question, "And which dialect?")
 	if !stored || next.ID != asked.ID || !next.Read.IsZero() {
 		t.Errorf("a new question = %+v, stored %v; want it in place of the first, unread", next, stored)
