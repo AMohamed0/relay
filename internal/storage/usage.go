@@ -78,6 +78,12 @@ func recordReading(ctx context.Context, conn *sql.Conn, r usage.Reading) error {
 	if known && lastRead >= r.Read.UnixMilli() {
 		return nil
 	}
+	// A provider can leave the reset time out for a window it gave one for a
+	// moment ago. The time holds while it is ahead, unless more is left than
+	// before, which means that another window has begun.
+	if known && !reset.Valid && lastReset.Valid && lastReset.Int64 > r.Read.UnixMilli() && verified == r.Verified && r.Left <= amount {
+		reset = lastReset
+	}
 	if _, err := conn.ExecContext(ctx,
 		`INSERT INTO usage_readings (provider, account, model_group, key, label, amount, verified, reset_ms, read_ms)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

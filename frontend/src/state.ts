@@ -20,6 +20,8 @@ type Layout = {
   theme: "midnight" | "paper";
   rail: boolean;
   inspector: boolean;
+  // changes shows the inspector's list of changed files.
+  changes: boolean;
   // still pauses the status animations for people who asked for that here.
   still: boolean;
   workspace: string | null;
@@ -70,6 +72,7 @@ const defaults: Layout = {
   theme: "midnight",
   rail: true,
   inspector: true,
+  changes: false,
   still: false,
   workspace: null,
   closed: [],
@@ -87,6 +90,7 @@ function remembered(): Layout {
       theme: saved.theme === "paper" || saved.theme === "midnight" ? saved.theme : defaults.theme,
       rail: typeof saved.rail === "boolean" ? saved.rail : defaults.rail,
       inspector: typeof saved.inspector === "boolean" ? saved.inspector : defaults.inspector,
+      changes: typeof saved.changes === "boolean" ? saved.changes : defaults.changes,
       still: typeof saved.still === "boolean" ? saved.still : defaults.still,
       workspace: typeof saved.workspace === "string" || saved.workspace === null ? saved.workspace : defaults.workspace,
       closed: Array.isArray(saved.closed) ? saved.closed.filter((id): id is string => typeof id === "string") : defaults.closed,
@@ -105,9 +109,9 @@ const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
   state = { ...state, ...change };
-  const { theme, rail, inspector, still, workspace, closed, places, provider, modes } = state;
+  const { theme, rail, inspector, changes, still, workspace, closed, places, provider, modes } = state;
   try {
-    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, still, workspace, closed, places, provider, modes }));
+    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, changes, still, workspace, closed, places, provider, modes }));
   } catch {
     // Storage failures must never stop the window from updating.
   }
@@ -327,6 +331,10 @@ export const actions = {
   },
   rail(open?: boolean) {
     set({ rail: typeof open === "boolean" ? open : !state.rail });
+  },
+  // changes opens or folds the inspector's list of changed files, in every session.
+  changes() {
+    set({ changes: !state.changes });
   },
   // inspector shows or hides the inspector. Without a say it switches.
   // In split view the inspector is hidden, so toggling it exits split view and shows it.

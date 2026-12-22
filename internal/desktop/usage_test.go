@@ -386,3 +386,10 @@ func TestTheWatchReadsAtOnceAndStopsWithTheApp(t *testing.T) {
 		t.Fatal("the watch did not stop with its context")
 	}
 }
+
+func TestAnUntouchedLimitWithNoResetTimeHasNotStarted(t *testing.T) {
+	got := allowanceOf(t, allowances([]usage.Reading{limit("claude", usage.FiveHour, 100, 0)}, limitsNow, nil, nil), "claude", "")
+	if len(got.Limits) != 1 || got.Limits[0].Reset != "Not started" || got.Limits[0].Note != "unused" {
+		t.Errorf("an untouched limit reads %+v", got.Limits)
+	}
+}

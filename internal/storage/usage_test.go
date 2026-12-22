@@ -270,3 +270,39 @@ func TestAnOlderDatabaseGainsUsageAndKeepsItsSessions(t *testing.T) {
 		t.Errorf("workspaces = %+v, %v; want the one from before", workspaces, err)
 	}
 }
+
+// Claude Code told of a window's end and, in the same second, of the same
+// window without it. The end is kept until the window is over or another begins.
+func TestAResetTimeLeftOutOfALaterReadingIsKept(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 12, 22, 7, 33, 0, 0, time.UTC)
+	end := at.Add(5 * time.Hour)
+	for _, one := range []struct {
+		name  string
+		left  float64
+		reset time.Time
+		read  time.Time
+		want  time.Time
+	}{
+		{"told", 100, end, at, end},
+		{"left out", 100, time.Time{}, at.Add(time.Second), end},
+		{"left out, with more used", 90, time.Time{}, at.Add(time.Minute), end},
+		{"another window", 100, time.Time{}, at.Add(time.Hour), time.Time{}},
+		{"told again", 80, end, at.Add(2 * time.Hour), end},
+		{"over", 70, time.Time{}, end.Add(time.Minute), time.Time{}},
+	} {
+		r := usage.Reading{Provider: "claude", Account: usage.LocalAccount, Key: usage.FiveHour, Label: "5 hours", Left: one.left, Verified: true, Reset: one.reset, Read: one.read}
+		if err := s.RecordUsage(ctx, []usage.Reading{r}, one.read); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Usage(ctx)
+		if err != nil || len(got) != 1 || !got[0].Reset.Equal(one.want) || got[0].Left != one.left {
+			t.Errorf("%s: stored %+v, %v; want the reset at %v", one.name, got, err, one.want)
+		}
+	}
+}

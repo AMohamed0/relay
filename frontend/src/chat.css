@@ -48,6 +48,14 @@
 .chat .md .unopened{color:var(--red);font-size:12.5px}
 .chat .md code{display:inline;margin:0;padding:1px 5px;border:0;border-radius:5px;background:var(--soft);font:13.5px var(--code);color:var(--text)}
 .chat .md pre{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--side);overflow-x:auto;font:13px/1.6 var(--code);color:var(--text);tab-size:4}
+.chat .md .codebox{position:relative}
+.chat .md .codebox pre{margin:0;padding-right:44px}
+.chat .md li .codebox{margin:8px 0}
+.chat .md .copy{position:absolute;top:6px;right:6px;background:var(--side)}
+.chat .md .copy .icon{width:14px;height:14px}
+.chat .md .copy:enabled:hover{background:var(--soft);color:var(--text)}
+.chat .md .copy.done{color:var(--green)}
+.chat .md .copy.failed{color:var(--red)}
 .chat .md pre code{padding:0;border-radius:0;background:none;font:inherit}
 .chat .md blockquote{padding-left:12px;border-left:2px solid var(--line2);color:var(--muted)}
 .chat .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}

@@ -126,6 +126,7 @@ const providers = [
 
 const repos: Record<string, { repository: boolean; branch: string; files: { path: string; kind: string; added: number; removed: number }[] }> = {
   w1: { repository: true, branch: "feat/session-recovery", files: [
+    { path: ".github/workflows/ci.yml", kind: "modified", added: 10, removed: 0 },
     { path: "internal/session/session.go", kind: "modified", added: 9, removed: 1 },
     { path: "internal/session/session_test.go", kind: "modified", added: 32, removed: 0 },
     { path: "docs/recovery.md", kind: "untracked", added: 18, removed: 0 },
@@ -470,7 +471,7 @@ const names: Record<string, string> = { claude: "Claude Code", codex: "Codex", a
 const row = (provider: string, key: "5h" | "week", fill: number, reset: string, role = "", tone = "", group = ""): Limit => ({
   key, group, label: key === "5h" ? "5-hour" : "Week", title: (group ? group + " · " : "") + (key === "5h" ? "5-hour window" : "Weekly limit"),
   left: fill + "%", verified: true, meter: true, fill, state: fill === 0 ? "Exhausted" : fill <= 5 ? "Prepare handoff" : fill <= 10 ? "Low" : "Available",
-  role, tone, reset, note: role === "On hold" ? "on hold" : reset.toLowerCase(), read: "just now", source: sources[provider],
+  role, tone, reset, note: role === "On hold" ? "on hold" : reset === "Not started" ? "unused" : reset.toLowerCase(), read: "just now", source: sources[provider],
 });
 
 // standing is an allowance with a limit in charge, the one whose role says so.
@@ -510,7 +511,7 @@ const cases: Record<string, Allowance[]> = {
       { ...row("codex", "5h", 0, "Unknown", "Count only", "off"), key: "requests", label: "Requests", title: "Requests limit", left: "250", verified: false, meter: false, state: "Count", note: "count only", read: "25m ago" },
     ]),
     standing("antigravity", "The weekly limit is in charge: it has the least left.", [row("antigravity", "5h", 96, "4h 2m", "", "", "Gemini Models"), row("antigravity", "week", 25, "3d 16h", "In charge", "", "Gemini Models")], "Gemini Models"),
-    standing("antigravity", "The weekly limit is in charge: no limit has less left.", [row("antigravity", "5h", 100, "Unknown", "", "", "Claude and GPT models"), row("antigravity", "week", 100, "Unknown", "In charge", "", "Claude and GPT models")], "Claude and GPT models"),
+    standing("antigravity", "The weekly limit is in charge: no limit has less left.", [row("antigravity", "5h", 100, "Not started", "", "", "Claude and GPT models"), row("antigravity", "week", 100, "Not started", "In charge", "", "Claude and GPT models")], "Claude and GPT models"),
   ],
   fable: [
     standing("claude", "The weekly limit is in charge: it has the least left.", [row("claude", "5h", 96, "4h 28m"), row("claude", "week", 41, "3h 18m", "In charge")]),

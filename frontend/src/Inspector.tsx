@@ -141,10 +141,16 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
         </div>
       </section>
       <section className="card">
-        <div className="between">
+        {files.length ? (
+          <button type="button" className="fold" aria-expanded={s.changes} onClick={actions.changes}>
+            <h3>{session.worktree ? "Changes" : "Shared checkout changes"}</h3>
+            <span className="gap" />
+            <small>{files.length + (files.length === 1 ? " file" : " files")}</small>
+            <Icon name="down" />
+          </button>
+        ) : (
           <h3>{session.worktree ? "Changes" : "Shared checkout changes"}</h3>
-          <small>{files.length ? files.length + (files.length === 1 ? " file" : " files") : ""}</small>
-        </div>
+        )}
         {session.worktree && folder === undefined ? (
           <p>Reading this session’s folder.</p>
         ) : session.worktree && folder === null ? (
@@ -154,10 +160,10 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
         ) : files.length === 0 ? (
           <p>No files changed.</p>
         ) : (
-          files.map((file) => (
+          s.changes && files.map((file) => (
             <button type="button" className="file" key={file.path} title={"Show changes in " + file.path} onClick={() => open({ kind: "diff", workspace: session.workspace, path: file.path, session: session.worktree ? session.id : undefined, opener: session.id })}>
               <Icon name="file" />
-              <span className="name">{file.path}</span>
+              <span className="name"><bdi>{file.path}</bdi></span>
               <span className="gap" />
               {kinds[file.kind] && <span className="kind">{kinds[file.kind]}</span>}
               <span className="green">+{file.added}</span>

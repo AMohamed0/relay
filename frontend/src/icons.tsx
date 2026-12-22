@@ -21,6 +21,7 @@ const paths = {
   plus: "M12 4v16M4 12h16",
   x: "m6 6 12 12M6 18 18 6",
   check: "m4 12 5 5L20 6",
+  copy: "M9 9h12v12H9zM15 9V3H3v12h6",
   panel: "M3 4h18v16H3zM9 4v16",
   inspector: "M3 4h18v16H3zM15 4v16",
   split: "M3 4h7v16H3zM14 4h7v16h-7z",
