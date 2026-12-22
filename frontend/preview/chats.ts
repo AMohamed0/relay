@@ -43,7 +43,8 @@ const offered: Record<string, SlashCommand[]> = {
     { name: "test-plan", description: "Write a test plan for the change in hand", argument: "[task]" },
   ],
   antigravity: [
-    { name: "model", description: "Switch the model for this session", argument: "", current: "gemini-4-neon-high", choices: [{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }, { id: "gemini-4-hydrogen-medium", label: "Gemini 4 Hydrogen (Medium)" }] },
+    { name: "model", description: "Switch the model for this session", argument: "", current: "gemini-4-neon", choices: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }] },
+    { name: "effort", description: "Change the thinking level", argument: "", current: "high", choices: pick("low", "medium", "high", "xhigh") },
     { name: "status", description: "Show the model, thinking level and mode", argument: "" },
     { name: "goal", description: "Run until the specified goal is completely finished.", argument: "goal" },
     { name: "compact", description: "Compact the conversation now", argument: "" },

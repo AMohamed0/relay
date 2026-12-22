@@ -76,7 +76,7 @@ if (compareView !== null) {
     ...sessions,
     session("c0a1b2c3d4e5f601", "w1", "claude", "Reattach safely · Fable 5.2", "acceptEdits", "done", 6, { model: "claude-fable-5-2", ...tree("w1", "c0a1b2c3d4e5f601", "reattach-safely"), spent: spent(612_000, 18_400, "612K in · 18K out") }),
     session("c0a1b2c3d4e5f602", "w1", "codex", "Reattach safely · GPT-6.3-Astra", "workspace-write", "done", 8, { model: "gpt-6.3-astra", ...tree("w1", "c0a1b2c3d4e5f602", "reattach-safely"), spent: spent(1_080_000, 22_900, "1.1M in · 23K out") }),
-    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon-high" }),
+    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon", effort: "high" }),
   ];
   comparisons = [{
     id: "cmp1", workspace: "w1", first: "c0a1b2c3d4e5f601", second: "c0a1b2c3d4e5f602", reviewer: "c0a1b2c3d4e5f603", note: "", kept: "", createdMs: now - 20 * minute,
@@ -123,7 +123,7 @@ let reports: Item[] = [
     text: "Should rows with an empty customer ID be skipped or reported? The sample file has 14 of them." },
 ];
 
-const model = (id: string, name: string, older = false) => ({ id, name, exact: id, older });
+const model = (id: string, name: string, older = false, efforts: string[] | null = null) => ({ id, name, exact: id, older, efforts });
 
 // ?hooked shows Antigravity with the hook an earlier Relay left in its settings.
 const providers = [
@@ -134,7 +134,8 @@ const providers = [
     models: [model("gpt-6.3-astra", "GPT-6.3-Astra"), model("gpt-6-luna", "GPT-6-Luna"), model("gpt-6.2-astra", "GPT-6.2-Astra", true)],
     defaultModel: "GPT-6.3-Astra", efforts: ["low", "medium", "high"], hooked: false },
   { id: "antigravity", name: "Antigravity", installed: true, modes: launch.antigravity,
-    models: [model("gemini-4-neon-high", "Gemini Neon (High)")], defaultModel: "", efforts: [], hooked: new URLSearchParams(location.search).has("hooked") },
+    models: [model("gemini-4-neon", "Gemini Neon", false, ["low", "medium", "high", "xhigh"]), model("gemini-4-carbon", "Gemini Carbon", false, ["low", "medium", "high"]), model("gemini-pro-orchestrator", "Orchestrator (Carbon)", false, []), model("claude-opus-5-5", "Claude Opus 5.5", false, ["low", "medium", "high"])],
+    defaultModel: "", efforts: ["low", "medium", "high"], hooked: new URLSearchParams(location.search).has("hooked") },
 ];
 
 const repos: Record<string, { repository: boolean; branch: string; files: { path: string; kind: string; added: number; removed: number }[] }> = {

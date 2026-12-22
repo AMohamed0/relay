@@ -14,7 +14,7 @@ import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
 import type { State, Workspace } from "./state";
-import { ModelOptions, modelChoices } from "./models";
+import { EffortOptions, ModelOptions, effortFor, effortsOf, modelChoices } from "./models";
 
 export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -28,8 +28,9 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   const [trusting, setTrusting] = useState(false);
   // An empty model or effort means the provider's default, so it is the first choice.
   const [model, setModel] = useState("");
-  const [effort, setEffort] = useState("");
+  const [effortPick, setEffort] = useState("");
   const provider = s.providers.find((p) => p.id === s.provider && p.installed) ?? s.providers.find((p) => p.installed);
+  const effort = effortFor(provider, model, effortPick);
   const missing = s.providers.filter((p) => !p.installed);
 
   async function disconnect() {
@@ -86,6 +87,8 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   const [rivalModel, setRivalModel] = useState("");
   // The same tool on its default twice is no comparison, so its first other model is offered instead.
   const rivalPick = rival && rival.id === provider?.id && rivalModel === model ? (rival.models.find((m) => m.id !== model && !m.older)?.id ?? rivalModel) : rivalModel;
+  const [rivalEffortPick, setRivalEffort] = useState("");
+  const rivalEffort = effortFor(rival, rivalPick, rivalEffortPick);
   // The second model writes its own change, so it starts in a mode that edits: the one last picked for its tool when that edits,
   // else its tool's mode for accepting edits. A mode that skips the tool's checks is never picked for it.
   const [rivalModeChoice, setRivalModeChoice] = useState("");
@@ -153,7 +156,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
       try {
         const typed = draft.current;
         const sent = { ...typed, text: draft.whole(typed.text) };
-        await actions.compare({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: sent.text }, { provider: rival.id, model: rivalPick, effort: "", mode: rivalMode.id });
+        await actions.compare({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: sent.text }, { provider: rival.id, model: rivalPick, effort: rivalEffort, mode: rivalMode.id });
         draft.sent(sent, true, typed);
         setOnce(undefined);
       } catch (error) {
@@ -198,7 +201,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     const modes = provider.modes.map((m) => ({ id: m.id, label: m.label }));
     commands.unshift(
       { name: "model", description: "Choose the model", current: model, choices: modelChoices(provider, true), run: setModel },
-      { name: "effort", description: "Set thinking effort", current: effort, choices: [{ id: "", label: "Default effort" }, ...provider.efforts.map((id) => ({ id, label: id }))], run: setEffort },
+      { name: "effort", description: "Set thinking effort", current: effort, choices: [{ id: "", label: "Default effort" }, ...effortsOf(provider, model).map((id) => ({ id, label: id }))], run: setEffort },
       { name: "mode", description: "Choose the permission mode", current: mode.id, choices: modes, run: chooseMode },
       { name: "permissions", description: "Choose the permission mode", current: mode.id, choices: modes, run: chooseMode },
       { name: "commands", description: "Start a session and load all live commands", run: () => start("New session", { name: "", args: "" }) },
@@ -343,14 +346,9 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                     <ModelOptions provider={provider} />
                   </select>
                 )}
-                {provider.efforts.length > 0 && (
+                {effortsOf(provider, model).length > 0 && (
                   <select className="modepick" aria-label={"Effort for " + provider.name} value={effort} disabled={busy} onChange={(event) => setEffort(event.target.value)}>
-                    <option value="">Default effort</option>
-                    {provider.efforts.map((e) => (
-                      <option key={e} value={e}>
-                        {e}
-                      </option>
-                    ))}
+                    <EffortOptions provider={provider} model={model} />
                   </select>
                 )}
               </>
@@ -394,7 +392,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
         {compare && rival && (
           <div className="rival" role="group" aria-label="Second model">
             <span>Against</span>
-            <select className="modepick" aria-label="Second tool" value={rival.id} disabled={busy} onChange={(event) => { setRivalChoice(event.target.value); setRivalModel(""); setRivalModeChoice(""); }}>
+            <select className="modepick" aria-label="Second tool" value={rival.id} disabled={busy} onChange={(event) => { setRivalChoice(event.target.value); setRivalModel(""); setRivalEffort(""); setRivalModeChoice(""); }}>
               {installed.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -404,6 +402,11 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             {rival.models.length > 0 && (
               <select className="modepick" aria-label={"Model for " + rival.name} value={rivalPick} disabled={busy} onChange={(event) => setRivalModel(event.target.value)}>
                 <ModelOptions provider={rival} />
+              </select>
+            )}
+            {effortsOf(rival, rivalPick).length > 0 && (
+              <select className="modepick" aria-label={"Effort for " + rival.name} value={rivalEffort} disabled={busy} onChange={(event) => setRivalEffort(event.target.value)}>
+                <EffortOptions provider={rival} model={rivalPick} />
               </select>
             )}
             {rivalMode && (

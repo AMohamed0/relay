@@ -31,6 +31,30 @@ export function ModelOptions({ provider }: { provider: Provider }) {
   );
 }
 
+/** The thinking levels a model can run at. With the model left to the provider, those any of its models takes. */
+export function effortsOf(provider: Provider | undefined, model: string): string[] {
+  return provider?.models.find((m) => m.id === model)?.efforts ?? provider?.efforts ?? [];
+}
+
+/** The level that was picked where the model has it, and otherwise the model's own. */
+export function effortFor(provider: Provider | undefined, model: string, picked: string): string {
+  return effortsOf(provider, model).includes(picked) ? picked : "";
+}
+
+/** The options of an effort <select>, with the model's own level first. */
+export function EffortOptions({ provider, model }: { provider: Provider; model: string }) {
+  return (
+    <>
+      <option value="">Default effort</option>
+      {effortsOf(provider, model).map((level) => (
+        <option key={level} value={level}>
+          {level}
+        </option>
+      ))}
+    </>
+  );
+}
+
 /** The same models as choices for the / command picker. */
 export function modelChoices(provider: Provider, withDefault: boolean) {
   const all = [...provider.models.filter((m) => !m.older), ...provider.models.filter((m) => m.older)].map((m) => ({ id: m.id, label: m.older ? m.name + " (older)" : m.name }));
