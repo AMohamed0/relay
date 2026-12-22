@@ -346,12 +346,18 @@ func limits(readings []usage.Reading, standing usage.Standing, now time.Time) []
 		switch {
 		case state == usage.Expired:
 			one.Reset = "Passed"
+		case r.Reset.IsZero() && r.Verified && r.Left >= 100:
+			// The window runs from its first use, so it has no end yet.
+			one.Reset = "Not started"
 		case r.Reset.IsZero():
 			one.Reset = "Unknown"
 		default:
 			one.Reset = span(r.Reset.Sub(now))
 		}
 		one.Note = strings.ToLower(one.Reset)
+		if one.Reset == "Not started" {
+			one.Note = "unused"
+		}
 		// A reading whose window has ended says nothing about the new one.
 		if state != usage.Expired {
 			one.Left = strconv.FormatFloat(r.Left, 'f', -1, 64)
