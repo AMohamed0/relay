@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1380,6 +1381,15 @@ func short(reason string) string {
 	return ""
 }
 
+// spent is what a turn used. agy counts what it read from a cache, or wrote
+// to one, apart from the other input.
+type spent struct {
+	Input        int64 `json:"inputTokens"`
+	CacheRead    int64 `json:"cachedReadTokens"`
+	CacheWritten int64 `json:"cachedWriteTokens"`
+	Output       int64 `json:"outputTokens"`
+}
+
 // ended takes in the end of a turn: agy's answer to the prompt.
 func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	turn := c.turn
@@ -1417,28 +1427,18 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	}
 	var r struct {
 		Stop  string `json:"stopReason"`
-		Usage *struct {
-			InputTokens  int64 `json:"inputTokens"`
-			OutputTokens int64 `json:"outputTokens"`
-			TotalTokens  int64 `json:"totalTokens"`
-		} `json:"usage"`
-		Meta struct {
+		Usage *spent `json:"usage"`
+		Meta  struct {
 			Antigravity struct {
-				TurnUsage *struct {
-					InputTokens  int64 `json:"inputTokens"`
-					OutputTokens int64 `json:"outputTokens"`
-					TotalTokens  int64 `json:"totalTokens"`
-				} `json:"turnUsage"`
+				TurnUsage *spent `json:"turnUsage"`
 			} `json:"antigravity"`
 		} `json:"_meta"`
 	}
 	_ = json.Unmarshal(result, &r)
 	event := events.Event{Provider: Provider, Session: c.session, Turn: turn.id, Digest: digest(line)}
 	// What the turn used: agy's own count of it, or the protocol's.
-	if used := r.Meta.Antigravity.TurnUsage; used != nil {
-		event.InputTokens, event.OutputTokens = used.InputTokens, used.OutputTokens
-	} else if used := r.Usage; used != nil {
-		event.InputTokens, event.OutputTokens = used.InputTokens, used.OutputTokens
+	if used := cmp.Or(r.Meta.Antigravity.TurnUsage, r.Usage); used != nil {
+		event.InputTokens, event.OutputTokens = used.Input+used.CacheRead+used.CacheWritten, used.Output
 	}
 	text := short(r.Stop)
 	switch {
