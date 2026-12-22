@@ -1,6 +1,10 @@
 # Working notes between sessions. Kept on this Mac, not published.
 HANDOFF.md
 Relay_Project_Plan.md
+/tasks/
+
+# A relay command built in the top folder
+/relay
 
 # Personal Claude Code settings for this folder
 .claude/settings.local.json
