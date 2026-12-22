@@ -25,6 +25,9 @@ type Model struct {
 	// ThinkingOff says whether the model can run without extended thinking.
 	// Nil means the tool did not say.
 	ThinkingOff *bool `json:"thinkingOff,omitempty"`
+	// Levels are the thinking levels the model can run at, mildest first.
+	// Nil means the tool did not say, and empty that the model has none.
+	Levels []string `json:"levels,omitempty"`
 }
 
 // List is what one tool said it offers, and when.

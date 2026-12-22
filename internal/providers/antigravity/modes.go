@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // proceeding is what Relay calls a session started with agy's own switch
@@ -229,13 +230,9 @@ func (c *Chat) keep() {
 	if !Open(c.Launch.Mode) {
 		kept.Mode = Again(chat.Modes{Current: c.menu.mode})
 	}
-	for _, cmd := range c.menu.controls() {
-		if cmd.Name != "model" || cmd.Current == "" {
-			continue
-		}
-		// A model's ID names its thinking level too, where agy lists it so.
-		kept.Model, kept.Effort = cmd.Current, ""
-		if cmd.Current == c.menu.model && slices.Contains(efforts, c.menu.effort) {
+	if len(c.menu.models) > 0 && c.menu.model != "" {
+		kept.Model, kept.Effort = c.menu.model, ""
+		if slices.Contains(efforts, c.menu.effort) {
 			kept.Effort = c.menu.effort
 		}
 	}
@@ -263,11 +260,8 @@ func (c *Chat) publishAround() {
 		}
 	}
 	model := c.menu.model
-	for _, known := range c.menu.models {
-		if known.ID == c.menu.model || strings.HasPrefix(known.ID, c.menu.model+"-") {
-			model, _, _ = strings.Cut(known.Label, " (")
-			break
-		}
+	if known, ok := models.Find(c.menu.models, c.menu.model); ok {
+		model = known.Label
 	}
 	if model != "" {
 		if c.menu.effort != "" {

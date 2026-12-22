@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -107,7 +108,14 @@ func modelList(listed []modelOption, version string, read time.Time) models.List
 		if m.IsDefault {
 			list.Default = m.Model
 		}
-		list.Models = append(list.Models, models.Model{ID: m.Model, Label: firstText(m.DisplayName, m.Model), Exact: m.Model, Description: m.Description})
+		var levels []string
+		for _, e := range m.SupportedReasoningEfforts {
+			// Codex may list a level Relay does not start it at.
+			if slices.Contains(efforts, e.ReasoningEffort) {
+				levels = append(levels, e.ReasoningEffort)
+			}
+		}
+		list.Models = append(list.Models, models.Model{ID: m.Model, Label: firstText(m.DisplayName, m.Model), Exact: m.Model, Description: m.Description, Levels: levels})
 	}
 	models.MarkOlder(list.Models)
 	return list

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 type modeRecord struct {
@@ -284,16 +285,16 @@ func TestASessionIsKeptAsAgyConfirmsIt(t *testing.T) {
 	if got := last(told).Mode; got != "plan" {
 		t.Errorf("in plan mode it is kept in %q", got)
 	}
-	c.menu.models = []chat.Choice{{ID: "gemini-4-neon-high"}, {ID: "gemini-4-neon-low"}, {ID: "gemini-4-argon"}}
+	c.menu.models = Offered([]models.Model{{ID: "gemini-4-neon-high"}, {ID: "gemini-4-neon-low"}, {ID: "gemini-4-argon"}})
 	c.menu.model, c.menu.effort = "gemini-4-neon", "low"
 	c.publish()
-	if got := last(told); got != (chat.Settings{Mode: "plan", Model: "gemini-4-neon-low"}) {
-		t.Errorf("on a model whose ID names its level it is kept as %+v", got)
+	if got := last(told); got != (chat.Settings{Mode: "plan", Model: "gemini-4-neon", Effort: "low"}) {
+		t.Errorf("on a model with levels it is kept as %+v", got)
 	}
 	c.menu.model, c.menu.effort = "gemini-4-argon", "high"
 	c.publish()
 	if got := last(told); got != (chat.Settings{Mode: "plan", Model: "gemini-4-argon", Effort: "high"}) {
-		t.Errorf("on a model with its level apart it is kept as %+v", got)
+		t.Errorf("on a model listed without levels it is kept as %+v", got)
 	}
 
 	// Skip permissions picked while it runs can be turned off again. agy's own

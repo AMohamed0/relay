@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
@@ -109,6 +110,13 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Group: usage.ModelGroup(n.Provider, n.Model), Effort: n.Effort, Mode: n.Mode,
 		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed, UsedMs: changed, Version: n.Version,
 		Archived: !n.Archived.IsZero(),
+	}
+	if n.Provider == antigravity.Provider {
+		// An ID that names its level too is shown as the pickers have it: the model, and its level apart.
+		var level string
+		if s.Model, level = antigravity.Split(n.Model); s.Effort == "" {
+			s.Effort = level
+		}
 	}
 	if !n.Pinned.IsZero() {
 		s.PinnedMs = n.Pinned.UnixMilli()
