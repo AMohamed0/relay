@@ -62,6 +62,7 @@ function moveFocus(root: HTMLElement | null, delta: number): HTMLElement | null 
 }
 
 // useAskArrowFocus lets ArrowDown/ArrowUp jump directly into the latest open ask card
+// of the session the person is in, never one beside it in split view,
 // when the person is not typing in a field or working inside a modal dialog.
 // An empty composer textarea with no open popup also hands ArrowDown/ArrowUp to the ask card.
 function useAskArrowFocus(rootRef: { current: HTMLElement | null }, off: boolean, selectRadio: boolean) {
@@ -81,7 +82,8 @@ function useAskArrowFocus(rootRef: { current: HTMLElement | null }, off: boolean
           if (area.value !== "" || area.closest(".composer")?.querySelector(".slash")) return;
         }
       }
-      const openAsks = document.querySelectorAll(".chat .item.ask:not(.answered) .approval");
+      const pane = target instanceof HTMLElement ? target.closest(".pane") : null;
+      const openAsks = (pane ?? document).querySelectorAll(".chat .item.ask:not(.answered) .approval");
       if (openAsks.length === 0 || openAsks[openAsks.length - 1] !== root) return;
       const moved = moveFocus(root, event.key === "ArrowDown" ? 1 : -1);
       if (selectRadio && moved instanceof HTMLInputElement && moved.type === "radio") moved.click();
