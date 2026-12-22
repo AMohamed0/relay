@@ -61,6 +61,8 @@ if (crowd === "many") {
   const titles = ["Tidy the settings form", "Explain the reconnect loop", "Upgrade the SQLite driver and read its changelog for anything that touches the event store", "Release notes", "Voice permissions", "Sidebar spacing", "Trim the log", "Faster search"];
   sessions = [
     ...sessions,
+    session("e0a1b2c3d4e5f601", "w1", "codex", "Review: Usage adapters", "read-only", "blocked", 120, { kind: "permission", asks: "relay task findings", parent: "a1b2c3d4e5f60003", task: "e0a1b2c3d4e5f6aa" }),
+    session("e0a1b2c3d4e5f602", "w1", "claude", "Security: Usage adapters", "plan", "done", 19, { parent: "a1b2c3d4e5f60003", task: "e0a1b2c3d4e5f6ab" }),
     ...titles.map((title, i) => session("d0a1b2c3d4e5f60" + i, i % 3 ? "w1" : "w2", ["claude", "codex", "antigravity"][i % 3], title, "manual", i % 4 === 1 ? "working" : i === 2 ? "error" : "done", 8 + i * 37, i === 2 ? { message: "the model is overloaded, try again in a few minutes" } : {})),
   ];
 }

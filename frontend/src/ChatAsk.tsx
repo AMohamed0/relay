@@ -18,7 +18,7 @@ function heading(name: string, title: string): string {
 
 // useAnswer sends one answer and says what went wrong. The card stays off until the provider
 // takes the answer, which folds the card, or turns it down.
-function useAnswer(item: Item) {
+export function useAnswer(item: Item) {
   const { view, refusals } = useContext(Viewing);
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState("");

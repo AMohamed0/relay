@@ -1,24 +1,24 @@
-// The Home page: every session, sorted by who needs the person. What a
-// provider asks is answered here just as in its conversation. After a break
-// it leads with what happened meanwhile.
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import type { ReactNode } from "react";
+// The Home page: every session on a line, sorted by who needs the person,
+// with what can be done next. What a provider asks is answered here just as
+// in its conversation. After a break, what happened meanwhile is marked new.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { MouseEvent, ReactNode, RefObject } from "react";
 import { Repositories } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Changed } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import { AskCard } from "./ChatAsk";
+import { AskCard, useAnswer } from "./ChatAsk";
 import { Conversation, Viewing } from "./conversation";
-import type { Item } from "./conversation";
+import type { Ask, Item, Option } from "./conversation";
 import { Agent, Icon } from "./icons";
-import { actions, news } from "./state";
+import { actions, message, news } from "./state";
 import type { Session, State } from "./state";
-import { StatusMark, needsYou, since, stateOf, useNow } from "./status";
+import { needsYou, since, stateOf, useNow } from "./status";
 import type { StateKey } from "./status";
 import { useView } from "./view";
 import { Mini, providerName } from "./App";
 import type { Dialog } from "./App";
 import "./home.css";
 
-// How many sessions at rest, and lines of news, are listed before the rest is asked for.
+// How many sessions at rest are listed before the rest is asked for.
 const SHOWN = 6;
 
 const working: StateKey[] = ["running", "background", "worker", "starting"];
@@ -77,79 +77,195 @@ function useChanged(session: Session, sinceMs: number): Changed | null {
   return changed;
 }
 
-// NewsRow is one session's line: what it finished or asks, and which files changed.
-function NewsRow({ s, session, sinceMs, now }: { s: State; session: Session; sinceMs: number; now: number }) {
-  const state = stateOf(session);
-  const changed = useChanged(session, sinceMs);
-  const recap = s.recaps[session.id];
-  const said = recap && recap.saidMs > sinceMs ? recap.said : "";
-  const text = told(state, session, said) || (working.includes(state) ? "Still working." : state === "exited" ? "Its program ended." : "Finished its turn.");
-  const files = changed?.files ?? [];
-  const first = files[0]?.split("/").pop();
-  return (
-    <li>
-      <button type="button" className="newsrow" onClick={() => actions.pick(session)}>
-        <Agent provider={session.provider} />
-        <b title={session.title}>{session.title}</b>
-        <span className={needsYou(session) ? "what asks" : "what"} title={text}>
-          {text}
-        </span>
-        <small className="changed" title={files.length > 0 ? (changed?.shared ? "Changed in the shared checkout:\n" : "Changed:\n") + files.join("\n") : undefined}>
-          {first && (
-            <>
-              <Icon name="file" />
-              <span className="name">{first}</span>
-              {files.length > 1 && <span className="more">+{files.length - 1}</span>}
-              {changed?.shared && <span className="more">shared</span>}
-            </>
-          )}
-        </small>
-        <StatusMark state={state} word />
-        <time>{since(session.changedMs, now)}</time>
-      </button>
-    </li>
-  );
-}
-
-function News({ s, now }: { s: State; now: number }) {
-  const [all, setAll] = useState(false);
-  const rows = news(s);
-  const some = rows.length > 0;
-  const unseen = s.away !== null && !s.away.seen;
-  useEffect(() => {
-    if (some && unseen) actions.sawNews();
-  }, [some, unseen]);
-  if (!s.away || !some) return null;
-  const sinceMs = s.away.sinceMs;
-  const shown = all ? rows : rows.slice(0, SHOWN);
-  return (
-    <section className="card news" aria-labelledby="newsTitle">
-      <header>
-        <h2 id="newsTitle">Since you left</h2>
-        <small>{since(sinceMs, now)} ago</small>
-        <Mini icon="x" label="Clear" onClick={actions.clearNews} />
-      </header>
-      <ul>
-        {shown.map((session) => (
-          <NewsRow key={session.id} s={s} session={session} sinceMs={sinceMs} now={now} />
-        ))}
-      </ul>
-      {rows.length > shown.length && (
-        <button type="button" className="tiny" onClick={() => setAll(true)}>
-          Show {rows.length - shown.length} more
-        </button>
-      )}
-    </section>
-  );
-}
-
 // openAsk is the first thing a provider asked that has no answer yet.
 function openAsk(conversation: Conversation): Item | undefined {
   return conversation.all().find((item) => item.kind === "ask" && item.ask && !item.ask.answer);
 }
 
-// Asked shows what a session asks, with the provider's own answers, from its conversation.
-function Asked({ s, session }: { s: State; session: Session }) {
+// useRun does what a row's button asks for, and keeps what went wrong.
+function useRun() {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await work();
+    } catch (error) {
+      setProblem(message(error));
+    }
+    setBusy(false);
+  }
+  return { busy, problem, run };
+}
+
+// sentence is the first sentence of what a session said.
+function sentence(text: string): string {
+  for (const { segment } of new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)) return segment.trim();
+  return "";
+}
+
+// FreshMark says a session did something while the person was away, and how many files it changed.
+function FreshMark({ session, sinceMs }: { session: Session; sinceMs: number }) {
+  const changed = useChanged(session, sinceMs);
+  const files = changed?.files ?? [];
+  return (
+    <span className="fresh" title={files.length > 0 ? (changed?.shared ? "Changed in the shared checkout:\n" : "Changed:\n") + files.join("\n") : undefined}>
+      New{files.length > 0 && " · " + files.length + (files.length === 1 ? " file" : " files")}
+    </span>
+  );
+}
+
+// Fold is how the rows of one session are told: which of its helpers are folded under it, and what is new.
+type Fold = { s: State; now: number; helpers: Map<string, Session[]>; fresh: Set<string> };
+
+// Row is a session on one line: what it is, what goes on in it, and what can be done next.
+function Row({ fold, session, line, asks = false, buttons, children }: { fold: Fold; session: Session; line: ReactNode; asks?: boolean; buttons: ReactNode; children?: ReactNode }) {
+  const { s, now, fresh } = fold;
+  const [open, setOpen] = useState(false);
+  const helpers = fold.helpers.get(session.id) ?? [];
+  const bad = helpers.filter(ended).length;
+  const branch = session.branch || s.repos[session.workspace]?.branch;
+  const where = [session.title, [s.workspaces.find((one) => one.id === session.workspace)?.name, branch].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
+  return (
+    <li className={asks ? "homerow asks" : "homerow"}>
+      <div className="rowtop">
+        <Agent provider={session.provider} />
+        <div className="rowtext">
+          <h3>
+            <button type="button" className={asks ? "title" : "title whole"} title={where} onClick={() => actions.pick(session)}>
+              {session.title}
+            </button>
+            {s.away && fresh.has(session.id) ? <FreshMark session={session} sinceMs={s.away.sinceMs} /> : helpers.some((one) => fresh.has(one.id)) && <span className="fresh">New</span>}
+          </h3>
+          {line}
+        </div>
+        <div className="rowside">
+          {helpers.length > 0 && (
+            <button type="button" className={open ? "tiny open" : "tiny"} aria-expanded={open} onClick={() => setOpen(!open)}>
+              {helpers.length + (helpers.length === 1 ? " helper" : " helpers")}
+              {bad > 0 && <span className="red">, {bad} stopped</span>}
+              <Icon name="right" />
+            </button>
+          )}
+          <time>{since(session.changedMs, now)}</time>
+        </div>
+        <div className="rowacts">{buttons}</div>
+      </div>
+      {children}
+      {open && helpers.length > 0 && (
+        <ul className="helpers" aria-label={"Helpers of " + session.title}>
+          {helpers.map((one) => (
+            <RestingRow key={one.id} fold={fold} session={one} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+function Problem({ text }: { text: string }) {
+  if (!text) return null;
+  return (
+    <p className="problem" role="alert">
+      {capital(text)}
+    </p>
+  );
+}
+
+function Open({ session }: { session: Session }) {
+  return (
+    <button type="button" className="line" aria-label={"Open " + session.title} onClick={() => actions.pick(session)}>
+      Open
+    </button>
+  );
+}
+
+function ended(session: Session): boolean {
+  return ["failed", "lost"].includes(stateOf(session));
+}
+
+function RestingRow({ fold, session }: { fold: Fold; session: Session }) {
+  const { busy, problem, run } = useRun();
+  const state = stateOf(session);
+  const said = fold.s.recaps[session.id]?.said ?? "";
+  const text = told(state, session, said) || (state === "exited" ? "Its program ended." : state === "idle" ? "Ready for a message." : "Finished its turn.");
+  return (
+    <Row
+      fold={fold}
+      session={session}
+      line={
+        <p className={ended(session) ? "said red" : "said"} title={text}>
+          {sentence(text)}
+        </p>
+      }
+      buttons={
+        <>
+          {!session.live && session.resumable && (
+            <button type="button" className="line" aria-label={"Resume " + session.title} disabled={busy} onClick={() => void run(() => actions.resume(session.id))}>
+              Resume
+            </button>
+          )}
+          {!session.live && (
+            <button type="button" className="line" aria-label={"Archive " + session.title} disabled={busy} onClick={() => void run(() => actions.archive(session.id, true))}>
+              Archive
+            </button>
+          )}
+          {(session.live || !session.resumable) && <Open session={session} />}
+        </>
+      }
+    >
+      <Problem text={problem} />
+    </Row>
+  );
+}
+
+// quickAnswers are the plain yes and no to a command that can be given from its line. Anything
+// that asks for more than one command to run once is read in full first.
+function quickAnswers(ask: Ask | undefined): { yes: Option; no: Option } | undefined {
+  if (!ask || ask.kind !== "permission" || ask.title !== "Asks before running" || ask.diff || !ask.detail.trim() || ask.detail.trim().includes("\n")) return undefined;
+  if (ask.heading && ask.heading !== "Bash command") return undefined;
+  const yes = ask.options.filter((option) => option.style === "allow");
+  const no = ask.options.find((option) => option.style === "deny");
+  return yes.length === 1 && no ? { yes: yes[0], no } : undefined;
+}
+
+// useFits says whether all the text in a box can be seen, so that nobody allows what is cut off.
+function useFits(box: RefObject<HTMLElement | null>, text: string): boolean {
+  const [fits, setFits] = useState(false);
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    const look = () => setFits([...root.querySelectorAll<HTMLElement>("[data-whole]")].every((one) => one.clientWidth > 0 && one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight + 1));
+    look();
+    const watch = new ResizeObserver(look);
+    watch.observe(root);
+    return () => watch.disconnect();
+  }, [box, text]);
+  return fits;
+}
+
+function Quick({ item, yes, no, tell }: { item: Item; yes: Option; no: Option; tell: (problem: string) => void }) {
+  const { send, problem, off } = useAnswer(item);
+  useEffect(() => tell(problem), [problem, tell]);
+  // The second click of a double click must not answer what is asked next.
+  const answer = (option: Option) => (event: MouseEvent) => {
+    if (event.detail < 2) void send(option.id, {}, "");
+  };
+  return (
+    <>
+      <button type="button" className="line" data-option={no.id} title={no.label} disabled={off} onClick={answer(no)}>
+        Deny
+      </button>
+      <button type="button" className="solid" data-option={yes.id} title={yes.label} disabled={off} onClick={answer(yes)}>
+        Allow
+      </button>
+    </>
+  );
+}
+
+// WaitingRow shows what a session asks, with the provider's own answers, from its conversation.
+function WaitingRow({ fold, session }: { fold: Fold; session: Session }) {
   const conversation = useMemo(() => new Conversation(), [session.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [view, setView] = useState("");
   const { trouble, refusal } = useView(session, conversation, setView);
@@ -157,70 +273,88 @@ function Asked({ s, session }: { s: State; session: Session }) {
     useCallback((listener: () => void) => conversation.onChange(listener), [conversation]),
     () => openAsk(conversation),
   );
-  const name = providerName(s, session.provider);
+  // unfolded is the ask that is read in full. The next one starts folded again.
+  const [unfolded, setUnfolded] = useState("");
+  const [failed, setFailed] = useState("");
+  const name = providerName(fold.s, session.provider);
   const viewing = useMemo(() => ({ view, name, refusals: refusal.count }), [view, name, refusal.count]);
+  const ask = item?.ask ?? undefined;
+  const question = ask?.kind === "question";
+  const detail = ask?.detail.trim() ?? "";
+  const about = question ? ask?.questions[0]?.text || detail : ask?.note?.trim() || ask?.title;
+  const box = useRef<HTMLDivElement>(null);
+  const fits = useFits(box, item?.id + "\n" + about + "\n" + detail);
+  const open = item !== undefined && unfolded === item.id;
+  const quick = fits && !open ? quickAnswers(ask) : undefined;
+  const toggle = item && (quick ? (
+    <Mini icon="down" label={"All answers for " + session.title} onClick={() => setUnfolded(item.id)} />
+  ) : (
+    <button type="button" className={open ? "line" : "solid"} aria-expanded={open} aria-label={(open ? "Fold " : question ? "Answer " : "Review ") + session.title} onClick={() => setUnfolded(open ? "" : item.id)}>
+      {open ? "Fold" : question ? "Answer" : "Review"}
+    </button>
+  ));
   return (
-    <>
-      {item?.ask ? (
-        <Viewing.Provider value={viewing}>
+    <Viewing.Provider value={viewing}>
+      <Row
+        fold={fold}
+        session={session}
+        asks
+        line={
+          <div ref={box} className="asked" hidden={open}>
+            <p data-whole title={about}>
+              {about || told(stateOf(session), session, "")}
+            </p>
+            {ask && !question && detail && <code data-whole>{detail}</code>}
+          </div>
+        }
+        buttons={
+          <>
+            {toggle ?? <Open session={session} />}
+            {quick && item && <Quick key={item.id} item={item} yes={quick.yes} no={quick.no} tell={setFailed} />}
+          </>
+        }
+      >
+        {open && ask && (
           <div className="chat">
             <div className="ask">
-              <AskCard key={item.id} item={item} ask={item.ask} />
+              <AskCard key={item.id} item={item} ask={ask} />
             </div>
           </div>
-        </Viewing.Provider>
-      ) : (
-        <p>{told(stateOf(session), session, "")}</p>
-      )}
-      {(refusal.text || trouble) && (
-        <p className="problem" role="alert">
-          {capital(refusal.text || trouble)}
-        </p>
-      )}
-    </>
-  );
-}
-
-function Card({ s, session, now, children }: { s: State; session: Session; now: number; children?: ReactNode }) {
-  const asks = needsYou(session);
-  const parent = s.sessions.find((one) => one.id === session.parent);
-  const branch = session.branch || s.repos[session.workspace]?.branch;
-  const meta = [s.workspaces.find((one) => one.id === session.workspace)?.name, branch, parent && "for " + parent.title].filter(Boolean).join(" · ");
-  return (
-    <article className={asks ? "card homecard asks" : "card homecard"}>
-      <header>
-        <Agent provider={session.provider} />
-        <h3>
-          <button type="button" className={asks ? "title" : "title whole"} title={session.title} onClick={() => actions.pick(session)}>
-            {session.title}
-          </button>
-        </h3>
-        <StatusMark state={stateOf(session)} word />
-        <time>{since(session.changedMs, now)}</time>
-      </header>
-      {children}
-      <footer>
-        <small title={meta}>{meta}</small>
-        {asks && (
-          <button type="button" className="line" aria-label={"Open " + session.title} onClick={() => actions.pick(session)}>
-            Open
-          </button>
         )}
-      </footer>
-    </article>
+        <Problem text={failed || refusal.text || trouble} />
+      </Row>
+    </Viewing.Provider>
   );
 }
 
-function Column({ name, tone, count, children }: { name: string; tone: string; count: number; children: ReactNode }) {
+function Group({ name, tone, count, children }: { name: string; tone: string; count: number; children: ReactNode }) {
   if (count === 0) return null;
   return (
-    <section className="homecol" aria-label={name}>
+    <section className="homegroup" aria-label={name}>
       <h2 className={tone}>
         {name} <span>{count}</span>
       </h2>
       {children}
     </section>
   );
+}
+
+// foldHelpers puts each session at rest that another one started under the session the work began
+// with, as long as that one is listed. A helper that works or waits keeps a row of its own.
+function foldHelpers(sessions: Session[], atRest: (one: Session) => boolean): Map<string, Session[]> {
+  const byID = new Map(sessions.map((one) => [one.id, one]));
+  const helpers = new Map<string, Session[]>();
+  for (const one of sessions) {
+    if (!atRest(one)) continue;
+    let top = one;
+    const seen = new Set([one.id]);
+    for (let next = byID.get(top.parent); next && !seen.has(next.id); next = byID.get(top.parent)) {
+      seen.add(next.id);
+      top = next;
+    }
+    if (top !== one) helpers.set(top.id, [...(helpers.get(top.id) ?? []), one]);
+  }
+  return helpers;
 }
 
 export function Home({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
@@ -230,8 +364,18 @@ export function Home({ s, open }: { s: State; open: (dialog: Dialog) => void }) 
   // Whoever has waited longest comes first.
   const waiting = sessions.filter(needsYou).sort((a, b) => a.changedMs - b.changedMs);
   const busy = sessions.filter((one) => working.includes(stateOf(one))).sort((a, b) => b.usedMs - a.usedMs);
-  const bad = (one: Session) => (["failed", "lost"].includes(stateOf(one)) ? 0 : 1);
-  const resting = sessions.filter((one) => !waiting.includes(one) && !busy.includes(one)).sort((a, b) => bad(a) - bad(b) || b.changedMs - a.changedMs);
+  const order = (a: Session, b: Session) => Number(ended(b)) - Number(ended(a)) || b.changedMs - a.changedMs;
+  const atRest = sessions.filter((one) => !waiting.includes(one) && !busy.includes(one)).sort(order);
+  const helpers = foldHelpers(sessions, (one) => atRest.includes(one));
+  for (const list of helpers.values()) list.sort(order);
+  const folded = new Set([...helpers.values()].flat());
+  const resting = atRest.filter((one) => !folded.has(one));
+  const fresh = new Set(news(s).map((one) => one.id));
+  const some = fresh.size > 0;
+  const unseen = s.away !== null && !s.away.seen;
+  useEffect(() => {
+    if (some && unseen) actions.sawNews();
+  }, [some, unseen]);
   if (sessions.length === 0) {
     const none = s.workspaces.length === 0;
     return (
@@ -248,44 +392,51 @@ export function Home({ s, open }: { s: State; open: (dialog: Dialog) => void }) 
   }
   const need = waiting.length === 0 ? "Nothing needs you" : waiting.length + (waiting.length === 1 ? " needs you" : " need you");
   const others = [busy.length > 0 && busy.length + " working", resting.length > 0 && resting.length + " at rest"].filter(Boolean).join(", ");
-  const rest = all ? resting : resting.slice(0, SHOWN);
+  const isFresh = (one: Session) => fresh.has(one.id) || (helpers.get(one.id) ?? []).some((helper) => fresh.has(helper.id));
+  const rest = resting.filter((one, i) => all || i < SHOWN || isFresh(one));
+  const fold: Fold = { s, now, helpers, fresh };
   return (
     <main>
       <div className="page home">
-        <h1>
-          {need}
-          {others && <span>, {others}</span>}
-        </h1>
-        <News s={s} now={now} />
-        <div className="homecols">
-          <Column name="Waiting on you" tone="amber" count={waiting.length}>
-            {waiting.map((session) => (
-              <Card key={session.id} s={s} session={session} now={now}>
-                <Asked s={s} session={session} />
-              </Card>
-            ))}
-          </Column>
-          <Column name="Working" tone="green" count={busy.length}>
-            {busy.map((session) => (
-              <Card key={session.id} s={s} session={session} now={now} />
-            ))}
-          </Column>
-          <Column name="At rest" tone="muted" count={resting.length}>
-            {rest.map((session) => {
-              const text = told(stateOf(session), session, s.recaps[session.id]?.said ?? "");
-              return (
-                <Card key={session.id} s={s} session={session} now={now}>
-                  {text && <p className="said">{text}</p>}
-                </Card>
-              );
-            })}
-            {resting.length > rest.length && (
-              <button type="button" className="line" onClick={() => setAll(true)}>
-                Show {resting.length - rest.length} more
-              </button>
+        <h1>{need}</h1>
+        {(others || some) && (
+          <p className="sum">
+            {others && <span>{others}</span>}
+            {some && s.away && (
+              <span className="away">
+                {fresh.size} new since you left {since(s.away.sinceMs, now)} ago
+                <Mini icon="x" label="Clear what is new" onClick={actions.clearNews} />
+              </span>
             )}
-          </Column>
-        </div>
+          </p>
+        )}
+        <Group name="Waiting on you" tone="amber" count={waiting.length}>
+          <ul className="homerows asks">
+            {waiting.map((session) => (
+              <WaitingRow key={session.id} fold={fold} session={session} />
+            ))}
+          </ul>
+        </Group>
+        <Group name="Working" tone="green" count={busy.length}>
+          <ul className="homerows">
+            {busy.map((session) => {
+              const place = s.workspaces.find((one) => one.id === session.workspace)?.name;
+              return <Row key={session.id} fold={fold} session={session} line={<p className="said">{(stateOf(session) === "starting" ? "Starting" : "Working") + (place ? " in " + place : "")}</p>} buttons={<Open session={session} />} />;
+            })}
+          </ul>
+        </Group>
+        <Group name="At rest" tone="muted" count={resting.length}>
+          <ul className="homerows">
+            {rest.map((session) => (
+              <RestingRow key={session.id} fold={fold} session={session} />
+            ))}
+          </ul>
+          {resting.length > rest.length && (
+            <button type="button" className="line" onClick={() => setAll(true)}>
+              Show {resting.length - rest.length} more
+            </button>
+          )}
+        </Group>
       </div>
     </main>
   );
