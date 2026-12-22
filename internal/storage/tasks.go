@@ -617,10 +617,11 @@ var outcomes = map[ReportKind]TaskState{
 // other. It reports whether anything was stored.
 //
 // An attempt has at most one inbox item of each kind, so a repeated report
-// changes nothing and is not an error. A new question from the same attempt
-// takes the place of its earlier one, and is unread and listed again. A report from an
-// attempt the task has moved on from is refused with ErrStale, and one that
-// would follow the task's outcome with ErrClosed.
+// changes nothing and is not an error. A new question from the same attempt,
+// or the same one again after an answer, takes the place of its earlier one,
+// and is unread and listed again. A report from an attempt the task has moved
+// on from is refused with ErrStale, and one that would follow the task's
+// outcome with ErrClosed.
 func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, bool, error) {
 	next, ok := outcomes[r.Kind]
 	if !ok {
@@ -658,7 +659,7 @@ func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return InboxItem{}, false, fmt.Errorf("storage: report: %w", err)
 	}
-	if err == nil && (r.Kind != Question || earlier.Text == r.Text) {
+	if err == nil && (r.Kind != Question || (earlier.Text == r.Text && state == TaskAwaitingInput)) {
 		return earlier, false, nil
 	}
 	if state == TaskCompleted || state == TaskFailed {

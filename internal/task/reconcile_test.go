@@ -113,3 +113,40 @@ func TestReconcileExitsRecordsKilledWorkerAndAvoidsFalseAlarms(t *testing.T) {
 		t.Fatalf("normal completion created false alarm: n=%d err=%v", n, err)
 	}
 }
+
+// A worker that was answered is at work again, so its crash is noticed.
+func TestACrashAfterAnAnswerIsNoticed(t *testing.T) {
+	ctx := context.Background()
+	b := newBench(t, ctx)
+	made, err := b.tasks.Delegate(ctx, Request{Parent: b.parent.ID, Provider: "claude", Text: "Port the parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := b.store.Attempt(ctx, made.Attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.tasks.Block(ctx, Worker{Session: attempt.Session, Task: made.ID, Attempt: attempt.ID}, "Which dialect?"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.store.Record(ctx, attempt.Session, events.Event{Kind: events.PromptSubmitted, Provider: "claude", Session: "conv-1", Turn: "t-2", Digest: "t-2"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	live, err := b.client.List(ctx, map[string]string{terminal.LabelSession: attempt.Session})
+	if err != nil || len(live) != 1 {
+		t.Fatalf("the worker runs %d programs, %v; want 1", len(live), err)
+	}
+	if _, err := b.client.Kill(ctx, live[0].Address); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got, err := b.client.Get(ctx, live[0].Address); err == nil && !got.Live() {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if n, err := b.tasks.ReconcileExits(ctx); err != nil || n != 1 {
+		t.Errorf("the crash was recorded %d times, %v; want once", n, err)
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 var taskTime = time.UnixMilli(1_797_165_000_000)
@@ -268,6 +270,48 @@ func TestAQuestionCanBeFollowedByAnotherAndByTheResult(t *testing.T) {
 	if task, err := s.Task(ctx, "task-1"); err != nil || task.State != TaskCompleted {
 		t.Errorf("task = %+v, %v; want it completed", task, err)
 	}
+}
+
+func TestAnAnsweredWorkerIsAtWorkAgain(t *testing.T) {
+	ctx := context.Background()
+	s, _ := delegated(t, filepath.Join(t.TempDir(), "relay.db"), "")
+	state := func(want TaskState) {
+		t.Helper()
+		if task, err := s.Task(ctx, "task-1"); err != nil || task.State != want {
+			t.Errorf("the task is %s, %v; want %s", task.State, err, want)
+		}
+	}
+	say := func(session string, kind events.Kind, turn string) {
+		t.Helper()
+		if _, err := s.Record(ctx, session, events.Event{Kind: kind, Provider: "codex", Session: "conv-" + session, Turn: turn, Digest: string(kind) + turn}, taskTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AttemptStarted(ctx, "attempt-1"); err != nil {
+		t.Fatal(err)
+	}
+	say("worker-1", events.PromptSubmitted, "turn-1")
+	asked, _ := report(t, s, Question, "Which parser?")
+	// Only a message to the worker answers it.
+	say("worker-1", events.TurnEnded, "turn-1")
+	say("parent", events.PromptSubmitted, "turn-1")
+	state(TaskAwaitingInput)
+	say("worker-1", events.PromptSubmitted, "turn-2")
+	state(TaskRunning)
+
+	// The same question after an answer is a new one. This time the answer
+	// is sent into the turn that asked.
+	if again, stored := report(t, s, Question, "Which parser?"); !stored || again.ID != asked.ID {
+		t.Errorf("the question again = %+v, stored %v; want it asked anew", again, stored)
+	}
+	state(TaskAwaitingInput)
+	say("worker-1", events.PromptSubmitted, "turn-2")
+	state(TaskRunning)
+
+	// A message after the outcome changes nothing.
+	report(t, s, Result, "Both parsers pass.")
+	say("worker-1", events.PromptSubmitted, "turn-3")
+	state(TaskCompleted)
 }
 
 func TestInboxItemsAreReadOnce(t *testing.T) {
