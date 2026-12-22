@@ -58,16 +58,14 @@ func (e *Engine) now() time.Time {
 }
 
 // Settle hands work on from providers that are down to their last 5%,
-// brings it back once their limit has verifiably refilled, has each
-// finished feature reviewed and its findings sent back, and moves failed
-// work to the next list. What it could not do, it returns, after trying
+// brings it back once their limit has verifiably refilled, tells sessions
+// what the checks before their push found, and moves failed work to the next
+// list. What it could not do, it returns, after trying
 // everything else.
 func (e *Engine) Settle(ctx context.Context) error {
 	return errors.Join(
 		e.handOff(ctx),
 		e.bringBack(ctx),
-		e.review(ctx),
-		e.gateMainSessions(ctx),
 		e.readGates(ctx),
 		e.deliverToParent(ctx),
 		e.moveUp(ctx),
@@ -389,8 +387,8 @@ func (e *Engine) moveUp(ctx context.Context) error {
 			continue
 		}
 		name, _, _ := strings.Cut(task.Text, "\n")
-		after, moved, err := After(Work{Role: Role(routed.Role), MovedUp: routed.MovedUp}, CannotFinish)
-		if errors.Is(err, ErrStillFails) || (err == nil && !moved) {
+		after, err := After(Work{Role: Role(routed.Role), MovedUp: routed.MovedUp})
+		if errors.Is(err, ErrStillFails) {
 			text := fmt.Sprintf("%q still fails after moving up to the Hard list. Relay stopped and left it in the Inbox", name)
 			if err := e.Store.LogStep(ctx, storage.Step{Workspace: workspace.ID, Kind: "stop", Text: text, At: e.now()}); err != nil {
 				problems = append(problems, err)

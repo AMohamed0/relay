@@ -133,38 +133,21 @@ func TestPickStopsWhenEveryModelIsBlocked(t *testing.T) {
 	}
 }
 
-func TestWorkMovesBetweenListsOnPlainSignalsOnly(t *testing.T) {
+func TestWorkMovesBetweenListsOnlyWhenItCannotBeFinished(t *testing.T) {
 	// A feature whose implementer says it cannot finish moves up, once.
-	work, moved, err := After(Work{Role: Feature}, CannotFinish)
-	if err != nil || !moved || work.Role != Hard || !work.MovedUp {
-		t.Fatalf("after cannot-finish: %+v, %v, %v", work, moved, err)
+	work, err := After(Work{Role: Feature})
+	if err != nil || work.Role != Hard || !work.MovedUp {
+		t.Fatalf("a feature that cannot be finished: %+v, %v", work, err)
 	}
-	if _, _, err := After(work, CannotFinish); !errors.Is(err, ErrStillFails) {
+	if _, err := After(work); !errors.Is(err, ErrStillFails) {
 		t.Errorf("failing again on the Hard list: %v, want a stop", err)
 	}
-	// One failed review sends the findings back. The second moves the feature up.
-	work, moved, err = After(Work{Role: Feature}, FailedReview)
-	if err != nil || moved || work.Role != Feature || work.FailedReviews != 1 {
-		t.Fatalf("after one failed review: %+v, %v, %v", work, moved, err)
-	}
-	work, moved, err = After(work, FailedReview)
-	if err != nil || !moved || work.Role != Hard || work.FailedReviews != 0 {
-		t.Fatalf("after two failed reviews: %+v, %v, %v", work, moved, err)
-	}
-	// On the Hard list the count starts again, and two more failures stop the work.
-	work, moved, err = After(work, FailedReview)
-	if err != nil || moved {
-		t.Fatalf("a first failed review on the Hard list: %+v, %v, %v", work, moved, err)
-	}
-	if _, _, err := After(work, FailedReview); !errors.Is(err, ErrStillFails) {
-		t.Errorf("a second failed review on the Hard list: %v, want a stop", err)
-	}
 	// Quick work that is not easy becomes an ordinary feature, which can still move up.
-	work, moved, err = After(Work{Role: Quick}, CannotFinish)
-	if err != nil || !moved || work.Role != Feature || work.MovedUp {
-		t.Fatalf("quick work that was not easy: %+v, %v, %v", work, moved, err)
+	work, err = After(Work{Role: Quick})
+	if err != nil || work.Role != Feature || work.MovedUp {
+		t.Fatalf("quick work that was not easy: %+v, %v", work, err)
 	}
-	if _, _, err := After(Work{Role: Review}, FailedReview); !errors.Is(err, ErrUnlisted) {
+	if _, err := After(Work{Role: Review}); !errors.Is(err, ErrUnlisted) {
 		t.Errorf("a review does not move between lists: %v", err)
 	}
 }

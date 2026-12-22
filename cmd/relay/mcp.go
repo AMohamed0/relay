@@ -157,6 +157,21 @@ func (b *cliMCPBackend) Delegate(ctx context.Context, args mcpserver.DelegateArg
 	return fmt.Sprintf("Delegated task %s to %s. Results will arrive automatically when ready.", made.ID, made.Provider), nil
 }
 
+func (b *cliMCPBackend) BeforePush(ctx context.Context) (string, error) {
+	if b.sessionID == "" || b.socket == "" {
+		return "", errors.New("ask from inside a session Relay started: RELAY_SESSION and RELAY_SOCKET are not set")
+	}
+	store, tasks, err := b.openTasks(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer store.Close()
+	engine := &autopilot.Engine{Store: store, Router: &autopilot.Router{Store: store, Tasks: tasks}, Socket: b.socket}
+	out, err := engine.BeforePush(ctx, b.sessionID)
+	notify.Send(os.Getenv("RELAY_NOTIFY"), notify.Inbox)
+	return out, err
+}
+
 func (b *cliMCPBackend) Inbox(ctx context.Context, args mcpserver.InboxArgs) (string, error) {
 	database, err := storage.DefaultPath()
 	if err != nil {

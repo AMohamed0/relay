@@ -157,13 +157,13 @@ export function message(error: unknown): string {
   return text.replace(/^(Error: )+/, "");
 }
 
-// byRecent orders sessions by most recent activity first, then newest created,
-// then ID so ties never jump around.
+// byRecent orders sessions by when the person last used them, then newest
+// created, then ID. What a session does by itself never moves it.
 export function byRecent(a: Session, b: Session): number {
-  return b.changedMs - a.changedMs || b.createdMs - a.createdMs || a.id.localeCompare(b.id);
+  return b.usedMs - a.usedMs || b.createdMs - a.createdMs || a.id.localeCompare(b.id);
 }
 
-// Open sessions are the ones the person has not ended, most recently updated first.
+// Open sessions are the ones the person has not ended, most recently used first.
 export function sessionsIn(s: State, workspace: string): Session[] {
   return s.sessions.filter((one) => one.workspace === workspace && !one.ended).sort(byRecent);
 }

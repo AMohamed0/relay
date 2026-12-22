@@ -10,15 +10,15 @@ import type { State } from "./state";
 // Only what Relay does today is listed.
 const may = [
   "Give sessions Relay's built-in MCP tools so Claude Code, Codex and Antigravity can delegate work, ask for reviews, or run security checks on other harnesses",
-  "Start a delegation a session asks for, without waiting for your yes. One that names its provider goes there as asked, and is not routed or reviewed",
+  "Start a delegation a session asks for, without waiting for your yes. One that names its provider goes there as asked, and is not routed",
   "Give one feature to one model: the first on the list with room",
   "Let that model use its own helpers inside the feature",
   "Send easy, clearly defined work to the Quick list, at medium thinking",
   "Send very difficult, time-consuming work to the Hard list",
-  "Have each finished feature reviewed by a model that did not write it, checking any acceptance criteria",
-  "Run cross-model reviews on meaningful main-session edits and security audits on sensitive diffs (auth, SQL, shell, crypto, permissions, network)",
-  "Deliver completed worker reports and review/security findings back to the parent session when at rest, twice at most",
-  "Move a feature up to the Hard list once, when its model cannot finish it or it fails review twice",
+  "Right before a session pushes, have a model that did not write the change review it when it is large, and audit it when it touches sign-in, secrets, permissions or running programs",
+  "Run those checks without a question to you: their provider's own automatic mode decides what they may run",
+  "Deliver completed worker reports and the outcome of each check back to the session when at rest",
+  "Move a feature up to the Hard list once, when its model cannot finish it",
   "Hand off at 5% of the limit in charge, from a checkpoint of the work as it stands",
   "Bring work back once a fresh reading shows the limit has reset, with more than 10% left",
 ];
@@ -28,7 +28,7 @@ const stops = [
   "Every listed model for a role out of allowance: the work stays where it is",
   "More than 3 moves of one piece of work, handoffs and returns together",
   "A task that still fails after moving up to the Hard list",
-  "A review that cannot be done, or that asks you a question",
+  "A check that cannot be done: the session asks you before it pushes",
   "A reset no fresh reading has shown. The clock alone brings nothing back",
   "A limit for one group of models. You review that return",
   "Merging, pushing and deleting. Relay does none of them. What a worker may do is its own provider's mode to decide",
@@ -154,11 +154,11 @@ export function Autopilot({ s }: { s: State }) {
             </section>
             <section className="card">
               <h3>
-                Automatic gates<small>{on ? "active for " + workspace?.name : "turns on with Autopilot"}</small>
+                Checks before a push<small>{on ? "active for " + workspace?.name : "turns on with Autopilot"}</small>
               </h3>
               <div className="gate">
-                <b>Auto-review main edits</b>
-                <span className="seg" role="group" aria-label="Auto-review main edits">
+                <b>Review</b>
+                <span className="seg" role="group" aria-label="Review before a push">
                   <button type="button" className={autoReview ? "chosen" : undefined} aria-pressed={autoReview} disabled={!workspace || !on} onClick={() => void setGates(true, autoSecurity)}>
                     On
                   </button>
@@ -166,11 +166,11 @@ export function Autopilot({ s }: { s: State }) {
                     Off
                   </button>
                 </span>
-                <small>Cross-model review when a main session finishes a turn with 2+ code files or 25+ changed lines.</small>
+                <small>Another model reviews a change of 200 lines or more, tests not counted. Once, and again only after 200 more.</small>
               </div>
               <div className="gate">
-                <b>Auto-security checks</b>
-                <span className="seg" role="group" aria-label="Auto-security checks">
+                <b>Security audit</b>
+                <span className="seg" role="group" aria-label="Security audit before a push">
                   <button type="button" className={autoSecurity ? "chosen" : undefined} aria-pressed={autoSecurity} disabled={!workspace || !on} onClick={() => void setGates(autoReview, true)}>
                     On
                   </button>
@@ -178,7 +178,7 @@ export function Autopilot({ s }: { s: State }) {
                     Off
                   </button>
                 </span>
-                <small>Cross-model OWASP audit when changes touch auth, SQL, shell/exec, crypto, permissions, or network code.</small>
+                <small>Another model audits a change of 50 lines or more that touches sign-in, secrets, permissions or running programs, and reports only high and medium risks. Once, and again only after 50 more.</small>
               </div>
             </section>
             <section className="card">

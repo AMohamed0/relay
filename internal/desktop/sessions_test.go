@@ -700,6 +700,12 @@ func TestSessionChangedMsTracksMessagesAndEvents(t *testing.T) {
 		t.Fatalf("ChangedMs with stored event = %d, want %d", got.ChangedMs, eventAt.UnixMilli())
 	}
 
+	// What it did by itself does not count as the person using it, so it
+	// does not move the session in the list.
+	if got.UsedMs != created.UnixMilli() {
+		t.Fatalf("UsedMs after an event = %d, want %d", got.UsedMs, created.UnixMilli())
+	}
+
 	// Messaging a session in chat immediately advances ChangedMs and emits SessionChanged.
 	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Active chat", Mode: "manual"})
 	if err != nil {
@@ -722,6 +728,9 @@ func TestSessionChangedMsTracksMessagesAndEvents(t *testing.T) {
 	stored, err := b.backend.Store.Session(ctx, started.ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if stored.Updated.UnixMilli() != updated.UsedMs {
+		t.Errorf("stored Updated = %d, emitted UsedMs = %d", stored.Updated.UnixMilli(), updated.UsedMs)
 	}
 	if stored.Updated.UnixMilli() != updated.ChangedMs {
 		t.Errorf("stored Updated = %d, emitted ChangedMs = %d", stored.Updated.UnixMilli(), updated.ChangedMs)

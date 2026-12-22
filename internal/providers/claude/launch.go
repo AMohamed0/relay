@@ -58,7 +58,23 @@ type Launch struct {
 	// AppendSystemPrompt appends session-scoped instructions via
 	// --append-system-prompt without touching user settings or CLAUDE.md.
 	AppendSystemPrompt string
+	// Unattended starts a session nobody watches, which only reads: in
+	// Claude Code's auto mode, whatever Mode says, without its tools for
+	// changing files, with no MCP server but Relay's own, and with Claude
+	// Code itself refusing what it would otherwise ask.
+	Unattended bool
 }
+
+// denied are the tools and commands an unattended session goes without. Claude
+// Code 2.1.354 matches a command rule against the text as typed, so a commit or
+// push in another folder needs a rule of its own. Git written some other way is
+// left to auto mode's own check.
+var denied = strings.Join([]string{
+	"Edit", "Write", "NotebookEdit",
+	"Bash(git commit:*)", "Bash(git push:*)",
+	"Bash(git -C * commit)", "Bash(git -C * commit *)",
+	"Bash(git -C * push)", "Bash(git -C * push *)",
+}, ",")
 
 // efforts are the thinking levels Claude Code accepts.
 var efforts = []string{"low", "medium", "high", "xhigh", "max"}
@@ -76,13 +92,20 @@ func (l Launch) ChatArgv() ([]string, error) {
 	if !slices.Contains(modes, l.Mode) && !Open(l.Mode) {
 		return nil, errors.New("claude: launch needs a permission mode Relay supports")
 	}
+	mode := l.Mode
+	if l.Unattended {
+		mode = "auto"
+	}
 	argv := []string{l.Executable, "--print", "--verbose",
 		"--input-format", "stream-json", "--output-format", "stream-json",
 		"--include-partial-messages", "--replay-user-messages",
 		// The lines its terminal shows for hooks, subagent text, and the prompt it suggests next.
 		"--include-hook-events", "--prompt-suggestions", "--forward-subagent-text",
 		"--permission-prompt-tool", "stdio", allowSkippingFlag,
-		"--settings", l.Settings, "--permission-mode", l.Mode}
+		"--settings", l.Settings, "--permission-mode", mode}
+	if l.Unattended {
+		argv = append(argv, "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", denied)
+	}
 	for _, dir := range l.AddDirs {
 		if !filepath.IsAbs(dir) {
 			return nil, errors.New("claude: --add-dir paths must be absolute")

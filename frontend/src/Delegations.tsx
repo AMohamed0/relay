@@ -7,11 +7,12 @@ import { RelayInboxChanged } from "../bindings/events";
 import { Tasks } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import type { IconName } from "./icons";
-import { actions, message } from "./state";
+import { actions, byRecent, message } from "./state";
 import type { Session, State, Task } from "./state";
 
 // nested puts each worker straight after the session that delegated to it,
-// ordering top-level sessions by the newest activity in each group.
+// ordering top-level sessions by when the person last used them. Workers
+// come newest first, and never move their parent.
 // A worker whose parent has been ended stands on its own.
 export function nested(rows: Session[]): { session: Session; child: boolean }[] {
   const shown = new Set(rows.map((one) => one.id));
@@ -19,13 +20,12 @@ export function nested(rows: Session[]): { session: Session; child: boolean }[] 
   const groups = rows
     .filter((one) => !own(one))
     .map((top) => {
-      const children = rows.filter((one) => one.parent === top.id);
-      const latest = children.reduce((max, one) => Math.max(max, one.changedMs), top.changedMs);
-      return { top, children, latest };
+      const children = rows.filter((one) => one.parent === top.id).sort((a, b) => b.createdMs - a.createdMs || a.id.localeCompare(b.id));
+      return { top, children };
     });
   // Pinned sessions come first, in the order they were pinned.
   const pinned = (one: Session) => (one.pinnedMs > 0 ? one.pinnedMs : Infinity);
-  groups.sort((a, b) => pinned(a.top) - pinned(b.top) || b.latest - a.latest || b.top.createdMs - a.top.createdMs || a.top.id.localeCompare(b.top.id));
+  groups.sort((a, b) => pinned(a.top) - pinned(b.top) || byRecent(a.top, b.top));
   return groups.flatMap(({ top, children }) => [{ session: top, child: false }, ...children.map((session) => ({ session, child: true }))]);
 }
 
