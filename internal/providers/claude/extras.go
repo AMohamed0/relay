@@ -206,9 +206,17 @@ func (c *Chat) backgrounded(line []byte) {
 		return
 	}
 	c.mu.Lock()
-	c.background = m.Tasks
+	over := slices.ContainsFunc(c.background, func(was backgroundTask) bool {
+		return !slices.ContainsFunc(m.Tasks, func(t backgroundTask) bool { return t.ID == was.ID })
+	})
+	c.background, c.reporting = m.Tasks, c.reporting || over
+	// The first list, told as Claude Code starts, is empty and says nothing new.
+	news := c.resting && (over || len(m.Tasks) > 0)
 	c.mu.Unlock()
 	c.publishAround()
+	if news {
+		c.rest()
+	}
 }
 
 // extraAnswer reads what Claude Code answered for one of the drawn commands.

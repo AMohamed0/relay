@@ -120,6 +120,14 @@ func host(ctx context.Context, args []string) error {
 				}
 			}
 		},
+		Background: func(running bool) {
+			// A failure leaves the session shown as finished, as its turn is.
+			if err := store.SetSessionBackground(context.WithoutCancel(ctx), session, running); err != nil {
+				fmt.Fprintln(os.Stderr, "relay host:", err)
+				return
+			}
+			notify.Send(told, session)
+		},
 		Record: func(e events.Event) {
 			// Stored, the ID is given back to the provider when the session is resumed.
 			if !events.SafeID(e.Session) {

@@ -369,6 +369,9 @@ var migrations = []string{
 	`ALTER TABLE events ADD COLUMN input_before INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE events ADD COLUMN output_before INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE events ADD COLUMN cost_before REAL NOT NULL DEFAULT 0;`,
+	// Whether something a session's last turn started still ran when the turn
+	// was done, so the session has not finished.
+	`ALTER TABLE sessions ADD COLUMN background INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

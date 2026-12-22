@@ -138,7 +138,10 @@ func sessionState(s desktop.Session) string {
 	case "blocked":
 		return "blocked:" + s.Kind
 	case "done":
-		return "done"
+		// A turn that left something running has not finished the work.
+		if !s.Background {
+			return "done"
+		}
 	}
 	return ""
 }

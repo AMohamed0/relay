@@ -95,8 +95,11 @@ type Chat struct {
 	questions map[string]string
 	// exports are the file names asked for, in the order /export was given.
 	exports []string
-	// background are the tasks Claude Code runs in the background.
+	// background are the tasks Claude Code runs in the background, and
+	// reporting means one of them ended and no turn has begun since to use
+	// its outcome.
 	background []backgroundTask
+	reporting  bool
 	// extraDirs are additional working directories added via /add-dir.
 	extraDirs []string
 	// statusItems configures which footer items are shown around the box.
@@ -548,6 +551,9 @@ func (c *Chat) read(conversation string, line []byte) {
 				if m.Subtype == "init" && m.Parent == "" && said.Agents != nil {
 					c.setAgents(said.Agents)
 				}
+				if m.Subtype == "init" && m.Parent == "" {
+					c.woken()
+				}
 				c.moded(said.Mode)
 				if said.Status != nil && *said.Status == "compacting" {
 					c.compacting("compacting", line)
@@ -996,7 +1002,35 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Lock()
 	c.resting = true
 	c.mu.Unlock()
-	c.to.State(chat.State{Status: chat.StatusDone})
+	c.rest()
+}
+
+// rest says a turn is done, and whether something it started still runs. A
+// task that ended during the turn may be about to begin another, so the
+// host is told of it as running first and then as over.
+func (c *Chat) rest() {
+	c.mu.Lock()
+	running, reporting := len(c.background) > 0, c.reporting
+	c.mu.Unlock()
+	if running || reporting {
+		c.to.State(chat.State{Status: chat.StatusDone, Background: true})
+	}
+	if !running {
+		c.to.State(chat.State{Status: chat.StatusDone})
+	}
+}
+
+// woken says Claude Code has begun the turn it takes by itself once a
+// background task has ended. It names its mode at the start of every turn,
+// before it replies.
+func (c *Chat) woken() {
+	c.mu.Lock()
+	own := c.resting && c.reporting
+	c.reporting = false
+	c.mu.Unlock()
+	if own {
+		c.busy()
+	}
 }
 
 // busy says Claude Code is in a turn.

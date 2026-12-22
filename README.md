@@ -90,7 +90,7 @@ Every session shows one state. It comes from the provider's own reports, never f
 
 | When | States | Meaning |
 |---|---|---|
-| **Running** | Starting, Ready, Working, Complete | The provider is starting up, waiting for a message, in a turn, or has finished one. A worker shows **Delegated** while it works. |
+| **Running** | Starting, Ready, Working, Complete | The provider is starting up, waiting for a message, working, or has finished. A session stays Working while a subagent or a background command it started still runs. A worker shows **Delegated** while it works. |
 | **Waiting on you** | Needs approval, Needs input | The provider asked before running something, or asked you a question. Answer in the conversation. |
 | **Set aside** | Parked | Its work was handed to another session. It comes back with a return. |
 | **Ended** | Exited, Stopped, Error | The program quit, ended unexpectedly, or reported an error. Resume or restart it. |

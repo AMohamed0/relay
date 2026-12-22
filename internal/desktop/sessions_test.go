@@ -736,3 +736,17 @@ func TestSessionChangedMsTracksMessagesAndEvents(t *testing.T) {
 		t.Errorf("stored Updated = %d, emitted ChangedMs = %d", stored.Updated.UnixMilli(), updated.ChangedMs)
 	}
 }
+
+func TestASessionWithSomethingStillRunningHasNotFinished(t *testing.T) {
+	n := storage.Session{ID: "s", Background: true}
+	at := func(state, status string) bool {
+		return picture(n, &terminal.Terminal{State: state, Status: &terminal.Status{State: status}}).Background
+	}
+	if !at(terminal.StateLive, "done") {
+		t.Error("a done turn that left something running reads as finished")
+	}
+	// What the last turn left running says nothing once another has begun, or once the program has gone.
+	if at(terminal.StateLive, "working") || at(terminal.StateLive, "idle") || at(terminal.StateFinished, "done") {
+		t.Error("a session is called busy in the background by what an earlier turn left")
+	}
+}

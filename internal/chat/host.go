@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,15 @@ type Host struct {
 	Record      func(events.Event)
 	ActiveModel func(string)
 	Limits      func([]usage.Reading)
+	// Background is told, each time a turn is done, whether something it
+	// started still runs. It is told before the core hears of the turn's end,
+	// so that nobody takes the session for finished in between. Nil means
+	// nobody is told.
+	Background func(bool)
+	// Settle is how long the last thing left running may be over before the
+	// session counts as finished: a provider usually begins a turn of its own
+	// to use the outcome, and says so a moment later. Zero means settleTime.
+	Settle time.Duration
 	// Catalogue stores the models the provider's tool said it offers. Nil
 	// means they are not kept.
 	Catalogue func(models.List)
@@ -62,7 +72,14 @@ type Host struct {
 	// which rested says it has been.
 	opening []Item
 	rested  bool
+	// told counts the states given so far, so that a wait to call the session
+	// finished can tell whether anything was said since it began.
+	told int
 }
+
+// settleTime is how long a session at rest is still shown at work after the
+// last thing it left running is over.
+const settleTime = 3 * time.Second
 
 // listener is one connection that follows the conversation.
 type listener struct {
@@ -175,9 +192,33 @@ func (h *Host) Output(id, text string) {
 
 // State says what the provider is doing, to the listeners and to the core.
 func (h *Host) State(s State) {
+	h.mu.Lock()
+	h.told++
+	if s.Status == StatusDone && !s.Background && h.state.Status == StatusDone && h.state.Background {
+		told := h.told
+		time.AfterFunc(cmp.Or(h.Settle, settleTime), func() { h.settled(told, s) })
+		h.mu.Unlock()
+		return
+	}
+	h.became(s)
+}
+
+// settled says a session is finished, unless anything was said since the
+// wait began.
+func (h *Host) settled(told int, s State) {
+	h.mu.Lock()
+	if h.told != told {
+		h.mu.Unlock()
+		return
+	}
+	h.became(s)
+}
+
+// became tells everyone a new state. It is called with the lock held, and
+// lets it go.
+func (h *Host) became(s State) {
 	var osc string
 	var opening []Item
-	h.mu.Lock()
 	if s.Status == StatusIdle || s.Status == StatusDone {
 		opening, h.opening, h.rested = h.opening, nil, true
 	}
@@ -207,12 +248,16 @@ func (h *Host) State(s State) {
 		h.said = word
 		osc = "\x1b]7501;state=" + word + "\x1b\\"
 	}
+	// Taken before the other lock is let go, so that states are told in order.
+	h.termMu.Lock()
+	defer h.termMu.Unlock()
 	h.mu.Unlock()
+	if s.Status == StatusDone && h.Background != nil {
+		h.Background(s.Background)
+	}
 	if osc != "" {
 		// OSC 7501 is how a program tells Relay's core its own status.
-		h.termMu.Lock()
 		_, _ = io.WriteString(h.Terminal, osc)
-		h.termMu.Unlock()
 	}
 }
 

@@ -32,6 +32,12 @@ func TestAlertsTellOnlyNewsAndOnlyOnceNotificationsStarted(t *testing.T) {
 	if state, tell := a.news(asking); !tell || state != "blocked:permission" {
 		t.Errorf("a session that came to need approval: %q, %v", state, tell)
 	}
+	if _, tell := a.news(desktop.Session{ID: "s", Status: "done", Background: true}); tell {
+		t.Error("told that a session finished while something it started still ran")
+	}
+	if state, tell := a.news(desktop.Session{ID: "s", Status: "done"}); !tell || state != "done" {
+		t.Errorf("a session that finished once nothing ran: %q, %v", state, tell)
+	}
 	a.focused.Store(true)
 	a.news(working)
 	if _, tell := a.news(desktop.Session{ID: "s", Status: "done"}); tell {

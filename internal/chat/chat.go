@@ -247,6 +247,10 @@ type State struct {
 	Message string `json:"message"`
 	// SinceMs is when the provider last began working.
 	SinceMs int64 `json:"sinceMs"`
+	// Background means the turn is done and something it started still runs,
+	// such as a subagent or a shell. The provider takes a message as it does
+	// after any turn, but the session has not finished.
+	Background bool `json:"background,omitempty"`
 }
 
 // SlashCommand is advertised by a running provider. Names omit the leading slash.
