@@ -1652,6 +1652,11 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in recovery"`)
 	p.trust()
+	// The change made above is in the checkout, so the session works there. The form offers a folder of
+	// its own, already ticked, once Git has said this is a repository.
+	p.until("the choice of folder", `document.querySelector(".ownfolder input")?.checked`)
+	p.do(`document.querySelector(".ownfolder input").click()`)
+	p.until("the checkout chosen", `!document.querySelector(".ownfolder input").checked`)
 	p.do(`smoke.fill("What should Claude Code work on?", "restore the sessions"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the provider's own prompt", `smoke.screen().includes("Trust this folder?")`)
 	p.do(`smoke.answer("allow")`)
