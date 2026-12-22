@@ -8,11 +8,31 @@ import "github.com/AMohamed0/relay/internal/chat"
 // output is shown and is not sent to agy.
 func (c *Chat) Shell(command string) error {
 	c.mu.Lock()
-	ctx, gone := c.running, c.stdin == nil
-	c.mu.Unlock()
-	if gone || ctx == nil {
+	defer c.mu.Unlock()
+	if c.stdin == nil || c.running == nil {
 		return errGone
 	}
-	go chat.ShellStep(ctx, c.to, c.Dir, c.Env, command)
+	ctx, done := c.shells.Begin(c.running)
+	dir := c.Dir
+	// With no turn open the command is what the session works on, and what
+	// a stop ends.
+	c.atRest(chat.State{Status: chat.StatusWorking})
+	go func() {
+		chat.ShellStep(ctx, c.to, dir, c.Env, command)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		done()
+		if c.stdin != nil && !c.shells.Running() {
+			c.atRest(chat.State{Status: chat.StatusDone})
+		}
+	}()
 	return nil
+}
+
+// atRest says what the session is doing, unless agy itself is doing
+// something or waits for an answer. The caller holds the lock.
+func (c *Chat) atRest(s chat.State) {
+	if c.ready && c.turn == nil && len(c.asks) == 0 {
+		c.to.State(s)
+	}
 }
