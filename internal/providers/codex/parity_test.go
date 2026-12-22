@@ -24,7 +24,7 @@ func TestCodexParityCommandsAndSurfaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := sent(wrote)
-	if len(got) != 1 || !strings.Contains(got[0], `"method":"thread/fork"`) {
+	if len(got) != 1 || !strings.Contains(got[0], `"method":"thread/fork","params":{"ephemeral":true,"excludeTurns":true,"threadId":"`+threadEdit+`"}`) {
 		t.Fatalf("side fork = %q", got)
 	}
 	c.read([]byte(`{"id":1,"result":{"thread":{"id":"side-1"}}}`))

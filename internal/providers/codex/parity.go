@@ -227,7 +227,9 @@ func (c *Chat) buildTitleLocked() string {
 func (c *Chat) startSide(thread, title, prompt string) error {
 	cardID := "card:side:" + strconv.Itoa(c.next())
 	c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: "Answering…"}})
-	return c.call("thread/fork", map[string]any{"threadId": thread, "ephemeral": true}, func(raw json.RawMessage, no *refusal) {
+	// Codex keeps its threads a page at a time, and copies one of those for a
+	// side conversation only when it is not asked for the turns as well.
+	return c.call("thread/fork", map[string]any{"threadId": thread, "ephemeral": true, "excludeTurns": true}, func(raw json.RawMessage, no *refusal) {
 		var res struct {
 			Thread struct {
 				ID string `json:"id"`
