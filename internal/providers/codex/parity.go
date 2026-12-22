@@ -303,6 +303,7 @@ func (c *Chat) handleSideEvent(method, threadID, delta string, itemRaw json.RawM
 		delete(c.sides, threadID)
 		c.mu.Unlock()
 		c.to.Put(chat.Item{ID: cardID, Kind: chat.KindCard, Card: &chat.Card{Title: title, Body: body}, Done: true})
+		c.leave(threadID)
 		return true
 	}
 	c.mu.Unlock()

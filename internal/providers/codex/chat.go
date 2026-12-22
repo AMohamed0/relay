@@ -94,8 +94,9 @@ type Chat struct {
 	shown map[string]chat.Item
 	// steps are the tool items still running.
 	steps map[string]chat.Item
-	// writing marks the replies and thoughts that arrive piece by piece.
-	writing map[string]bool
+	// writing are the replies and thoughts that arrive piece by piece, each
+	// with the tool item of the helper that writes it.
+	writing map[string]string
 	// helpers are the threads of Codex's own helpers, each with the tool
 	// item that stands for it.
 	helpers map[string]string
@@ -139,6 +140,8 @@ type request struct {
 	// id is the ID Codex gave its request, as it wrote it.
 	id     json.RawMessage
 	method string
+	// thread is the thread that waits for the answer.
+	thread string
 	// wire is the decision each answer stands for, as Codex listed it, and
 	// labels how each answer reads.
 	wire   map[string]json.RawMessage
@@ -242,7 +245,7 @@ func (c *Chat) attach(to chat.Sink) {
 	c.commands.initialEffort = c.Launch.Effort
 	c.calls = map[int]func(json.RawMessage, *refusal){}
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
-	c.writing, c.helpers = map[string]bool{}, map[string]string{}
+	c.writing, c.helpers = map[string]string{}, map[string]string{}
 }
 
 // stop ends the turn Codex is in and gives it a moment to say that it did.
@@ -549,6 +552,9 @@ func (c *Chat) sendInput(input []map[string]string) error {
 	if effort != "" {
 		params["effort"] = effort
 	}
+	c.mu.Lock()
+	c.done = false
+	c.mu.Unlock()
 	err := c.call("turn/start", params, c.taken)
 	if err == nil {
 		c.resume()
@@ -582,7 +588,7 @@ func (c *Chat) enter(turn string) {
 		return
 	}
 	c.mu.Lock()
-	c.turn = turn
+	c.turn, c.done = turn, false
 	if c.over == nil {
 		c.over = make(chan struct{})
 	}
@@ -742,16 +748,26 @@ func (c *Chat) settle(ask, said string) {
 	c.publishAround()
 }
 
-// resume says what Codex is doing while a turn goes on: waiting, as long as
-// anything it asked is unanswered, and working otherwise.
+// resume says what Codex is doing: waiting, as long as anything it asked is
+// unanswered, and otherwise working, or done once the turn has ended. A
+// helper may ask, and may still work, after the turn that started it.
 func (c *Chat) resume() {
 	state := chat.State{Status: chat.StatusWorking}
 	c.mu.Lock()
+	if c.done && c.turn == "" {
+		state.Status = chat.StatusDone
+		for thread := range c.helping {
+			_, ours := c.helpers[thread]
+			state.Background = state.Background || ours
+		}
+	}
+	kind := ""
 	for _, item := range c.shown {
 		// An approval and a question waiting together count as an approval.
-		if state.Status = chat.StatusBlocked; state.Kind != chat.AskPermission {
-			state.Kind = item.Ask.Kind
+		if kind != chat.AskPermission {
+			kind = item.Ask.Kind
 		}
+		state = chat.State{Status: chat.StatusBlocked, Kind: kind}
 	}
 	c.mu.Unlock()
 	c.to.State(state)
@@ -1013,7 +1029,7 @@ func (c *Chat) told(m message, line []byte) {
 		c.grow(p.Thread, p.ItemID, chat.KindThinking, p.Delta)
 	case "item/reasoning/summaryPartAdded":
 		c.mu.Lock()
-		writing := c.writing[p.ItemID]
+		_, writing := c.writing[p.ItemID]
 		c.mu.Unlock()
 		if writing && p.Part > 0 {
 			c.to.Append(p.ItemID, "\n\n")
@@ -1209,7 +1225,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 		}
 		empty := strings.TrimSpace(m.Text) == ""
 		c.mu.Lock()
-		streamed := c.writing[head.ID]
+		_, streamed := c.writing[head.ID]
 		delete(c.writing, head.ID)
 		if when == finished && parent == "" && head.Type == "agentMessage" && !empty {
 			c.said = m.Text
@@ -1229,7 +1245,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			return
 		}
 		c.mu.Lock()
-		streamed := c.writing[head.ID]
+		_, streamed := c.writing[head.ID]
 		delete(c.writing, head.ID)
 		c.mu.Unlock()
 		if streamed {
@@ -1404,8 +1420,8 @@ func (c *Chat) grow(thread, id, kind, piece string) {
 		return
 	}
 	c.mu.Lock()
-	writing := c.writing[id]
-	c.writing[id] = true
+	_, writing := c.writing[id]
+	c.writing[id] = parent
 	c.mu.Unlock()
 	if writing {
 		c.to.Append(id, piece)
@@ -1441,27 +1457,9 @@ func (c *Chat) ended(t turn, line []byte) {
 		close(c.over)
 		c.over = nil
 	}
-	// Whatever was still waiting, running or being written when the turn
-	// ended is over.
-	waiting, running, writing := c.shown, c.steps, c.writing
-	c.asks, c.shown, c.steps, c.writing = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}, map[string]bool{}
 	c.mu.Unlock()
 	c.publishAround()
-	for _, item := range waiting {
-		answered := *item.Ask
-		answered.Answer = "No longer needed"
-		item.Ask, item.Done = &answered, true
-		c.to.Put(item)
-	}
-	for _, item := range running {
-		tool := *item.Tool
-		tool.Status = chat.ToolFailed
-		item.Tool, item.Done = &tool, true
-		c.to.Put(item)
-	}
-	for id := range writing {
-		c.to.Finish(id)
-	}
+	c.leave(session)
 	used, before := c.turnSpent(t.ID)
 	spent := func(e events.Event) events.Event {
 		e.InputTokens, e.OutputTokens = used.InputTokens, used.OutputTokens
@@ -1497,16 +1495,63 @@ func (c *Chat) ended(t turn, line []byte) {
 	c.rest()
 }
 
-// rest says the turn is done, and whether a helper Codex started still works.
-func (c *Chat) rest() {
+// leave settles what a thread was still waiting on, running or writing when
+// its turn ended. A helper that is still in a turn of its own keeps what is
+// its own: Codex goes on waiting for the answers it asked for.
+func (c *Chat) leave(thread string) {
 	c.mu.Lock()
-	running := false
-	for thread := range c.helping {
-		_, ours := c.helpers[thread]
-		running = running || ours
+	main, own := thread == c.thread, c.helpers[thread]
+	working := map[string]bool{}
+	for helper := range c.helping {
+		if step := c.helpers[helper]; step != "" {
+			working[step] = true
+		}
+	}
+	over := func(parent string) bool { return !working[parent] && (main || own != "" && parent == own) }
+	var waiting, written []string
+	var running []chat.Item
+	for id, asked := range c.asks {
+		if asked.thread == thread || main && asked.thread == "" {
+			waiting = append(waiting, id)
+			delete(c.asks, id)
+		}
+	}
+	for id, item := range c.steps {
+		if over(item.Parent) && !working[id] {
+			running = append(running, item)
+			delete(c.steps, id)
+		}
+	}
+	for id, parent := range c.writing {
+		if over(parent) {
+			written = append(written, id)
+			delete(c.writing, id)
+		}
 	}
 	c.mu.Unlock()
-	c.to.State(chat.State{Status: chat.StatusDone, Background: running})
+	for _, id := range waiting {
+		c.settle(id, "No longer needed")
+	}
+	for _, item := range running {
+		tool := *item.Tool
+		tool.Status = chat.ToolFailed
+		item.Tool, item.Done = &tool, true
+		c.to.Put(item)
+	}
+	for _, id := range written {
+		c.to.Finish(id)
+	}
+	if len(waiting) > 0 && !main {
+		c.resume()
+	}
+}
+
+// rest says that no turn runs, and what is left of the last one.
+func (c *Chat) rest() {
+	c.mu.Lock()
+	c.done = true
+	c.mu.Unlock()
+	c.resume()
 }
 
 // helps notes whether a thread that is not the conversation's own is in a
@@ -1522,10 +1567,13 @@ func (c *Chat) helps(thread string, working bool) {
 		delete(c.helping, thread)
 	}
 	_, ours := c.helpers[thread]
-	after := ours && c.turn == "" && len(c.shown) == 0 && c.done
+	after := ours && c.turn == "" && c.done
 	c.mu.Unlock()
+	if !working {
+		c.leave(thread)
+	}
 	if after {
-		c.rest()
+		c.resume()
 	}
 }
 
@@ -1681,6 +1729,7 @@ func (c *Chat) put(m message, waiting request, ask chat.Ask, thread, turn, tool,
 	parent, _ := c.where(thread)
 	id := "ask:" + strings.Trim(string(m.ID), `"`)
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask, Parent: parent}
+	waiting.thread = thread
 	c.mu.Lock()
 	session := c.thread
 	c.asks[id], c.shown[id] = waiting, item
