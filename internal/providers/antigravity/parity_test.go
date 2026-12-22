@@ -35,15 +35,18 @@ func TestAntigravityParityCommandsArtifactsAndMedia(t *testing.T) {
 	c.read([]byte(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":6}`))
 	typed.Reset()
 
-	// /rewind forks via session/fork and closes the replaced session.
+	// Going back to before the first message begins a new conversation and closes the one it replaces.
 	userItem := c.userMessages[0].itemID
 	if err := c.Rewind(userItem, chat.RewindConversation); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(typed.String(), `"method":"session/fork"`) {
+	if !strings.Contains(typed.String(), `"method":"session/new"`) {
 		t.Fatalf("rewind wrote %s", typed.String())
 	}
 	c.read([]byte(`{"jsonrpc":"2.0","result":{"sessionId":"fork-1"},"id":7}`))
+	c.read([]byte(`{"jsonrpc":"2.0","result":{},"id":9}`))
+	c.read([]byte(`{"jsonrpc":"2.0","result":{},"id":10}`))
+	c.read([]byte(`{"jsonrpc":"2.0","result":{"configOptions":[{"id":"mode","currentValue":"accept-edits"}]},"id":11}`))
 	if c.session != "fork-1" || !strings.Contains(typed.String(), `"method":"session/close"`) {
 		t.Fatalf("session=%q, wrote=%s", c.session, typed.String())
 	}
@@ -56,10 +59,10 @@ func TestAntigravityParityCommandsArtifactsAndMedia(t *testing.T) {
 	if !strings.Contains(typed.String(), `"method":"session/fork"`) {
 		t.Fatalf("btw wrote %s", typed.String())
 	}
-	c.read([]byte(`{"jsonrpc":"2.0","result":{"sessionId":"btw-1"},"id":9}`))
-	c.read([]byte(`{"jsonrpc":"2.0","result":{},"id":10}`))
+	c.read([]byte(`{"jsonrpc":"2.0","result":{"sessionId":"btw-1"},"id":12}`))
+	c.read([]byte(`{"jsonrpc":"2.0","result":{},"id":13}`))
 	c.read([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"btw-1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Only main.go."}}}}`))
-	c.read([]byte(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":11}`))
+	c.read([]byte(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":14}`))
 	foundBTW := false
 	for _, it := range told.items {
 		if it.Card != nil && it.Card.Title == "/btw what files changed?" && it.Card.Body == "Only main.go." && it.Done {

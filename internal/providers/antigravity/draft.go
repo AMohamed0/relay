@@ -220,7 +220,11 @@ func (c *Chat) prompt(d chat.Draft, parts []block) error {
 		return err
 	}
 	id := rand.Text()
+	// agy may still be writing the message a steer lands in, so there is no
+	// going back to just before one.
+	after := ""
 	if c.turn == nil {
+		after = c.point
 		c.turn = &turn{id: id, logOffset: offset}
 		c.turns++
 		c.to.Report(events.Event{Kind: events.PromptSubmitted, Provider: Provider, Session: c.session, Turn: id, Digest: digest([]byte("prompt " + id))})
@@ -230,7 +234,8 @@ func (c *Chat) prompt(d chat.Draft, parts []block) error {
 	}
 	c.turn.pending++
 	itemID := "user:" + id
-	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, messageID: id, text: d.Display()})
+	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: after})
+	c.point = ""
 	c.to.Put(chat.Item{ID: itemID, Kind: chat.KindUser, Text: d.Display(), Done: true})
 	return nil
 }

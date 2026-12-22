@@ -98,9 +98,12 @@ type Chat struct {
 	broken error
 	// parity state: auth methods, plan tier, user prompts (for /rewind),
 	// artifacts, subagents, background tasks, /btw forks and extra dirs.
-	authMethods    []authMethod
-	tier           planTier
-	userMessages   []userMessage
+	authMethods  []authMethod
+	tier         planTier
+	userMessages []userMessage
+	// point is agy's ID for the message it has just written, the one place a
+	// conversation can be cut at. It is empty once anything has followed.
+	point          string
 	artifacts      []artifactRecord
 	subagents      []subagentRecord
 	bgTasks        []bgTaskRecord
@@ -516,7 +519,11 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	models.MarkOlder(offered.Models)
 	c.to.Models(offered)
 	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
-	c.configure(0)
+	given := settings{model: c.Launch.Model, effort: c.Launch.Effort, mode: c.Launch.Mode}
+	if Open(given.mode) {
+		given.mode = ""
+	}
+	c.configure(0, given)
 }
 
 // recalled ends the telling of an earlier conversation.
@@ -532,25 +539,28 @@ func (c *Chat) recalled() {
 	c.steps = map[string]*call{}
 }
 
-// configure gives the session what it was launched with, one setting after
-// the other, and then says it is ready. A session starts with the person's
-// own model and with agy's default mode, a loaded one too, so the mode is
-// always set.
-func (c *Chat) configure(step int) {
+// settings are what a session is given once it is open. An empty one is left
+// to agy.
+type settings struct{ model, effort, mode string }
+
+// configure gives the session its settings, one after the other, and then
+// says it is ready. A session starts with the person's own model and with
+// agy's default mode, a loaded one too, so the mode is always set.
+func (c *Chat) configure(step int, given settings) {
 	var err error
 	switch {
-	case step == 0 && c.Launch.Model != "":
+	case step == 0 && given.model != "":
 		// A model ID names the model and its thinking level in one, as
 		// "agy models" lists them.
-		err = c.call("session/set_model", modelRequest{c.session, c.Launch.Model}, func(_ json.RawMessage, failed *problem, _ []byte) {
+		err = c.call("session/set_model", modelRequest{c.session, given.model}, func(_ json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_model", failed)
 				return
 			}
-			c.configure(1)
+			c.configure(1, given)
 		})
-	case step == 1 && c.Launch.Effort != "":
-		err = c.call("session/set_config_option", option{c.session, "thought_level", c.Launch.Effort}, func(_ json.RawMessage, failed *problem, _ []byte) {
+	case step == 1 && given.effort != "":
+		err = c.call("session/set_config_option", option{c.session, "thought_level", given.effort}, func(_ json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				// Each model offers its own levels. One it does not offer
 				// leaves the model at its own, and the person is told.
@@ -560,26 +570,26 @@ func (c *Chat) configure(step int) {
 				}
 				c.to.Put(chat.Item{ID: "notice:effort", Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 			}
-			c.configure(2)
+			c.configure(2, given)
 		})
-	case step == 2 && !Open(c.Launch.Mode):
-		err = c.call("session/set_config_option", option{c.session, "mode", c.Launch.Mode}, func(result json.RawMessage, failed *problem, _ []byte) {
+	case step == 2 && given.mode != "":
+		err = c.call("session/set_config_option", option{c.session, "mode", given.mode}, func(result json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_config_option", failed)
 				return
 			}
 			// The mode decides what agy asks before doing, so nothing is
 			// sent until agy says it is in the one that was asked for.
-			if c.took(result) == c.Launch.Mode {
-				c.configure(3)
+			if c.took(result) == given.mode {
+				c.configure(3, given)
 				return
 			}
 			c.broken = errors.New("antigravity: agy did not take the mode it was asked for")
 		})
 	case step < 3:
-		c.configure(step + 1)
+		c.configure(step+1, given)
 	default:
-		c.ready = true
+		c.ready, c.menu.changing = true, false
 		c.publish()
 		c.rested(chat.State{Status: chat.StatusIdle})
 		// A message sent while the session was opening is sent now.
@@ -868,21 +878,22 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 	}
 	c.close()
 	c.items++
-	if kind == chat.KindUser {
+	itemID := kind + ":" + strconv.Itoa(c.items)
+	switch kind {
+	case chat.KindUser:
 		c.turns++
+		c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: c.point})
+		c.point = ""
+	case chat.KindText:
+		c.point = u.Message
+	default:
+		c.point = ""
 	}
 	if whole {
-		itemID := kind + ":" + strconv.Itoa(c.items)
-		if kind == chat.KindUser {
-			c.userMessages = append(c.userMessages, userMessage{itemID: itemID, messageID: u.Message, text: u.Content.Text})
-		}
 		c.to.Put(chat.Item{ID: itemID, Kind: kind, Text: u.Content.Text, Done: true})
 		return
 	}
-	*w = stream{id: kind + ":" + strconv.Itoa(c.items), kind: kind, message: u.Message, text: u.Content.Text}
-	if kind == chat.KindUser {
-		c.userMessages = append(c.userMessages, userMessage{itemID: w.id, messageID: u.Message, text: u.Content.Text})
-	}
+	*w = stream{id: itemID, kind: kind, message: u.Message, text: u.Content.Text}
 	c.to.Put(chat.Item{ID: w.id, Kind: kind, Text: w.text})
 }
 
@@ -976,6 +987,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	known, running := c.steps[u.ID]
 	if !running {
 		c.close()
+		c.point = ""
 		known = &call{ID: u.ID}
 		c.steps[u.ID] = known
 	}
