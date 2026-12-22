@@ -118,10 +118,13 @@ type request struct {
 	id    string
 	tool  string
 	input json.RawMessage
+	// kind is what the session waits for while this is unanswered: an
+	// approval or an answer.
+	kind string
 	// form is the form an MCP server asked for, when the request is one.
 	form *chat.Form
-	// main says the request came from the main conversation, and labels how
-	// each remembering answer reads.
+	// main says the request came from the main conversation and not from a
+	// subagent, and labels how each remembering answer reads.
 	main   bool
 	labels map[string]string
 	// rules are what Claude Code offered to remember, already limited to
@@ -452,7 +455,7 @@ func (c *Chat) Answer(a chat.Command) error {
 		return err
 	}
 	c.settle(a.Ask, said)
-	c.to.State(chat.State{Status: chat.StatusWorking})
+	c.resume()
 	return nil
 }
 
@@ -589,7 +592,7 @@ func (c *Chat) read(conversation string, line []byte) {
 		c.mu.Unlock()
 		if ask != "" {
 			c.settle(ask, "No longer needed")
-			c.to.State(chat.State{Status: chat.StatusWorking})
+			c.resume()
 		}
 	case "active_goal":
 		c.goalEvent(line)
@@ -846,6 +849,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
 		ToolUse     string            `json:"tool_use_id"`
+		Agent       string            `json:"agent_id"`
 		Title       string            `json:"title"`
 		Description string            `json:"description"`
 		Why         string            `json:"decision_reason"`
@@ -863,7 +867,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		return
 	}
 	id := "ask:" + m.RequestID
-	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input, main: m.Parent == "", labels: map[string]string{}}
+	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input, main: m.Parent == "" && r.Agent == "", labels: map[string]string{}}
 	ask := chat.Ask{Kind: chat.AskPermission}
 	state := chat.State{Status: chat.StatusBlocked, Kind: "permission"}
 	var input struct {
@@ -942,6 +946,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 	for _, o := range ask.Options {
 		waiting.labels[o.ID] = o.Label
 	}
+	waiting.kind = state.Kind
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
 	c.mu.Lock()
 	c.asks[id], c.shown[id] = waiting, item
@@ -959,9 +964,16 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Unlock()
 	c.askContext()
 	c.mu.Lock()
-	// Whatever was still waiting or running when the turn ended is over.
-	waiting, running := c.shown, c.steps
+	// Whatever was still waiting or running when the turn ended is over,
+	// except what a subagent asks that goes on in the background.
+	waiting, running, asks := c.shown, c.steps, c.asks
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
+	for id, asked := range asks {
+		if !asked.main && len(c.background) > 0 {
+			c.asks[id], c.shown[id] = asked, waiting[id]
+			delete(waiting, id)
+		}
+	}
 	c.mu.Unlock()
 	for _, item := range waiting {
 		answered := *item.Ask
@@ -1002,7 +1014,30 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Lock()
 	c.resting = true
 	c.mu.Unlock()
-	c.rest()
+	c.resume()
+}
+
+// resume says what Claude Code is doing now: waiting, as long as anything it
+// asked is unanswered, and otherwise at rest or working. A subagent can ask
+// while the conversation itself is at rest.
+func (c *Chat) resume() {
+	c.mu.Lock()
+	resting, kind := c.resting, ""
+	for _, asked := range c.asks {
+		// An approval and a question waiting together count as an approval.
+		if kind != chat.AskPermission {
+			kind = asked.kind
+		}
+	}
+	c.mu.Unlock()
+	switch {
+	case kind != "":
+		c.to.State(chat.State{Status: chat.StatusBlocked, Kind: kind})
+	case resting:
+		c.rest()
+	default:
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
 }
 
 // rest says a turn is done, and whether something it started still runs. A
@@ -1038,7 +1073,7 @@ func (c *Chat) busy() {
 	c.mu.Lock()
 	c.resting = false
 	c.mu.Unlock()
-	c.to.State(chat.State{Status: chat.StatusWorking})
+	c.resume()
 }
 
 // stirred says Claude Code is in a turn when it replies while at rest: a
@@ -1050,7 +1085,7 @@ func (c *Chat) stirred() {
 	c.resting = false
 	c.mu.Unlock()
 	if was {
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.resume()
 	}
 }
 

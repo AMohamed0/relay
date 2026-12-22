@@ -152,12 +152,7 @@ func (c *Chat) moded(mode string) {
 		settled = true
 	}
 	if settled {
-		c.mu.Lock()
-		empty := len(c.asks) == 0
-		c.mu.Unlock()
-		if empty {
-			c.to.State(chat.State{Status: chat.StatusWorking})
-		}
+		c.resume()
 	}
 }
 

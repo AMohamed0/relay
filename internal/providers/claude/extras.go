@@ -215,7 +215,7 @@ func (c *Chat) backgrounded(line []byte) {
 	c.mu.Unlock()
 	c.publishAround()
 	if news {
-		c.rest()
+		c.resume()
 	}
 }
 

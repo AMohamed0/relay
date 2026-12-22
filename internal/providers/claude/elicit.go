@@ -30,7 +30,7 @@ func (c *Chat) elicited(conversation string, m message, line []byte) {
 		server = r.Server
 	}
 	id := "ask:" + m.RequestID
-	waiting := request{id: m.RequestID, tool: "elicitation", main: true, labels: map[string]string{}}
+	waiting := request{id: m.RequestID, tool: "elicitation", kind: "question", main: true, labels: map[string]string{}}
 	ask := chat.Ask{Kind: chat.AskQuestion, Title: "Has a question from " + server, Detail: strings.TrimSpace(r.Title + "\n" + r.Message)}
 	switch {
 	case r.Mode == "url" && secure(r.URL):
