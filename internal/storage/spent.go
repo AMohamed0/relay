@@ -10,8 +10,10 @@ import (
 type Spent struct {
 	Session                   string
 	InputTokens, OutputTokens int64
-	// CostUSD is at API prices, for the turns whose provider said.
+	// CostUSD is at API prices, for turns with a reported or estimated price.
 	CostUSD float64
+	// Earlier versions saved token counts without cache or price data.
+	UnpricedInput, UnpricedOutput int64
 	// Turns counts the recorded turns that said what they used.
 	Turns int
 }
@@ -37,12 +39,14 @@ func (s *Store) SessionSpent(ctx context.Context, session string) (Spent, error)
 			SELECT SUM(input_tokens) + MAX(0, MAX(input_missed)) AS input,
 				SUM(output_tokens) + MAX(0, MAX(output_missed)) AS output,
 				SUM(cost_usd) + MAX(0, MAX(cost_missed)) AS cost,
+				SUM(CASE WHEN cost_usd = 0 THEN input_tokens ELSE 0 END) + MAX(0, MAX(input_missed)) AS unpriced_in,
+				SUM(CASE WHEN cost_usd = 0 THEN output_tokens ELSE 0 END) + MAX(0, MAX(output_missed)) AS unpriced_out,
 				COUNT(*) AS turns
 			FROM turns GROUP BY session
 		)
-		SELECT COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cost), 0), COALESCE(SUM(turns), 0)
+		SELECT COALESCE(SUM(input), 0), COALESCE(SUM(output), 0), COALESCE(SUM(cost), 0), COALESCE(SUM(turns), 0), COALESCE(SUM(unpriced_in), 0), COALESCE(SUM(unpriced_out), 0)
 		FROM conversations`, session).
-		Scan(&out.InputTokens, &out.OutputTokens, &out.CostUSD, &out.Turns)
+		Scan(&out.InputTokens, &out.OutputTokens, &out.CostUSD, &out.Turns, &out.UnpricedInput, &out.UnpricedOutput)
 	if err != nil {
 		return Spent{}, fmt.Errorf("storage: session spent: %w", err)
 	}
@@ -54,7 +58,9 @@ func (s *Store) SessionSpent(ctx context.Context, session string) (Spent, error)
 // turns said nothing is left out.
 func (s *Store) SpentSince(ctx context.Context, since time.Time) ([]Spent, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT relay_session, SUM(input_tokens), SUM(output_tokens), SUM(cost_usd), COUNT(*)
+		`SELECT relay_session, SUM(input_tokens), SUM(output_tokens), SUM(cost_usd), COUNT(*),
+		 SUM(CASE WHEN cost_usd = 0 THEN input_tokens ELSE 0 END),
+		 SUM(CASE WHEN cost_usd = 0 THEN output_tokens ELSE 0 END)
 		 FROM events WHERE received_ms >= ? AND `+spentRows+`
 		 GROUP BY relay_session
 		 ORDER BY SUM(cost_usd) DESC, SUM(input_tokens) + SUM(output_tokens) DESC, relay_session`, since.UnixMilli())
@@ -65,7 +71,7 @@ func (s *Store) SpentSince(ctx context.Context, since time.Time) ([]Spent, error
 	out := []Spent{}
 	for rows.Next() {
 		var one Spent
-		if err := rows.Scan(&one.Session, &one.InputTokens, &one.OutputTokens, &one.CostUSD, &one.Turns); err != nil {
+		if err := rows.Scan(&one.Session, &one.InputTokens, &one.OutputTokens, &one.CostUSD, &one.Turns, &one.UnpricedInput, &one.UnpricedOutput); err != nil {
 			return nil, fmt.Errorf("storage: spent: %w", err)
 		}
 		out = append(out, one)

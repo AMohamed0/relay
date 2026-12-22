@@ -1,0 +1,86 @@
+/* Relay's other themes. Midnight and Paper are in design.css. */
+body.theme-graphite{
+ --side:#111213;--base:#17181a;--tab:#1d1e21;--soft:#25272a;--bar:#34373b;
+ --text:#f5f5f4;--fg:#d6d6d3;--muted:#a5a6a3;--dim:#95968f;--line:#2a2c2f;--line2:#43464a;
+ --brand:#4a4d52;--solid:#f5f5f4;--on:#111213;--accent:#e9c46a;--focus:#e9c46a;
+ --orange:#e8b27a;--blue:#a9c3e6;--purple:#c3b5dd;--red:#f0a19a;--green:#93cfa5;--add:#1c3024;--del:#3a2322;--claude:#ea8a5e
+}
+body.theme-harbour{
+ --side:#e4eaf0;--base:#fbfcfd;--tab:#f2f5f8;--soft:#e9eef3;--bar:#d6dfe8;
+ --text:#12202e;--fg:#2f4153;--muted:#4c5f72;--dim:#526476;--line:#d5dee7;--line2:#b4c2d0;
+ --brand:#1d4468;--solid:#1d4468;--on:#fff;--accent:#0f5e8c;--focus:#0f5e8c;
+ --orange:#8f4a0c;--blue:#0f5e8c;--purple:#5d4b96;--red:#a5322f;--green:#17653f;--add:#dcf1e4;--del:#f9e3e1;--claude:#a93c1a
+}
+body.theme-clay{
+ --side:#f0e2da;--base:#fffaf6;--tab:#faf1eb;--soft:#f4e7df;--bar:#e8d5ca;
+ --text:#2c1b15;--fg:#4d372e;--muted:#6b5147;--dim:#6e554a;--line:#e8d8ce;--line2:#cfb5a7;
+ --brand:#6b2f1e;--solid:#6b2f1e;--on:#fff;--accent:#9a3a1e;--focus:#9a3a1e;
+ --orange:#8d4708;--blue:#2b5688;--purple:#6a4788;--red:#a22c2c;--green:#2b6440;--add:#e3f0df;--del:#f8dcd6;--claude:#b03f1e
+}
+/* What Paper sets for itself, made from each theme's own colours. */
+body:is(.theme-graphite,.theme-harbour,.theme-clay,.theme-own){--solid-press:color-mix(in srgb,var(--solid) 86%,#000)}
+body.light:is(.theme-harbour,.theme-clay,.theme-own){--card:linear-gradient(180deg,color-mix(in srgb,var(--base) 60%,#fff),var(--tab));--card-line:var(--line)}
+
+/* Over a wallpaper the window is a thin veil, and what lies on it is another.
+   The names with an o hold the solid colours, for what has to stay solid. */
+body.over{
+ --o-side:var(--side);--o-base:var(--base);--o-tab:var(--tab);--o-soft:var(--soft);--o-card:var(--card);--o-line:var(--line);--o-line2:var(--line2);--o-card-line:var(--card-line);--o-add:var(--add);--o-del:var(--del);
+ background:color-mix(in srgb,var(--side) var(--veil-page),transparent)
+}
+.over .surface{
+ background:color-mix(in srgb,var(--o-base) var(--veil-base),transparent);
+ --side:color-mix(in srgb,var(--o-side) var(--veil-card),transparent);
+ --base:color-mix(in srgb,var(--o-base) var(--veil-card),transparent);
+ --tab:color-mix(in srgb,var(--o-tab) var(--veil-card),transparent);
+ --soft:color-mix(in srgb,var(--o-soft) var(--veil-card),transparent);
+ --card:var(--tab);
+ --add:color-mix(in srgb,var(--o-add) 60%,transparent);
+ --del:color-mix(in srgb,var(--o-del) 60%,transparent)
+}
+/* Lines are drawn in the colour of the words, so they show on any picture. */
+.over :is(.rail,.surface){
+ --line:color-mix(in srgb,var(--text) 14%,transparent);--line2:color-mix(in srgb,var(--text) 28%,transparent);
+ --card-line:color-mix(in srgb,var(--text) 16%,transparent)
+}
+/* The session that is open still stands out in the sidebar. */
+.over .rail{--card:color-mix(in srgb,var(--o-tab) var(--veil-open),transparent)}
+.over .surface:before{display:none}
+/* Menus and dialogs lie over words, so they stay solid. */
+.over :is(.surface,.rail) :is(dialog,.thememenu,.slash,.attachmenu,.find,.latest,.tip,.copy){--side:var(--o-side);--base:var(--o-base);--tab:var(--o-tab);--soft:var(--o-soft);--card:var(--o-card);--line:var(--o-line);--line2:var(--o-line2);--card-line:var(--o-card-line);--add:var(--o-add);--del:var(--o-del)}
+.over .inspect .quota{position:static;box-shadow:var(--card-glow)}
+@media(max-width:800px){.over .surface .inspect{background:var(--o-base)}}
+@media(max-width:630px){.over .rail{background:var(--o-side)}}
+
+/* The themes to choose from, in the sidebar's menu and in Settings. */
+.swatch{position:relative;flex:none;width:26px;height:18px;border-radius:5px;overflow:hidden;border:1px solid color-mix(in srgb,var(--text) 24%,transparent)}
+.swatch i{position:absolute;inset:0 auto 0 0;width:9px}
+.swatch b{position:absolute;right:4px;top:5px;width:6px;height:6px;border-radius:50%}
+.railfoot{position:relative}
+.thememenu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:8;width:210px;max-height:min(420px,60vh);overflow:auto;padding:4px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3)}
+.thememenu button{width:100%;height:32px;justify-content:start;padding:0 9px;border-radius:7px;font-size:13px;font-weight:400}
+.thememenu button:focus-visible{background:var(--soft);color:var(--text);outline:0}
+.thememenu span{overflow:hidden;text-overflow:ellipsis}
+.thememenu .icon{margin-left:auto}
+.thememenu hr{border:0;border-top:1px solid var(--line);margin:4px 5px}
+
+.looks fieldset{display:grid;grid-template-columns:repeat(auto-fill,minmax(142px,1fr));gap:7px;padding:0;margin:12px 0 0;border:0;border-radius:0}
+.modal .looks fieldset label:not(.accept){display:flex;align-items:center;gap:9px;min-width:0;padding:7px 10px;text-align:left;border-radius:9px;border:1px solid var(--line2);color:var(--fg)}
+.modal .looks fieldset label:has(:checked){border-color:var(--focus);box-shadow:inset 0 0 0 1px var(--focus);background:var(--soft);color:var(--text);font-weight:500}
+.looks fieldset label span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.looks .fives{display:grid;grid-template-columns:1fr 1fr;gap:9px 18px;margin-top:14px}
+.modal .looks .fives>label{display:grid;grid-template-columns:30px 1fr 84px;align-items:center;gap:9px;margin:0}
+.modal .looks .fives input{margin:0}
+.modal .looks .fives input[type=color]{appearance:none;-webkit-appearance:none;width:30px;height:26px;padding:0;border-radius:7px;overflow:hidden;cursor:pointer}
+.looks .fives input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+.looks .fives input[type=color]::-webkit-color-swatch{border:0;border-radius:0}
+.modal .looks .fives input[type=text]{padding:4px 8px;height:26px;font:12px var(--code)}
+.looks .flex{flex-wrap:wrap;margin-top:12px}
+.modal .looks input[type=range]{padding:0;border:0;background:none;accent-color:var(--focus);margin-top:8px}
+.modal .looks textarea{font:12px/1.55 var(--code);min-height:104px}
+@media(max-width:480px){.looks .fives{grid-template-columns:1fr}}
+.looks .next{margin-top:24px}
+/* The window behind Settings shows what a theme or a wallpaper will look like. */
+dialog:has(.looks)::backdrop{background:#07080e4d}
+.light dialog:has(.looks)::backdrop{background:#20201e2e}
+.appearance{min-width:0}
+.appearance>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

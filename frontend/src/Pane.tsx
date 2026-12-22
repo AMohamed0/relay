@@ -11,8 +11,10 @@ import type { Dialog } from "./App";
 import { delegatedBy } from "./Delegations";
 import { Conversation } from "./conversation";
 import { Chat } from "./Chat";
+import { Opener } from "./Review";
 import { Composer } from "./Composer";
 import { Side, comparisonOf } from "./Compare";
+import { GoalNotice } from "./Goal";
 
 // why says in plain words why a program is no longer running.
 function why(session: Session): string {
@@ -189,6 +191,7 @@ export function Pane({ s, session, split, focused, open, onConversation }: { s: 
   useLayoutEffect(() => onConversation?.(conversation), [conversation, onConversation]);
   const [view, setView] = useState("");
   const [sent, setSent] = useState(0);
+  const openAddress = useCallback((address: string) => actions.openAddress(session.id, address), [session.id]);
   const settleChat = useRef<() => void>(() => {});
   const onComposerResize = useCallback(() => { settleChat.current(); }, []);
   // A blocked provider says what it waits for, in its status or in its report.
@@ -218,9 +221,12 @@ export function Pane({ s, session, split, focused, open, onConversation }: { s: 
         )}
       </div>
       {comparison && <Side s={s} comparison={comparison} session={session} open={open} />}
-      <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} settleRef={settleChat} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
+      <Opener.Provider value={openAddress}>
+        <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} settleRef={settleChat} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
+      </Opener.Provider>
       <StaleNotice s={s} session={session} />
       <LimitNotice s={s} session={session} open={open} />
+      <GoalNotice s={s} session={session} />
       <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} onResize={onComposerResize} />
     </section>
   );

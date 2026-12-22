@@ -481,7 +481,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// Helpers stay off on first launch and are independent after saving.
 	p.do(`smoke.click("Settings")`)
-	p.until("both helpers off", `document.querySelectorAll(".preferences input").length === 2 && !document.querySelector(".preferences input:checked") && smoke.field("Inspector access").value === "gh"`)
+	p.until("both helpers off", `document.querySelectorAll(".preferences section:not(.looks) input").length === 2 && !document.querySelector(".preferences section:not(.looks) input:checked") && smoke.field("Inspector access").value === "gh"`)
 	p.do(`smoke.field("Smart checkpoint summaries").click(); smoke.fill("Helper provider","gemini")`)
 	p.until("an explicit API key source", `smoke.button("Set key in Keychain") && !smoke.field("Use GEMINI_API_KEY").checked`)
 	p.do(`smoke.click("Save settings")`)
@@ -845,6 +845,24 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 	p.size(1440, 900)
 
+	// The Focus view swaps the sidebar for icons and the inspector for a line. The icons keep clear of the
+	// window buttons, say whose they are, and open their sessions.
+	p.do(`smoke.command("toggle-focus")`)
+	p.until("the Focus view", `document.querySelectorAll(".strip .spots .spot").length === 2 && !document.querySelector(".rail") && !document.querySelector(".inspect")`)
+	if got := p.read(`document.querySelector(".strip nav").getBoundingClientRect().top >= 45 && document.querySelector(".toolbar").getBoundingClientRect().left >= 71`); got != "true" {
+		t.Error("the Focus view's icons or its toolbar are under the window buttons")
+	}
+	other := p.read(`document.querySelector(".crumb b").textContent === "Reconnect test" ? "review the change" : "Reconnect test"`)
+	p.do(`document.querySelector('.strip [aria-label^=' + JSON.stringify(` + other + `) + ']').click()`)
+	p.until("the other session, from its icon", `document.querySelector(".crumb b").textContent === `+other+` && document.querySelector('.strip .spots [aria-current]').getAttribute("aria-label").startsWith(`+other+`)`)
+	// The inspector can still be called for, and leaving puts everything back.
+	p.do(`smoke.command("toggle-inspector")`)
+	p.until("the inspector in the Focus view", `document.querySelector(".inspect") && document.querySelector(".strip")`)
+	p.do(`smoke.command("toggle-inspector")`)
+	p.until("the line again", `!document.querySelector(".inspect")`)
+	p.do(`smoke.command("toggle-focus")`)
+	p.until("the sidebar and the inspector back", `document.querySelector(".rail") && document.querySelector(".inspect") && !document.querySelector(".strip")`)
+
 	// Search finds a session by its words and opens it.
 	p.do(`smoke.command("search")`)
 	p.until("the search box", `document.querySelector('dialog[open] [aria-label="Search sessions"]')`)
@@ -864,6 +882,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// The theme switches and is remembered.
 	p.do(`smoke.click("Switch theme")`)
+	p.do(pickTheme("Paper"))
 	p.until("the Paper theme", `document.body.classList.contains("light") && smoke.button("Switch theme").textContent.includes("Paper")`)
 	if saved := p.read(`JSON.parse(localStorage.getItem("relay.layout.v1")).theme`); saved != `"paper"` {
 		t.Errorf("the remembered theme is %s", saved)
@@ -966,6 +985,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// Quit the app and open it again. The sessions kept running, the window
 	// comes back to the session it was on, and its screen is repainted.
+	// The person was away for twenty minutes by then, so Home comes first.
+	p.do(`localStorage.setItem("relay.away.v1", JSON.stringify({here: Date.now() - 20 * 60000}))`)
 	before, err := client.List(ctx, nil)
 	if err != nil || len(before) != 2 {
 		t.Fatalf("before quitting the core runs %d programs, %v; want 2", len(before), err)
@@ -989,6 +1010,9 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("a dismissed report is still pending")
 	}
 	p.until("the same sessions after reopening", `smoke.text(".session b").join() === "review the change,tidy the plan"`)
+	p.until("what happened since the person left", `document.querySelector(".crumb b").textContent === "Home" && document.querySelector("h1").textContent === "2 need you" && smoke.text(".newsrow b").sort().join() === "review the change,tidy the plan"`)
+	p.until("the changed file named", `[...document.querySelectorAll(".newsrow")].some((row) => row.querySelector("b").textContent === "tidy the plan" && row.querySelector(".changed").textContent === "plan.mdshared")`)
+	p.do(`smoke.click("Back to workspace")`)
 	p.until("the session it was on", `document.querySelector(".crumb b").textContent === "tidy the plan" && document.querySelector(".pane .chat")`)
 	// That screen opened before this test could stand in for the hidden
 	// window's animation frames, so look at each session's screen afresh.
@@ -1014,6 +1038,16 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	if pids(before) != pids(after) {
 		t.Errorf("reopening the window restarted a program: %s became %s", pids(before), pids(after))
 	}
+
+	// Home shows what each session asks, and an answer given there reaches the
+	// provider that asked and no other.
+	p.do(`document.querySelector(".rail nav button").click()`)
+	card := `[...document.querySelectorAll(".homecard.asks")].find((one) => one.querySelector("h3").textContent === "tidy the plan")`
+	p.until("both approvals on Home", `document.querySelectorAll('.homecard.asks .ask button[data-option="allow"]:enabled').length === 2 && `+card)
+	p.do(card + `.querySelector('button[data-option="allow"]').click()`)
+	p.until("only the other one still waiting", `document.querySelector("h1").textContent === "1 needs you, 1 at rest" && smoke.text(".homecard.asks h3").join() === "review the change"`)
+	p.do(`[...document.querySelectorAll(".homecard h3 button")].find((b) => b.textContent === "tidy the plan").click()`)
+	p.until("the answered session, at work on its message", `document.querySelector(".crumb b").textContent === "tidy the plan" && smoke.screen().includes("Allowed") && smoke.screen().includes("heard tidy the plan")`)
 
 	// A workspace with sessions cannot be removed: the form says to end them first.
 	p.do(`document.querySelector(".folderline .forget").click()`)
@@ -1566,6 +1600,14 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	p.until("the Usage page from the card", `document.querySelector(".page h1")?.textContent.startsWith("Usage") && limits.cards()[0].startsWith("Claude Code|5-hour|3%left|low|")`)
 	p.do(`smoke.click("Back to workspace")`)
 	p.until("the session again", `document.querySelector(".crumb b").textContent === "review the limits" && document.querySelector(".inspect .quota")`)
+
+	// In the Focus view a line in the toolbar says the same in place of the inspector, and leads to the Usage page.
+	p.do(`smoke.command("toggle-focus")`)
+	p.until("the allowance in a line", `!document.querySelector(".inspect") && /^8%left, resets in \d+h \d+m$/.test(smoke.text(".facts .fact").at(-1))`)
+	p.do(`[...document.querySelectorAll(".facts .fact")].at(-1).click()`)
+	p.until("the Usage page from the line", `document.querySelector(".page h1")?.textContent.startsWith("Usage") && document.querySelector('.strip [aria-current]')?.getAttribute("aria-label").startsWith("Usage")`)
+	p.do(`smoke.click("Leave Focus")`)
+	p.until("the sidebar back", `document.querySelector(".rail") && !document.querySelector(".strip")`)
 }
 
 // TestWorkIsHandedToAnotherProviderAndBackFromTheWindow hands a session's
@@ -1637,6 +1679,11 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in recovery"`)
 	p.trust()
+	// The change made above is in the checkout, so the session works there. The form offers a folder of
+	// its own, already ticked, once Git has said this is a repository.
+	p.until("the choice of folder", `document.querySelector(".ownfolder input")?.checked`)
+	p.do(`document.querySelector(".ownfolder input").click()`)
+	p.until("the checkout chosen", `!document.querySelector(".ownfolder input").checked`)
 	p.do(`smoke.fill("What should Claude Code work on?", "restore the sessions"); smoke.submit(smoke.field("What should Claude Code work on?"))`)
 	p.until("the provider's own prompt", `smoke.screen().includes("Trust this folder?")`)
 	p.do(`smoke.answer("allow")`)

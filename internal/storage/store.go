@@ -376,6 +376,27 @@ var migrations = []string{
 	// started with, whatever the person changed since. That is so for one from
 	// before Relay kept them, until its provider confirms what it runs with.
 	`ALTER TABLE sessions ADD COLUMN unkept INTEGER NOT NULL DEFAULT 1;`,
+	// The goals the person asked to have checked by another model, one for
+	// each session.
+	`CREATE TABLE goal_checks (
+		session TEXT PRIMARY KEY REFERENCES sessions (id),
+		goal TEXT NOT NULL,
+		since TEXT NOT NULL DEFAULT '',
+		state TEXT NOT NULL,
+		by_turn INTEGER NOT NULL DEFAULT 0,
+		task TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL DEFAULT '',
+		report TEXT NOT NULL DEFAULT '',
+		told INTEGER NOT NULL DEFAULT 0,
+		created_ms INTEGER NOT NULL,
+		updated_ms INTEGER NOT NULL
+	) WITHOUT ROWID;`,
+	// A previous build could settle a task before recording the verdict.
+	// Only an outstanding check for that very task may be processed again.
+	`ALTER TABLE goal_checks ADD COLUMN goal_key TEXT NOT NULL DEFAULT '';
+ UPDATE autopilot_work SET settled = 0 WHERE settled = 1 AND gate_kind = 'goal'
+ AND EXISTS (SELECT 1 FROM goal_checks g WHERE g.session = autopilot_work.gate_session
+   AND g.task = autopilot_work.task AND g.state = 'checking');`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
@@ -464,6 +485,11 @@ func (s *Store) migrate(ctx context.Context) error {
 //
 // A message to a worker that asked something sets its task running again.
 func (s *Store) Record(ctx context.Context, relaySession string, e events.Event, at time.Time) (bool, error) {
+	if e.Kind == events.GoalChanged {
+		// A confirmation changes the watch, not the session's last activity.
+		err := s.acceptGoal(ctx, relaySession, e.Goal, at)
+		return err == nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, fmt.Errorf("storage: record: %w", err)
@@ -503,6 +529,11 @@ func (s *Store) Record(ctx context.Context, relaySession string, e events.Event,
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE tasks SET state = ? WHERE state = ? AND attempt = (SELECT id FROM attempts WHERE session = ?)`,
 			string(TaskRunning), string(TaskAwaitingInput), relaySession); err != nil {
+			return false, fmt.Errorf("storage: record: %w", err)
+		}
+	}
+	if stored == 1 {
+		if err := followGoal(ctx, tx, relaySession, e, at); err != nil {
 			return false, fmt.Errorf("storage: record: %w", err)
 		}
 	}

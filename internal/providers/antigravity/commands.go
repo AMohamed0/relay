@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 type modelRequest struct {
@@ -165,6 +166,15 @@ var errCommand = errors.New("that message looks like a command. Pick it from the
 // Slash runs an explicit command from the window. Only commands advertised
 // by the agent use session/prompt, as specified by ACP v1.
 func (c *Chat) Slash(name, args string) error {
+	return c.slash(name, args, events.GoalChange{})
+}
+
+// GoalCommand keeps the check with the prompt it belongs to until agy answers.
+func (c *Chat) GoalCommand(args string, change events.GoalChange) error {
+	return c.slash("goal", args, change)
+}
+
+func (c *Chat) slash(name, args string, change events.GoalChange) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stdin == nil {
@@ -218,7 +228,14 @@ func (c *Chat) Slash(name, args string) error {
 		if args != "" {
 			text += " " + args
 		}
-		return c.prompt(chat.Draft{Text: text}, []block{{Type: "text", Text: text}})
+		if err := c.prompt(chat.Draft{Text: text}, []block{{Type: "text", Text: text}}); err != nil {
+			return err
+		}
+		if name == "goal" {
+			change.Objective = args
+			c.turn.goal = change
+		}
+		return nil
 	}
 	return fmt.Errorf("that /%s command or choice is unavailable in Antigravity", name)
 }

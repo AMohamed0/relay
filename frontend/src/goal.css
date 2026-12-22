@@ -1,0 +1,20 @@
+/* The check of a goal by another model: its tick, and what it found. */
+.composer .goaltick{display:flex;align-items:flex-start;gap:9px;margin:9px 0 2px;font-size:13px;color:var(--fg);cursor:pointer}
+.composer .goaltick input{flex:none;margin:3px 0 0;accent-color:var(--focus)}
+.composer .goaltick small{display:block;margin-top:2px;font-size:12px;line-height:1.45;color:var(--muted)}
+.composer .between .around.goalpending{display:inline-flex;align-items:center;gap:2px;overflow:visible;flex:none}
+.goalpending .mini{width:20px;height:20px;flex:none}
+.goalpending .mini svg{width:11px;height:11px}
+.goalcheck header{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:22px}
+.goalcheck header .mini{width:22px;height:22px;margin:-2px -5px -2px 0;flex:none}
+.goalcheck .goaltext{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;color:var(--muted);font-size:13px}
+.goalcheck .goalreport{white-space:pre-wrap;overflow-wrap:anywhere;max-height:38vh;overflow-y:auto}
+.goalcheck .goalreport.clamped{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:normal}
+.goalcheck .buttons{margin-top:9px;gap:14px}
+.goalcheck .buttons .link{all:unset;cursor:pointer;border-radius:4px;color:var(--accent);font-size:13px}
+.goalcheck .buttons .link:hover{text-decoration:underline;text-underline-offset:3px}
+.goalcheck .buttons .link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.homecard .goalline{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
+.homecard .goalline:is(.missing,.unchecked){color:var(--orange)}
+/* In a low window the notice gives way before the message box does. */
+.pane>.goalcheck{flex:0 1 auto;min-height:92px;overflow-y:auto}

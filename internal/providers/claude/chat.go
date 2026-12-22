@@ -114,6 +114,7 @@ type Chat struct {
 	// live session flags and indicators shown around the box.
 	sandbox, fastOn, thinkingOff, remoteAvailable bool
 	remoteURL, goal                               string
+	pendingGoal                                   *events.GoalChange
 	// compaction is the notice of a compaction under way, turnName names
 	// the turn under way, meter is the context-left warning shown by the
 	// box, and suggestion the prompt Claude Code suggests next.
@@ -564,7 +565,7 @@ func (c *Chat) read(conversation string, line []byte) {
 		case "task_started", "task_progress", "task_updated", "task_notification":
 			c.taskEvent(m.Subtype, line)
 		case "active_goal":
-			c.goalEvent(line)
+			c.goalEvent(conversation, line)
 		case "compact_boundary":
 			c.compacting("", line)
 		case "api_retry":
@@ -624,7 +625,7 @@ func (c *Chat) read(conversation string, line []byte) {
 			c.resume()
 		}
 	case "active_goal":
-		c.goalEvent(line)
+		c.goalEvent(conversation, line)
 	case "auth_status":
 		c.authEvent(line)
 	case "prompt_suggestion":
@@ -1051,6 +1052,7 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	}
 	c.mu.Lock()
 	c.resting = true
+	c.pendingGoal = nil
 	c.mu.Unlock()
 	c.resume()
 }

@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Browser } from "@wailsio/runtime";
-import { Settings } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Appearance, Settings } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { LookSettings } from "./Appearance";
 import { Modal } from "./dialogs";
 import { actions, message, useRelay } from "./state";
 import type { State } from "./state";
@@ -130,7 +131,16 @@ export function AboutDialog({ close }: { close: () => void }) {
   );
 }
 
-export function SettingsDialog({ close }: { close: () => void }) {
+export function SettingsDialog({ close: closed }: { close: () => void }) {
+  const s = useRelay();
+  // The look changes as it is tried. Closing without Save puts back the one from before.
+  const before = useRef({ theme: s.theme, themes: s.themes, wallpaper: s.wallpaper, own: s.own, show: s.show, cards: s.cards });
+  const kept = useRef(false);
+  function close() {
+    if (!kept.current) actions.look(before.current);
+    void Appearance.KeepWallpaper((kept.current ? s.own : before.current.own)?.file ?? "").catch(() => undefined);
+    closed();
+  }
   const [config, setConfig] = useState<Config>();
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -139,7 +149,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
   const [checkingHelper, setCheckingHelper] = useState(false);
   const [customSounds, setCustomSounds] = useState<string[]>([]);
   const [soundStatus, setSoundStatus] = useState<{ ok: boolean; text: string } | null>(null);
-  const { update, workspaces } = useRelay();
+  const { update, workspaces } = s;
   // setups holds each workspace's setup command as edited here, by workspace ID.
   const [setups, setSetups] = useState<Record<string, string>>(() => Object.fromEntries(workspaces.map((w) => [w.id, w.setup])));
   useEffect(() => {
@@ -227,6 +237,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
         if (command !== one.setup) await actions.setSetup(one.id, command);
       }
       window.dispatchEvent(new Event("relay:settings-changed"));
+      kept.current = true;
       close();
     } catch (error) {
       setProblem(message(error));
@@ -237,6 +248,7 @@ export function SettingsDialog({ close }: { close: () => void }) {
     <Modal title="Settings" close={close}>
       {config && (
         <div className="preferences">
+          <LookSettings s={s} />
           <section>
             <h3>Session helpers</h3>
             <small>Each call uses your subscription or API credits.</small>

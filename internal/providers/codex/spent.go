@@ -8,9 +8,10 @@ func (c *Chat) counted(turn string, u tokenUsage) {
 	add := u.Last
 	if c.seen.TotalTokens > 0 && u.Total.TotalTokens >= c.seen.TotalTokens {
 		add = tokenCount{
-			TotalTokens:  u.Total.TotalTokens - c.seen.TotalTokens,
-			InputTokens:  max(0, u.Total.InputTokens-c.seen.InputTokens),
-			OutputTokens: max(0, u.Total.OutputTokens-c.seen.OutputTokens),
+			CachedInputTokens: max(0, u.Total.CachedInputTokens-c.seen.CachedInputTokens),
+			TotalTokens:       u.Total.TotalTokens - c.seen.TotalTokens,
+			InputTokens:       max(0, u.Total.InputTokens-c.seen.InputTokens),
+			OutputTokens:      max(0, u.Total.OutputTokens-c.seen.OutputTokens),
 		}
 	}
 	c.seen = u.Total
@@ -24,7 +25,11 @@ func (c *Chat) counted(turn string, u tokenUsage) {
 	if !begun {
 		c.before[turn] = tokenCount{InputTokens: max(0, u.Total.InputTokens-add.InputTokens), OutputTokens: max(0, u.Total.OutputTokens-add.OutputTokens)}
 	}
-	c.spent[turn] = tokenCount{TotalTokens: was.TotalTokens + add.TotalTokens, InputTokens: was.InputTokens + add.InputTokens, OutputTokens: was.OutputTokens + add.OutputTokens}
+	was.CachedInputTokens += add.CachedInputTokens
+	was.TotalTokens += add.TotalTokens
+	was.InputTokens += add.InputTokens
+	was.OutputTokens += add.OutputTokens
+	c.spent[turn] = was
 }
 
 // turnSpent is what a turn that has ended used, and what the thread had used

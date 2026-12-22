@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/storage"
 )
 
@@ -276,10 +277,49 @@ func (c *Chats) touchView(ctx context.Context, view string) {
 // Slash invokes a provider command explicitly. Typed messages from the core
 // cannot enter this path, even if they start with a slash.
 func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
-	if err := c.submit(ctx, view, chat.Command{Op: chat.OpSlash, Name: name, Text: args}); err != nil {
+	one, err := c.writable(ctx, view)
+	if err != nil {
 		return err
 	}
-	c.touchView(ctx, view)
+	cmd := chat.Command{Op: chat.OpSlash, Name: name, Text: args}
+	if name == "goal" {
+		cmd.Goal = &events.GoalChange{}
+		_, err = one.ask(ctx, cmd)
+	} else {
+		err = one.send(cmd)
+	}
+	if err != nil {
+		return err
+	}
+	c.touch(ctx, one.session)
+	return nil
+}
+
+// SetGoal is Slash for a goal the person wants another model to check, once,
+// when the session says it is met.
+func (c *Chats) SetGoal(ctx context.Context, view, goal string) error {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return errors.New("Write the goal first.")
+	}
+	one, err := c.writable(ctx, view)
+	if err != nil {
+		return err
+	}
+	if _, err := c.Backend.Store.WorkerAttempt(ctx, one.session); err == nil {
+		return errors.New("This session works for another one, so its goal can’t be checked by another model.")
+	} else if !errors.Is(err, storage.ErrNotFound) {
+		return err
+	}
+	intent := &events.GoalChange{Check: true, Since: c.Backend.commitOf(ctx, one.session)}
+	_, err = one.ask(ctx, chat.Command{Op: chat.OpSlash, Name: "goal", Text: goal, Goal: intent})
+	if errors.Is(err, errUnanswered) {
+		return errors.New("Relay could not confirm that the goal was set. Check the conversation before setting it again.")
+	}
+	if err != nil {
+		return err
+	}
+	c.touch(ctx, one.session)
 	return nil
 }
 

@@ -372,7 +372,7 @@ export function Usage({ s }: { s: State }) {
             <h3>
               Sessions <span>this week</span>
             </h3>
-            <small>Tokens as each provider counts them · Cost at API prices, where Claude Code says</small>
+            <small>API prices · ≈ estimated from token counts · Ranges reflect unknown cache use</small>
           </div>
           {week === null ? (
             <p className="none">Reading what each session used.</p>
@@ -407,7 +407,7 @@ export function Usage({ s }: { s: State }) {
                       </td>
                       <td className="mono">{one.spent.tokens}</td>
                       <td className="mono">{one.spent.turns}</td>
-                      <td className="mono">{one.spent.cost || "Not said"}</td>
+                      <td className="mono">{one.spent.cost || "Unavailable"}</td>
                     </tr>
                   );
                 })}

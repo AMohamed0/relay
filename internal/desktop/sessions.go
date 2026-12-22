@@ -97,6 +97,9 @@ type Session struct {
 	// workspace, or zero. Archived means they took it out of the list.
 	PinnedMs int64 `json:"pinnedMs"`
 	Archived bool  `json:"archived"`
+	// Goal is the check of the session's goal by another model, when the
+	// person asked for one.
+	Goal *GoalCheck `json:"goal"`
 }
 
 // picture joins a stored session with its terminal, if it has one.
@@ -173,7 +176,7 @@ func (s *Sessions) List(ctx context.Context) ([]Session, error) {
 	for _, n := range stored {
 		one := picture(n, newest(byLabel[n.ID]))
 		s.Backend.stampUpdate(&one)
-		if err := errors.Join(s.reported(ctx, &one), s.delegated(ctx, &one)); err != nil {
+		if err := errors.Join(s.reported(ctx, &one), s.delegated(ctx, &one), s.goal(ctx, &one)); err != nil {
 			return nil, err
 		}
 		sessions = append(sessions, one)
@@ -527,7 +530,7 @@ func (s *Sessions) current(ctx context.Context, id string) (Session, error) {
 	}
 	now := picture(n, newest(terminals))
 	s.Backend.stampUpdate(&now)
-	return now, errors.Join(s.reported(ctx, &now), s.delegated(ctx, &now))
+	return now, errors.Join(s.reported(ctx, &now), s.delegated(ctx, &now), s.goal(ctx, &now))
 }
 
 // reported adds to a session's picture what its provider's own reports say:
@@ -543,7 +546,7 @@ func (s *Sessions) reported(ctx context.Context, one *Session) error {
 	if err != nil {
 		return err
 	}
-	one.Spent = spending(spent)
+	one.Spent = sessionSpending(spent, one.Provider, one.Model)
 	latest, any, err := s.Backend.Store.LatestEvent(ctx, one.ID)
 	if err != nil || !any {
 		return err
@@ -624,8 +627,10 @@ func Tell(ctx context.Context, s *Sessions, id string) error {
 	if _, err := s.tell(ctx, id); err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return err
 	}
-	// A turn's report may be what a comparison's review waited for.
+	// A turn's report may be what a comparison's review waited for, and
+	// something that stopped running what a goal's check did.
 	go s.Backend.compared(context.WithoutCancel(ctx), id)
+	s.Backend.goalRested(ctx, id)
 	return nil
 }
 
@@ -718,6 +723,7 @@ func (s *Sessions) changed(ctx context.Context, address string) error {
 		if s.Backend.toolsRead() {
 			go s.moveOn(context.WithoutCancel(ctx), id)
 		}
+		s.Backend.goalRested(ctx, id)
 		return s.deliver(ctx, id, t.Address, t.Status.State)
 	}
 	return nil

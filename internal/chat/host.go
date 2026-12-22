@@ -534,6 +534,15 @@ func (h *Host) Do(c Command) error {
 		if c.Name == "" || strings.Contains(c.Name, "/") || strings.IndexFunc(c.Name, unicode.IsSpace) >= 0 || strings.IndexFunc(c.Name, unicode.IsControl) >= 0 {
 			return errors.New("invalid slash command")
 		}
+		if c.Name == "goal" && c.Goal != nil {
+			driver, ok := h.Driver.(interface {
+				GoalCommand(string, events.GoalChange) error
+			})
+			if !ok {
+				return errors.New("this session does not support goal checks")
+			}
+			return driver.GoalCommand(c.Text, *c.Goal)
+		}
 		driver, ok := h.Driver.(interface{ Slash(name, args string) error })
 		if !ok {
 			return errors.New("this session does not support provider commands")

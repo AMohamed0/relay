@@ -15,6 +15,7 @@ import (
 	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/wallpaper"
 )
 
 // Events the window follows. Each is registered with its data type, so the
@@ -83,6 +84,14 @@ type Backend struct {
 	Read func()
 	// ChooseAudio opens the native file picker for a custom notification sound.
 	ChooseAudio func() (string, error)
+	// ChooseWallpaper and ChooseTheme open the native file picker for a
+	// wallpaper or a theme, and PlaceTheme asks where to save a theme under a
+	// suggested name. Each answers nothing when the person changes their mind.
+	ChooseWallpaper func() (string, error)
+	ChooseTheme     func() (string, error)
+	PlaceTheme      func(name string) (string, error)
+	// ShowWallpaper changes what is behind the window's page.
+	ShowWallpaper func(wallpaper.View) error
 	// Capture overrides interactive screenshot capture in tests.
 	Capture func(ctx context.Context) (CaptureResult, error)
 	// Clipboard overrides native clipboard image reading in tests.
@@ -146,6 +155,7 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 	return []application.Service{
 		application.NewService(sessions),
 		application.NewService(&Settings{Backend: b}),
+		application.NewService(&Appearance{Backend: b}),
 		application.NewService(workspaces),
 		application.NewService(&Chats{Backend: b}),
 		application.NewService(&Providers{Backend: b}),
@@ -156,5 +166,6 @@ func (b *Backend) Services() ([]application.Service, *Sessions, *Workspaces) {
 		application.NewService(&Usage{Backend: b}),
 		application.NewService(&Crashes{Backend: b}),
 		application.NewService(&Voice{Backend: b}),
+		application.NewService(&Reviews{Backend: b}),
 	}, sessions, workspaces
 }

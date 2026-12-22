@@ -1,15 +1,20 @@
 // What the window knows and what it remembers about how the person left it.
 //
 // Sessions and workspaces come from Go and are never invented here. The
-// layout (theme, open panels, the session picked in each workspace) is kept
+// layout (theme, wallpaper, open panels, the session picked in each workspace) is kept
 // in this browser's storage so the window reopens as it was closed.
 import { useEffect, useSyncExternalStore } from "react";
-import { Events } from "@wailsio/runtime";
+import { Browser, Events } from "@wailsio/runtime";
 import { RelayChatEnded, RelayChatUpdated, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
-import { Autopilot, Chats, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Appearance, Autopilot, Chats, Handoffs, Providers, Repositories, Reviews, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import { arrive, caughtUp, watch } from "./away";
 import { Conversation } from "./conversation";
-import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { needsYou, stateOf } from "./status";
+import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Recap, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Kind } from "../bindings/github.com/AMohamed0/relay/internal/wallpaper";
+import { plainLook, rememberedLook } from "./look";
+import type { Look } from "./look";
 
 export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace };
 
@@ -18,12 +23,27 @@ export type Update = Awaited<ReturnType<typeof Settings.CheckUpdate>>;
 
 export type Unsent = { draft: Pick<Draft, "text" | "attachments">; problem: string };
 
+// Away is a break the person came back from.
+export type Away = {
+  // sinceMs is when they left.
+  sinceMs: number;
+  // sessions are the ones something happened in before they were back, by ID.
+  sessions: string[];
+  // seen means Home has shown it.
+  seen: boolean;
+};
+
+// Review is a page a session made for the person. made counts the versions of it that were opened.
+export type Review = { address: string; title: string; html: string; shown: boolean; made: number };
+
 type Place = { active: string | null; split: boolean };
 
-type Layout = {
-  theme: "midnight" | "paper";
+type Layout = Look & {
   rail: boolean;
   inspector: boolean;
+  // focus gives the window to one conversation, with the sidebar and the inspector as an icon strip
+  // and a line. Both keep their own setting for when it ends.
+  focus: boolean;
   // changes shows the inspector's list of changed files.
   changes: boolean;
   // still pauses the status animations for people who asked for that here.
@@ -40,6 +60,8 @@ export type State = Layout & {
   // screen is what the middle of the window shows: the selected workspace,
   // or one of the pages listed in pages.tsx, by its ID.
   screen: string;
+  // panel shows the inspector in the Focus view, where it starts as a line.
+  panel: boolean;
   loaded: boolean;
   // problem is why the window cannot show anything real, in plain words.
   problem: string;
@@ -66,9 +88,15 @@ export type State = Layout & {
   usage: Allowance[];
   // comparisons are the tasks given to two models that the person has not settled, newest first.
   comparisons: Comparison[];
+  // recaps are what each session said last, by session ID, as Go keeps it.
+  recaps: Record<string, Recap>;
+  // away is the last break the person came back from, until they clear it.
+  away: Away | null;
   // unsent holds each first message that could not be sent, and why, by session ID, until the
   // session's message box takes it.
   unsent: Record<string, Unsent>;
+  // reviews holds the page each session opened last, by session ID, for as long as the window is open.
+  reviews: Record<string, Review>;
   // update is the last check for a newer Relay, or why it could not be made.
   update: { checking: boolean; result: Update | null; problem: string };
 };
@@ -76,9 +104,10 @@ export type State = Layout & {
 const key = "relay.layout.v1";
 
 const defaults: Layout = {
-  theme: "midnight",
+  ...plainLook,
   rail: true,
   inspector: true,
+  focus: false,
   changes: false,
   still: false,
   workspace: null,
@@ -94,9 +123,10 @@ function remembered(): Layout {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaults;
     const saved = raw as Partial<Layout>;
     return {
-      theme: saved.theme === "paper" || saved.theme === "midnight" ? saved.theme : defaults.theme,
+      ...rememberedLook(saved),
       rail: typeof saved.rail === "boolean" ? saved.rail : defaults.rail,
       inspector: typeof saved.inspector === "boolean" ? saved.inspector : defaults.inspector,
+      focus: typeof saved.focus === "boolean" ? saved.focus : defaults.focus,
       changes: typeof saved.changes === "boolean" ? saved.changes : defaults.changes,
       still: typeof saved.still === "boolean" ? saved.still : defaults.still,
       workspace: typeof saved.workspace === "string" || saved.workspace === null ? saved.workspace : defaults.workspace,
@@ -110,15 +140,15 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], unsent: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
   state = { ...state, ...change };
-  const { theme, rail, inspector, changes, still, workspace, closed, places, provider, modes } = state;
+  const { theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes } = state;
   try {
-    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, changes, still, workspace, closed, places, provider, modes }));
+    localStorage.setItem(key, JSON.stringify({ theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes }));
   } catch {
     // Storage failures must never stop the window from updating.
   }
@@ -160,6 +190,13 @@ export function useRelay(): State {
     },
     () => state,
   );
+}
+
+// isPage reports whether an address may be a page a session made: one served on this Mac, or an
+// .html file. Go decides whether it is this session's.
+export function isPage(address: string): boolean {
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d+(?![^/?#])/i.test(address)) return true;
+  return /^(file:\/\/|(?![a-z][a-z0-9+.-]*:|\/\/))[^?#]+\.html?$/i.test(address);
 }
 
 // message turns whatever a call rejected with into a line for the person.
@@ -216,6 +253,35 @@ function merge(changed: Session) {
     if (changed.worktree) void refreshFolder(changed.id);
     else void refreshRepo(changed.workspace);
   }
+  if (changed.status !== "working") recapSoon();
+}
+
+async function readRecaps(): Promise<Record<string, Recap>> {
+  const recaps = (await Sessions.Recaps()) ?? [];
+  return Object.fromEntries(recaps.map((one) => [one.session, one]));
+}
+
+// recapSoon reads what the sessions said last again, once for changes that come together.
+let recapTimer = 0;
+function recapSoon() {
+  clearTimeout(recapTimer);
+  recapTimer = window.setTimeout(() => {
+    void readRecaps().then(
+      (recaps) => set({ recaps }),
+      () => undefined,
+    );
+  }, 250);
+}
+
+// returned notes which sessions something happened in since the person left. What they do after
+// that is not news to them, so the list does not grow.
+function returned(sinceMs: number) {
+  const sessions = state.sessions.filter((one) => !one.ended && !one.archived && one.changedMs > sinceMs).map((one) => one.id);
+  if (sessions.length === 0) {
+    caughtUp();
+    return;
+  }
+  set({ away: { sinceMs, sessions, seen: false } });
 }
 
 // refreshFolder asks Git about one session's own worktree again.
@@ -272,6 +338,7 @@ async function refreshInbox() {
 }
 
 let following = false;
+let launched = false;
 
 // load asks Go for everything once, then follows each session as it changes.
 export async function load() {
@@ -305,10 +372,18 @@ export async function load() {
     window.addEventListener("relay:check-updates", () => void actions.checkUpdates());
   }
   try {
-    const [workspaces, sessions, providers, inbox, incidents, proposals] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Incidents(), Tasks.Proposals()]);
+    const [workspaces, sessions, providers, inbox, incidents, proposals, recaps] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Incidents(), Tasks.Proposals(), readRecaps().catch(() => ({}))]);
     const workspace = workspaces.some((w) => w.id === state.workspace) ? state.workspace : (workspaces[0]?.id ?? null);
     const provider = providers.find((p) => p.id === state.provider && p.installed) ?? providers.find((p) => p.installed);
-    set({ workspaces, sessions, providers, inbox, incidents, proposals, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
+    set({ workspaces, sessions, providers, inbox, incidents, proposals, recaps, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
+    if (!launched) {
+      launched = true;
+      const since = arrive(true);
+      if (since) returned(since);
+      // Relay opens on what happened while it was closed, and where it was left when nothing did.
+      if (news(state).length > 0) set({ screen: "home" });
+      watch(returned);
+    }
     for (const one of workspaces) void refreshRepo(one.id);
     if (workspace) void freshen(workspace);
     void lookForVSCode();
@@ -328,8 +403,8 @@ export async function load() {
 
 // A first slash command belongs to the window, never to the terminal paste
 // path for ordinary prompts. The session's message box claims it once, after
-// the host advertises it.
-export type FirstCommand = { name: string; args: string };
+// the host advertises it. check means another model checks the goal it sets.
+export type FirstCommand = { name: string; args: string; check?: boolean };
 export const firstCommands = new Map<string, FirstCommand>();
 
 // begin sends a new session's first message, one with attachments or a long text, as soon as its
@@ -371,6 +446,18 @@ async function begin(session: string, draft: Draft) {
   }
 }
 
+// news lists the sessions with something to tell since the person left: the ones that wait for them
+// first, the longest wait leading, then those that ended badly, then the rest, the latest first.
+export function news(s: State): Session[] {
+  if (!s.away) return [];
+  const { sinceMs, sessions } = s.away;
+  const rank = (one: Session) => (needsYou(one) ? 0 : ["lost", "failed"].includes(stateOf(one)) ? 1 : 2);
+  return s.sessions
+    .filter((one) => sessions.includes(one.id) && !one.ended && !one.archived)
+    .filter((one) => (s.recaps[one.id]?.saidMs ?? 0) > sinceMs || !["idle", "starting"].includes(stateOf(one)))
+    .sort((a, b) => rank(a) - rank(b) || (needsYou(a) ? a.changedMs - b.changedMs : b.changedMs - a.changedMs));
+}
+
 export const actions = {
   reload: load,
   refreshRepo,
@@ -386,13 +473,33 @@ export const actions = {
   show(screen: string) {
     set({ screen });
   },
+  // sawNews says that Home has shown what happened while the person was away, and clearNews takes it off Home.
+  sawNews() {
+    caughtUp();
+    if (state.away && !state.away.seen) set({ away: { ...state.away, seen: true } });
+  },
+  clearNews() {
+    caughtUp();
+    set({ away: null });
+  },
   // newSession shows the New session form of the selected workspace.
   newSession() {
     set({ screen: "workspace" });
     if (state.workspace) place(state.workspace, { active: null, split: false });
   },
-  theme() {
-    set({ theme: state.theme === "midnight" ? "paper" : "midnight" });
+  // look changes the theme or the wallpaper.
+  look(change: Partial<Look>) {
+    set(change);
+  },
+  // wallpaper has the window put the wallpaper behind the page. A file that is gone gives way to Ridges.
+  async wallpaper(day: boolean) {
+    const { wallpaper, own, still } = state;
+    const yours = wallpaper === "own" ? own : null;
+    try {
+      await Appearance.ShowWallpaper({ kind: (yours?.kind ?? wallpaper) as Kind, file: yours?.file ?? "", day, still });
+    } catch {
+      if (yours && state.own === yours) set({ wallpaper: "ridges", own: null });
+    }
   },
   rail(open?: boolean) {
     set({ rail: typeof open === "boolean" ? open : !state.rail });
@@ -405,12 +512,50 @@ export const actions = {
   // In split view the inspector is hidden, so toggling it exits split view and shows it.
   inspector(open?: boolean) {
     const splitOpen = state.workspace != null && placeOf(state, state.workspace).split && sessionsIn(state, state.workspace).length > 1;
+    const page = activeSession(state)?.id;
+    // The inspector and a page take turns beside the conversation.
+    if (page && state.reviews[page]?.shown && open !== false) {
+      actions.page(page, false);
+      open = true;
+    }
     if (splitOpen && open !== false) {
       place(state.workspace!, { split: false });
-      set({ inspector: true });
+      set(state.focus ? { panel: true } : { inspector: true });
       return;
     }
-    set({ inspector: typeof open === "boolean" ? open : !state.inspector });
+    if (state.focus) set({ panel: typeof open === "boolean" ? open : !state.panel });
+    else set({ inspector: typeof open === "boolean" ? open : !state.inspector });
+  },
+  // openAddress opens what a session's conversation or its page links to: a page the session made
+  // beside the conversation, and anything else in the person's browser.
+  async openAddress(session: string, address: string) {
+    if (!isPage(address)) {
+      if (/^https?:/i.test(address)) await Browser.OpenURL(address);
+      return;
+    }
+    const page = await Reviews.Open(session, address);
+    const before = state.reviews[session];
+    if (page.address) {
+      const same = before?.address === page.address && before.html === page.html;
+      set({ reviews: { ...state.reviews, [session]: { ...page, shown: true, made: same ? before.made : (before?.made ?? 0) + 1 } } });
+    } else if (before?.address !== address) {
+      await Browser.OpenURL(address);
+      return;
+    }
+    // A page whose server has gone since is still here.
+    actions.page(session, true);
+  },
+  // page shows or hides the page a session made.
+  page(session: string, shown: boolean) {
+    const review = state.reviews[session];
+    if (!review) return;
+    set({ reviews: { ...state.reviews, [session]: { ...review, shown } } });
+    const workspace = state.sessions.find((one) => one.id === session)?.workspace;
+    if (shown && workspace) place(workspace, { split: false });
+  },
+  // focus enters or leaves the Focus view.
+  focus() {
+    set({ focus: !state.focus, panel: false });
   },
   still(on: boolean) {
     set({ still: on });
@@ -498,6 +643,10 @@ export const actions = {
     merge(started);
     if (draft) void begin(started.id, draft);
     arrive(started);
+  },
+  // dropGoalCheck asks for no check of a session's goal after all, or takes its outcome off the screen.
+  async dropGoalCheck(session: string) {
+    merge(await Sessions.DropGoalCheck(session));
   },
   // compare gives one task to two models, each in a folder of its own, and shows both side by side.
   async compare(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, other: CompareSide) {

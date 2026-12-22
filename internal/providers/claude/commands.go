@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 // Claude Code 2.1.347 sends its commands, models and output styles in the
@@ -235,9 +236,43 @@ func (c *Chat) publishCommands(commands []chat.SlashCommand) {
 	chat.Publish(c.to, commands)
 }
 
+// GoalCommand waits for the active_goal notice before replacing a watch.
+func (c *Chat) GoalCommand(args string, change events.GoalChange) error {
+	args = strings.TrimSpace(args)
+	switch args {
+	case "", "status", "pause", "resume", "edit":
+		return c.slash("goal", args)
+	case "clear", "stop", "off", "reset", "none", "cancel":
+		change.Objective = ""
+	default:
+		change.Edit = strings.HasPrefix(args, "edit ")
+		change.Objective = strings.TrimSpace(strings.TrimPrefix(args, "edit "))
+	}
+	c.mu.Lock()
+	if c.pendingGoal != nil {
+		c.mu.Unlock()
+		return fmt.Errorf("wait for Claude Code to confirm the previous goal")
+	}
+	c.pendingGoal = &change
+	c.mu.Unlock()
+	err := c.slash("goal", args)
+	if err != nil {
+		c.mu.Lock()
+		if c.pendingGoal == &change {
+			c.pendingGoal = nil
+		}
+		c.mu.Unlock()
+	}
+	return err
+}
+
 // Slash uses Claude Code's own command parser. In print mode /model and
 // /effort run locally and skills run with their workspace and arguments.
 func (c *Chat) Slash(name, args string) error {
+	return c.slash(name, args)
+}
+
+func (c *Chat) slash(name, args string) error {
 	c.mu.Lock()
 	known := slices.ContainsFunc(c.commands, func(cmd chat.SlashCommand) bool { return cmd.Name == name })
 	skills := c.skills

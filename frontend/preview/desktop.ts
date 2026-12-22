@@ -6,6 +6,7 @@ import { Events } from "./runtime";
 import { RelayComparisonsChanged, RelayInboxChanged, RelaySessionChanged } from "./events";
 import { conversations } from "./chats";
 import { launch } from "./modes";
+import page from "./page.html?raw";
 
 const minute = 60_000;
 const now = Date.now();
@@ -16,8 +17,9 @@ type Session = {
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; usedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
   parent: string; task: string; worktree: string; branch: string; version: string; update: string;
   spent: { inputTokens: number; outputTokens: number; costUsd: number; turns: number; tokens: string; cost: string };
-  pinnedMs: number; archived: boolean;
+  pinnedMs: number; archived: boolean; goal?: GoalCheck | null;
 };
+type GoalCheck = { goal: string; state: string; checker: string; model: string; report: string; told: boolean };
 
 // The version of each provider's program the demo sessions run.
 const toolVersions: Record<string, string> = { claude: "2.1.353", codex: "0.179.0", antigravity: "1.6.1" };
@@ -52,6 +54,39 @@ let sessions: Session[] = [
   session("a1b2c3d4e5f60009", "w2", "codex", "Profile the importer", "read-only", "", 26, { parent: "a1b2c3d4e5f60004", task: "e7b3f0a2c5d81964", live: false, reason: "exited", exitCode: 0 }),
 ];
 
+// ?sessions=none, one or many shows the Home page with that many.
+const crowd = new URLSearchParams(location.search).get("sessions");
+if (crowd === "none") sessions = [];
+if (crowd === "one") sessions = sessions.slice(5, 6).map((one) => ({ ...one, parent: "", task: "" }));
+if (crowd === "many") {
+  const titles = ["Tidy the settings form", "Explain the reconnect loop", "Upgrade the SQLite driver and read its changelog for anything that touches the event store", "Release notes", "Voice permissions", "Sidebar spacing", "Trim the log", "Faster search"];
+  sessions = [
+    ...sessions,
+    ...titles.map((title, i) => session("d0a1b2c3d4e5f60" + i, i % 3 ? "w1" : "w2", ["claude", "codex", "antigravity"][i % 3], title, "manual", i % 4 === 1 ? "working" : i === 2 ? "error" : "done", 8 + i * 37, i === 2 ? { message: "the model is overloaded, try again in a few minutes" } : {})),
+  ];
+}
+
+// ?goal=open, checking, met, missing or unchecked shows a session whose goal another model checks.
+const goalView = new URLSearchParams(location.search).get("goal");
+const goalReports: Record<string, string> = {
+  met: "All nine endpoints under internal/api have at least one test, and each covers an error as well as a success. The suite passes. The two streaming endpoints are tested against a stand-in server.",
+  missing: "Eight of nine endpoints have a test. GET /export has none: internal/api/export.go is not named in any test file.\n\nThe goal also asks for the error paths. POST /import is tested only with a valid file, so its 400 and 413 answers are never exercised. Everything else the goal asks for is there, and the suite passes.",
+  unchecked: "No other tool that can check is installed with allowance left, so nothing was checked.",
+};
+if (goalView !== null) {
+  const checking = goalView === "checking";
+  const checker = checking || goalView === "met" || goalView === "missing" ? "e0a1b2c3d4e5f602" : "";
+  const status = goalView === "open" || goalView === "missing" ? "working" : "done";
+  sessions = [
+    ...sessions,
+    session("e0a1b2c3d4e5f601", "w1", "claude", "Test every endpoint", "acceptEdits", status, 2, {
+      model: "claude-opus-5-5", background: checking, branch: "relay/test-every-endpoint-e0a1b2", worktree: "/Users/sam/Library/Application Support/Relay/worktrees/w1/e0a1b2c3d4e5f601",
+      goal: { goal: "Every endpoint in internal/api has a test, including its error paths, and the suite passes", state: goalView, checker, model: checker && "Astra", report: goalReports[goalView] ?? "", told: goalView === "missing" },
+    }),
+    ...(checker ? [session(checker, "w1", "codex", "Goal check: Test every endpoint", "read-only", checking ? "working" : "done", 1, { model: "gpt-6.3-astra", parent: "e0a1b2c3d4e5f601", task: "e7c0a1b2c3d4e5f6" })] : []),
+  ];
+}
+
 // ?compare shows one task given to two models, with the review's pick; ?compare=reviewing shows the review still reading.
 const compareView = new URLSearchParams(location.search).get("compare");
 type Comparison = { id: string; workspace: string; first: string; second: string; reviewer: string; note: string; pick: string; verdict: string; kept: string; createdMs: number };
@@ -62,8 +97,8 @@ if (compareView !== null) {
   sessions = [
     ...sessions,
     session("c0a1b2c3d4e5f601", "w1", "claude", "Reattach safely · Fable 5.2", "acceptEdits", "done", 6, { model: "claude-fable-5-2", ...tree("w1", "c0a1b2c3d4e5f601", "reattach-safely"), spent: spent(612_000, 18_400, "612K in · 18K out") }),
-    session("c0a1b2c3d4e5f602", "w1", "codex", "Reattach safely · GPT-6.3-Astra", "workspace-write", "done", 8, { model: "gpt-6.3-astra", ...tree("w1", "c0a1b2c3d4e5f602", "reattach-safely"), spent: spent(1_080_000, 22_900, "1.1M in · 23K out") }),
-    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon-high" }),
+    session("c0a1b2c3d4e5f602", "w1", "codex", "Reattach safely · GPT-6.3-Astra", "workspace-write", "done", 8, { model: "gpt-6.3-astra", ...tree("w1", "c0a1b2c3d4e5f602", "reattach-safely"), spent: { ...spent(1_080_000, 22_900, "1.1M in · 23K out"), cost: "≈$1.35–$9.56" } }),
+    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon-high", spent: { ...spent(184_000, 3_100, "184K in · 3.1K out"), costUsd: 0.1995, cost: "≈$0.20" } }),
   ];
   comparisons = [{
     id: "cmp1", workspace: "w1", first: "c0a1b2c3d4e5f601", second: "c0a1b2c3d4e5f602", reviewer: "c0a1b2c3d4e5f603", note: "", kept: "", createdMs: now - 20 * minute,
@@ -219,6 +254,19 @@ export const Sessions = {
     return change(id, { ended: true, live: false });
   },
   Rename: (id: string, title: string) => change(id, { title }),
+  Recaps: () =>
+    later(
+      [
+        { session: "a1b2c3d4e5f60006", said: "Only sequential reconnects are covered. Nothing attaches twice at the same moment, so I suggest one parallel attach test.", ago: 41 },
+        { session: "a1b2c3d4e5f60003", said: "The adapters for all three providers read their limits the same way now.", ago: 15 },
+        { session: "a1b2c3d4e5f60008", said: "The column names are mapped. Should rows with an empty customer ID be skipped or reported?", ago: 4 },
+        { session: "a1b2c3d4e5f60009", said: "Needs testdata/large.csv, which is not in the repository.", ago: 26 },
+        { session: "d0a1b2c3d4e5f600", said: "The form keeps its values when a save fails, and says why it failed.", ago: 8 },
+        { session: "d0a1b2c3d4e5f603", said: "Drafted the notes from the 14 commits since 0.2.0. Two of them have no user-facing change, so I left those out and listed them at the end.", ago: 119 },
+      ]
+        .filter((one) => sessions.some((other) => other.id === one.session))
+        .map(({ ago, ...one }) => ({ ...one, saidMs: now - ago * minute })),
+    ),
   Showing: (_ids: string[]) => later(undefined),
   Comparisons: () => later(comparisons),
   Compare: async (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt: string; other: { provider: string; model: string; effort: string; mode: string } }) => {
@@ -238,6 +286,7 @@ export const Sessions = {
     comparisons = comparisons.filter((one) => one.id !== id);
     toldComparisons();
   },
+  DropGoalCheck: (id: string) => change(id, { goal: null }),
   Pin: (id: string, pinned: boolean) => change(id, { pinnedMs: pinned ? Date.now() : 0 }),
   Archive: (id: string, archived: boolean) => change(id, { archived }),
   // Words are found in the demo conversations' closing lines.
@@ -258,6 +307,17 @@ const chats = conversations({
   provider: (id) => find(id)?.provider ?? "",
   mode: (id) => find(id)?.mode ?? "",
   state: (id, status, kind = "", asks = "") => void change(id, { status, kind, asks }),
+  // A goal is met with the turn it was set in, and another model then looks for a moment.
+  goal: (id, goal) => {
+    const check = { goal, state: "open", checker: "", model: "", report: "", told: false };
+    void change(id, { goal: check });
+    const wait = setInterval(() => {
+      if (find(id)?.status !== "done") return;
+      clearInterval(wait);
+      void change(id, { background: true, goal: { ...check, state: "checking", model: "Astra" } });
+      setTimeout(() => void change(id, { background: false, goal: { ...check, state: "met", model: "Astra", report: goalReports.met } }), 4000);
+    }, 200);
+  },
 });
 export const Chats = chats.service;
 
@@ -408,6 +468,12 @@ export const Repositories = {
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
   Freshen: (_workspace: string) => later(undefined),
+  ChangedSince: (session: string, _sinceMs: number) =>
+    later(
+      session === "a1b2c3d4e5f60007" ? { files: ["internal/session/attach_test.go", "internal/session/attach.go"], shared: false }
+        : session === "a1b2c3d4e5f60001" ? { files: ["internal/session/session.go", "internal/session/session_test.go", "docs/recovery.md"], shared: true }
+          : { files: [], shared: !find(session).worktree },
+    ),
   // ?main=stale shows a folder that started while GitHub could not be reached.
   SessionStatus: (session: string) =>
     sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session] }) : later({
@@ -665,6 +731,17 @@ export const Settings = {
   async SetActiveSession(_id: string) {},
 };
 
+// Reviews has one page, which no server of its session's serves any more.
+export const Reviews = {
+  async Open(_session: string, address: string) {
+    return address.endsWith("/reattach-plan.html") ? { address, title: "Reattach plan", html: page } : { address: "", title: "", html: "" };
+  },
+  async Submit(_session: string, _page: string, _target: string, _kind: string, _body: string) {
+    return { delivered: false, status: 0, type: "", body: "" };
+  },
+  async Browser(_session: string, _address: string) {},
+};
+
 export const Voice = {
   async Available() { return false; },
   async Start(_locale: string) {
@@ -672,3 +749,5 @@ export const Voice = {
   },
   async Stop() {},
 };
+
+export { Appearance } from "./appearance";

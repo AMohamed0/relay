@@ -73,6 +73,25 @@ sequenceDiagram
     R->>A: Return with unseen checkpoints and Git state
 ```
 
+## Review pages
+
+A link in a conversation to an `.html` file, or to a page served on this Mac, opens beside the conversation when it is that session's own. Everything on such a page is treated as a stranger's.
+
+**Which pages open.** A file must be in the session's folder or a temporary one and have changed since the session began, with links followed first. A served page must be plain HTTP on this Mac, and the program listening on its port, or one that started it, must have been started with the session's ID. Any other address opens in your browser, and so does a served page that loads its own scripts, styles or pictures, such as the app a session is building.
+
+**What holds a page in.**
+
+| Layer | What it stops | Where |
+| --- | --- | --- |
+| Sandboxed frame with an origin of its own | Reading Relay's window, its storage or its calls, opening windows, dialogs and downloads | `Review.tsx` |
+| A policy placed before the page's own text | Loading or connecting to anything, including Relay's own address and files | `sealed.ts` |
+| Relay's page allows its frames no address | The page going somewhere else, and taking what you typed along | `index.html` |
+| Two WebKit features off for the window | Calls between browsers and early connections, which policies do not cover | `frames_darwin.go` |
+
+The last layer needs macOS 13.3 or later.
+
+**What a page can ask for.** Relay hears two things from it, and trusts neither. Relay ignores links from hidden pages. For a visible page, Relay shows the destination outside the page and waits for you to choose **Open link**. It opens in your browser unless it is another page of the session's. A served page can post only to its original scheme, host and port, including on redirects. Relay checks that the session still owns the server. For files and stopped servers, Relay shows the submission word for word below the page, and it goes to the session as a message when you click **Send answers**. That waits while the provider is asking something, and a message is never taken as the answer to an approval.
+
 ## Autopilot routing
 
 Fixed lists of model families by kind of work. Each family takes the newest version its provider's tool lists, so Fable means Fable 5.2 today and the next Fable once Claude Code offers it. `--role` accepts `feature`, `quick`, `hard`, `review` or `security`.

@@ -199,7 +199,7 @@ func (e *Engine) startCheck(ctx context.Context, s storage.Session, dir, fp stri
 	return model.Name, errors.Join(err, e.Store.SetGateTask(ctx, s.ID, kind, made.ID, e.now()))
 }
 
-// readGates tells each session what the checks before its push found.
+// readGates tells each session what the checks of its work found.
 func (e *Engine) readGates(ctx context.Context) error {
 	if err := e.endSilentChecks(ctx); err != nil {
 		return err
@@ -213,6 +213,10 @@ func (e *Engine) readGates(ctx context.Context) error {
 		check, err := e.Store.Task(ctx, routed.Task)
 		if err != nil {
 			problems = append(problems, err)
+			continue
+		}
+		if routed.GateKind == storage.GateGoal {
+			problems = append(problems, e.readGoal(ctx, routed, check))
 			continue
 		}
 		if on, err := e.on(ctx, check.Workspace); err != nil {
@@ -232,8 +236,8 @@ func (e *Engine) readGates(ctx context.Context) error {
 const silence = time.Minute
 
 // endSilentChecks fails each check whose model is out of its turn and never
-// reported, however that turn came to its end, so that the push does not wait
-// for good.
+// reported, however that turn came to its end, so that the session does not
+// wait for good.
 func (e *Engine) endSilentChecks(ctx context.Context) error {
 	open, err := e.Store.OpenGates(ctx)
 	if err != nil || len(open) == 0 {
@@ -275,8 +279,8 @@ func (e *Engine) endSilentChecks(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
-// failCheck ends a check before a push whose program stopped and that nothing
-// will finish by itself. Any other task is left as it is, for the person.
+// failCheck ends a check whose program stopped and that nothing will finish
+// by itself. Any other task is left as it is, for the person.
 func (e *Engine) failCheck(ctx context.Context, attempt storage.Attempt) error {
 	routed, err := e.Store.Routed(ctx, attempt.Task)
 	if errors.Is(err, storage.ErrNotFound) || (err == nil && routed.GateSession == "") {

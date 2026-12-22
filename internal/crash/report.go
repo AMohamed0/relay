@@ -22,13 +22,13 @@ import (
 // arguments, environment values, credentials, prompts and code all drop
 // out. Only known Relay source locations can cross this boundary.
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
-	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|window)|autopilot/(?:deliver|engine|gate|push|recovery|returns|router|routing)|` +
+	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|window)|autopilot/(?:deliver|engine|gate|goal|push|recovery|returns|router|routing)|` +
 	`chat/(?:chat|draft|earlier|form|host|peer_darwin|run|setup|shell|typed)|crash/(?:monitor|report)|` +
-	`desktop/(?:arrange|autopilot|capture|capture_darwin|capture_other|chat_files|chats|compare|crashes|desktop|find|folders|handoffs|incidents|models|providers|pull|pull_monitor|repositories|reveal|sessions|settings|skills|sound|sound_darwin|spending|tasks|updates|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
-	`events/events|handoff/(?:checkpoint|handoff|local|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|mcpserver/server|models/models|` +
+	`desktop/(?:appearance|arrange|autopilot|capture|capture_darwin|capture_other|chat_files|chats|compare|crashes|desktop|find|folders|goals|handoffs|incidents|models|providers|pull|pull_monitor|recap|repositories|reveal|reviews|reviews_darwin|sessions|settings|skills|sound|sound_darwin|spending|tasks|updates|usage|voice|voice_callback_darwin|voice_darwin|workspaces)|` +
+	`events/events|handoff/(?:checkpoint|handoff|local|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|mcpserver/server|models/(?:models|prices)|` +
 	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|earlier|form|models|modes|parity|rules|shell|usage)|claude/(?:ask|cards|chat|commands|controls|draft|earlier|elicit|extras|launch|limits|manage|models|modes|notices|rewind|said|settings|shell|spent)|codex/(?:ask|chat|codex|draft|earlier|models|modes|parity|said|shell|slash|spent|usage))|` +
-	`repo/repo|session/(?:deliver|environment|launcher|tell|version)|storage/(?:autopilot|checkpoints|comparisons|handoffs|incidents|models|proposals|pulls|said|spent|store|tasks|usage|workspaces)|` +
-	`task/(?:proposal|reconcile|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|workspace/workspace` +
+	`repo/repo|session/(?:deliver|environment|launcher|tell|version)|storage/(?:autopilot|checkpoints|comparisons|goals|handoffs|incidents|models|proposals|pulls|said|spent|store|tasks|usage|workspaces)|` +
+	`task/(?:proposal|reconcile|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|wallpaper/(?:inspect_darwin|luminance|show_darwin|show_other|wallpaper)|workspace/workspace` +
 	`))\.go:[1-9][0-9]{0,5}`
 
 var (

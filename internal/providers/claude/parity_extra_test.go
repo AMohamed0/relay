@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 type parityRecord struct {
@@ -18,6 +19,16 @@ type parityRecord struct {
 }
 
 func (r *parityRecord) Around(a chat.Around) { r.around = a }
+
+func goalsEnded(told *parityRecord) int {
+	ended := 0
+	for _, e := range told.reports {
+		if e.Kind == events.GoalEnded {
+			ended++
+		}
+	}
+	return ended
+}
 
 func TestClaudeParityControlsDirsMCPAndSubagents(t *testing.T) {
 	dir := t.TempDir()
@@ -127,6 +138,25 @@ func TestClaudeParityControlsDirsMCPAndSubagents(t *testing.T) {
 	if told.around.Goal != "" {
 		t.Fatalf("goal not cleared: %q", told.around.Goal)
 	}
+	if ended := goalsEnded(told); ended != 0 {
+		t.Fatalf("%d goals ended before one was judged", ended)
+	}
+	// What Claude Code says each time it has judged the goal.
+	c.read("s", []byte(`{"type":"active_goal","value":{"condition":"ship parity","iterations":1,"set_at":1,"tokens_at_start":2,"last_reason":"No tests yet"},"uuid":"g-1","session_id":"s"}`))
+	if told.around.Goal != "ship parity" || goalsEnded(told) != 0 {
+		t.Fatalf("goal = %q, %d ended; want it still open", told.around.Goal, goalsEnded(told))
+	}
+	c.read("s", []byte(`{"type":"active_goal","value":null,"uuid":"g-2","session_id":"s"}`))
+	if told.around.Goal != "" || goalsEnded(told) != 1 {
+		t.Fatalf("goal = %q, %d ended; want it over", told.around.Goal, goalsEnded(told))
+	}
+	// Said between turns, it only means there is no goal.
+	c.resting = true
+	c.read("s", []byte(`{"type":"active_goal","value":null,"uuid":"g-3","session_id":"s"}`))
+	if goalsEnded(told) != 1 {
+		t.Fatal("having no goal between turns was taken for meeting one")
+	}
+	c.resting = false
 
 	// background_tasks_changed updates Around.Tasks and /tasks stop-all stops them.
 	c.read("s", []byte(`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"t1","task_type":"local_bash","description":"go test"}]}`))
@@ -173,5 +203,22 @@ func TestClaudeParityControlsDirsMCPAndSubagents(t *testing.T) {
 	]`))
 	if pCard.Lead != "2 installed" || len(pCard.Sections) != 2 || len(pCard.Sections[0].Rows[0].Actions) != 2 || len(pCard.Sections[1].Rows[0].Actions) != 1 {
 		t.Fatalf("pluginsCard = %+v", pCard)
+	}
+}
+
+func TestGoalWatchWaitsForActiveCondition(t *testing.T) {
+	told := &parityRecord{}
+	c := &Chat{to: told, stdin: &bytes.Buffer{}, commands: []chat.SlashCommand{{Name: "goal"}}}
+	if err := c.GoalCommand("B", events.GoalChange{Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.goalEvent("s", []byte(`{"value":{"condition":"A"}}`))
+	if len(told.reports) != 0 {
+		t.Fatal(told.reports)
+	}
+	c.goalEvent("s", []byte(`{"value":{"condition":"B"}}`))
+	c.goalEvent("s", []byte(`{"value":null}`))
+	if len(told.reports) != 2 || !told.reports[0].Goal.Check || told.reports[1].Goal.Objective != "B" {
+		t.Fatal(told.reports)
 	}
 }

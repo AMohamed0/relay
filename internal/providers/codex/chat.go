@@ -22,6 +22,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -1002,6 +1003,10 @@ func (c *Chat) told(m message, line []byte) {
 		if main {
 			c.settingsUpdated(m.Params)
 		}
+	case "thread/goal/updated", "thread/goal/cleared":
+		if main {
+			c.goalUpdated(m.Params, line)
+		}
 	case "thread/queue/changed":
 		if main {
 			c.queueChanged()
@@ -1475,12 +1480,14 @@ func (c *Chat) ended(t turn, line []byte) {
 		}
 		return s.turn == t.ID
 	})
+	model := c.commands.model
 	c.mu.Unlock()
 	c.publishAround()
 	c.leave(session)
 	used, before := c.turnSpent(t.ID)
 	spent := func(e events.Event) events.Event {
 		e.InputTokens, e.OutputTokens = used.InputTokens, used.OutputTokens
+		e.CostUSD = models.APIPrice(model, used.InputTokens, used.CachedInputTokens, used.OutputTokens)
 		e.Before = events.Tally{InputTokens: before.InputTokens, OutputTokens: before.OutputTokens}
 		return e
 	}

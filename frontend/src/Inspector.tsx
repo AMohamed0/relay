@@ -26,6 +26,12 @@ function TwoTone({ text }: { text: string }) {
   );
 }
 
+// changesOf lists the files that count as a session's changes.
+export function changesOf(s: State, session: Session) {
+  // A session with a worktree of its own shows that folder's changes since it started, never the checkout's.
+  return (session.worktree ? s.folders[session.id]?.files : s.repos[session.workspace]?.files) ?? [];
+}
+
 const kinds: Record<string, string> = { added: "new", untracked: "new", deleted: "deleted", renamed: "renamed" };
 
 // ContextWindow is the row that says how much of the context window is left, once the provider has told.
@@ -46,9 +52,8 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
   const mode = provider?.modes.find((m) => m.id === session.mode)?.label ?? session.mode;
   const readOnly = session.mode === "plan" || session.mode === "read-only";
   const repo = s.repos[session.workspace];
-  // A session with a worktree of its own shows that folder's changes since it started, never the checkout's.
   const folder = session.worktree ? s.folders[session.id] : undefined;
-  const files = (session.worktree ? folder?.files : repo?.files) ?? [];
+  const files = changesOf(s, session);
   useEffect(() => {
     if (session.worktree) void actions.refreshFolder(session.id);
   }, [session.id, session.worktree]);
@@ -109,18 +114,6 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
           {providerName(s, session.provider)} · {mode}
         </div>
         <dl>
-          {session.spent.cost && (
-            <>
-              <dt>Session cost</dt>
-              <dd title="What the whole session would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
-            </>
-          )}
-          {session.spent.tokens && (
-            <>
-              <dt>Session tokens</dt>
-              <dd title="What the whole session used, with what was read from the cache">{session.spent.tokens}</dd>
-            </>
-          )}
           {conversation && <ContextWindow conversation={conversation} />}
         </dl>
         <div className="actions">
@@ -191,6 +184,14 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
               </dd>
             </>
           )}
+          <dt>Tokens</dt>
+          <dd className="code" title={session.spent.tokens ? `${session.spent.inputTokens.toLocaleString()} input including cache reads, ${session.spent.outputTokens.toLocaleString()} output` : "No token counts reported yet"}>
+            {session.spent.tokens || "Not reported"}
+          </dd>
+          <dt>API cost</dt>
+          <dd title={session.spent.cost ? (session.provider === "claude" ? "API cost reported by Claude Code" : "Estimated at standard API rates. Ranges use the selected model with and without cache hits for older turns.") : "No price is available for this session’s reported usage."}>
+            {session.spent.cost || "Unavailable"}
+          </dd>
           <dt>Branch</dt>
           <dd className="code">{session.branch || repo?.branch || "None"}</dd>
           <dt>Folder</dt>

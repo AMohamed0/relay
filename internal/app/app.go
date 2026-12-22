@@ -26,6 +26,7 @@ import (
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/terminal"
+	"github.com/AMohamed0/relay/internal/wallpaper"
 )
 
 // Options change how Relay is put together. The zero value is the app as
@@ -187,6 +188,9 @@ func run(o Options) error {
 	if _, err := store.ReleaseGateClaims(ctx); err != nil {
 		log.Printf("freeing unfinished check starts: %v", err)
 	}
+	if err := store.ReleaseGoalClaims(ctx, time.Now()); err != nil {
+		log.Printf("settling unfinished goal checks: %v", err)
+	}
 	pullMonitor := desktop.NewPullMonitor(backend)
 	backend.PullMonitor = pullMonitor
 	services, sessions, workspaces := backend.Services()
@@ -316,6 +320,25 @@ func run(o Options) error {
 			AddFilter("Audio Files", "*.mp3;*.m4a;*.wav;*.aiff;*.aif;*.caf").
 			PromptForSingleSelection()
 	}
+	backend.ChooseWallpaper = func() (string, error) {
+		return app.Dialog.OpenFile().
+			SetTitle("Choose a wallpaper").
+			CanChooseFiles(true).CanChooseDirectories(false).
+			AddFilter("Pictures, GIFs and videos", "*.png;*.jpg;*.jpeg;*.heic;*.heif;*.webp;*.gif;*.mp4;*.m4v;*.mov").
+			PromptForSingleSelection()
+	}
+	backend.ChooseTheme = func() (string, error) {
+		return app.Dialog.OpenFile().
+			SetTitle("Choose a theme").
+			CanChooseFiles(true).CanChooseDirectories(false).
+			PromptForSingleSelection()
+	}
+	backend.PlaceTheme = func(name string) (string, error) {
+		return app.Dialog.SaveFile().
+			SetFilename(name).
+			CanCreateDirectories(true).
+			PromptForSingleSelection()
+	}
 	// The window opens where it was last left, if that place is still saved.
 	saved, restore := loadFrame(o.Support)
 	windowOptions := application.WebviewWindowOptions{
@@ -331,6 +354,9 @@ func run(o Options) error {
 		windowOptions.InitialPosition, windowOptions.X, windowOptions.Y = application.WindowXY, saved.X, saved.Y
 	}
 	window := app.Window.NewWithOptions(windowOptions)
+	backend.ShowWallpaper = func(v wallpaper.View) error {
+		return wallpaper.Show(window.NativeWindow(), o.Support, v)
+	}
 	// Screens are known only once the app runs. A saved place that is no
 	// longer on any screen falls back to the default size, centred.
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -339,7 +365,8 @@ func run(o Options) error {
 			window.Center()
 		}
 		installNativeDrop(window, backend.Emit)
-		allowFullFrameRate(window)
+		setUpWebView(window)
+		wallpaper.Install(window.NativeWindow())
 	})
 	place := &placement{support: o.Support, window: window}
 	window.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) { place.changed() })

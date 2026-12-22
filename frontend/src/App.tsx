@@ -10,14 +10,19 @@ import { actions, activeSession, placeOf, sessionsIn, useRelay } from "./state";
 import type { Session, State, Workspace as Folder } from "./state";
 import { StatusMark, since, stateOf, states, useNow } from "./status";
 import { AboutDialog, SettingsDialog } from "./Settings";
+import { ThemeMenu } from "./Appearance";
+import { colorsOf, dress } from "./look";
 import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
 import type { Conversation } from "./conversation";
 import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
+import { Facts, Strip } from "./Focus";
+import { Pages } from "./Review";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, ResumeDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
-import { pages } from "./pages";
+import { home, pages } from "./pages";
+import type { Page } from "./pages";
 import { CheckpointDialog, HandoffDialog, HistoryDialog } from "./Checkpoint";
 import { DelegateDialog } from "./Delegate";
 import { delegatedBy, nested } from "./Delegations";
@@ -106,9 +111,21 @@ function Archived({ s, sessions, now }: { s: State; sessions: Session[]; now: nu
   );
 }
 
+function PageLink({ s, page }: { s: State; page: Page }) {
+  const count = page.badge?.(s) ?? 0;
+  const note = page.note?.(s) ?? "";
+  return (
+    <button type="button" className={s.screen === page.id ? "on" : undefined} aria-current={s.screen === page.id ? "page" : undefined} onClick={() => actions.show(page.id)}>
+      <Icon name={page.icon} />
+      {page.label}
+      {note && <span className="note">{note}</span>}
+      {count > 0 && <span className="badge">{count}</span>}
+    </button>
+  );
+}
+
 function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const now = useNow();
-  const paper = s.theme === "paper";
   return (
     <aside className="rail" aria-label="Sessions">
       <div className="wordmark">
@@ -119,6 +136,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
         <Mini icon="panel" label="Hide sidebar" onClick={() => actions.rail(false)} />
       </div>
       <nav>
+        <PageLink s={s} page={home} />
         <button type="button" onClick={actions.newSession}>
           <Icon name="compose" />
           New session<kbd>⌘ N</kbd>
@@ -127,16 +145,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
           <Icon name="search" />
           Search<kbd>⌘ K</kbd>
         </button>
-        {pages.map((page) => {
-          const count = page.badge?.(s) ?? 0;
-          return (
-            <button type="button" key={page.id} className={s.screen === page.id ? "on" : undefined} aria-current={s.screen === page.id ? "page" : undefined} onClick={() => actions.show(page.id)}>
-              <Icon name={page.icon} />
-              {page.label}
-              {count > 0 && <span className="badge">{count}</span>}
-            </button>
-          );
-        })}
+        {pages.map((page) => page !== home && <PageLink key={page.id} s={s} page={page} />)}
       </nav>
       <div className="sectionTitle">Workspaces</div>
       <div className="groups">
@@ -176,11 +185,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       </button>
       <div className="gap" />
       <div className="railfoot">
-        <button type="button" className="appearance" aria-label="Switch theme" title="Switch theme" onClick={actions.theme}>
-          <Icon name={paper ? "sun" : "moon"} />
-          {paper ? "Paper" : "Midnight"}
-          <Icon name="switch" />
-        </button>
+        <ThemeMenu s={s} settings={() => open({ kind: "settings" })} />
         <Mini icon="settings" label="Settings" onClick={() => open({ kind: "settings" })} />
         <Mini icon="pulse" label="Session status and motion" onClick={() => open({ kind: "status" })} />
       </div>
@@ -193,10 +198,12 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const session = page ? null : activeSession(s);
   const workspace = s.workspaces.find((w) => w.id === s.workspace);
   const place = placeOf(s, s.workspace);
+  const review = session ? s.reviews[session.id] : undefined;
+  const shown = (s.focus ? s.panel : s.inspector) && !review?.shown;
   const peers = session != null && sessionsIn(s, session.workspace).length > 1;
   return (
     <header className="toolbar">
-      {!s.rail && (
+      {!s.rail && !s.focus && (
         <>
           <span className="lights" aria-hidden="true" />
           <Mini icon="panel" label="Show sidebar" onClick={() => actions.rail(true)} />
@@ -208,6 +215,7 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
         <Icon name="right" />
         <b>{page ? page.label : session ? session.title : workspace ? "New session" : "Welcome"}</b>
       </div>
+      {session && s.focus && !s.panel && !place.split && <Facts key={session.id} s={s} session={session} />}
       <span className="gap" />
       {page && (
         <button type="button" className="line" onClick={() => actions.show("workspace")}>
@@ -227,9 +235,11 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
             </>
           )}
           {peers && <Mini icon="split" label={place.split ? "Close split" : "Split view"} on={place.split} onClick={actions.split} />}
-          <Mini icon="inspector" label="Toggle inspector" on={s.inspector && !place.split} onClick={() => actions.inspector()} />
+          {review && <Mini icon="file" label={review.shown && !place.split ? "Hide page" : "Show page"} on={review.shown && !place.split} onClick={() => actions.page(session.id, !review.shown || place.split)} />}
+          <Mini icon="inspector" label="Toggle inspector" on={shown && !place.split} onClick={() => actions.inspector()} />
         </>
       )}
+      <Mini icon="focus" label={s.focus ? "Leave Focus" : "Focus view"} on={s.focus} onClick={actions.focus} />
     </header>
   );
 }
@@ -333,7 +343,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       ) : (
         panes
       )}
-      {s.inspector && !peer && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
+      {(s.focus ? s.panel : s.inspector) && !peer && !s.reviews[session.id]?.shown && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
     </>
   );
 }
@@ -367,9 +377,13 @@ export function App() {
   // They are set before any other effect runs: a session's screen reads its colours from the page
   // when the theme changes, and must find the new ones there.
   useLayoutEffect(() => {
-    document.body.classList.toggle("light", s.theme === "paper");
+    dress(s);
     document.documentElement.classList.toggle("still", s.still);
-  }, [s.theme, s.still]);
+  }, [s.theme, s.themes, s.wallpaper, s.own, s.show, s.cards, s.still]);
+  const day = colorsOf(s).light;
+  useEffect(() => {
+    void actions.wallpaper(day);
+  }, [s.wallpaper, s.own, s.still, day]);
 
   // The window's menu owns the shortcuts and sends each choice here as a command.
   useEffect(() => {
@@ -400,6 +414,9 @@ export function App() {
         case "toggle-inspector":
           actions.inspector();
           break;
+        case "toggle-focus":
+          actions.focus();
+          break;
         case "find":
           window.dispatchEvent(new Event("relay:find"));
           break;
@@ -424,12 +441,13 @@ export function App() {
 
   return (
     <>
-      {s.rail && <Sidebar s={s} open={setDialog} />}
-      <div className="surface">
+      {s.focus ? <Strip s={s} open={setDialog} /> : s.rail && <Sidebar s={s} open={setDialog} />}
+      <div className={s.focus ? "surface focused" : "surface"}>
         <Toolbar s={s} open={setDialog} />
         <CrashBanner />
         <div className="workspace">
           <Workspace s={s} open={setDialog} />
+          <Pages s={s} />
         </div>
       </div>
       {dialog?.kind === "workspace" && <WorkspaceDialog close={close} />}

@@ -80,6 +80,7 @@ func PolicyInstructions(isWorker bool, installed []string) string {
 		"role=\"security\" for a focused cross-model security audit (auth, SQL, shell/exec, crypto, permissions, network, secrets). " +
 		"You may also pass `provider` (claude, codex, antigravity) instead of `role` to target a specific harness directly. " +
 		"Before you push to a remote or open a pull request, call relay_before_push and do what it says: Relay has a large or sensitive change checked by another model at that point, and only then, so do not ask for a review or an audit of your own work unless the user wants one. To push work a delegated session did, bring its branch into your own folder first, so that the check covers it. " +
+		"To show the user a plan or a review page, write one self-contained HTML file (styles, scripts and pictures inside it) in a temporary folder and link its full path in your reply. It opens beside the conversation, and what it sends with fetch or a form comes back as the user's message, so it needs no server. " +
 		"Do not delegate trivial single-file edits. Do not poll or wait for workers: Relay automatically delivers completed results and findings back to this session when you are at rest, and you can inspect unread reports anytime via relay_inbox."
 }
 

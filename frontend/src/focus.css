@@ -1,0 +1,29 @@
+/* The Focus view. The strip is as wide as the system's window buttons need, which sit on top of it. */
+.strip{display:flex;flex-direction:column;align-items:center;flex:none;width:78px;padding:52px 0 12px;--wails-draggable:drag}
+.strip nav,.spotgroup{display:grid;gap:4px;justify-items:center}
+.strip nav{flex:none}
+.spot{position:relative;width:40px;height:38px;padding:0;border-radius:10px;flex:none;color:var(--muted);--wails-draggable:no-drag}
+.spot.on,.spot.on:enabled:hover{background:var(--bar);color:var(--text)}
+.spot .icon{width:17px;height:17px}
+.spot>.mark{position:absolute;right:2px;top:2px}
+.spot>.mark .state{width:12px;height:12px}
+.spot .state svg{width:11px;height:11px}
+.spot .dot{position:absolute;right:4px;top:4px;width:8px;height:8px;border-radius:50%;background:var(--orange)}
+.spot .dot.new{background:var(--blue)}
+.spots{flex:1;min-height:0;width:100%;margin:10px 0;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:none}
+.spots::-webkit-scrollbar{display:none}
+.spotgroup{padding:10px 0}
+.spotgroup:before{content:"";width:26px;border-top:1px solid var(--line2);margin-bottom:6px}
+.spotname{position:fixed;left:72px;z-index:8;transform:translateY(-50%);max-width:min(340px,60vw);padding:7px 11px;border:1px solid var(--line2);border-radius:9px;background:var(--tab);color:var(--text);font-size:13px;line-height:1.4;box-shadow:0 5px 20px #0003;pointer-events:none}
+.spotname b,.spotname small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spotname b{font-weight:600}
+
+/* The conversation stands in the middle, at the width it reads best in. */
+.focused .pane{--gutter:max(clamp(18px,2.4vw,32px),calc((100% - 720px)/2))}
+
+/* What does not fit wraps to a second row, which is cut off. */
+.facts{display:flex;flex-wrap:wrap;gap:4px;flex:0 9 auto;min-width:0;height:28px;margin-left:12px;overflow:hidden}
+.fact{gap:6px;height:28px;padding:0 9px;font-size:13px;font-weight:450;color:var(--fg)}
+.fact b{font-weight:600;color:var(--text)}
+.fact b.red{color:var(--red)}.fact b.amber{color:var(--orange)}
+@media(max-width:1150px){.fact .reset{display:none}}

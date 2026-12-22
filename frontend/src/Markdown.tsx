@@ -1,25 +1,40 @@
 // A provider's text, drawn from its Markdown. Nothing in it can run or load:
 // raw HTML stays text, pictures are named and not fetched, and a link opens
-// in the person's browser and never in this window.
-import { memo, useEffect, useRef, useState } from "react";
+// in the person's browser and never in this window, except for a page the
+// session made, which opens sealed off beside the conversation (Review.tsx).
+import { memo, useContext, useEffect, useRef, useState } from "react";
 import type { ComponentProps, KeyboardEvent as ReactKeyboardEvent } from "react";
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import type { Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Browser } from "@wailsio/runtime";
 import { Icon } from "./icons";
+import { Opener } from "./Review";
+import { isPage, message } from "./state";
 
 const web = (address: string | undefined): address is string => /^https?:\/\//i.test(address ?? "");
 
-// Link opens a web address in the person's browser. It has no href, so no click,
+// plain is a link's address as it was written: Markdown percent-encodes a path's spaces and accents.
+function plain(address: string): string {
+  if (web(address) || /^file:/i.test(address)) return address;
+  try {
+    return decodeURIComponent(address);
+  } catch {
+    return address;
+  }
+}
+
+// Link opens a web address in the person's browser, or a page of the session's. It has no href, so no click,
 // key, drag or menu can make the window itself go there.
 function Link({ href, title, children }: ComponentProps<"a">) {
-  const [failed, setFailed] = useState(false);
-  if (!web(href)) return <>{children}</>;
+  const [failed, setFailed] = useState("");
+  const opener = useContext(Opener);
+  const page = opener && href && isPage(href);
+  if (!href || (!web(href) && !page)) return <>{children}</>;
   const open = () =>
-    void Browser.OpenURL(href).then(
-      () => setFailed(false),
-      () => setFailed(true),
+    void (page ? opener(plain(href)) : Browser.OpenURL(href)).then(
+      () => setFailed(""),
+      (error) => setFailed(page ? message(error) : "could not open"),
     );
   function onKeyDown(event: ReactKeyboardEvent) {
     if (event.key !== "Enter") return;
@@ -34,7 +49,7 @@ function Link({ href, title, children }: ComponentProps<"a">) {
       {failed && (
         <span className="unopened" role="alert">
           {" "}
-          (could not open)
+          ({failed})
         </span>
       )}
     </>
@@ -86,12 +101,23 @@ function Pre({ children }: ComponentProps<"pre">) {
   );
 }
 
-const components: Components = { a: Link, img: Picture, table: Table, pre: Pre };
+// Code that is the address of a page, which is how agents often name one, opens it too.
+function Code({ className, children }: ComponentProps<"code">) {
+  const opener = useContext(Opener);
+  const code = <code className={className}>{children}</code>;
+  if (!opener || typeof children !== "string" || !/^(https?:\/\/|file:\/\/|~?\/)\S/i.test(children) || children.includes("\n") || !isPage(children)) return code;
+  return <Link href={/^[~/]/.test(children) ? encodeURI(children) : children}>{code}</Link>;
+}
+
+// A page's file:// address is kept, which is dropped otherwise. Only Go opens it.
+const keep = (address: string) => (/^file:\/\//i.test(address) ? address : defaultUrlTransform(address));
+
+const components: Components = { a: Link, code: Code, img: Picture, table: Table, pre: Pre };
 const plugins = [remarkGfm];
 
 const Block = memo(function Block({ text }: { text: string }) {
   return (
-    <ReactMarkdown remarkPlugins={plugins} components={components}>
+    <ReactMarkdown remarkPlugins={plugins} components={components} urlTransform={keep}>
       {text}
     </ReactMarkdown>
   );

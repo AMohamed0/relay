@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/storage"
 )
 
@@ -15,8 +17,7 @@ type Spending struct {
 	// InputTokens counts what was read from a cache too.
 	InputTokens  int64 `json:"inputTokens"`
 	OutputTokens int64 `json:"outputTokens"`
-	// CostUSD is what that would cost at API prices, for the turns
-	// whose provider says: Claude Code does, Codex and agy do not.
+	// CostUSD is what that would cost at API prices, for priced turns. A range is displayed separately for older records.
 	CostUSD float64 `json:"costUsd"`
 	Turns   int     `json:"turns"`
 	// Tokens and Cost are the window's words for them: "92K in · 2K out"
@@ -30,11 +31,46 @@ func spending(s storage.Spent) Spending {
 	if s.InputTokens > 0 || s.OutputTokens > 0 {
 		out.Tokens = compact(s.InputTokens) + " in · " + compact(s.OutputTokens) + " out"
 	}
+	out.Cost = dollars(s.CostUSD)
+	return out
+}
+
+func dollars(usd float64) string {
 	switch {
-	case s.CostUSD >= 0.005:
-		out.Cost = fmt.Sprintf("$%.2f", s.CostUSD)
-	case s.CostUSD > 0:
-		out.Cost = "under $0.01"
+	case usd >= .005:
+		return fmt.Sprintf("$%.2f", usd)
+	case usd > 0:
+		return "under $0.01"
+	default:
+		return ""
+	}
+}
+
+// Older turns did not retain cache hits. Show both ends of the standard
+// price range at the session's selected model, keeping priced turns intact.
+func sessionSpending(s storage.Spent, provider, model string) Spending {
+	out := spending(s)
+	if provider != "codex" && provider != "antigravity" {
+		return out
+	}
+	if s.UnpricedInput > 0 || s.UnpricedOutput > 0 {
+		low := models.APIPrice(model, s.UnpricedInput, s.UnpricedInput, s.UnpricedOutput)
+		high := models.APIPrice(model, s.UnpricedInput, 0, s.UnpricedOutput)
+		if high == 0 {
+			out.Cost = ""
+			return out
+		}
+		out.Cost = dollars(s.CostUSD + low)
+		if upper := dollars(s.CostUSD + high); upper != out.Cost {
+			out.Cost += "–" + upper
+		}
+	}
+	if out.Cost != "" {
+		if strings.HasPrefix(out.Cost, "under $") {
+			out.Cost = strings.Replace(out.Cost, "under $", "<$", 1)
+		} else {
+			out.Cost = "≈" + out.Cost
+		}
 	}
 	return out
 }
@@ -85,7 +121,7 @@ func (u *Usage) Spending(ctx context.Context) ([]SessionSpending, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, SessionSpending{Session: n.ID, Title: n.Title, Provider: n.Provider, Workspace: n.Workspace, Spent: spending(one)})
+		out = append(out, SessionSpending{Session: n.ID, Title: n.Title, Provider: n.Provider, Workspace: n.Workspace, Spent: sessionSpending(one, n.Provider, n.Model)})
 	}
 	return out, nil
 }

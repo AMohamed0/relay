@@ -57,7 +57,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-049 | `/debug-config` | "show config layers and requirement sources for debugging". | `config/read {includeLayers}`, `configRequirements/read`. | missing | |
 | CX-CMD-050 | `/title` | "configure which items appear in the terminal title". | Relay does this itself for the window title. | done | Interactive /title configuration card updating Around.Title. |
 | CX-CMD-051 | `/statusline` | "configure which items appear in the status line": multi-select picker. | Relay does this itself; saved like `tui.status_line`. | done | Interactive /statusline configuration card updating Around.Items. |
-| CX-CMD-052 | `/theme` | "choose a syntax highlighting theme". | Relay does this itself. Relay `/theme` switches Paper and Midnight. | partial | No syntax theme picker. |
+| CX-CMD-052 | `/theme` | "choose a syntax highlighting theme". | Relay does this itself. Relay `/theme` opens its own themes and wallpapers in Settings. | partial | No syntax theme picker. |
 | CX-CMD-053 | `/pets` (`/pet`) | "choose or hide the terminal pet". | Relay does this itself. | missing | |
 | CX-CMD-054 | `/mcp` | "list MCP tools; /mcp verbose or /mcp login <name>". | `mcpServerStatus/list`, `mcpServer/oauth/login`. Relay lists servers and tools. | done | Interactive /mcp card with Login (mcpServer/oauth/login) and Reload MCP (config/mcpServer/reload). |
 | CX-CMD-055 | `/apps` | "manage apps", typed only. | `app/list`, `app/installed`, `app/read`. Relay lists installed apps. | partial | Relay shows it in the menu; list of installed apps only. |
