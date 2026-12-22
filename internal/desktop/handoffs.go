@@ -226,6 +226,17 @@ func (h *Handoffs) Approve(ctx context.Context, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
+	// What the sender delegated is the receiver's now, and the window lists
+	// each worker under the session it reports to.
+	delegated, err := (&Tasks{Backend: h.Backend}).Delegated(ctx, done.Receiver)
+	if err != nil {
+		return Session{}, err
+	}
+	for _, one := range delegated {
+		if _, err := sessions.tell(ctx, one.Worker); err != nil {
+			return Session{}, err
+		}
+	}
 	// A session that was parked with its program still running is at rest
 	// now. Its message need not wait for the next time it reports.
 	var deliverErr error

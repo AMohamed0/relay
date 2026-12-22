@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,19 +34,28 @@ type Engine struct {
 	CheckPull func(context.Context, storage.Incident) bool
 }
 
-// writes is the mode a session that takes work over is started in, for each
-// provider: it may edit files in the workspace and still asks before anything else.
+// writes is the mode a session that takes over work with edits allowed is
+// started in, for each provider: it may edit files in the workspace and still
+// asks before anything else.
 var writes = map[string]string{"claude": "acceptEdits", "codex": "workspace-write", "antigravity": "accept-edits"}
 
 // reads are each provider's mode for work that changes no file.
 var reads = map[string]string{"claude": "plan", "codex": "read-only", "antigravity": "plan"}
 
+// careful are each provider's modes in which no file is changed without the
+// person's yes. The first is the one a receiver starts in.
+var careful = map[string][]string{"claude": {"manual", "dontAsk"}, "codex": {"read-only"}, "antigravity": {"default"}}
+
 // receiverMode is the mode a handoff's receiver starts in. A session that
-// could only read hands on to one that can only read: taking over the work
-// never gives a provider more than the session before it had.
+// could only read hands on to one that can only read, and one that asked
+// before each edit to one that asks: taking over the work never gives a
+// provider more than the session before it had.
 func receiverMode(sender storage.Session, provider string) string {
-	if sender.Mode == reads[sender.Provider] {
+	switch {
+	case sender.Mode == reads[sender.Provider]:
 		return reads[provider]
+	case slices.Contains(careful[sender.Provider], sender.Mode):
+		return careful[provider][0]
 	}
 	return writes[provider]
 }
@@ -277,10 +287,7 @@ func (e *Engine) transfer(ctx context.Context, session storage.Session, standing
 		if parent.State == storage.TaskCompleted || parent.State == storage.TaskFailed {
 			return nil
 		}
-		// A review is short, and must never end up with the model whose change it checks.
-		if routed, err := e.Store.Routed(ctx, work.Task); err == nil && routed.Role == string(Review) {
-			return nil
-		} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		if stays, err := e.checks(ctx, work.Task); err != nil || stays {
 			return err
 		}
 	}
@@ -343,6 +350,17 @@ func (e *Engine) transfer(ctx context.Context, session storage.Session, standing
 	}))
 }
 
+// checks reports whether a task is a review or a security audit. Those are
+// short, and must never end up with the model whose change they check, so they
+// stay with the session they were given to.
+func (e *Engine) checks(ctx context.Context, task string) (bool, error) {
+	routed, err := e.Store.Routed(ctx, task)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
+	return routed.Role == string(Review) || routed.Role == string(Security), err
+}
+
 // stop writes down, once, why Relay stopped and asks instead of acting.
 func (e *Engine) stop(ctx context.Context, workspace, text string) error {
 	midnight := e.now().Add(-24 * time.Hour)
@@ -399,7 +417,17 @@ func (e *Engine) moveUp(ctx context.Context) error {
 			problems = append(problems, err)
 			continue
 		}
-		_, model, err := e.Router.delegate(ctx, order{parent: task.Parent, role: after.Role, text: task.Text, movedUp: after.MovedUp})
+		attempt, err := e.Store.Attempt(ctx, task.Attempt)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		worker, err := e.Store.Session(ctx, attempt.Session)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		_, model, err := e.Router.delegate(ctx, order{parent: task.Parent, role: after.Role, text: task.Text, criteria: task.Criteria, title: worker.Title, movedUp: after.MovedUp})
 		if err != nil {
 			problems = append(problems, fmt.Errorf("autopilot: moving %q to the %s list: %w", name, after.Role, err))
 			continue

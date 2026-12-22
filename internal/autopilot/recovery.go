@@ -158,7 +158,7 @@ func (e *Engine) recoverOne(
 
 	// Never automatically repeat uncertain external side effects (push/deploy/merge).
 	if inc.UncertainSideEffects {
-		return nil
+		return e.failCheck(ctx, attempt)
 	}
 
 	// Wait if backoff deadline has not elapsed yet.
@@ -183,7 +183,7 @@ func (e *Engine) recoverOne(
 	if !quotaBlocked && inc.Attempts < MaxRecoveryAttempts {
 		if conversation == "" {
 			// Missing saved conversation requires user decision.
-			return nil
+			return e.failCheck(ctx, attempt)
 		}
 		nextAttempt := inc.Attempts + 1
 		nextRetry := now.Add(e.recoveryDelay(nextAttempt))
@@ -222,7 +222,7 @@ func (e *Engine) recoverOne(
 		}
 		// Handoff failed or no eligible provider available -> stop and ask.
 		_ = e.log(ctx, inc.Workspace, "stop", fmt.Sprintf("Stopped automatic recovery for %q after exhausting retries and handoff options; waiting for your decision", worker.Title))
-		return nil
+		return e.failCheck(ctx, attempt)
 	}
 
 	return nil
@@ -233,11 +233,20 @@ func (e *Engine) tryRecoveryHandoff(ctx context.Context, inc storage.Incident, w
 	if err != nil || work.Holder != worker.ID {
 		return errors.New("work is no longer held by this session")
 	}
+	if stays, err := e.checks(ctx, inc.Task); err != nil {
+		return err
+	} else if stays {
+		return errors.New("a review or an audit is not handed on")
+	}
 	count, err := e.Store.Handoffs(ctx, work.ID)
 	if err != nil || count >= MaxHandoffs {
 		return errors.New("handoff limit reached")
 	}
-	next, err := PickAmong(Feature, standings, worker.Provider, e.Router.Tasks.Launcher.Installed)
+	// The tool whose program kept stopping would most likely stop again.
+	installed := e.Router.Tasks.Launcher.Installed
+	next, err := PickAmong(Feature, standings, "", func(provider string) bool {
+		return provider != worker.Provider && (installed == nil || installed(provider))
+	})
 	if err != nil {
 		return err
 	}
@@ -376,7 +385,8 @@ func (e *Engine) handleSessionPRIncident(ctx context.Context, inc storage.Incide
 	if live && !atRest(program) {
 		return nil
 	}
-	if writer, err := e.Store.Session(ctx, tree.Writer); err != nil || writer.Prompt != "" {
+	// A session the person ended stays ended, and the pull request waits for them.
+	if writer, err := e.Store.Session(ctx, tree.Writer); err != nil || !writer.Ended.IsZero() || writer.Prompt != "" {
 		return err
 	}
 	if pr.AutoFixRounds < MaxPRAutoFixRounds && e.CheckPull != nil && !e.CheckPull(ctx, inc) {
@@ -410,8 +420,12 @@ func (e *Engine) handleSessionPRIncident(ctx context.Context, inc storage.Incide
 	return e.log(ctx, inc.Workspace, "pr", fmt.Sprintf("Sent PR #%d fix round %d of %d to its session (%s)", pr.Number, round, MaxPRAutoFixRounds, string(inc.Kind)))
 }
 
+// ErrEnded means the session a message was for was ended by the person.
+var ErrEnded = errors.New("autopilot: the session was ended")
+
 // TellFolderWriter gives the session now writing in a session's own folder a
-// message, and returns that session.
+// message, and returns that session. One the person ended is refused with
+// ErrEnded: starting it would leave it at work and out of the window's list.
 func TellFolderWriter(ctx context.Context, store *storage.Store, launcher *session.Launcher, owner, message string) (string, error) {
 	tree, err := store.SessionWorktree(ctx, owner)
 	if err != nil {
@@ -419,6 +433,13 @@ func TellFolderWriter(ctx context.Context, store *storage.Store, launcher *sessi
 	}
 	if !tree.Removed.IsZero() {
 		return "", errors.New("autopilot: the folder was removed")
+	}
+	writer, err := store.Session(ctx, tree.Writer)
+	if err != nil {
+		return "", err
+	}
+	if !writer.Ended.IsZero() {
+		return "", ErrEnded
 	}
 	program, live, err := session.Program(ctx, launcher.Socket, tree.Writer)
 	if err != nil {

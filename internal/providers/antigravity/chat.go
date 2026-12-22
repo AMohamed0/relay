@@ -1009,7 +1009,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	c.trackSubagentAndTasks(*known, &tool)
 	if !running && live {
 		c.stirred()
-		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Digest: digest(line)})
+		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Detail: tool.External(), Digest: digest(line)})
 	}
 	if running && tool.Equal(known.told) {
 		return

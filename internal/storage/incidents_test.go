@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 func TestCheckpointAndIncidentPersistAcrossRestart(t *testing.T) {
@@ -138,5 +140,28 @@ func TestLinkedPRPersistenceAndAutoFixCap(t *testing.T) {
 	}
 	if n, ok, err := store.ClaimPRAutoFixRound(ctx, "t1", "sha2", 2, now); err != nil || ok || n != 2 {
 		t.Fatalf("round 3 should be capped: %d, %v, %v", n, ok, err)
+	}
+}
+
+func TestOnlyAnUnfinishedPushIsUncertain(t *testing.T) {
+	began := events.Event{Kind: events.ToolStarted, Tool: "Bash", ToolUse: "u1", Detail: "git push"}
+	asked := events.Event{Kind: events.ApprovalRequested, Tool: "Bash", ToolUse: "u1", Detail: "git push origin main"}
+	finished := events.Event{Kind: events.ToolFinished, Tool: "Bash", ToolUse: "u1"}
+	failed := events.Event{Kind: events.ToolFailed, Tool: "Bash", ToolUse: "u1"}
+	tests := events.Event{Kind: events.ToolStarted, Tool: "Bash", ToolUse: "u2"}
+	for name, c := range map[string]struct {
+		recent    []events.Event // newest first
+		pending   string
+		uncertain bool
+	}{
+		"a push that ran without asking":   {[]events.Event{began}, "Bash git push", true},
+		"a push that was asked about":      {[]events.Event{asked, began}, "git push origin main", true},
+		"a push that finished":             {[]events.Event{finished, asked, began}, "", false},
+		"a push that may have half worked": {[]events.Event{failed, began}, "Bash git push", true},
+		"another step after the push":      {[]events.Event{tests, finished, asked, began}, "Bash", false},
+	} {
+		if pending, uncertain := InspectSideEffects(c.recent); pending != c.pending || uncertain != c.uncertain {
+			t.Errorf("%s: pending %q, uncertain %v; want %q, %v", name, pending, uncertain, c.pending, c.uncertain)
+		}
 	}
 }

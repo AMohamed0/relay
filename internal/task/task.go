@@ -219,13 +219,9 @@ func (t *Tasks) Delegate(ctx context.Context, r Request) (storage.Task, error) {
 	if title == "" {
 		title = firstLine(text)
 	}
-	body := text
-	if criteria != "" {
-		body += "\n\nAcceptance criteria (your work will be checked against these):\n" + criteria
-	}
 	worker, err := t.Launcher.Prepare(ctx, session.Request{
 		Workspace: workspace.ID, Provider: r.Provider, Title: title, Model: r.Model, Mode: mode, Effort: r.Effort,
-		Prompt: Brief(t.Launcher.Reporter, body, r.Writes),
+		Prompt: Brief(t.Launcher.Reporter, Body(text, criteria), r.Writes),
 	})
 	if err != nil {
 		return storage.Task{}, err
@@ -275,13 +271,9 @@ func (t *Tasks) RetryWith(ctx context.Context, id, note string) (storage.Task, e
 	if err != nil {
 		return storage.Task{}, err
 	}
-	body := task.Text
-	if task.Criteria != "" {
-		body += "\n\nAcceptance criteria (your work will be checked against these):\n" + task.Criteria
-	}
 	worker, err := t.Launcher.Prepare(ctx, session.Request{
 		Workspace: task.Workspace, Provider: task.Provider, Title: earlier.Title, Model: earlier.Model, Mode: earlier.Mode, Effort: earlier.Effort,
-		Prompt: Brief(t.Launcher.Reporter, body+note, task.Worktree != ""),
+		Prompt: Brief(t.Launcher.Reporter, Body(task.Text, task.Criteria)+note, task.Worktree != ""),
 	})
 	if err != nil {
 		return storage.Task{}, err
@@ -608,6 +600,15 @@ func git(ctx context.Context, program, dir string, args ...string) (string, erro
 	return strings.TrimRight(string(out), "\n"), nil
 }
 
+// Body is a task as each of its workers is given it: the task's text, with
+// the acceptance criteria when it has any.
+func Body(text, criteria string) string {
+	if criteria == "" {
+		return text
+	}
+	return text + "\n\nAcceptance criteria (your work will be checked against these):\n" + criteria
+}
+
 // Brief is the first message a worker receives: the task, then how to report
 // on it. It is the only thing Relay ever types to a worker, so everything
 // the worker has to know about reporting is here. reporter is the absolute
@@ -714,6 +715,11 @@ func (t *Tasks) Inbox(ctx context.Context, parent string) ([]storage.InboxItem, 
 // MarkRead records that an inbox item was read.
 func (t *Tasks) MarkRead(ctx context.Context, id int64) error {
 	return t.Store.MarkRead(ctx, id, time.Now())
+}
+
+// MarkReadBy records that a session read an inbox item itself.
+func (t *Tasks) MarkReadBy(ctx context.Context, session string, id int64) error {
+	return t.Store.MarkReadBy(ctx, session, id, time.Now())
 }
 
 // newID returns a random ID for a task or an attempt.

@@ -457,6 +457,8 @@ func (s *Store) migrate(ctx context.Context) error {
 // Record stores one provider event for a Relay session and reports whether it
 // was new. A repeat is recognised by the provider's own identity for the event
 // or, when there is none, by being identical to the last event of its session.
+//
+// A message to a worker that asked something sets its task running again.
 func (s *Store) Record(ctx context.Context, relaySession string, e events.Event, at time.Time) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -489,6 +491,16 @@ func (s *Store) Record(ctx context.Context, relaySession string, e events.Event,
 	stored, err := result.RowsAffected()
 	if err != nil {
 		return false, fmt.Errorf("storage: record: %w", err)
+	}
+	if e.Kind == events.PromptSubmitted {
+		// A message is a worker's answer: it no longer waits for one. An answer
+		// sent into a running turn carries that turn's ID, so it counts even
+		// when the event itself is a repeat.
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE tasks SET state = ? WHERE state = ? AND attempt = (SELECT id FROM attempts WHERE session = ?)`,
+			string(TaskRunning), string(TaskAwaitingInput), relaySession); err != nil {
+			return false, fmt.Errorf("storage: record: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("storage: record: %w", err)

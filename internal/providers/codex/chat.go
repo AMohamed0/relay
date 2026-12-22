@@ -1297,7 +1297,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			}
 			c.mu.Unlock()
 			c.to.Put(item)
-			c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: session, Turn: turn, Tool: name, ToolUse: head.ID, Digest: digest(line)})
+			c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: session, Turn: turn, Tool: name, ToolUse: head.ID, Detail: tool.External(), Digest: digest(line)})
 		case finished:
 			if tool.Status = outcome(status); tool.Status == chat.ToolRunning {
 				tool.Status = chat.ToolOK

@@ -137,6 +137,15 @@ type Tool struct {
 	Images    []string `json:"images,omitempty"`
 }
 
+// External names what the step runs that reaches beyond this Mac, such as
+// "git push", or is empty when it runs nothing of the kind.
+func (t Tool) External() string {
+	if t.Verb != "Ran" {
+		return ""
+	}
+	return events.External(t.Title)
+}
+
 // Equal reports whether two tool snapshots are identical.
 func (t Tool) Equal(other Tool) bool {
 	return t.Verb == other.Verb &&

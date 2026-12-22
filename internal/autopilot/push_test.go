@@ -386,3 +386,85 @@ func TestAChangeGitCannotReadIsNotWavedThrough(t *testing.T) {
 		t.Errorf("the check = %+v, %v; want a security audit", routed, err)
 	}
 }
+
+// However a checker's turn comes to its end, and whatever its provider then
+// says of itself, a check that never reported does not hold the push.
+func TestAFailedCheckerDoesNotHoldThePush(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]struct {
+		rests string
+		event events.Event
+	}{
+		"usage limit": {"done", events.Event{Kind: events.TurnFailed, Turn: "t-1", Detail: "You've hit your usage limit."}},
+		"API error":   {"done", events.Event{Kind: events.TurnFailed, Turn: "t-1", Detail: "API Error: 500 internal error"}},
+		"signed out":  {"error", events.Event{Kind: events.TurnFailed, Turn: "t-1", Detail: "Codex is signed out."}},
+		"stopped":     {"done", events.Event{Kind: events.Interrupted, Detail: "stopped by the person"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			b, engine := reviewing(t, ctx)
+			main := b.pushing(t, ctx)
+			b.writes(t, ctx, "table.go", 240)
+			made := b.asks(t, ctx, engine, main.ID, waits, 1)
+			checker := b.worker(t, ctx, made[0].ID).Session
+			b.atRest(t, ctx, checker)
+			word := map[string]string{"done": "stand-in-rests", "error": "stand-in-errs"}[end.rests]
+			b.says(t, ctx, checker, word, end.rests)
+			end.event.Provider, end.event.Session, end.event.Digest = "codex", "conv-2", "t-1"
+			if _, err := b.store.Record(ctx, checker, end.event, now); err != nil {
+				t.Fatal(err)
+			}
+			late := *engine
+			late.Now = func() time.Time { return time.Now().Add(2 * silence) }
+			settles(t, ctx, &late)
+			b.shows(t, ctx, main.ID, "could not be done")
+			b.asks(t, ctx, engine, main.ID, "could not be done", 1)
+		})
+	}
+}
+
+// An audit stays with the model that began it when that model runs low: the
+// lists would hand it to Neon, which wrote the change.
+func TestAnAuditIsNotHandedOn(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	b, _ := reviewing(t, ctx)
+	clock := now
+	engine := b.clocked(&clock)
+	main, err := b.router.Tasks.Launcher.Start(ctx, session.Request{
+		Workspace: "w-1", Provider: "antigravity", Title: "Sign-in", Model: "gemini-4-neon-high", Mode: "accept-edits",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.atRest(t, ctx, main.ID)
+	b.writes(t, ctx, "auth.go", 60)
+	made := b.asks(t, ctx, engine, main.ID, waits, 1)
+	checker := b.worker(t, ctx, made[0].ID).Session
+	b.atRest(t, ctx, checker)
+	clock = clock.Add(time.Minute)
+	b.read(t, ctx, usageOf("claude", 4, clock), clock)
+	settles(t, ctx, engine)
+	if after := b.worker(t, ctx, made[0].ID).Session; after != checker {
+		t.Fatalf("the audit was handed on: %q", b.steps(t, ctx))
+	}
+
+	// Its program then stops, with too little left to start it again. The
+	// audit still goes to nobody else, and the push does not wait for it.
+	if _, err := b.store.Record(ctx, checker, events.Event{Kind: events.SessionStarted, Provider: "claude", Session: "conv-2", Digest: "s-1"}, clock); err != nil {
+		t.Fatal(err)
+	}
+	killAndWait(t, ctx, b.client, checker)
+	if n, err := b.router.Tasks.ReconcileExits(ctx); err != nil || n != 1 {
+		t.Fatalf("the exit was recorded %d times, %v; want once", n, err)
+	}
+	settles(t, ctx, engine)
+	if after := b.worker(t, ctx, made[0].ID).Session; after != checker {
+		t.Fatalf("the audit was handed on after its program stopped: %q", b.steps(t, ctx))
+	}
+	b.shows(t, ctx, main.ID, "could not be done")
+	b.asks(t, ctx, engine, main.ID, "could not be done", 1)
+}

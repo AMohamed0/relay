@@ -136,6 +136,45 @@ func TestAHandoffGivesTheReceiverNoMoreThanTheSenderHad(t *testing.T) {
 	}
 }
 
+// A session that asks before each edit hands on to one that asks as well, in
+// a mode its own provider can start in.
+func TestAHandoffKeepsAskingBeforeEdits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ from, mode, to, want string }{
+		{"claude", "manual", "antigravity", "default"},
+		{"claude", "manual", "codex", "read-only"},
+		{"claude", "dontAsk", "codex", "read-only"},
+		{"antigravity", "default", "claude", "manual"},
+		{"claude", "plan", "antigravity", "plan"},
+		{"codex", "read-only", "claude", "plan"},
+		{"claude", "acceptEdits", "codex", "workspace-write"},
+		{"claude", "auto", "antigravity", "accept-edits"},
+	} {
+		if got := receiverMode(storage.Session{Provider: c.from, Mode: c.mode}, c.to); got != c.want {
+			t.Errorf("%s in %s hands on to %s in %q, want %q", c.from, c.mode, c.to, got, c.want)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	engine := b.engine()
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	asking, err := b.router.Tasks.Launcher.Start(ctx, session.Request{Workspace: "w-1", Provider: "claude", Title: "Session recovery", Model: "opus", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.atRest(t, ctx, asking.ID)
+	b.left(t, ctx, "claude", "", 4)
+	if err := engine.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if receiver, err := b.store.Session(ctx, b.holder(t, ctx, asking.ID)); err != nil || receiver.Provider != "antigravity" || receiver.Mode != "default" {
+		t.Errorf("the work went to %s in mode %q, %v; want Antigravity asking before edits", receiver.Provider, receiver.Mode, err)
+	}
+}
+
 func TestAutopilotStopsWhenNobodyCanTakeOver(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -232,6 +271,56 @@ func TestAFeatureThatCannotBeFinishedMovesUpOnce(t *testing.T) {
 	}
 	if !slices.Equal(log, want) {
 		t.Errorf("the log:\n%s\nwant:\n%s", strings.Join(log, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Work that moves up is held to the same criteria, under the same name.
+func TestWorkThatMovesUpKeepsItsCriteria(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, engine := reviewing(t, ctx)
+	const criteria = "Quote every field that holds a comma."
+	feature, _, err := b.router.DelegateWith(ctx, Delegation{Parent: "planner", Role: Feature, Text: "Export the table as CSV", Criteria: criteria, Title: "CSV export"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.reports(t, ctx, engine, feature.ID, storage.Failure, "The writer needs a redesign.")
+	tasks, err := b.store.Delegated(ctx, "planner")
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("tasks = %d, %v; want the failed feature and the one that moved up", len(tasks), err)
+	}
+	hard, err := b.store.Session(ctx, b.worker(t, ctx, tasks[1].ID).Session)
+	if err != nil || tasks[1].Criteria != criteria || hard.Title != "CSV export" || !strings.Contains(hard.Prompt, criteria) {
+		t.Errorf("moved up with criteria %q to %q, %v, told:\n%s", tasks[1].Criteria, hard.Title, err, hard.Prompt)
+	}
+}
+
+// Switching Autopilot on starts no turns over reports from before.
+func TestReportsFromBeforeAutopilotAreNotTyped(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	engine := b.engine()
+	main := b.pushing(t, ctx)
+	report := func(text string) {
+		t.Helper()
+		made, err := b.router.Tasks.Delegate(ctx, task.Request{Parent: main.ID, Provider: "codex", Text: "Look at the parser"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.reports(t, ctx, engine, made.ID, storage.Result, text)
+	}
+	report("The old report.")
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	settles(t, ctx, engine)
+	report("The new report.")
+	b.shows(t, ctx, main.ID, "The new report.")
+	if screen := b.screen(t, ctx, main.ID); strings.Contains(screen, "The old report.") {
+		t.Errorf("the old report was typed as well:\n%s", screen)
 	}
 }
 

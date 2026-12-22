@@ -189,6 +189,9 @@ func (t *Tasks) actOnPRIncident(ctx context.Context, id string, expected storage
 		if errors.Is(err, session.ErrBusy) {
 			return Session{}, errors.New("The session is busy. Try again once it finishes its turn.")
 		}
+		if errors.Is(err, autopilot.ErrEnded) {
+			return Session{}, errors.New("This session was ended, so it can't take this on. Start a new session to work on the pull request.")
+		}
 		if err != nil {
 			return Session{}, errors.New(plain(err))
 		}

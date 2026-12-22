@@ -435,6 +435,22 @@ func TestAMessageDuringATurnJoinsItAndStoppingEndsIt(t *testing.T) {
 	}
 }
 
+// A push is named when it starts, asked about or not, so that a crash during
+// it is not taken for a safe one. The rest of the command may hold a secret.
+func TestAPushIsNamedWhenItStarts(t *testing.T) {
+	c, rec, _ := midway(threadApprovals)
+	for _, line := range recording(t, "approvals.ndjson") {
+		c.read(bytes.ReplaceAll(line, []byte("touch probe.txt"), []byte("git push https://sam:token@example.com/x")))
+	}
+	var began []string
+	for _, e := range rec.reports {
+		if e.Kind == events.ToolStarted {
+			began = append(began, e.Tool+": "+e.Detail)
+		}
+	}
+	same(t, "the steps", began, []string{"apply_patch: ", "Bash: git push"})
+}
+
 func TestApprovalsWaitForThePersonAndCarryTheirAnswer(t *testing.T) {
 	c, rec, wrote := midway(threadApprovals)
 	for _, line := range recording(t, "approvals.ndjson") {

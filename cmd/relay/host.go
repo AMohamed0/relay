@@ -144,6 +144,10 @@ func host(ctx context.Context, args []string) error {
 			if !events.SafeID(e.Session) {
 				return
 			}
+			if isWorker && e.Kind == events.PromptSubmitted {
+				// The answer to a worker's question changes its task as well.
+				defer notify.Send(told, notify.Inbox)
+			}
 			if stored, err := store.Record(context.WithoutCancel(ctx), session, e, time.Now()); err != nil {
 				fmt.Fprintln(os.Stderr, "relay host:", err)
 			} else if stored {

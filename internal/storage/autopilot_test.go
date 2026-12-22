@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -166,4 +167,64 @@ func TestAutopilotGatesDeliverablesAndCriteria(t *testing.T) {
 	if ready, _ := s.DeliverableTasks(ctx); len(ready) != 0 {
 		t.Fatalf("after MarkParentDelivered = %+v, want empty", ready)
 	}
+}
+
+// What Autopilot delivers to a session is what finished while it was on and
+// the session has not read itself. The person reading it changes nothing.
+func TestOnlyReportsTheSessionHasNotHadAreDelivered(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "relay.db"))
+	ctx := context.Background()
+	at := time.UnixMilli(1_797_165_000_000)
+	planned(t, s)
+	finish := func(name string) InboxItem {
+		t.Helper()
+		worker := Session{ID: "worker-" + name, Workspace: "w-1", Provider: "codex", Title: name, Mode: "read-only", Created: at}
+		if err := s.CreateDelegation(ctx, Task{ID: name, Workspace: "w-1", Parent: "planner", Provider: "codex", Text: name, Attempt: "a-" + name, Created: at}, worker, ""); err != nil {
+			t.Fatal(err)
+		}
+		item, _, err := s.Report(ctx, Report{Session: worker.ID, Task: name, Attempt: "a-" + name, Kind: Result, Text: "Done."}, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
+	ready := func(want ...string) {
+		t.Helper()
+		tasks, err := s.DeliverableTasks(ctx)
+		got := []string{}
+		for _, one := range tasks {
+			got = append(got, one.ID)
+		}
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("to deliver: %q, %v; want %q", got, err, want)
+		}
+	}
+	switchTo := func(on bool) {
+		t.Helper()
+		if err := s.SetAutopilot(ctx, "w-1", on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish("before")
+	switchTo(true)
+	ready()
+
+	seen, taken := finish("seen"), finish("taken")
+	if err := s.MarkRead(ctx, seen.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkReadBy(ctx, "worker-seen", seen.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkReadBy(ctx, "planner", taken.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	ready("seen")
+	// Switching it on when it is on already forgets nothing.
+	switchTo(true)
+	ready("seen")
+	switchTo(false)
+	finish("meanwhile")
+	switchTo(true)
+	ready()
 }

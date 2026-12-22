@@ -385,6 +385,18 @@ func TestAnEditIsShownAsWhatChanged(t *testing.T) {
 	same(t, "states", told.states, []string{"working", "done"})
 }
 
+// A push is named when it starts, asked about or not, so that a crash during
+// it is not taken for a safe one. The rest of the command may hold a secret.
+func TestAPushIsNamedWhenItStarts(t *testing.T) {
+	c, told, _ := resting(t, 4)
+	for _, line := range recording(t, "command.ndjson") {
+		c.read(bytes.ReplaceAll(line, []byte("touch probe.txt"), []byte("git push https://sam:token@example.com/x")))
+	}
+	if began := told.reports[0]; began.Kind != events.ToolStarted || began.Detail != "git push" {
+		t.Errorf("the push was reported as %+v", began)
+	}
+}
+
 func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
 	c, told, typed := resting(t, 2)
 	if err := c.Send("Run the shell command `touch probe.txt` and then say done."); err != nil {

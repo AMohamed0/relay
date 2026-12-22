@@ -741,7 +741,7 @@ func (c *Chat) assistant(conversation string, m message, line []byte, live bool)
 			c.mu.Unlock()
 			c.to.Put(item)
 			if live {
-				c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: conversation, Tool: b.Name, ToolUse: b.ID, Digest: digest(line)})
+				c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: conversation, Tool: b.Name, ToolUse: b.ID, Detail: tool.External(), Digest: digest(line)})
 			}
 		}
 	}

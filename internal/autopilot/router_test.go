@@ -21,14 +21,15 @@ import (
 )
 
 // standIn is what runs in place of each provider: it reports itself idle and
-// waits. Typing one of two words into it makes it report that it works, or
-// that it has finished a turn, as a provider does.
+// waits. Typing one of three words into it makes it report that it works, that
+// it has finished a turn or that it is in an error, as a provider does.
 const standIn = `#!/bin/sh
 printf '\033]7501;state=idle\033\\'
 while read -r line; do
 	case "$line" in
 	*stand-in-works*) printf '\033]7501;state=working\033\\' ;;
 	*stand-in-rests*) printf '\033]7501;state=done\033\\' ;;
+	*stand-in-errs*) printf '\033]7501;state=error\033\\' ;;
 	esac
 done
 sleep 600

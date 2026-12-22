@@ -617,10 +617,11 @@ var outcomes = map[ReportKind]TaskState{
 // other. It reports whether anything was stored.
 //
 // An attempt has at most one inbox item of each kind, so a repeated report
-// changes nothing and is not an error. A new question from the same attempt
-// takes the place of its earlier one and is unread again. A report from an
-// attempt the task has moved on from is refused with ErrStale, and one that
-// would follow the task's outcome with ErrClosed.
+// changes nothing and is not an error. A new question from the same attempt,
+// or the same one again after an answer, takes the place of its earlier one,
+// and is unread and listed again. A report from an attempt the task has moved
+// on from is refused with ErrStale, and one that would follow the task's
+// outcome with ErrClosed.
 func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, bool, error) {
 	next, ok := outcomes[r.Kind]
 	if !ok {
@@ -658,7 +659,7 @@ func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return InboxItem{}, false, fmt.Errorf("storage: report: %w", err)
 	}
-	if err == nil && (r.Kind != Question || earlier.Text == r.Text) {
+	if err == nil && (r.Kind != Question || (earlier.Text == r.Text && state == TaskAwaitingInput)) {
 		return earlier, false, nil
 	}
 	if state == TaskCompleted || state == TaskFailed {
@@ -668,7 +669,7 @@ func (s *Store) Report(ctx context.Context, r Report, at time.Time) (InboxItem, 
 	item := InboxItem{Task: r.Task, Attempt: r.Attempt, Kind: r.Kind, Text: r.Text, Created: time.UnixMilli(at.UnixMilli())}
 	err = tx.QueryRowContext(ctx,
 		`INSERT INTO inbox (task, attempt, kind, text, created_ms) VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT (task, attempt, kind) DO UPDATE SET text = excluded.text, created_ms = excluded.created_ms, read_ms = NULL
+		 ON CONFLICT (task, attempt, kind) DO UPDATE SET text = excluded.text, created_ms = excluded.created_ms, read_ms = NULL, cleared_ms = NULL
 		 RETURNING id`,
 		item.Task, item.Attempt, string(item.Kind), item.Text, at.UnixMilli()).Scan(&item.ID)
 	if err != nil {
@@ -740,6 +741,22 @@ func (s *Store) MarkRead(ctx context.Context, id int64, at time.Time) error {
 	}
 	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
 		return fmt.Errorf("storage: inbox item %d: %w", id, errors.Join(ErrNotFound, err))
+	}
+	return nil
+}
+
+// MarkReadBy records that a session read an inbox item itself. A result of
+// work it delegated has then reached it, and is not delivered to it again.
+// The person reading an item in the window does not count as that.
+func (s *Store) MarkReadBy(ctx context.Context, session string, id int64, at time.Time) error {
+	if err := s.MarkRead(ctx, id, at); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET parent_delivered_ms = COALESCE(parent_delivered_ms, ?)
+		 WHERE parent = ? AND state = ? AND id = (SELECT task FROM inbox WHERE id = ? AND attempt = tasks.attempt AND kind IN (?, ?))`,
+		at.UnixMilli(), session, string(TaskCompleted), id, string(Result), string(Findings)); err != nil {
+		return fmt.Errorf("storage: inbox item %d: %w", id, err)
 	}
 	return nil
 }

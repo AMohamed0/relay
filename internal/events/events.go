@@ -64,7 +64,9 @@ type Event struct {
 	// ToolUse is the provider's ID for one tool call.
 	ToolUse string
 	// Detail is what an approval is for, why a session ended or was
-	// interrupted, or which kind of attention is wanted.
+	// interrupted, or which kind of attention is wanted. For a tool that
+	// started, it is what External finds in its command and nothing else,
+	// since a command may hold a secret.
 	Detail string
 	// Result is the provider's final message for a turn.
 	Result string
@@ -123,4 +125,38 @@ func (e Event) QuotaRejected() bool {
 		}
 	}
 	return false
+}
+
+// external are the commands whose effect reaches beyond this Mac and may not
+// be undone (push, publish, deploy, merge), so Relay must not repeat them by
+// itself after an interrupted session.
+var external = []string{
+	"git push",
+	"gh pr merge",
+	"gh pr create",
+	"gh release",
+	"npm publish",
+	"pnpm publish",
+	"cargo publish",
+	"docker push",
+	"kubectl apply",
+	"kubectl delete",
+	"terraform apply",
+	"terraform destroy",
+	"helm upgrade",
+	"fly deploy",
+	"vercel --prod",
+	"wrangler deploy",
+}
+
+// External names the first command in text whose effect reaches beyond this
+// Mac, such as "git push", or is empty when there is none.
+func External(text string) string {
+	text = strings.ToLower(text)
+	for _, command := range external {
+		if strings.Contains(text, command) {
+			return command
+		}
+	}
+	return ""
 }
