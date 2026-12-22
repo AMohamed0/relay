@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,19 +34,28 @@ type Engine struct {
 	CheckPull func(context.Context, storage.Incident) bool
 }
 
-// writes is the mode a session that takes work over is started in, for each
-// provider: it may edit files in the workspace and still asks before anything else.
+// writes is the mode a session that takes over work with edits allowed is
+// started in, for each provider: it may edit files in the workspace and still
+// asks before anything else.
 var writes = map[string]string{"claude": "acceptEdits", "codex": "workspace-write", "antigravity": "accept-edits"}
 
 // reads are each provider's mode for work that changes no file.
 var reads = map[string]string{"claude": "plan", "codex": "read-only", "antigravity": "plan"}
 
+// careful are each provider's modes in which no file is changed without the
+// person's yes. The first is the one a receiver starts in.
+var careful = map[string][]string{"claude": {"manual", "dontAsk"}, "codex": {"read-only"}, "antigravity": {"default"}}
+
 // receiverMode is the mode a handoff's receiver starts in. A session that
-// could only read hands on to one that can only read: taking over the work
-// never gives a provider more than the session before it had.
+// could only read hands on to one that can only read, and one that asked
+// before each edit to one that asks: taking over the work never gives a
+// provider more than the session before it had.
 func receiverMode(sender storage.Session, provider string) string {
-	if sender.Mode == reads[sender.Provider] {
+	switch {
+	case sender.Mode == reads[sender.Provider]:
 		return reads[provider]
+	case slices.Contains(careful[sender.Provider], sender.Mode):
+		return careful[provider][0]
 	}
 	return writes[provider]
 }

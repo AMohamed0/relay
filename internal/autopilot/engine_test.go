@@ -136,6 +136,45 @@ func TestAHandoffGivesTheReceiverNoMoreThanTheSenderHad(t *testing.T) {
 	}
 }
 
+// A session that asks before each edit hands on to one that asks as well, in
+// a mode its own provider can start in.
+func TestAHandoffKeepsAskingBeforeEdits(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ from, mode, to, want string }{
+		{"claude", "manual", "antigravity", "default"},
+		{"claude", "manual", "codex", "read-only"},
+		{"claude", "dontAsk", "codex", "read-only"},
+		{"antigravity", "default", "claude", "manual"},
+		{"claude", "plan", "antigravity", "plan"},
+		{"codex", "read-only", "claude", "plan"},
+		{"claude", "acceptEdits", "codex", "workspace-write"},
+		{"claude", "auto", "antigravity", "accept-edits"},
+	} {
+		if got := receiverMode(storage.Session{Provider: c.from, Mode: c.mode}, c.to); got != c.want {
+			t.Errorf("%s in %s hands on to %s in %q, want %q", c.from, c.mode, c.to, got, c.want)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	engine := b.engine()
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	asking, err := b.router.Tasks.Launcher.Start(ctx, session.Request{Workspace: "w-1", Provider: "claude", Title: "Session recovery", Model: "opus", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.atRest(t, ctx, asking.ID)
+	b.left(t, ctx, "claude", "", 4)
+	if err := engine.Settle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if receiver, err := b.store.Session(ctx, b.holder(t, ctx, asking.ID)); err != nil || receiver.Provider != "antigravity" || receiver.Mode != "default" {
+		t.Errorf("the work went to %s in mode %q, %v; want Antigravity asking before edits", receiver.Provider, receiver.Mode, err)
+	}
+}
+
 func TestAutopilotStopsWhenNobodyCanTakeOver(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
