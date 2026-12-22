@@ -354,6 +354,16 @@ var migrations = []string{
 	);
 	CREATE INDEX comparisons_first ON comparisons(first_session);
 	CREATE INDEX comparisons_second ON comparisons(second_session);`,
+	// What a check before a push last covered: how many lines, counted from
+	// which commit of main, and the commit checked out then. A change is
+	// checked again only when it is another one, or has grown a lot.
+	`ALTER TABLE autopilot_gates ADD COLUMN lines INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE autopilot_gates ADD COLUMN since TEXT NOT NULL DEFAULT '';
+	ALTER TABLE autopilot_gates ADD COLUMN head TEXT NOT NULL DEFAULT '';`,
+	// A task whose worker runs without asking the person anything.
+	`ALTER TABLE tasks ADD COLUMN unattended INTEGER NOT NULL DEFAULT 0;`,
+	// Whether the latest check before a push ended without a verdict.
+	`ALTER TABLE autopilot_gates ADD COLUMN failed INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

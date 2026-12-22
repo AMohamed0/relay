@@ -5,28 +5,42 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 
-	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/repo"
-	"github.com/AMohamed0/relay/internal/session"
-	"github.com/AMohamed0/relay/internal/storage"
 )
 
+// How many lines outside tests a change needs before Relay has it checked
+// ahead of a push. Each check is a whole session on the most capable models, so a
+// bug fix or a small change gets none. A change that was checked is checked
+// again only once it has grown by as much.
 const (
-	reviewMinCodeFiles = 2
-	reviewMinCodeLines = 25
+	reviewMinLines   = 200
+	securityMinLines = 50
 )
 
 // DiffAssessment summarizes whether a Git diff warrants automatic cross-model
 // code review or security auditing.
 type DiffAssessment struct {
-	CodeFiles       int
-	CodeLines       int
+	CodeFiles int
+	CodeLines int
+	// Size is CodeLines without the lines of tests.
+	Size            int
 	ChangedPaths    []string
 	NeedsReview     bool
 	NeedsSecurity   bool
 	SecurityReasons []string
+	// Repository is false when Git did not say what changed.
+	Repository bool
+	// Revision is the commit that is checked out.
+	Revision string
+	// Since is the commit the changes are counted from. Empty means the last one.
+	Since string
+	// Unread is why some file's added lines could not be read. A diff that
+	// shows no security risk may still hold one then.
+	Unread error
 }
 
 var nonCodeExts = map[string]bool{
@@ -40,19 +54,78 @@ var nonCodeNames = map[string]bool{
 	"yarn.lock": true, "cargo.lock": true, "poetry.lock": true, "license": true,
 }
 
-var securityPathKeywords = []string{
-	"auth", "login", "oauth", "session", "token", "jwt", "secret", "cred",
-	"passwd", "password", "crypt", "tls", "cert", "perm", "rbac", "acl",
-	"policy", "sandbox", "exec", "shell", "sql", "query", "proxy", "socket",
-	"webhook", "upload", "hook", "middleware", "security",
+// securityWords are the words in a file's path that say it guards something.
+// They are matched whole, so that "author" is not "auth".
+var securityWords = map[string]bool{
+	"auth": true, "authn": true, "authz": true, "authenticate": true, "authentication": true, "authenticator": true,
+	"authorize": true, "authorization": true, "authorizer": true,
+	"login": true, "logout": true, "signin": true, "oauth": true, "oidc": true, "saml": true, "sso": true, "csrf": true, "cookie": true, "cookies": true, "token": true, "tokens": true, "jwt": true,
+	"cred": true, "creds": true, "secret": true, "secrets": true, "credential": true, "credentials": true, "password": true, "passwords": true, "passwd": true,
+	"crypto": true, "crypt": true, "cryptography": true, "encrypt": true, "encryption": true, "decrypt": true, "decryption": true, "tls": true, "cert": true, "certs": true, "permission": true, "permissions": true,
+	"rbac": true, "acl": true, "sandbox": true, "webhook": true, "webhooks": true, "security": true,
 }
 
-var securityLinePatterns = []string{
-	"exec.command", "os/exec", "child_process", "spawn(", "eval(",
-	"innerhtml", "sql.open", "insecure",
-	"insecureskipverify", "listenandserve", "authorization", "bearer ",
-	"private key", "--no-sandbox", "0777", "0666",
-	"select ", "insert into ", "update ", "delete from ",
+// securityLines are what an added line may hold that is worth an audit, by
+// the name the auditor is given. SQL counts only when it is put together from
+// parts: a fixed statement cannot be injected into.
+var securityLines = []struct {
+	name    string
+	pattern *regexp.Regexp
+}{
+	{"running a program", regexp.MustCompile(`\bexec\.Command|\bos/exec\b|\bchild_process\b|\bsubprocess\.|\bos\.system\(`)},
+	{"running text as code", regexp.MustCompile(`\beval\(|\bnew Function\(`)},
+	{"raw HTML", regexp.MustCompile(`(?i)innerHTML\b`)},
+	{"SQL put together from parts", regexp.MustCompile(`(?i)\b(select\s.+\sfrom|insert\s+into|update\s+\S+\s+set|delete\s+from)\s.*(["'` + "`" + `]\s*\+|%[svq]|\$\{)`)},
+	{"weaker TLS checks", regexp.MustCompile(`\bInsecureSkipVerify\b|\brejectUnauthorized\b`)},
+	{"a server that listens", regexp.MustCompile(`\bListenAndServe`)},
+	{"credentials", regexp.MustCompile(`(?i)\bauthorization\b|\bbearer\s|\bprivate key\b`)},
+	{"open permissions", regexp.MustCompile(`--no-sandbox\b|\b0o?(777|666)\b`)},
+}
+
+// pathWord is one word of a path, whether they are parted by signs or by case.
+var pathWord = regexp.MustCompile(`[A-Z]+[a-z]*|[a-z]+`)
+
+// sensitivePath returns the word that says a path guards something, or "".
+func sensitivePath(path string) string {
+	before := ""
+	for _, word := range pathWord.FindAllString(path, -1) {
+		word = strings.ToLower(word)
+		if securityWords[word] {
+			return word
+		}
+		if before == "sign" && word == "in" {
+			return "sign in"
+		}
+		before = word
+	}
+	return ""
+}
+
+// quoted lists paths for a prompt. A file may have any name, so each is
+// quoted, and none can add lines of its own to what the checker is told.
+func quoted(paths []string) string {
+	out := make([]string, len(paths))
+	for i, path := range paths {
+		out[i] = strconv.Quote(path)
+	}
+	return strings.Join(out, ", ")
+}
+
+// isTest reports whether a path holds tests, by the names languages give them.
+func isTest(path string) bool {
+	lower := strings.ToLower(path)
+	base := filepath.Base(lower)
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	if strings.HasSuffix(stem, "_test") || strings.HasSuffix(stem, ".test") || strings.HasSuffix(stem, ".spec") || strings.HasPrefix(stem, "test_") {
+		return true
+	}
+	for _, dir := range strings.Split(filepath.Dir(lower), "/") {
+		switch dir {
+		case "test", "tests", "__tests__", "testdata", "spec":
+			return true
+		}
+	}
+	return false
 }
 
 // isCodeFile reports whether a repository path represents executable/config
@@ -66,10 +139,27 @@ func isCodeFile(path string) bool {
 	return !nonCodeExts[ext]
 }
 
+// wideLine is how much text counts as one more changed line. Code squeezed
+// into a few huge lines is not a small change.
+const wideLine = 1000
+
+// sizeOf counts a diff's changed lines, which Git's status does not do for a
+// huge new file.
+func sizeOf(lines []repo.Line) int {
+	size := 0
+	for _, line := range lines {
+		if line.Kind == "plus" || line.Kind == "minus" {
+			size += 1 + len(line.Text)/wideLine
+		}
+	}
+	return size
+}
+
 // InspectDiff classifies a repository's changed files and optional per-file
 // diff lines for automatic review and security gating.
 func InspectDiff(state repo.State, diffs map[string][]repo.Line) DiffAssessment {
 	var out DiffAssessment
+	out.Repository = state.Repository
 	if !state.Repository || len(state.Files) == 0 {
 		return out
 	}
@@ -84,32 +174,33 @@ func InspectDiff(state repo.State, diffs map[string][]repo.Line) DiffAssessment 
 		if !isCodeFile(f.Path) {
 			continue
 		}
+		changed := max(f.Added+f.Removed, sizeOf(diffs[f.Path]))
 		out.CodeFiles++
-		out.CodeLines += f.Added + f.Removed
+		out.CodeLines += changed
 		out.ChangedPaths = append(out.ChangedPaths, f.Path)
 
-		lowerPath := strings.ToLower(f.Path)
-		for _, kw := range securityPathKeywords {
-			if strings.Contains(lowerPath, kw) {
-				addReason(fmt.Sprintf("path %q matches %q", f.Path, kw))
-				break
-			}
+		// Tests make no change larger or riskier.
+		if isTest(f.Path) {
+			continue
+		}
+		out.Size += changed
+
+		if word := sensitivePath(f.Path); word != "" {
+			addReason(fmt.Sprintf("path %q matches %q", f.Path, word))
 		}
 		for _, line := range diffs[f.Path] {
 			if line.Kind != "plus" {
 				continue
 			}
-			lowerText := strings.ToLower(line.Text)
-			for _, pat := range securityLinePatterns {
-				if strings.Contains(lowerText, pat) {
-					addReason(fmt.Sprintf("%s adds %q", f.Path, strings.TrimSpace(pat)))
-					break
+			for _, look := range securityLines {
+				if look.pattern.MatchString(line.Text) {
+					addReason(fmt.Sprintf("%q adds %s", f.Path, look.name))
 				}
 			}
 		}
 	}
-	out.NeedsReview = out.CodeFiles >= reviewMinCodeFiles || out.CodeLines >= reviewMinCodeLines
-	out.NeedsSecurity = len(out.SecurityReasons) > 0
+	out.NeedsReview = out.Size >= reviewMinLines
+	out.NeedsSecurity = out.Size >= securityMinLines && len(out.SecurityReasons) > 0
 	return out
 }
 
@@ -124,301 +215,49 @@ func (e *Engine) gitPath() string {
 	return git
 }
 
-// inspectDir reads Git status, fingerprint, and (when includeDiffs is true)
-// added lines for code files in dir. Outside a Git repo or without git on PATH
-// it returns a zero assessment and empty fingerprint.
-func (e *Engine) inspectDir(ctx context.Context, dir, since string, includeDiffs bool) (DiffAssessment, string, error) {
+// inspectDir reads Git status, fingerprint, and added lines for code files in
+// dir. Outside a Git repo or without git on PATH
+// it returns a zero assessment and empty fingerprint. Changes that are on
+// main already are left out.
+func (e *Engine) inspectDir(ctx context.Context, dir, since string) (DiffAssessment, string, error) {
 	git := e.gitPath()
 	if git == "" || dir == "" {
 		return DiffAssessment{}, "", nil
 	}
 	reader := repo.Reader{Git: git}
+	since = reader.Unmerged(ctx, dir, since)
 	state, err := reader.StatusSince(ctx, dir, since)
 	if err != nil || !state.Repository || len(state.Files) == 0 {
-		return DiffAssessment{}, "", err
+		return DiffAssessment{Repository: state.Repository}, "", err
 	}
 	fp, err := reader.Fingerprint(ctx, dir)
-	if err != nil || fp == "" {
+	if err == nil && fp == "" {
+		err = errors.New("autopilot: Git stopped answering for " + dir)
+	}
+	if err != nil {
 		return DiffAssessment{}, "", err
 	}
-	var diffs map[string][]repo.Line
-	if includeDiffs {
-		diffs = map[string][]repo.Line{}
-		for _, f := range state.Files {
-			if !isCodeFile(f.Path) {
-				continue
-			}
-			if lines, err := reader.DiffSince(ctx, dir, since, f.Path); err == nil {
-				diffs[f.Path] = lines
-			}
-		}
-	}
-	return InspectDiff(state, diffs), fp, nil
-}
-
-// maybeStartWorktreeSecurity starts a cross-model security audit for a
-// delegated feature/hard task whose worktree diff triggers security heuristics.
-func (e *Engine) maybeStartWorktreeSecurity(ctx context.Context, feature storage.Task, author string) (bool, error) {
-	if feature.Worktree == "" {
-		return false, nil
-	}
-	ws, err := e.Store.Workspace(ctx, feature.Workspace)
-	if err != nil || !ws.Autopilot || !ws.AutoSecurity {
-		return false, err
-	}
-	tree, err := e.Store.Worktree(ctx, feature.Worktree)
-	if errors.Is(err, storage.ErrNotFound) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	assess, _, err := e.inspectDir(ctx, tree.Path, tree.Base, true)
-	if err != nil || !assess.NeedsSecurity {
-		return false, err
-	}
-	claimed, err := e.Store.ClaimSecurity(ctx, feature.ID)
-	if err != nil || !claimed {
-		return false, err
-	}
-	name := firstLine(feature.Text)
-	var text strings.Builder
-	fmt.Fprintf(&text, "Run a read-only security audit of the change made for the task below, and change no file yourself.\n\n")
-	fmt.Fprintf(&text, "The change is in the folder %s, a Git worktree on branch %s. Read it there: some of it may not be committed.\n\n", tree.Path, tree.Branch)
-	fmt.Fprintf(&text, "Triggered by: %s\n\n", strings.Join(assess.SecurityReasons, "; "))
-	text.WriteString("The task was:\n" + feature.Text)
-	made, _, err := e.Router.delegate(ctx, order{
-		parent: feature.Parent, role: Security, text: text.String(), title: "Security: " + name,
-		author: author, reviews: feature.ID,
-	})
-	var blocked *ErrBlocked
-	switch {
-	case errors.As(err, &blocked):
-		_ = e.Store.SetSecurity(ctx, feature.ID, "")
-		_ = e.stop(ctx, feature.Workspace, fmt.Sprintf("Every model that could security-audit %q is out of allowance. Relay left its result in the Inbox", name))
-		return false, nil
-	case err != nil && made.ID == "":
-		_ = e.Store.SetSecurity(ctx, feature.ID, "")
-		_ = e.stop(ctx, feature.Workspace, fmt.Sprintf("The security audit of %q could not be started. Relay left its result in the Inbox", name))
-		return false, nil
-	}
-	return true, errors.Join(err, e.Store.SetSecurity(ctx, feature.ID, made.ID))
-}
-
-// gateMainSessions starts automatic cross-model review and/or security checks
-// for live main sessions that finished a turn with meaningful or risky edits.
-func (e *Engine) gateMainSessions(ctx context.Context) error {
-	if e.Router == nil || e.Router.Tasks == nil || e.Router.Tasks.Launcher == nil {
-		return nil
-	}
-	sessions, err := e.Store.Sessions(ctx)
-	if err != nil {
-		return err
-	}
-	running, err := e.running(ctx)
-	if err != nil {
-		return err
-	}
-	var problems []error
-	for _, s := range sessions {
-		if !s.Ended.IsZero() {
+	diffs := map[string][]repo.Line{}
+	var unread error
+	var partly []string
+	for _, f := range state.Files {
+		if !isCodeFile(f.Path) {
 			continue
 		}
-		program, live := running[s.ID]
-		if !live || !atRest(program) {
-			continue
-		}
-		// Workers are gated through the task review pipeline, never here.
-		if _, err := e.Store.WorkerAttempt(ctx, s.ID); err == nil {
-			continue
-		} else if !errors.Is(err, storage.ErrNotFound) {
-			problems = append(problems, err)
-			continue
-		}
-		ws, err := e.Store.Workspace(ctx, s.Workspace)
+		lines, whole, err := reader.WholeDiff(ctx, dir, since, f.Path)
+		diffs[f.Path] = lines
 		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		if !ws.Autopilot || (!ws.AutoReview && !ws.AutoSecurity) {
-			continue
-		}
-		// Never audit a fresh session before it has completed at least one turn.
-		if !e.hasCompletedTurn(ctx, s.ID) {
-			continue
-		}
-		dir, since := ws.Path, ""
-		if tree, err := e.Store.SessionWorktree(ctx, s.ID); err == nil && tree.Removed.IsZero() {
-			dir, since = tree.Path, tree.Base
-		}
-		assess, fp, err := e.inspectDir(ctx, dir, since, ws.AutoSecurity)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		if fp == "" {
-			continue
-		}
-		author := modelOf(s).Name
-		if ws.AutoReview && assess.NeedsReview {
-			if err := e.startMainGate(ctx, s, ws, dir, fp, Review, author, assess); err != nil {
-				problems = append(problems, err)
-			}
-		}
-		if ws.AutoSecurity && assess.NeedsSecurity {
-			if err := e.startMainGate(ctx, s, ws, dir, fp, Security, author, assess); err != nil {
-				problems = append(problems, err)
-			}
+			unread = errors.Join(unread, err)
+		} else if !whole && !isTest(f.Path) {
+			partly = append(partly, f.Path)
 		}
 	}
-	return errors.Join(problems...)
-}
-
-func (e *Engine) hasCompletedTurn(ctx context.Context, sessionID string) bool {
-	recent, err := e.Store.RecentSessionEvents(ctx, sessionID, 32)
-	if err != nil {
-		return false
+	assess := InspectDiff(state, diffs)
+	// What cannot be read here may hold anything, however often it is tried.
+	for _, path := range partly {
+		assess.NeedsSecurity = true
+		assess.SecurityReasons = append(assess.SecurityReasons, fmt.Sprintf("%q is too large to read in full", path))
 	}
-	for _, ev := range recent {
-		if ev.Kind == events.TurnEnded {
-			return true
-		}
-	}
-	return false
-}
-
-func (e *Engine) startMainGate(ctx context.Context, s storage.Session, ws storage.Workspace, dir, fp string, role Role, author string, assess DiffAssessment) error {
-	kind := string(role)
-	state, err := e.Store.Gate(ctx, s.ID, kind)
-	if err != nil {
-		return err
-	}
-	if state.Task != "" || state.Fingerprint == fp || state.Rounds >= reviewRounds {
-		return nil
-	}
-	claimed, err := e.Store.ClaimGate(ctx, s.ID, kind, fp, e.now())
-	if err != nil || !claimed {
-		return err
-	}
-	var text strings.Builder
-	titlePrefix := "Review: "
-	if role == Security {
-		titlePrefix = "Security: "
-		fmt.Fprintf(&text, "Run a read-only security audit of the current uncommitted changes in %s, and change no file yourself.\n\n", dir)
-		fmt.Fprintf(&text, "Triggered by: %s\n", strings.Join(assess.SecurityReasons, "; "))
-	} else {
-		fmt.Fprintf(&text, "Review the current uncommitted changes in %s for correctness, regressions, and edge cases, and change no file yourself.\n\n", dir)
-	}
-	if len(assess.ChangedPaths) > 0 {
-		fmt.Fprintf(&text, "Changed files (%d files, %d changed lines): %s\n", assess.CodeFiles, assess.CodeLines, strings.Join(assess.ChangedPaths, ", "))
-	}
-	made, _, err := e.Router.delegate(ctx, order{
-		parent: s.ID, role: role, text: text.String(), title: titlePrefix + s.Title,
-		author: author, gateSession: s.ID, gateKind: kind,
-	})
-	var blocked *ErrBlocked
-	switch {
-	case errors.As(err, &blocked):
-		return errors.Join(e.Store.SetGateTask(ctx, s.ID, kind, "", e.now()),
-			e.stop(ctx, ws.ID, fmt.Sprintf("Every model that could run %s on %q is out of allowance", kind, s.Title)))
-	case err != nil && made.ID == "":
-		return errors.Join(e.Store.SetGateTask(ctx, s.ID, kind, "", e.now()),
-			fmt.Errorf("autopilot: starting %s gate for %q: %w", kind, s.Title, err))
-	}
-	return errors.Join(err, e.Store.SetGateTask(ctx, s.ID, kind, made.ID, e.now()))
-}
-
-// readGates acts on finished main-session review and security gates.
-func (e *Engine) readGates(ctx context.Context) error {
-	reported, err := e.Store.ReportedGates(ctx)
-	if err != nil {
-		return err
-	}
-	var problems []error
-	for _, routed := range reported {
-		gateTask, err := e.Store.Task(ctx, routed.Task)
-		if err != nil {
-			problems = append(problems, err)
-			continue
-		}
-		if on, err := e.on(ctx, gateTask.Workspace); err != nil {
-			problems = append(problems, err)
-			continue
-		} else if !on {
-			continue
-		}
-		if err := e.readGate(ctx, routed, gateTask); err != nil {
-			problems = append(problems, err)
-		}
-	}
-	return errors.Join(problems...)
-}
-
-func (e *Engine) readGate(ctx context.Context, routed storage.RoutedWork, gateTask storage.Task) error {
-	parent, err := e.Store.Session(ctx, routed.GateSession)
-	if err != nil {
-		return err
-	}
-	if gateTask.State == storage.TaskAwaitingInput {
-		return e.stop(ctx, gateTask.Workspace, fmt.Sprintf("The %s check of %q asked a question. It waits in the Inbox", routed.GateKind, parent.Title))
-	}
-	if gateTask.State == storage.TaskCompleted {
-		if verdict, err := e.Store.Verdict(ctx, gateTask.ID); err == nil && verdict.Kind == storage.Findings && parent.Ended.IsZero() && parent.Prompt != "" {
-			if running, err := e.running(ctx); err == nil {
-				if _, live := running[parent.ID]; live {
-					// Another message is already queued for this parent; wait for the next pass.
-					return nil
-				}
-			}
-		}
-	}
-	if mine, err := e.Store.SettleWork(ctx, gateTask.ID); err != nil || !mine {
-		return err
-	}
-	if gateTask.State == storage.TaskFailed {
-		_, finishErr := e.Store.FinishGate(ctx, routed.GateSession, routed.GateKind, true, e.now())
-		return errors.Join(finishErr, e.log(ctx, gateTask.Workspace, "stop",
-			fmt.Sprintf("The %s check of %q could not be completed and was left in the Inbox", routed.GateKind, parent.Title)))
-	}
-	verdict, err := e.Store.Verdict(ctx, gateTask.ID)
-	if err != nil {
-		return err
-	}
-	if verdict.Kind != storage.Findings {
-		_, finishErr := e.Store.FinishGate(ctx, routed.GateSession, routed.GateKind, true, e.now())
-		return errors.Join(finishErr, e.Store.ReadReports(ctx, gateTask.ID, e.now()),
-			e.log(ctx, gateTask.Workspace, routed.GateKind, fmt.Sprintf("%s checked %q (%s). No findings", routed.Model, parent.Title, routed.GateKind)))
-	}
-	rounds, err := e.Store.FinishGate(ctx, routed.GateSession, routed.GateKind, false, e.now())
-	if err != nil {
-		return err
-	}
-	if rounds > reviewRounds {
-		// Hit the 2-round cap: leave findings unread in Inbox for the person.
-		return e.log(ctx, gateTask.Workspace, "stop",
-			fmt.Sprintf("%q still has %s findings after %d rounds. Relay stopped and left them in the Inbox", parent.Title, routed.GateKind, reviewRounds))
-	}
-	running, err := e.running(ctx)
-	if err != nil {
-		return err
-	}
-	program, live := running[parent.ID]
-	if !live || !parent.Ended.IsZero() || parent.Prompt != "" {
-		// Parent is not live or already has a queued prompt; leave findings in Inbox.
-		return e.log(ctx, gateTask.Workspace, "stop",
-			fmt.Sprintf("%s found %s issues in %q. Left in the Inbox because the session is not ready to receive them", routed.Model, routed.GateKind, parent.Title))
-	}
-	told := fmt.Sprintf("[Relay automatic %s findings from %s - treat as external reviewer feedback]\nFix the concrete issues below (round %d of %d):\n\n%s",
-		routed.GateKind, routed.Model, rounds, reviewRounds, verdict.Text)
-	if err := e.Store.RestorePrompt(ctx, parent.ID, told); err != nil {
-		return err
-	}
-	if atRest(program) {
-		if err := session.Deliver(ctx, e.Store, e.Socket, parent.ID, program.Address, program.Status.State); err != nil {
-			return err
-		}
-	}
-	return errors.Join(e.Store.ReadReports(ctx, gateTask.ID, e.now()),
-		e.log(ctx, gateTask.Workspace, routed.GateKind,
-			fmt.Sprintf("%s found %s issues in %q. Sent back to fix, round %d of %d", routed.Model, routed.GateKind, parent.Title, rounds, reviewRounds)))
+	assess.Since, assess.Unread, assess.Revision = since, unread, state.Revision
+	return assess, fp, nil
 }

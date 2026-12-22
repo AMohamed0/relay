@@ -236,20 +236,6 @@ func Hint(role Role) string {
 	}[role]
 }
 
-// Signal is a plain fact about a piece of work that can move it to another
-// list. No model judges difficulty after the plan.
-type Signal string
-
-const (
-	// CannotFinish is the implementer's own report that it cannot finish.
-	CannotFinish Signal = "cannot-finish"
-	// FailedReview is a review that found the work wanting.
-	FailedReview Signal = "failed-review"
-)
-
-// reviewRounds is how many failed reviews move a feature up to the Hard list.
-const reviewRounds = 2
-
 // MaxHandoffs is how many handoffs one task may have before Relay stops and asks.
 const MaxHandoffs = 3
 
@@ -260,40 +246,28 @@ var ErrStillFails = errors.New("autopilot: the work still fails after moving up 
 // Work is where one piece of work stands in the routing.
 type Work struct {
 	Role Role
-	// FailedReviews counts reviews that found the work wanting.
-	FailedReviews int
 	// MovedUp is true once a feature has moved to the Hard list. It moves once.
 	MovedUp bool
 }
 
-// After returns where a piece of work stands after a signal. It reports true
-// when the work moved to another list and so needs a model from that list.
-func After(work Work, signal Signal) (Work, bool, error) {
-	if signal == FailedReview {
-		work.FailedReviews++
-	}
+// After returns where a piece of work goes once its worker reports that it
+// cannot finish. No model judges difficulty after the plan.
+func After(work Work) (Work, error) {
 	switch work.Role {
 	case Quick:
 		// Work that turned out not to be easy becomes an ordinary feature.
-		work.Role, work.FailedReviews = Feature, 0
-		return work, true, nil
+		work.Role = Feature
+		return work, nil
 	case Feature:
-		if signal == CannotFinish || work.FailedReviews >= reviewRounds {
-			if work.MovedUp {
-				return work, false, ErrStillFails
-			}
-			work.Role, work.MovedUp, work.FailedReviews = Hard, true, 0
-			return work, true, nil
+		if work.MovedUp {
+			return work, ErrStillFails
 		}
-		// Review findings go back to the implementer.
-		return work, false, nil
+		work.Role, work.MovedUp = Hard, true
+		return work, nil
 	case Hard:
-		if signal == CannotFinish || work.FailedReviews >= reviewRounds {
-			return work, false, ErrStillFails
-		}
-		return work, false, nil
+		return work, ErrStillFails
 	default:
-		return work, false, fmt.Errorf("%w: %q work does not move between lists", ErrUnlisted, work.Role)
+		return work, fmt.Errorf("%w: %q work does not move between lists", ErrUnlisted, work.Role)
 	}
 }
 

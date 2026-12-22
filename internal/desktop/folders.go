@@ -22,7 +22,7 @@ const (
 
 // errFolderChanged is what removing a folder says when the folder holds work
 // that is not saved anywhere else.
-var errFolderChanged = errors.New("This folder has changes that are not in its merged pull request. Remove it anyway to discard them.")
+var errFolderChanged = errors.New("This folder has changes that are not in a merged pull request. Remove it anyway to discard them.")
 
 // SweepFolders looks at every folder Relay made that is still there. One from
 // a branch with a pull request that is not linked yet gets it linked, so it
@@ -82,7 +82,7 @@ func (m *PullMonitor) SweepFolders(ctx context.Context) error {
 			Kind:      storage.IncidentFolderKept,
 			Status:    storage.IncidentOpen,
 			Title:     fmt.Sprintf("PR #%d · Merged, folder kept", pr.Number),
-			Detail:    "Its folder has changes that are not in the merged pull request, so Relay left it where it is.",
+			Detail:    "Its folder has changes that are not in a merged pull request, so Relay left it where it is.",
 			PRRepo:    pr.Repo,
 			PRNumber:  pr.Number,
 			PRHead:    pr.HeadSHA,
@@ -101,18 +101,30 @@ func (m *PullMonitor) SweepFolders(ctx context.Context) error {
 }
 
 // removeFolder removes a worktree's folder and records that it is gone.
-// merged is the commit of its merged pull request; discard removes the folder
-// even with changes that are nowhere else.
+// merged is the commit of its linked pull request once that merged. A folder
+// that went on to something else goes too, when that is on main or in a merged
+// pull request of its own. discard removes the folder even with changes that
+// are nowhere else.
 func (b *Backend) removeFolder(ctx context.Context, tree storage.Worktree, merged string, discard bool) (bool, error) {
 	w, err := b.Store.Workspace(ctx, tree.Workspace)
 	if err != nil {
 		return false, err
 	}
-	reader, err := (&Repositories{Backend: b}).reader()
+	repos := &Repositories{Backend: b}
+	reader, err := repos.reader()
 	if err != nil {
 		return false, err
 	}
-	removed, err := task.RemoveWorktree(ctx, reader.Git, w.Path, tree, merged, discard)
+	saved := []string{merged}
+	if !discard {
+		saved = append(saved, reader.Unmerged(ctx, tree.Path, ""))
+	}
+	removed, err := task.RemoveWorktree(ctx, reader.Git, w.Path, tree, saved, discard)
+	if err == nil && !removed && !discard {
+		if later := repos.mergedHead(ctx, reader, tree.Path); later != "" {
+			removed, err = task.RemoveWorktree(ctx, reader.Git, w.Path, tree, []string{later}, false)
+		}
+	}
 	if err != nil || !removed {
 		return false, err
 	}

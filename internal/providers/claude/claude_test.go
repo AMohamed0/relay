@@ -143,3 +143,15 @@ func TestLaunchCanSetTheThinkingLevel(t *testing.T) {
 		t.Error("a thinking level Claude Code does not have was accepted")
 	}
 }
+
+// A checker runs by itself: in auto mode whatever the session names, and
+// without the tools that change files, the person's own MCP servers, or Git's
+// commit and push.
+func TestAnUnattendedLaunchIsAutomaticAndCannotEdit(t *testing.T) {
+	l := Launch{Executable: "/opt/homebrew/bin/claude", Settings: "/tmp/relay/claude.json", Mode: "plan", Unattended: true}
+	want := []string{"--settings", "/tmp/relay/claude.json", "--permission-mode", "auto", "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools",
+		"Edit,Write,NotebookEdit,Bash(git commit:*),Bash(git push:*),Bash(git -C * commit),Bash(git -C * commit *),Bash(git -C * push),Bash(git -C * push *)"}
+	if got := options(t, l); !slices.Equal(got, want) {
+		t.Errorf("options = %q\nwant      %q", got, want)
+	}
+}

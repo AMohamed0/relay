@@ -182,16 +182,10 @@ func run(o Options) error {
 	if _, err := tasks.ReconcileExits(ctx); err != nil {
 		log.Printf("reconciling worker exits: %v", err)
 	}
-	// Reviews, security audits, and main-session gates that were being started
-	// when the app last stopped are freed so the next pass can start them.
-	if _, err := store.ReleaseReviewClaims(ctx); err != nil {
-		log.Printf("freeing unfinished review starts: %v", err)
-	}
-	if _, err := store.ReleaseSecurityClaims(ctx); err != nil {
-		log.Printf("freeing unfinished security audit starts: %v", err)
-	}
+	// Checks that were being started when the app last stopped are freed, so
+	// that the session can ask for them again.
 	if _, err := store.ReleaseGateClaims(ctx); err != nil {
-		log.Printf("freeing unfinished gate starts: %v", err)
+		log.Printf("freeing unfinished check starts: %v", err)
 	}
 	pullMonitor := desktop.NewPullMonitor(backend)
 	backend.PullMonitor = pullMonitor

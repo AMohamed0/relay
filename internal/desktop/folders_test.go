@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/integration"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -133,6 +134,115 @@ func TestAMergedFolderIsRemovedOnlyWhenItsWorkIsSafe(t *testing.T) {
 	if inc, err := b.backend.Store.Incident(ctx, keptItem.ID); err != nil || inc.Status != storage.IncidentResolved {
 		t.Errorf("the kept-folder item = %+v, %v; want it resolved", inc, err)
 	}
+}
+
+// A folder often goes on after its pull request: to the newest main, or to a
+// follow-up. It goes too once that work is merged, and not before.
+func TestAMergedFolderThatWentOnIsRemovedOnceThatIsMergedToo(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, _, _ := delegating(t, ctx)
+	home := b.workspace.Path
+	gitIn(t, home, "init", "-q", "-b", "main")
+	writeIn(t, home, "parser.go", "package parser\n")
+	gitIn(t, home, "add", ".")
+	gitIn(t, home, "commit", "-q", "-m", "start")
+	gitIn(t, home, "remote", "add", "origin", "https://github.com/team/repo.git")
+	at := func(dir string) string {
+		t.Helper()
+		out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	// GitHub answers with whatever pull request the test last gave it.
+	bin := t.TempDir()
+	gh, reply := filepath.Join(bin, "gh"), filepath.Join(bin, "reply")
+	if err := os.WriteFile(gh, []byte("#!/bin/sh\ncat > /dev/null\ncat '"+reply+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	find := b.backend.Launcher.Executable
+	b.backend.Launcher.Executable = func(name string) (string, error) {
+		if name == "gh" {
+			return gh, nil
+		}
+		return find(name)
+	}
+	b.backend.Preferences = integration.Load(t.TempDir(), b.backend.Launcher.Executable)
+	says := func(state, head, in string) {
+		t.Helper()
+		if err := os.WriteFile(reply, []byte(`{"data":{"repository":{"object":{"associatedPullRequests":{"nodes":[{"state":"`+state+`","headRefOid":"`+head+`","repository":{"nameWithOwner":"`+in+`"}}]}}}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	says("OPEN", "", "team/repo")
+
+	monitor := NewPullMonitor(b.backend)
+	number := 0
+	// went is a session that ended after its merged folder went on.
+	went := func(on func(dir string)) string {
+		t.Helper()
+		one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Parser", Mode: "manual", OwnFolder: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeIn(t, one.Worktree, "parser.go", "package parser\n\n// first\n")
+		gitIn(t, one.Worktree, "commit", "-q", "-am", "first")
+		number++
+		if _, err := b.backend.Store.LinkPR(ctx, storage.LinkedPR{
+			Session: one.ID, Workspace: b.workspace.ID, Repo: "team/repo", Number: number,
+			URL: "https://github.com/team/repo/pull/1", Branch: one.Branch, State: "MERGED", HeadSHA: at(one.Worktree),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		on(one.Worktree)
+		if _, err := b.sessions.End(ctx, one.ID); err != nil {
+			t.Fatal(err)
+		}
+		gone(t, ctx, one.ID, b.backend.Socket)
+		return one.Worktree
+	}
+	sweep := func(dir string, stays bool, why string) {
+		t.Helper()
+		if err := monitor.SweepFolders(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(dir); (err == nil) != stays {
+			t.Errorf("%s: the folder is there: %v; want %v", why, err == nil, stays)
+		}
+	}
+
+	onMain := went(func(dir string) {
+		writeIn(t, home, "parser.go", "package parser\n\n// merged\n")
+		gitIn(t, home, "commit", "-q", "-am", "merged")
+		gitIn(t, home, "update-ref", "refs/remotes/origin/main", "HEAD")
+		gitIn(t, dir, "checkout", "-q", "--detach", "refs/remotes/origin/main")
+	})
+	sweep(onMain, false, "on the newest main")
+
+	next := went(func(dir string) {
+		gitIn(t, dir, "checkout", "-q", "-b", "follow-up")
+		writeIn(t, dir, "parser.go", "package parser\n\n// second\n")
+		gitIn(t, dir, "commit", "-q", "-am", "second")
+	})
+	head := at(next)
+	sweep(next, true, "a follow-up that was never pushed")
+	says("OPEN", head, "team/repo")
+	sweep(next, true, "a follow-up still open")
+	says("MERGED", at(home), "team/repo")
+	sweep(next, true, "a merged pull request without its last commit")
+	says("MERGED", head, "someone/else")
+	sweep(next, true, "merged in another repository")
+	says("MERGED", head, "team/repo")
+	writeIn(t, next, "draft.md", "not saved anywhere\n")
+	sweep(next, true, "a merged follow-up with an unsaved file")
+	if err := os.Remove(filepath.Join(next, "draft.md")); err != nil {
+		t.Fatal(err)
+	}
+	sweep(next, false, "a merged follow-up")
 }
 
 // gone waits for a session's program to stop.

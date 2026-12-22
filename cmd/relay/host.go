@@ -66,6 +66,7 @@ func host(ctx context.Context, args []string) error {
 		reporter = resolved
 	}
 	isWorker := os.Getenv("RELAY_TASK") != "" && os.Getenv("RELAY_ATTEMPT") != ""
+	unattended := os.Getenv("RELAY_UNATTENDED") != ""
 	policy := mcpserver.PolicyInstructions(isWorker, installedHarnesses(os.Getenv("PATH")))
 	var mcpArgs []string
 	if reporter != "" {
@@ -86,12 +87,12 @@ func host(ctx context.Context, args []string) error {
 		}
 		driver = &claude.Chat{Dir: dir, Home: home, Launch: claude.Launch{
 			Executable: *executable, Settings: *settings, Mode: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
-			MCPConfig: mcpPath, AppendSystemPrompt: policy,
+			MCPConfig: mcpPath, AppendSystemPrompt: policy, Unattended: unattended,
 		}}
 	case codex.Provider:
 		driver = &codex.Chat{Dir: dir, Home: home, Launch: codex.Launch{
 			Executable: *executable, Sandbox: *mode, Model: *model, Effort: *effort, Resume: *resume, Fork: *fork,
-			DeveloperInstructions: policy, MCPCommand: reporter, MCPArgs: mcpArgs,
+			DeveloperInstructions: policy, MCPCommand: reporter, MCPArgs: mcpArgs, Unattended: unattended,
 		}}
 	case antigravity.Provider:
 		driver = &antigravity.Chat{Dir: dir, Home: home, Launch: antigravity.Launch{

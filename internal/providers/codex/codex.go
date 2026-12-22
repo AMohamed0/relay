@@ -45,6 +45,10 @@ type Launch struct {
 	// session-scoped thread config overrides.
 	MCPCommand string
 	MCPArgs    []string
+	// Unattended starts a session nobody watches: Codex's own reviewer
+	// decides what Codex would ask, as in its "Approve for me" permissions.
+	// The sandbox stays the one named.
+	Unattended bool
 }
 
 // efforts are the reasoning efforts Relay passes to Codex.
