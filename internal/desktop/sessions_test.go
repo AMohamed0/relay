@@ -67,8 +67,14 @@ done
 
 func newBench(t *testing.T, ctx context.Context) *bench {
 	t.Helper()
-	core := coretest.Start(t)
+	// The folders come before the core, so that cleanup, which runs in reverse,
+	// stops the core and the programs it runs before their folders are removed.
 	dir := t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := coretest.Start(t)
 	database := filepath.Join(dir, "relay.db")
 	store, err := storage.Open(ctx, database)
 	if err != nil {
@@ -83,10 +89,6 @@ func newBench(t *testing.T, ctx context.Context) *bench {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
-	}
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
 	}
 	b := &bench{window: make(chan emitted, 4096), home: home}
 	b.backend = &Backend{
@@ -321,8 +323,9 @@ func TestAMessageThatWaitsIsTypedWhenATurnEnds(t *testing.T) {
 	defer cancel()
 	b := newBench(t, ctx)
 	watching, stop := context.WithCancel(ctx)
-	defer stop()
-	go Watch(watching, b.sessions)
+	stopped := make(chan error, 1)
+	go func() { stopped <- Watch(watching, b.sessions) }()
+	defer func() { stop(); <-stopped }()
 	client, err := terminal.Dial(ctx, b.backend.Socket)
 	if err != nil {
 		t.Fatal(err)
