@@ -74,7 +74,8 @@ type Chat struct {
 	looked int
 	// warnings are what Codex warned of in this session, kept for /warnings.
 	warnings []chat.Row
-	// began is the turn each message of the person's began, by the message's item.
+	// began is the turn each message of the person's began, by the message's
+	// item. It is empty for a message that joined a turn already under way.
 	began map[string]string
 	// queued are the messages that wait in Codex's queue for the turn to end.
 	// written holds each of them as the person wrote it, by the same ID.
@@ -1211,7 +1212,13 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			if c.began == nil {
 				c.began = map[string]string{}
 			}
-			c.began["user:"+head.ID] = turn
+			opened := turn
+			for item, other := range c.began {
+				if other == turn && item != "user:"+head.ID {
+					opened = ""
+				}
+			}
+			c.began["user:"+head.ID] = opened
 			c.mu.Unlock()
 		}
 		if when == finished && parent == "" {

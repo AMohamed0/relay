@@ -511,16 +511,21 @@ func (c *Chat) Unqueue(id string) (chat.Draft, error) {
 
 // Rewind takes the thread back to before a message of the person's, as Esc
 // twice does in Codex's terminal: the message and everything after it leave
-// the thread. Codex does not take back what it changed in files.
+// the thread. Codex goes back by whole turns, so a message that joined a turn
+// is no place to go back to: what came before it in the turn would be
+// forgotten too. Codex does not take back what it changed in files.
 func (c *Chat) Rewind(item, what string) error {
 	c.mu.Lock()
-	thread, turn, busy := c.thread, c.began[item], c.turn != ""
+	thread, busy := c.thread, c.turn != ""
+	turn, mine := c.began[item]
 	c.mu.Unlock()
 	switch {
 	case what != chat.RewindConversation:
 		return errors.New("Codex goes back in the conversation only, and leaves files as they are")
-	case turn == "":
+	case !mine:
 		return errors.New("pick one of your own messages to go back to")
+	case turn == "":
+		return errors.New("Codex was already working when you sent this message, and goes back only to before the message that started that work. Pick that one instead")
 	case busy:
 		return errors.New("wait for this turn to finish, or stop it, before going back")
 	}
