@@ -144,7 +144,7 @@ func readTools(ctx context.Context, b *Backend) (bool, map[string]bool) {
 }
 
 // checkTools reads the programs' versions and, when one changed, tells the
-window which sessions run an older one, and asks a program replaced by
+// window which sessions run an older one, and asks a program replaced by
 // another version for its models again. Each time, it moves the sessions at
 // rest that the person is not using: a session left on screen moves once it
 // has been off it for a while.
