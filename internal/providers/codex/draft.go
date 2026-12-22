@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,6 +21,10 @@ const draftWait = 8 * time.Second
 
 // part is one piece of what the person sends, in Codex's own shape.
 type part map[string]any
+
+// steer is a message sent into a running turn: the ID Codex echoes it back
+// under, the turn, and how it reads in the conversation.
+type steer struct{ id, turn, text string }
 
 // SendDraft sends a message with what the person attached to it, the way
 // Codex's own terminal does: text, images and sound as input items, a file
@@ -84,6 +89,11 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 		c.waiting[id] = d
 		c.mu.Unlock()
 	}
+	if d.Steer {
+		c.mu.Lock()
+		c.steered = append(c.steered, steer{id, turn, d.Display()})
+		c.mu.Unlock()
+	}
 	answered := make(chan error, 1)
 	err = c.call(method, params, func(result json.RawMessage, no *refusal) {
 		if no != nil {
@@ -106,6 +116,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 		c.mu.Lock()
 		delete(c.drafts, id)
 		delete(c.waiting, id)
+		c.steered = slices.DeleteFunc(c.steered, func(s steer) bool { return s.id == id })
 		c.mu.Unlock()
 		return err
 	}

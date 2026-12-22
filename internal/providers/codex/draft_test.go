@@ -86,6 +86,37 @@ func TestCodexDraftSteersOnlyTheCurrentTurn(t *testing.T) {
 	}
 }
 
+// Codex drops a message steered into a turn when the turn is stopped before
+// it was read. The person is told, and shown what they wrote.
+func TestAMessageCodexDidNotReadBeforeItStoppedIsNotLostInSilence(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	c.enter("turn42")
+	steered := func(text string) string {
+		t.Helper()
+		c.last = 0
+		wire, err := submitDraft(t, c, chat.Draft{Steer: true, Text: text}, `"result":{"turnId":"turn42"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m struct {
+			Params struct{ ClientUserMessageID string }
+		}
+		if err := json.Unmarshal([]byte(wire), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m.Params.ClientUserMessageID
+	}
+	read := steered("Also read the notes")
+	say(c, "item/completed", `{"threadId":"`+threadEdit+`","turnId":"turn42","item":{"type":"userMessage","id":"u1","clientId":"`+read+`","content":[{"type":"text","text":"Also read the notes"}]}}`)
+	steered("Leave the migrations alone")
+	say(c, "turn/completed", `{"threadId":"`+threadEdit+`","turn":{"id":"turn42","status":"interrupted"}}`)
+	same(t, "the conversation", rec.outline(), []string{
+		"user: Also read the notes",
+		"notice: Stopped.",
+		"notice: Codex stopped before it read this message. Press Up in the message box to bring it back.\n\nLeave the migrations alone",
+	})
+}
+
 func TestCodexBusyDraftQueuesWithoutSteering(t *testing.T) {
 	c, _, _ := midway(threadEdit)
 	c.enter("turn42")

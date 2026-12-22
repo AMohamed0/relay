@@ -85,6 +85,9 @@ type Chat struct {
 	// drafts is how each draft the person sent with attachments reads in the
 	// conversation, by the ID Codex echoes it back under.
 	drafts map[string]string
+	// steered are the messages sent into a running turn that Codex has not
+	// echoed back yet, in the order they were sent.
+	steered []steer
 	// turn is the turn Codex is in, and over is closed when it ends.
 	turn string
 	over chan struct{}
@@ -1195,6 +1198,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			delete(c.drafts, m.Client)
 		}
 		delete(c.waiting, m.Client)
+		c.steered = slices.DeleteFunc(c.steered, func(s steer) bool { return s.id == m.Client })
 		c.mu.Unlock()
 		if strings.TrimSpace(text) == "" {
 			return
@@ -1457,6 +1461,13 @@ func (c *Chat) ended(t turn, line []byte) {
 		close(c.over)
 		c.over = nil
 	}
+	var unread []string
+	c.steered = slices.DeleteFunc(c.steered, func(s steer) bool {
+		if s.turn == t.ID {
+			unread = append(unread, s.text)
+		}
+		return s.turn == t.ID
+	})
 	c.mu.Unlock()
 	c.publishAround()
 	c.leave(session)
@@ -1473,6 +1484,11 @@ func (c *Chat) ended(t turn, line []byte) {
 			why = "stopped by the person"
 		}
 		c.notice("notice:"+t.ID, stoppedNote)
+		// Codex drops what it had not read yet when a turn is stopped, and
+		// leaves it to its client to say so.
+		for _, text := range unread {
+			c.notice("", "Codex stopped before it read this message. Press Up in the message box to bring it back.\n\n"+text)
+		}
 		c.to.Report(spent(events.Event{Kind: events.Interrupted, Provider: Provider, Session: session, Turn: t.ID, Detail: why, Digest: digest(line)}))
 	case "failed":
 		text := t.Error.text()
