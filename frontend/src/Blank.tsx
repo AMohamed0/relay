@@ -170,9 +170,11 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     try {
       const typed = draft.current;
       const sent = { ...typed, text: draft.whole(typed.text) };
+      // Started before Git has answered, the session still gets a folder of its own when this is a repository.
+      const own = s.repos[workspace.id] ? ownFolder : (ownChoice ?? !readOnly) && (await actions.isRepository(workspace.id));
       const full = command ? text : sent.text;
       const rich = !command && (sent.attachments.length > 0 || new TextEncoder().encode(full).length > 4000);
-      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name, ownFolder },
+      await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name, ownFolder: own },
         command, rich ? { ...sent, steer: false } : undefined);
       draft.sent(sent, true, typed);
       setOnce(undefined);

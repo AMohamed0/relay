@@ -374,6 +374,12 @@ async function begin(session: string, draft: Draft) {
 export const actions = {
   reload: load,
   refreshRepo,
+  // isRepository waits for Git to say whether a workspace is in a repository. Where Git cannot say,
+  // it cannot make a folder for a session either.
+  async isRepository(workspace: string): Promise<boolean> {
+    await refreshRepo(workspace);
+    return state.repos[workspace]?.repository ?? false;
+  },
   refreshFolder,
   freshen,
   // show switches the middle of the window to a page, or back to the workspace.
