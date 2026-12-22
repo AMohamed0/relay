@@ -1,52 +1,47 @@
 name: Auto-merge
 
-# Turns GitHub's auto-merge on for a pull request that may merge itself, and
-# off for one that may not. GitHub then squash-merges it once the required checks
-# pass on its latest commit and it is up to date with main, as the rule on
-# main asks. Nothing here runs code from the pull request: it reads the event
-# and calls the GitHub API.
+# The last step of CI. Once the gate is green, it squash-merges a pull request
+# that may merge itself and deletes its branch. GitHub's own auto-merge is not
+# used, because GitHub does not delete the branch after a merge made with the
+# workflow token. Nothing here runs code from the pull request: it reads the
+# event and calls the GitHub API.
 on:
-  pull_request:
-    branches:
-      - main
-    types: [opened, edited, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_call:
 
 permissions: {}
 
-# Runs for one pull request take turns, so the newest event has the last word.
-# One cancelled in the middle would show as a failed check.
-concurrency:
-  group: automerge-${{ github.event.pull_request.number }}
-  cancel-in-progress: false
-
 jobs:
-  decide:
-    name: Auto-merge
-    # A pull request from a fork never merges itself.
-    if: github.event.pull_request.head.repo.full_name == github.repository
+  merge:
+    name: Merge when green
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Turn auto-merge on or off
+      - name: Squash-merge the tested commit and delete its branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          TITLE: ${{ github.event.pull_request.title }}
-          DRAFT: ${{ github.event.pull_request.draft }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
           OWNER: ${{ github.repository_owner }}
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
+          # The title and draft state may have changed while the checks ran.
+          pr=$(gh pr view "$PR" --json state,title,isDraft,body)
+          if [ "$(jq -r .state <<< "$pr")" != "OPEN" ]; then
+            echo "::notice::This pull request is already merged or closed."
+            exit 0
+          fi
+          title=$(jq -r .title <<< "$pr")
+
           # why stays empty for a pull request that may merge itself.
           why=""
-          if [ "$DRAFT" = "true" ]; then
+          if [ "$(jq -r .isDraft <<< "$pr")" = "true" ]; then
             why="it is a draft"
           elif [ "$AUTHOR" = "$OWNER" ]; then
             # The owner's own pull request, in a run the owner started.
@@ -76,8 +71,7 @@ jobs:
             if [ -z "$updates" ] || grep -qvE 'semver-(patch|minor)$' <<< "$updates"; then
               why="${why:-it includes a major or unknown version change}"
             fi
-            body=$(gh pr view "$PR" --json body --jq .body)
-            if grep -qi 'maintainer changes' <<< "$body"; then
+            if jq -r .body <<< "$pr" | grep -i 'maintainer changes' > /dev/null; then
               why="${why:-a package it updates changed maintainers}"
             fi
           else
@@ -91,18 +85,17 @@ jobs:
             fi
           fi
 
-          enabled=$(gh pr view "$PR" --json autoMergeRequest --jq '.autoMergeRequest != null')
           if [ -n "$why" ]; then
             echo "::notice::This pull request does not merge itself: $why. Merge it by hand."
-            if [ "$enabled" = "true" ]; then
-              gh pr merge "$PR" --disable-auto
-            fi
             exit 0
           fi
-          # Turned on again, auto-merge takes the title as it is now.
-          if [ "$enabled" = "true" ]; then
-            gh pr merge "$PR" --disable-auto
+
+          # The checks cover main as it was when they started.
+          behind=$(gh api "repos/$GH_REPO/compare/$HEAD_SHA...main" --jq .ahead_by)
+          if [ "$behind" != "0" ]; then
+            echo "::error::main has $behind newer commits. Update the branch to test against them."
+            exit 1
           fi
           # The commit is the title alone. The description stays on the pull request.
-          gh pr merge "$PR" --auto --squash --match-head-commit "$HEAD_SHA" \
-            --subject "$TITLE (#$PR)" --body ""
+          gh pr merge "$PR" --squash --delete-branch --match-head-commit "$HEAD_SHA" \
+            --subject "$title (#$PR)" --body ""
