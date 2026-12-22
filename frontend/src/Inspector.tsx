@@ -26,6 +26,12 @@ function TwoTone({ text }: { text: string }) {
   );
 }
 
+// changesOf lists the files that count as a session's changes.
+export function changesOf(s: State, session: Session) {
+  // A session with a worktree of its own shows that folder's changes since it started, never the checkout's.
+  return (session.worktree ? s.folders[session.id]?.files : s.repos[session.workspace]?.files) ?? [];
+}
+
 const kinds: Record<string, string> = { added: "new", untracked: "new", deleted: "deleted", renamed: "renamed" };
 
 // ContextWindow is the row that says how much of the context window is left, once the provider has told.
@@ -46,9 +52,8 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
   const mode = provider?.modes.find((m) => m.id === session.mode)?.label ?? session.mode;
   const readOnly = session.mode === "plan" || session.mode === "read-only";
   const repo = s.repos[session.workspace];
-  // A session with a worktree of its own shows that folder's changes since it started, never the checkout's.
   const folder = session.worktree ? s.folders[session.id] : undefined;
-  const files = (session.worktree ? folder?.files : repo?.files) ?? [];
+  const files = changesOf(s, session);
   useEffect(() => {
     if (session.worktree) void actions.refreshFolder(session.id);
   }, [session.id, session.worktree]);

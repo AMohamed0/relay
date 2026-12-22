@@ -24,6 +24,7 @@ const paths = {
   copy: "M9 9h12v12H9zM15 9V3H3v12h6",
   panel: "M3 4h18v16H3zM9 4v16",
   inspector: "M3 4h18v16H3zM15 4v16",
+  focus: "M3 8V4h5m8 0h5v4m0 8v4h-5M8 20H3v-4M8 12h8",
   split: "M3 4h7v16H3zM14 4h7v16h-7z",
   search: "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5",
   workspace: "M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",

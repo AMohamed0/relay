@@ -36,6 +36,9 @@ type Layout = {
   theme: "midnight" | "paper";
   rail: boolean;
   inspector: boolean;
+  // focus gives the window to one conversation, with the sidebar and the inspector as an icon strip
+  // and a line. Both keep their own setting for when it ends.
+  focus: boolean;
   // changes shows the inspector's list of changed files.
   changes: boolean;
   // still pauses the status animations for people who asked for that here.
@@ -52,6 +55,8 @@ export type State = Layout & {
   // screen is what the middle of the window shows: the selected workspace,
   // or one of the pages listed in pages.tsx, by its ID.
   screen: string;
+  // panel shows the inspector in the Focus view, where it starts as a line.
+  panel: boolean;
   loaded: boolean;
   // problem is why the window cannot show anything real, in plain words.
   problem: string;
@@ -95,6 +100,7 @@ const defaults: Layout = {
   theme: "midnight",
   rail: true,
   inspector: true,
+  focus: false,
   changes: false,
   still: false,
   workspace: null,
@@ -113,6 +119,7 @@ function remembered(): Layout {
       theme: saved.theme === "paper" || saved.theme === "midnight" ? saved.theme : defaults.theme,
       rail: typeof saved.rail === "boolean" ? saved.rail : defaults.rail,
       inspector: typeof saved.inspector === "boolean" ? saved.inspector : defaults.inspector,
+      focus: typeof saved.focus === "boolean" ? saved.focus : defaults.focus,
       changes: typeof saved.changes === "boolean" ? saved.changes : defaults.changes,
       still: typeof saved.still === "boolean" ? saved.still : defaults.still,
       workspace: typeof saved.workspace === "string" || saved.workspace === null ? saved.workspace : defaults.workspace,
@@ -126,15 +133,15 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
   state = { ...state, ...change };
-  const { theme, rail, inspector, changes, still, workspace, closed, places, provider, modes } = state;
+  const { theme, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes } = state;
   try {
-    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, changes, still, workspace, closed, places, provider, modes }));
+    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes }));
   } catch {
     // Storage failures must never stop the window from updating.
   }
@@ -479,10 +486,15 @@ export const actions = {
     const splitOpen = state.workspace != null && placeOf(state, state.workspace).split && sessionsIn(state, state.workspace).length > 1;
     if (splitOpen && open !== false) {
       place(state.workspace!, { split: false });
-      set({ inspector: true });
+      set(state.focus ? { panel: true } : { inspector: true });
       return;
     }
-    set({ inspector: typeof open === "boolean" ? open : !state.inspector });
+    if (state.focus) set({ panel: typeof open === "boolean" ? open : !state.panel });
+    else set({ inspector: typeof open === "boolean" ? open : !state.inspector });
+  },
+  // focus enters or leaves the Focus view.
+  focus() {
+    set({ focus: !state.focus, panel: false });
   },
   still(on: boolean) {
     set({ still: on });

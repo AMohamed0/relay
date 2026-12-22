@@ -19,7 +19,7 @@ function formatCheckTime(at: Date) {
   return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
-function usePull(workspace: string, task: string, own: string) {
+export function usePull(workspace: string, task: string, own: string) {
   const [read, setRead] = useState<PullState | undefined>(undefined);
   const [loading, setLoading] = useState(false);
   const [checked, setChecked] = useState<{ count: number; at: string } | null>(null);

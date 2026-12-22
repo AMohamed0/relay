@@ -845,6 +845,24 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 	p.size(1440, 900)
 
+	// The Focus view swaps the sidebar for icons and the inspector for a line. The icons keep clear of the
+	// window buttons, say whose they are, and open their sessions.
+	p.do(`smoke.command("toggle-focus")`)
+	p.until("the Focus view", `document.querySelectorAll(".strip .spots .spot").length === 2 && !document.querySelector(".rail") && !document.querySelector(".inspect")`)
+	if got := p.read(`document.querySelector(".strip nav").getBoundingClientRect().top >= 45 && document.querySelector(".toolbar").getBoundingClientRect().left >= 71`); got != "true" {
+		t.Error("the Focus view's icons or its toolbar are under the window buttons")
+	}
+	other := p.read(`document.querySelector(".crumb b").textContent === "Reconnect test" ? "review the change" : "Reconnect test"`)
+	p.do(`document.querySelector('.strip [aria-label^=' + JSON.stringify(` + other + `) + ']').click()`)
+	p.until("the other session, from its icon", `document.querySelector(".crumb b").textContent === `+other+` && document.querySelector('.strip .spots [aria-current]').getAttribute("aria-label").startsWith(`+other+`)`)
+	// The inspector can still be called for, and leaving puts everything back.
+	p.do(`smoke.command("toggle-inspector")`)
+	p.until("the inspector in the Focus view", `document.querySelector(".inspect") && document.querySelector(".strip")`)
+	p.do(`smoke.command("toggle-inspector")`)
+	p.until("the line again", `!document.querySelector(".inspect")`)
+	p.do(`smoke.command("toggle-focus")`)
+	p.until("the sidebar and the inspector back", `document.querySelector(".rail") && document.querySelector(".inspect") && !document.querySelector(".strip")`)
+
 	// Search finds a session by its words and opens it.
 	p.do(`smoke.command("search")`)
 	p.until("the search box", `document.querySelector('dialog[open] [aria-label="Search sessions"]')`)
@@ -1581,6 +1599,14 @@ func TestTheWindowShowsWhatIsLeftOfEachProvider(t *testing.T) {
 	p.until("the Usage page from the card", `document.querySelector(".page h1")?.textContent.startsWith("Usage") && limits.cards()[0].startsWith("Claude Code|5-hour|3%left|low|")`)
 	p.do(`smoke.click("Back to workspace")`)
 	p.until("the session again", `document.querySelector(".crumb b").textContent === "review the limits" && document.querySelector(".inspect .quota")`)
+
+	// In the Focus view a line in the toolbar says the same in place of the inspector, and leads to the Usage page.
+	p.do(`smoke.command("toggle-focus")`)
+	p.until("the allowance in a line", `!document.querySelector(".inspect") && /^8%left, resets in \d+h \d+m$/.test(smoke.text(".facts .fact").at(-1))`)
+	p.do(`[...document.querySelectorAll(".facts .fact")].at(-1).click()`)
+	p.until("the Usage page from the line", `document.querySelector(".page h1")?.textContent.startsWith("Usage") && document.querySelector('.strip [aria-current]')?.getAttribute("aria-label").startsWith("Usage")`)
+	p.do(`smoke.click("Leave Focus")`)
+	p.until("the sidebar back", `document.querySelector(".rail") && !document.querySelector(".strip")`)
 }
 
 // TestWorkIsHandedToAnotherProviderAndBackFromTheWindow hands a session's
