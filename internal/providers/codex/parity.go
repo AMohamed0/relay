@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -27,6 +29,148 @@ type deniedAction struct {
 	ID      string
 	Action  string
 	Summary string
+	// event is the denial in the form Codex takes it back in.
+	event map[string]any
+}
+
+// denial reads the outcome of a review Codex made of its own request. Only
+// a denied one is kept. Codex takes the denial back in the form it keeps it
+// in itself, which names the same things in another case.
+func denial(raw json.RawMessage) (deniedAction, bool) {
+	var p struct {
+		ID        string  `json:"reviewId"`
+		Turn      string  `json:"turnId"`
+		Started   int64   `json:"startedAtMs"`
+		Completed int64   `json:"completedAtMs"`
+		Source    *string `json:"decisionSource"`
+		Review    struct {
+			Status        string  `json:"status"`
+			Risk          *string `json:"riskLevel"`
+			Authorization *string `json:"userAuthorization"`
+			Rationale     *string `json:"rationale"`
+		} `json:"review"`
+		Action map[string]json.RawMessage `json:"action"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.ID == "" || p.Review.Status != "denied" {
+		return deniedAction{}, false
+	}
+	one := deniedAction{ID: p.ID, Action: reviewed(p.Action), event: map[string]any{
+		"id": p.ID, "turn_id": p.Turn, "started_at_ms": p.Started, "completed_at_ms": p.Completed,
+		"status": "denied", "risk_level": p.Review.Risk, "user_authorization": p.Review.Authorization,
+		"rationale": p.Review.Rationale, "decision_source": p.Source, "action": kept(p.Action),
+	}}
+	if p.Review.Rationale != nil {
+		one.Summary = *p.Review.Rationale
+	}
+	return one, true
+}
+
+// reviewed words what a review was about as Codex's terminal does.
+func reviewed(action map[string]json.RawMessage) string {
+	text := func(key string) string {
+		var s string
+		_ = json.Unmarshal(action[key], &s)
+		return s
+	}
+	list := func(key string) []string {
+		var all []string
+		_ = json.Unmarshal(action[key], &all)
+		return all
+	}
+	switch text("type") {
+	case "command":
+		return text("command")
+	case "execve":
+		return firstText(strings.Join(list("argv"), " "), text("program"))
+	case "writeStdin":
+		return "send input to terminal " + text("processId") + ": " + strconv.Quote(text("stdin"))
+	case "applyPatch":
+		files := list("files")
+		if len(files) == 1 {
+			return "apply_patch touching " + files[0]
+		}
+		return "apply_patch touching " + strconv.Itoa(len(files)) + " files"
+	case "networkAccess":
+		return "network access to " + text("target")
+	case "mcpToolCall":
+		return "MCP " + text("toolName") + " on " + firstText(text("connectorName"), text("server"))
+	case "requestPermissions":
+		if why := text("reason"); why != "" {
+			return "permission request: " + why
+		}
+		return "permission request"
+	}
+	return ""
+}
+
+// kept gives a reviewed action the names and words Codex keeps it under.
+func kept(action map[string]json.RawMessage) map[string]any {
+	out := map[string]any{}
+	for key, value := range action {
+		var word string
+		switch key {
+		case "type", "source", "protocol":
+			if json.Unmarshal(value, &word) == nil {
+				out[key] = snake(word)
+				continue
+			}
+		case "permissions":
+			out[key] = keptAccess(value)
+			continue
+		}
+		out[snake(key)] = value
+	}
+	// The folder of a running terminal is kept as a link to it.
+	var folder string
+	if out["type"] == "write_stdin" && json.Unmarshal(action["cwd"], &folder) == nil && filepath.IsAbs(folder) {
+		link := "file://"
+		for _, b := range []byte(folder) {
+			if b < utf8.RuneSelf && (unicode.IsLetter(rune(b)) || unicode.IsDigit(rune(b)) || strings.IndexByte("/-._~", b) >= 0) {
+				link += string(rune(b))
+			} else {
+				link += fmt.Sprintf("%%%02X", b)
+			}
+		}
+		out["cwd"] = link
+	}
+	return out
+}
+
+// keptAccess does the same for the access a review was about. Codex gives
+// the files both as entries and as the older lists, and takes back one.
+func keptAccess(raw json.RawMessage) map[string]any {
+	var p struct {
+		Network json.RawMessage `json:"network"`
+		Files   *struct {
+			Read    json.RawMessage `json:"read"`
+			Write   json.RawMessage `json:"write"`
+			Entries json.RawMessage `json:"entries"`
+			Depth   json.RawMessage `json:"globScanMaxDepth"`
+		} `json:"fileSystem"`
+	}
+	_ = json.Unmarshal(raw, &p)
+	out := map[string]any{"network": p.Network}
+	switch {
+	case p.Files == nil:
+	case len(p.Files.Entries) > 0 && string(p.Files.Entries) != "null":
+		out["file_system"] = map[string]any{"entries": p.Files.Entries, "glob_scan_max_depth": p.Files.Depth}
+	default:
+		out["file_system"] = map[string]any{"read": p.Files.Read, "write": p.Files.Write}
+	}
+	return out
+}
+
+// snake writes a camelCase name in snake_case.
+func snake(name string) string {
+	var out strings.Builder
+	for _, r := range name {
+		if r >= 'A' && r <= 'Z' {
+			out.WriteByte('_')
+			r += 'a' - 'A'
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
 }
 
 // subagentInfo tracks a known subagent thread's display label and role.
@@ -522,7 +666,17 @@ func (c *Chat) memories(thread, args string) error {
 
 func (c *Chat) approveDenied(thread, args string) error {
 	if args != "" {
-		return c.call("thread/approveGuardianDeniedAction", map[string]string{"threadId": thread, "reviewId": args}, func(_ json.RawMessage, no *refusal) {
+		c.mu.Lock()
+		at := slices.IndexFunc(c.denials, func(d deniedAction) bool { return d.ID == args })
+		var event map[string]any
+		if at >= 0 {
+			event = c.denials[at].event
+		}
+		c.mu.Unlock()
+		if event == nil {
+			return errors.New("that denial is not one of the recent ones. Type /approve to list them")
+		}
+		return c.call("thread/approveGuardianDeniedAction", map[string]any{"threadId": thread, "event": event}, func(_ json.RawMessage, no *refusal) {
 			if no != nil {
 				c.notice("", "Codex could not approve retry: "+no.Message)
 				return
@@ -814,11 +968,11 @@ func (c *Chat) authCommand(name, args string) error {
 		}
 		var res struct {
 			AuthURL string `json:"authUrl"`
-			URL     string `json:"url"`
+			Device  string `json:"verificationUrl"`
 			Code    string `json:"userCode"`
 		}
 		_ = json.Unmarshal(raw, &res)
-		link := firstText(res.AuthURL, res.URL)
+		link := firstText(res.AuthURL, res.Device)
 		card := &chat.Card{Title: "Sign in to Codex"}
 		if link != "" {
 			card.Lead = "Finish signing in via your browser."
@@ -868,6 +1022,107 @@ func (c *Chat) manageMCP(args string) error {
 	return errors.New("use /mcp [verbose|login <name>|reload]")
 }
 
+// pluginList is what Codex answers when asked for its plugins, by the
+// marketplace each one is from.
+type pluginList struct {
+	Marketplaces []struct {
+		Name string `json:"name"`
+		// Path is the marketplace's own file. One Codex reads over the
+		// network has none, and goes by its name.
+		Path    string   `json:"path"`
+		Plugins []plugin `json:"plugins"`
+	} `json:"marketplaces"`
+}
+
+type plugin struct {
+	// ID is the plugin's name with its marketplace's: name@marketplace.
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Installed bool   `json:"installed"`
+	Enabled   bool   `json:"enabled"`
+	Remote    string `json:"remotePluginId"`
+	About     struct {
+		Short string `json:"shortDescription"`
+	} `json:"interface"`
+	Source struct {
+		Type string `json:"type"`
+	} `json:"source"`
+	Shared *struct {
+		Remote string `json:"remotePluginId"`
+	} `json:"shareContext"`
+}
+
+// remote is the ID a plugin Codex reads over the network goes by.
+func (p plugin) remote() string {
+	switch {
+	case p.Source.Type != "remote":
+		return ""
+	case p.Shared != nil && p.Shared.Remote != "":
+		return p.Shared.Remote
+	}
+	return p.Remote
+}
+
+// changePlugin installs or uninstalls a plugin. Codex takes a plugin to
+// install by its marketplace and one to uninstall by its ID, so it is asked
+// for its list first, and the plugin is found there by its name or ID.
+func (c *Chat) changePlugin(change, name string) error {
+	list := map[string]string{"install": "plugin/list", "uninstall": "plugin/installed"}[change]
+	c.mu.Lock()
+	root := c.root
+	c.mu.Unlock()
+	failed := func(why string) {
+		c.notice("", "Codex could not "+change+" plugin "+name+": "+why)
+	}
+	return c.call(list, map[string]any{"cwds": []string{root}}, func(raw json.RawMessage, no *refusal) {
+		if no != nil {
+			failed(no.Message)
+			return
+		}
+		var res pluginList
+		if json.Unmarshal(raw, &res) != nil {
+			failed("it returned an unreadable plugin list.")
+			return
+		}
+		var found []map[string]any
+		var ids []string
+		for _, m := range res.Marketplaces {
+			for _, p := range m.Plugins {
+				if p.ID != name && p.Name != name || slices.Contains(ids, p.ID) {
+					continue
+				}
+				params := map[string]any{"pluginId": firstText(p.remote(), p.ID)}
+				if change == "install" {
+					params = map[string]any{"pluginName": firstText(p.remote(), p.Name)}
+					if m.Path != "" {
+						params["marketplacePath"] = m.Path
+					} else {
+						params["remoteMarketplaceName"] = m.Name
+					}
+				}
+				found, ids = append(found, params), append(ids, p.ID)
+			}
+		}
+		switch {
+		case len(found) == 0:
+			failed("it lists no plugin by that name.")
+			return
+		case len(found) > 1:
+			failed("more than one has that name. Use one of " + strings.Join(ids, ", ") + ".")
+			return
+		}
+		if err := c.call("plugin/"+change, found[0], func(_ json.RawMessage, no *refusal) {
+			if no != nil {
+				failed(no.Message)
+				return
+			}
+			c.note("", "Plugin "+name+" "+change+"ed.", false)
+		}); err != nil {
+			failed(err.Error())
+		}
+	})
+}
+
 func (c *Chat) managePlugins(args string) error {
 	fields := strings.Fields(args)
 	if len(fields) == 0 || fields[0] == "browse" || fields[0] == "list" {
@@ -883,17 +1138,7 @@ func (c *Chat) managePlugins(args string) error {
 				c.notice("", "Codex could not list plugins: "+no.Message)
 				return
 			}
-			var res struct {
-				Marketplaces []struct {
-					Name    string `json:"name"`
-					Plugins []struct {
-						Name        string `json:"name"`
-						Description string `json:"description"`
-						Installed   bool   `json:"installed"`
-						Enabled     bool   `json:"enabled"`
-					} `json:"plugins"`
-				} `json:"marketplaces"`
-			}
+			var res pluginList
 			if json.Unmarshal(raw, &res) != nil {
 				c.notice("", "Codex returned an unreadable plugin list.")
 				return
@@ -908,15 +1153,15 @@ func (c *Chat) managePlugins(args string) error {
 				for _, p := range m.Plugins {
 					total++
 					state := "available"
-					act := chat.Action{Label: "Install", Command: "plugins", Args: "install " + p.Name}
+					act := chat.Action{Label: "Install", Command: "plugins", Args: "install " + firstText(p.ID, p.Name)}
 					if p.Installed {
 						state = "installed"
 						if !p.Enabled {
 							state = "disabled"
 						}
-						act = chat.Action{Label: "Uninstall", Command: "plugins", Args: "uninstall " + p.Name, Warn: true}
+						act = chat.Action{Label: "Uninstall", Command: "plugins", Args: "uninstall " + firstText(p.ID, p.Name), Warn: true}
 					}
-					sec.Rows = append(sec.Rows, chat.Row{Label: p.Name, Value: state, Note: p.Description, Actions: []chat.Action{act}})
+					sec.Rows = append(sec.Rows, chat.Row{Label: p.Name, Value: state, Note: p.About.Short, Actions: []chat.Action{act}})
 				}
 				if len(sec.Rows) > 0 {
 					card.Sections = append(card.Sections, sec)
@@ -930,14 +1175,7 @@ func (c *Chat) managePlugins(args string) error {
 		})
 	}
 	if len(fields) == 2 && (fields[0] == "install" || fields[0] == "uninstall") {
-		method := "plugin/" + fields[0]
-		return c.call(method, map[string]any{"plugin": fields[1], "name": fields[1]}, func(_ json.RawMessage, no *refusal) {
-			if no != nil {
-				c.notice("", "Codex could not "+fields[0]+" plugin "+fields[1]+": "+no.Message)
-				return
-			}
-			c.note("", "Plugin "+fields[1]+" "+fields[0]+"ed.", false)
-		})
+		return c.changePlugin(fields[0], fields[1])
 	}
 	return errors.New("use /plugins [browse|install <name>|uninstall <name>]")
 }

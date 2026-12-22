@@ -949,16 +949,9 @@ func (c *Chat) told(m message, line []byte) {
 			c.to.Put(chat.Item{ID: "term:" + strconv.Itoa(c.next()), Kind: chat.KindTool, Tool: &tool, Done: true, AtMs: c.now().UnixMilli()})
 		}
 	case "item/autoApprovalReview/completed":
-		var rev struct {
-			ReviewID string `json:"reviewId"`
-			Decision string `json:"decision"`
-			Action   string `json:"action"`
-			Summary  string `json:"summary"`
-			Reason   string `json:"reason"`
-		}
-		if json.Unmarshal(m.Params, &rev) == nil && (rev.Decision == "denied" || rev.Decision == "deny") && rev.ReviewID != "" {
+		if one, denied := denial(m.Params); denied {
 			c.mu.Lock()
-			c.denials = append(c.denials, deniedAction{ID: rev.ReviewID, Action: rev.Action, Summary: firstText(rev.Summary, rev.Reason)})
+			c.denials = append(c.denials, one)
 			c.mu.Unlock()
 		}
 	case "account/login/completed":
