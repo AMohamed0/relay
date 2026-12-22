@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -275,6 +276,9 @@ done
 // A session comes back from Relay's own restart as the person left it, not as
 // they started it: here one started without checks and set to ask since.
 func TestARestartKeepsTheModeAndModelThePersonChangedTo(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("a session's host tells who connects to it, and lets the app in, only on macOS")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b := newBench(t, ctx)
