@@ -325,8 +325,22 @@ func TestWorkASessionBeganOnItsOwnIsHandedOnAndBack(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := s.Propose(ctx, Proposal{Parent: "parent", Provider: "codex", Title: "Docs", Text: "Update the docs", Created: taskTime}); err != nil {
+		t.Fatal(err)
+	}
+	// leads says which session the delegated task and the waiting proposal belong to.
+	leads := func(want string) {
+		t.Helper()
+		if tasks, err := s.Delegated(ctx, want); err != nil || len(tasks) != 1 {
+			t.Errorf("%s has %d delegated tasks, %v; want the one that goes with the work", want, len(tasks), err)
+		}
+		if waiting, err := s.Proposals(ctx); err != nil || len(waiting) != 1 || waiting[0].Parent != want {
+			t.Errorf("the proposals = %+v, %v; want one of %s", waiting, err, want)
+		}
+	}
 	move(Handoff{ID: "h-1", Sender: "parent", Receiver: "next", Provider: "codex", Mode: "workspace-write", Title: "Plan", Text: "Carry on.", Checkpoint: 1})
 
+	leads("next")
 	// The new session is on the same work and holds it. No task or attempt is involved.
 	if w, err := s.Work(ctx, "next"); err != nil || w != (Work{ID: "parent", Workspace: "w-1", Holder: "next", Checkpoint: 1, Pending: 1}) {
 		t.Fatalf("the receiver's work = %+v, %v", w, err)
@@ -345,6 +359,7 @@ func TestWorkASessionBeganOnItsOwnIsHandedOnAndBack(t *testing.T) {
 	}
 
 	move(Handoff{ID: "h-2", Sender: "next", Receiver: "parent", Return: true, Provider: "claude", Text: "Welcome back.", Checkpoint: 2})
+	leads("parent")
 	if w, err := s.Work(ctx, "parent"); err != nil || w != (Work{ID: "parent", Workspace: "w-1", Holder: "parent", Checkpoint: 2, Seen: 1, Pending: 2}) {
 		t.Errorf("the first session's work = %+v, %v; want it back, with checkpoint 2 to acknowledge", w, err)
 	}

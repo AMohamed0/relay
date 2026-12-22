@@ -106,7 +106,9 @@ func (s *Store) Handoff(ctx context.Context, id string) (Handoff, error) {
 // first message still waiting for the sender is dropped. For a
 // delegated task the receiver's attempt becomes the task's current one,
 // which ends the sender's right to report, and the task's worktree gets the
-// receiver as its one writer.
+// receiver as its one writer. For a session's own work, what it delegated and
+// the checks before its push go along, so that reports and outcomes reach the
+// session that holds the work.
 //
 // Ownership is checked again here, under the write lock: when the sender no
 // longer holds the work, or the work has a newer checkpoint than the preview
@@ -182,7 +184,11 @@ func (s *Store) Transfer(ctx context.Context, id string, at time.Time) (Handoff,
 			[]any{w.ID, h.Receiver}},
 			// A session's own folder goes with its work, so the receiver
 			// carries on where the sender left the files.
-			change{`UPDATE worktrees SET writer = ? WHERE writer = ?`, []any{h.Receiver, h.Sender}})
+			change{`UPDATE worktrees SET writer = ? WHERE writer = ?`, []any{h.Receiver, h.Sender}},
+			change{`UPDATE tasks SET parent = ? WHERE parent = ?`, []any{h.Receiver, h.Sender}},
+			change{`UPDATE proposals SET parent = ? WHERE parent = ? AND decision = ''`, []any{h.Receiver, h.Sender}},
+			change{`UPDATE OR REPLACE autopilot_gates SET session = ? WHERE session = ?`, []any{h.Receiver, h.Sender}},
+			change{`UPDATE autopilot_work SET gate_session = ? WHERE gate_session = ?`, []any{h.Receiver, h.Sender}})
 	case h.Return:
 		// The receiver's own attempt is current again. Its program is not
 		// known to run yet, as with any attempt that was just given a task.
