@@ -94,6 +94,22 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <Icon name={readOnly ? "eye" : "pencil"} />
           {providerName(s, session.provider)} · {mode}
         </div>
+        {(session.spent.cost || session.spent.tokens) && (
+          <dl>
+            {session.spent.cost && (
+              <>
+                <dt>Session cost</dt>
+                <dd title="What the whole session would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
+              </>
+            )}
+            {session.spent.tokens && (
+              <>
+                <dt>Session tokens</dt>
+                <dd className="code" title="What the whole session used, with what was read from the cache">{session.spent.tokens}</dd>
+              </>
+            )}
+          </dl>
+        )}
         <div className="actions">
           <button type="button" className="line" onClick={() => open({ kind: "rename", session })}>
             Rename
@@ -154,18 +170,6 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
                 {session.version}
                 {session.update && ` · ${session.update} ready`}
               </dd>
-            </>
-          )}
-          {session.spent.tokens && (
-            <>
-              <dt>Tokens</dt>
-              <dd className="code">{session.spent.tokens}</dd>
-            </>
-          )}
-          {session.spent.cost && (
-            <>
-              <dt>Cost</dt>
-              <dd title="What these turns would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
             </>
           )}
           <dt>Branch</dt>

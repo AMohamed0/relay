@@ -78,6 +78,16 @@ type Event struct {
 	// prices, when the provider says: zero when it does not.
 	InputTokens, OutputTokens int64
 	CostUSD                   float64
+	// Before is what the provider had counted for the whole conversation
+	// when the turn began, zero when it does not say. It takes in turns
+	// Relay never saw: made in a terminal, or before Relay kept count.
+	Before Tally
+}
+
+// Tally is an amount used, as a provider counts it.
+type Tally struct {
+	InputTokens, OutputTokens int64
+	CostUSD                   float64
 }
 
 // Key is the identity a provider gives an event, or empty when it gives none.

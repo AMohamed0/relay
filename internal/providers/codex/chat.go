@@ -48,10 +48,11 @@ type Chat struct {
 	Now func() time.Time
 
 	to chat.Sink
-	// seen is the thread's token count as Codex last told it, and spent
-	// what each turn used since it started. Both are kept under mu.
-	seen  tokenCount
-	spent map[string]tokenCount
+	// seen is the thread's token count as Codex last told it, spent what
+	// each turn used since it started, and before the thread's count when
+	// each began. All are kept under mu.
+	seen          tokenCount
+	spent, before map[string]tokenCount
 
 	mu    sync.Mutex
 	stdin io.Writer
@@ -1443,9 +1444,10 @@ func (c *Chat) ended(t turn, line []byte) {
 	for id := range writing {
 		c.to.Finish(id)
 	}
-	in, out := c.turnSpent(t.ID)
+	used, before := c.turnSpent(t.ID)
 	spent := func(e events.Event) events.Event {
-		e.InputTokens, e.OutputTokens = in, out
+		e.InputTokens, e.OutputTokens = used.InputTokens, used.OutputTokens
+		e.Before = events.Tally{InputTokens: before.InputTokens, OutputTokens: before.OutputTokens}
 		return e
 	}
 	switch t.Status {

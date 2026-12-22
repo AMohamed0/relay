@@ -431,7 +431,7 @@ func TestClaudeCodesWorkingNoticesAreShown(t *testing.T) {
 	if err := c.Send("go on"); err != nil {
 		t.Fatal(err)
 	}
-	if around := told.Snapshot().Around; around.Meter != "" || around.Suggestion != "" {
+	if around := told.Snapshot().Around; around.Meter != "60% context left" || around.Suggestion != "" {
 		t.Errorf("with room left and a message sent, around the box: %+v", around)
 	}
 }

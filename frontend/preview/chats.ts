@@ -427,6 +427,7 @@ export function conversations(host: Host) {
       : {
         agents: ["Explore", "Plan", "reviewer"],
         items: ["claude-opus-5-5 high"],
+        meter: "64% context left",
         empty: "? for shortcuts",
         working: "esc to interrupt",
         goal: "Ship harness parity",

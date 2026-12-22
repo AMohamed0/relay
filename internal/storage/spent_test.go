@@ -49,3 +49,34 @@ func TestWhatEachTurnUsedAddsUpBySession(t *testing.T) {
 		t.Errorf("a session that said nothing spent %+v, %v; want nothing", none, err)
 	}
 }
+
+// A session's total takes in what its provider counted before Relay did, once.
+func TestASessionsTotalIncludesTurnsRelayNeverSaw(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, t.TempDir()+"/relay.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	at := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	turn := func(conversation, id string, cost, before float64) {
+		t.Helper()
+		e := events.Event{Kind: events.TurnEnded, Provider: "claude", Session: conversation, Turn: id, Digest: id, InputTokens: int64(cost * 1000), OutputTokens: 1, CostUSD: cost,
+			Before: events.Tally{InputTokens: int64(before * 1000), CostUSD: before}}
+		if _, err := s.Record(ctx, "parser", e, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn("one", "t1", 2, 50) // $50 was used in a terminal.
+	turn("one", "t2", 3, 52)
+	turn("one", "t3", 1, 60) // Another $5 was, between these turns.
+	turn("two", "t4", 4, 0)  // A new conversation in the same session.
+	got, err := s.SessionSpent(ctx, "parser")
+	if err != nil || got.CostUSD != 65 || got.InputTokens != 65_000 || got.OutputTokens != 4 || got.Turns != 4 {
+		t.Errorf("the session spent %+v, %v; want $65 and 65000 in over 4 turns", got, err)
+	}
+	week, err := s.SpentSince(ctx, at.Add(-time.Hour))
+	if err != nil || len(week) != 1 || week[0].CostUSD != 10 {
+		t.Errorf("the week spent %+v, %v; want only the recorded turns' $10", week, err)
+	}
+}
