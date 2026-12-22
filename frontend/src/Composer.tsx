@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { actions, firstCommands, firstDrafts, message } from "./state";
-import type { Session, State } from "./state";
+import { actions, firstCommands, message } from "./state";
+import type { Session, State, Unsent } from "./state";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
 import { useDraft } from "./Draft";
@@ -187,7 +187,9 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   });
 
   // A provider can announce commands after initialisation. Wait for the
-  // requested name, and leave an unavailable command editable on timeout.
+  // requested name, and leave an unavailable command editable when a provider
+  // at rest still does not offer it. One that is being set up is not at rest.
+  const rests = doing.status === "idle" || doing.status === "done";
   useEffect(() => {
     const pending = firstCommands.get(session.id);
     if (!pending || !view || held) return;
@@ -197,7 +199,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     } else if (remote.some((cmd) => cmd.name === pending.name)) {
       firstCommands.delete(session.id);
       void Chats.Slash(view, pending.name, pending.args).catch((error) => setProblem(message(error)));
-    } else {
+    } else if (rests) {
       const timer = window.setTimeout(() => {
         firstCommands.delete(session.id);
         if (!field.current?.value) draft.setText(("/" + pending.name + " " + pending.args).trimEnd());
@@ -205,18 +207,16 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       }, 10000);
       return () => clearTimeout(timer);
     }
-  }, [session.id, name, view, remote, held]);
+  }, [session.id, name, view, remote, held, rests]);
 
+  // A first message that could not be sent is put in the box, with the reason.
+  const unsent = s.unsent[session.id];
   useEffect(() => {
-    const pending = firstDrafts.get(session.id);
-    if (!pending || !view || held || !["idle", "done"].includes(doing.status)) return;
-    firstDrafts.delete(session.id);
-    void Chats.SendDraft(view, pending).catch((error) => {
-      if (!field.current?.value) draft.store(pending);
-      setProblem(message(error));
-    });
-    // A pending first draft is claimed exactly once, when the session is ready.
-  }, [session.id, view, held, doing.status]);
+    const taken = unsent && actions.takeUnsent(session.id);
+    if (!taken) return;
+    putBack(taken.draft);
+    setProblem(taken.problem);
+  }, [session.id, unsent]);
 
   // The message box is the place to type whenever this session is the one on screen. When a session
   // that was held can take messages again, the box takes the focus only if nothing else has it.
@@ -497,17 +497,22 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     }
   }
 
+  // putBack puts a message that was not sent in the box, below any draft already there.
+  function putBack(back: Unsent["draft"]) {
+    draft.store({
+      text: [textRef.current, back.text].filter((part) => part.trim()).join("\n"),
+      attachments: [...attachmentsRef.current, ...(back.attachments ?? [])],
+    });
+  }
+
   // takeBack takes a queued message out of the provider's queue, so that it
-  // is never sent, and puts it in the box to be changed, below any draft
-  // already there. queued is the message as the list shows it, cut to a line.
+  // is never sent, and puts it in the box to be changed. queued is the
+  // message as the list shows it, cut to a line.
   async function takeBack(id: string, queued: string) {
     setProblem("");
     try {
       const back = (await Chats.Unqueue(view, id)) ?? { text: queued, attachments: [] };
-      draft.store({
-        text: [textRef.current, back.text].filter((part) => part.trim()).join("\n"),
-        attachments: [...attachmentsRef.current, ...(back.attachments ?? [])],
-      });
+      putBack(back);
       field.current?.focus();
     } catch (error) {
       setProblem(message(error));
