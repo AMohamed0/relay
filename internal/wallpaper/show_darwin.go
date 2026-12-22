@@ -176,6 +176,9 @@ static CGFloat relayWave(CGFloat x, CGFloat length, CGFloat phase) {
 - (void)arrangeRidges {
     CGSize size = self.bounds.size;
     CGFloat scale = size.height / relayRidgeHeight, backing = self.window.backingScaleFactor ?: 2;
+    if (!(scale > 0)) {
+        return;
+    }
     self.sky.frame = self.bounds;
     CGFloat radius = 74 * scale;
     self.sun.contentsScale = backing;
@@ -190,7 +193,7 @@ static CGFloat relayWave(CGFloat x, CGFloat length, CGFloat phase) {
         CGFloat base = 250 + k * 108, top = base - 64, end = relayRidgeLoop + size.width / scale;
         CGMutablePathRef path = CGPathCreateMutable();
         CGPathMoveToPoint(path, NULL, 0, size.height - top * scale);
-        for (CGFloat x = 0;; x = MIN(x + (getenv("STEP") ? atof(getenv("STEP")) : 4), end)) {
+        for (CGFloat x = 0;; x = MIN(x + 4, end)) {
             CGFloat y = base + relayWave(x, 210 - k * 14, k * 2) * (46 - k * 3) + relayWave(x, 67, k) * 13 + relayWave(x, 29, k * 5) * 4;
             CGPathAddLineToPoint(path, NULL, x * scale, (y - top) * scale);
             if (x >= end) {
