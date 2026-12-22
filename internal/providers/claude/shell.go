@@ -14,15 +14,32 @@ import (
 // the command and hands over the output in the form the terminal uses.
 func (c *Chat) Shell(command string) error {
 	c.mu.Lock()
-	ctx, dir, gone := c.running, c.Dir, c.stdin == nil
-	c.mu.Unlock()
-	if gone || ctx == nil {
+	if c.stdin == nil || c.running == nil {
+		c.mu.Unlock()
 		return errors.New("Claude Code is not running")
 	}
+	ctx, done := c.shells.Begin(c.running)
+	dir := c.Dir
+	c.mu.Unlock()
+	c.resume()
 	go func() {
 		output := chat.ShellStep(ctx, c.to, dir, c.Env, command)
 		// The terminal files a command and its output under these tags.
-		_ = c.say("<bash-input>"+html.EscapeString(command)+"</bash-input>\n<bash-stdout>"+html.EscapeString(output)+"</bash-stdout><bash-stderr></bash-stderr>", false)
+		text := "<bash-input>" + html.EscapeString(command) + "</bash-input>\n<bash-stdout>" + html.EscapeString(output) + "</bash-stdout><bash-stderr></bash-stderr>"
+		var err error
+		if ctx.Err() != nil {
+			// The person stopped it, so Claude Code is told and begins no turn.
+			err = c.write(map[string]any{
+				"type": "user", "parent_tool_use_id": nil, "shouldQuery": false,
+				"message": map[string]any{"role": "user", "content": text},
+			})
+		} else {
+			err = c.say(text, false)
+		}
+		done()
+		if err == nil {
+			c.resume()
+		}
 	}()
 	return nil
 }

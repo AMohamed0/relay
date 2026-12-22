@@ -88,8 +88,9 @@ type Chat struct {
 	// the one the person asked for that it has not changed to yet.
 	mode, picked string
 	// running is the context Claude Code runs in. A command the person
-	// typed is stopped with it.
+	// typed is stopped with it, and shells are those that still run.
 	running context.Context
+	shells  chat.Shells
 	// asides are the side questions asked and answered so far, which each
 	// new one is asked with; questions are those still being answered.
 	asides    []map[string]string
@@ -252,6 +253,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Lock()
 	c.stdin = nil
 	c.mu.Unlock()
+	c.shells.End()
 	to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
 	if ctx.Err() != nil {
 		// It was asked to stop, so how it left is no failure.
@@ -357,8 +359,15 @@ func (c *Chat) say(body any, plain bool) error {
 	return err
 }
 
-// Interrupt stops the turn Claude Code is in.
+// Interrupt stops the turn Claude Code is in, and any command of the
+// person's own. At rest such a command is all there is to stop.
 func (c *Chat) Interrupt() error {
+	c.mu.Lock()
+	resting := c.resting
+	c.mu.Unlock()
+	if c.shells.Stop() && resting {
+		return nil
+	}
 	id, err := newConversation()
 	if err != nil {
 		return err
@@ -1041,7 +1050,8 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 
 // resume says what Claude Code is doing now: waiting, as long as anything it
 // asked is unanswered, and otherwise at rest or working. A subagent can ask
-// while the conversation itself is at rest.
+// while the conversation itself is at rest, and a command the person typed
+// is work too, which they can stop.
 func (c *Chat) resume() {
 	c.mu.Lock()
 	resting, kind := c.resting, ""
@@ -1055,7 +1065,7 @@ func (c *Chat) resume() {
 	switch {
 	case kind != "":
 		c.to.State(chat.State{Status: chat.StatusBlocked, Kind: kind})
-	case resting:
+	case resting && !c.shells.Running():
 		c.rest()
 	default:
 		c.to.State(chat.State{Status: chat.StatusWorking})
