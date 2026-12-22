@@ -181,7 +181,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-029 | External editor | Ctrl+G edits the prompt in `$EDITOR`. | Host-local. | missing | |
 | CC-IN-030 | Spell check | Optional underline. | Native text box spell check. | done | |
 | CC-IN-031 | Voice dictation | Hold or tap Space. | Host-local or macOS dictation. | done | Hold Space on an empty box, click the mic button, or run /voice for dictation into the box. |
-| CC-IN-032 | Input length | No small fixed cap. | Not applicable. | partial | Relay caps the box at 32,768 characters. |
+| CC-IN-032 | Input length | No small fixed cap. | Not applicable. | partial | Relay refuses a message over 128 KB and keeps it in the box. |
 
 ## Keys
 

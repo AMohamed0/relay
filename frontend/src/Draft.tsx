@@ -25,7 +25,6 @@ function placeholder(provider: string, text: string, n: number, same: number): s
 const noSkills: string[] = [];
 const maxMedia = 6 * 1024 * 1024;
 const maxHistory = 10;
-export const maxDraftText = 32768;
 
 function saved(key: string) {
   let entry = drafts.get(key);

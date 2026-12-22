@@ -8,7 +8,7 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import { accept, accepted, Warning } from "./Modes";
 import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
-import { acceptedTypes, maxDraftText, useDraft } from "./Draft";
+import { acceptedTypes, useDraft } from "./Draft";
 import { useVoice } from "./Voice";
 import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
@@ -314,7 +314,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                 if (event.key !== " ") return;
                 clearPTT();
               }}
-              id="firstMessage" className="field" name="message" rows={1} maxLength={maxDraftText}
+              id="firstMessage" className="field" name="message" rows={1}
               autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
           </div>
           {warning && provider ? (

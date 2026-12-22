@@ -87,7 +87,7 @@ export function DelegateDialog({ s, session, close }: { s: State; session: Sessi
         )}
         <label>
           Task and acceptance criteria
-          <textarea name="task" maxLength={4000} required autoFocus placeholder="Describe the work and expected result." value={task} onChange={(event) => setTask(event.target.value)} />
+          <textarea name="task" required autoFocus placeholder="Describe the work and expected result." value={task} onChange={(event) => setTask(event.target.value)} />
         </label>
         <fieldset>
           <legend>Access</legend>

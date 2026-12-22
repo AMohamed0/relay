@@ -8,7 +8,7 @@ import { actions, firstCommands, firstDrafts, message } from "./state";
 import type { Session, State } from "./state";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
-import { maxDraftText, useDraft } from "./Draft";
+import { useDraft } from "./Draft";
 import { useAround, useCommands, useDoing } from "./conversation";
 import type { Conversation } from "./conversation";
 import { combined, generalCommands, useSlash } from "./Slash";
@@ -587,7 +587,6 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         className={shell ? "field shell" : "field"}
         name="message"
         rows={1}
-        maxLength={maxDraftText}
         autoComplete="off"
         spellCheck
         {...slash.input}
