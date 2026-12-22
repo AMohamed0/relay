@@ -225,8 +225,8 @@ func (h *Handoffs) objective(ctx context.Context, w storage.Work, earlier []stor
 }
 
 // folder returns the folder the work is written in, a task's own worktree or
-// else the workspace folder, with a reader for what Git knows about it. The
-// reader only reads.
+// the session's, or else the workspace folder, with a reader for what Git
+// knows about it. The reader only reads.
 func (h *Handoffs) folder(ctx context.Context, w storage.Work) (repo.Reader, string, error) {
 	workspace, err := h.Store.Workspace(ctx, w.Workspace)
 	if err != nil {
@@ -241,6 +241,10 @@ func (h *Handoffs) folder(ctx context.Context, w storage.Work) (repo.Reader, str
 		if task.Worktree != "" {
 			folder = task.Worktree
 		}
+	} else if tree, err := h.Store.SessionWorktree(ctx, w.Holder); err == nil && tree.Removed.IsZero() {
+		folder = tree.Path
+	} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		return repo.Reader{}, "", err
 	}
 	program, err := h.Launcher.Executable("git")
 	if err != nil {

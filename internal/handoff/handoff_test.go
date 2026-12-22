@@ -958,13 +958,33 @@ func TestAHandoffCarriesASessionsOwnFolder(t *testing.T) {
 	}
 	b.reports(t, ctx, first.ID, "idle")
 	b.write(t, folder, "own.go", "package session\n")
-	if _, err := b.handoffs.Save(ctx, first.ID, milestone("Finish it.")); err != nil {
-		t.Fatal(err)
-	}
-	preview, err := b.handoffs.Preview(ctx, Request{Session: first.ID, Provider: "codex", Mode: "workspace-write", Title: "Own folder, carried on"})
+	// The checkout has changes of the person's own, which are no part of this work.
+	b.write(t, b.workspace.Path, "elsewhere.go", "package session\n")
+	saved, err := b.handoffs.Save(ctx, first.ID, milestone("Finish it."))
 	if err != nil {
 		t.Fatal(err)
 	}
+	if saved.Branch != "relay/own-folder" || len(saved.Files) != 1 || saved.Files[0].Path != "own.go" {
+		t.Errorf("the checkpoint = %+v, want the session's own branch and file", saved)
+	}
+	request := Request{Session: first.ID, Provider: "codex", Mode: "workspace-write", Title: "Own folder, carried on"}
+	early, err := b.handoffs.Preview(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if early.Branch != "relay/own-folder" || !strings.Contains(early.Text, "own.go") || strings.Contains(early.Text, "elsewhere.go") {
+		t.Errorf("the receiver would be told of the checkout, not of the session's folder:\n%s", early.Text)
+	}
+	// Work in the folder outdates a preview, and work in the checkout does not.
+	b.write(t, folder, "later.go", "package session\n")
+	if _, err := b.handoffs.Approve(ctx, early.ID); !errors.Is(err, ErrStale) {
+		t.Fatalf("approved after the session's folder changed: %v, want ErrStale", err)
+	}
+	preview, err := b.handoffs.Preview(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.write(t, b.workspace.Path, "elsewhere.go", "package session\n\nvar moved = true\n")
 	done, err := b.handoffs.Approve(ctx, preview.ID)
 	if err != nil {
 		t.Fatal(err)
