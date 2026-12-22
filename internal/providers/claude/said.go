@@ -31,11 +31,12 @@ func Said(home, dir, conversation string, each func(who, text string) bool) erro
 			Type      string `json:"type"`
 			Meta      bool   `json:"isMeta"`
 			Sidechain bool   `json:"isSidechain"`
+			Compact   bool   `json:"isCompactSummary"`
 			Message   struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(lines.Bytes(), &m) != nil || m.Meta || m.Sidechain || (m.Type != "user" && m.Type != "assistant") {
+		if json.Unmarshal(lines.Bytes(), &m) != nil || m.Meta || m.Sidechain || m.Compact || (m.Type != "user" && m.Type != "assistant") {
 			continue
 		}
 		who := "you"

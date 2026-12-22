@@ -488,6 +488,7 @@ type message struct {
 	Synthetic bool            `json:"isSynthetic"`
 	Meta      bool            `json:"isMeta"`
 	Sidechain bool            `json:"isSidechain"`
+	Compact   bool            `json:"isCompactSummary"`
 	Message   json.RawMessage `json:"message"`
 	Event     json.RawMessage `json:"event"`
 	// APIMessage names the reply a streamed piece belongs to.
@@ -619,7 +620,9 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 	var body struct {
 		Content json.RawMessage `json:"content"`
 	}
-	if m.Meta || m.Synthetic || json.Unmarshal(m.Message, &body) != nil {
+	// The summary Claude Code writes when it compacts is filed as a message
+	// of the person's too.
+	if m.Meta || m.Synthetic || m.Compact || json.Unmarshal(m.Message, &body) != nil {
 		return
 	}
 	var text string
