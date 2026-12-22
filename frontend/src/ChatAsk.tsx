@@ -103,7 +103,8 @@ function Permission({ item, ask }: { item: Item; ask: Ask }) {
   const title = heading(name, ask.title);
   const plan = /\bplan\b/i.test(ask.title);
   const listed = !!ask.prompt;
-  const no = [...ask.options].reverse().find((option: Option) => option.style === "deny");
+  // Going on without a setup that failed is no "no", so Esc does not pick it.
+  const no = ask.kind === "question" ? undefined : [...ask.options].reverse().find((option: Option) => option.style === "deny");
   const usual = ask.options.find((option: Option) => option.default);
   const answer = (option: Option) => void send(option.id, {}, text.trim());
   useAskArrowFocus(rootRef, off, false);
@@ -319,5 +320,7 @@ function Answered({ ask }: { ask: Ask }) {
 
 export function AskCard({ item, ask }: { item: Item; ask: Ask }) {
   if (ask.answer) return <Answered ask={ask} />;
-  return ask.kind === "question" ? <Question item={item} ask={ask} /> : <Permission item={item} ask={ask} />;
+  // A question with answers of its own and nothing else to fill in, as a setup that failed asks, takes one of those answers only.
+  const choice = ask.options.length > 0 && ask.questions.length === 0;
+  return ask.kind === "question" && !choice ? <Question item={item} ask={ask} /> : <Permission item={item} ask={ask} />;
 }
