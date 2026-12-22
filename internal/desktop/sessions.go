@@ -59,6 +59,10 @@ type Session struct {
 	// its status changing, a provider report, its program ending, or failing
 	// those its start.
 	ChangedMs int64 `json:"changedMs"`
+	// UsedMs is when the person last used the session: started it, sent it a
+	// message or resumed it. The list is ordered by it, so that sessions at
+	// work do not trade places each time one of them reports.
+	UsedMs int64 `json:"usedMs"`
 	// Resumable means the provider has named its conversation, so a program
 	// that has gone can carry on where it left off.
 	Resumable bool `json:"resumable"`
@@ -100,7 +104,7 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 	}
 	s := Session{
 		ID: n.ID, Workspace: n.Workspace, Provider: n.Provider, Title: n.Title, Model: n.Model, Group: usage.ModelGroup(n.Provider, n.Model), Effort: n.Effort, Mode: n.Mode,
-		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed, Version: n.Version,
+		CreatedMs: n.Created.UnixMilli(), Ended: !n.Ended.IsZero(), ChangedMs: changed, UsedMs: changed, Version: n.Version,
 		Archived: !n.Archived.IsZero(),
 	}
 	if !n.Pinned.IsZero() {

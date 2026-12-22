@@ -11,7 +11,9 @@
    their place stays too, and the sidebar keeps the width its top line needs. */
 .lights{display:inline-flex;width:54px;height:12px}
 .rail .wordmark{height:52px;margin-bottom:10px}
-@media(max-width:1150px){.rail{width:226px}}
+/* Only the sessions scroll, up to the sidebar's edge. What is above and below them stays in view. */
+.rail .groups{flex:0 1 auto;min-height:96px;overflow:hidden auto;overscroll-behavior:contain;margin-right:-10px;padding-right:10px}
+@media(max-width:1150px){.rail{width:226px}.rail .groups{margin-right:-8px;padding-right:8px}}
 /* With the sidebar hidden the window buttons sit over the toolbar. The page
    then fills the window, which puts the toolbar's middle on their line. */
 .surface:first-child{margin:0;border:0;border-radius:0}
@@ -33,6 +35,10 @@
 .group .folderline .forget .icon{width:13px;height:13px}
 .folderline:hover .forget,.folderline .forget:focus-visible{opacity:1}
 .group .folderline .forget:hover .icon{color:var(--text)}
+
+/* A pinned session stands out by its pin and a tint that fades out. Only the open session is a box. */
+.group .session.pinned:not(.on,:hover,:active){background:linear-gradient(90deg,color-mix(in srgb,var(--blue) 20%,transparent),transparent 75%) border-box}
+.session .pin{width:15px;height:15px;margin:-3px 5px 0 -1px;vertical-align:middle;color:var(--blue);fill:currentColor}
 
 /* In a session's row a long branch name gives way, and its age stays in view. */
 .session .st small{display:flex;gap:.6ch}
