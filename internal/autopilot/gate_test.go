@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -123,6 +124,22 @@ func TestWhatMainAlreadyHasIsNotChecked(t *testing.T) {
 	assess, _, err = engine.inspectDir(ctx, dir, "")
 	if err != nil || !assess.NeedsReview || len(assess.ChangedPaths) != 1 || assess.ChangedPaths[0] != "own.go" {
 		t.Fatalf("committed work without a start = %+v, %v; want own.go alone", assess, err)
+	}
+	// A push from a workspace that is one folder of the repository takes the
+	// rest along, and what the folder's own files say is read.
+	pkg := filepath.Join(dir, "pkg")
+	if err := os.Mkdir(pkg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write("pkg/tool.go", 0)
+	run("add", ".")
+	run("commit", "-q", "-m", "a package")
+	if err := os.WriteFile(filepath.Join(pkg, "tool.go"), []byte("package pkg\n\nvar run = exec.Command(name)\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assess, _, err = engine.inspectDir(ctx, pkg, start)
+	if err != nil || !assess.NeedsReview || !assess.NeedsSecurity || !slices.Equal(assess.ChangedPaths, []string{"own.go", "pkg/tool.go"}) {
+		t.Fatalf("from a folder of the repository = %+v, %v; want both files, and an audit for the one that runs a program", assess, err)
 	}
 }
 

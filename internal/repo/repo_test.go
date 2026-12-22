@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -361,6 +362,37 @@ func TestStatusSinceKeepsCommitsMadeAfterTheStart(t *testing.T) {
 		if _, err := r.MergeBase(ctx, dir, bad); err == nil {
 			t.Errorf("MergeBase(%q) was accepted", bad)
 		}
+	}
+}
+
+// A workspace can be one package of a bigger repository. Its changes are named
+// from its own folder, where their diffs are read.
+func TestAFolderInsideARepositoryShowsItsOwnChanges(t *testing.T) {
+	r, root, ctx := reader(t), t.TempDir(), context.Background()
+	git(t, root, "init", "-q", "-b", "main")
+	dir := filepath.Join(root, "services", "api")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dir, "auth.go", "package api\n")
+	write(t, root, "other.go", "package other\n")
+	git(t, root, "add", ".")
+	git(t, root, "commit", "-q", "-m", "start")
+	write(t, dir, "auth.go", "package api\n\nfunc A() {}\n")
+	write(t, dir, "new.go", "package api\n")
+	write(t, root, "other.go", "package other\n\nfunc B() {}\n")
+
+	state, err := r.Status(ctx, dir)
+	if err != nil || !slices.Equal(state.Files, []File{{Path: "auth.go", Kind: "modified", Added: 2}, {Path: "new.go", Kind: "untracked", Added: 1}}) {
+		t.Fatalf("status = %+v, %v; want the folder's two files, named from it", state.Files, err)
+	}
+	for _, f := range state.Files {
+		if lines, err := r.Diff(ctx, dir, f.Path); err != nil || len(lines) == 0 {
+			t.Errorf("%s is listed as changed and its diff is %+v, %v", f.Path, lines, err)
+		}
+	}
+	if whole, err := r.Status(ctx, r.Root(ctx, dir)); err != nil || len(whole.Files) != 3 {
+		t.Errorf("the whole repository = %+v, %v; want all three files", whole.Files, err)
 	}
 }
 
