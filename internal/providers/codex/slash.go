@@ -49,6 +49,8 @@ type tokenCount struct {
 	TotalTokens       int64
 	InputTokens       int64
 	OutputTokens      int64
+	// ReasoningOutputTokens is the part of the output that was thinking.
+	ReasoningOutputTokens int64
 }
 
 type modelOption struct {

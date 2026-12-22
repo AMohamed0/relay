@@ -434,14 +434,14 @@ export function conversations(host: Host) {
 
   // What each provider's terminal shows around its box.
   const around = (provider: string, hint = "") => provider === "codex"
-    ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", window: "72% left of 272K", empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
+    ? { placeholder: "Ask Codex to do anything", items: ["gpt-6.2-sol high", "~/Developer/relay"], meter: "72% context left", context: { left: 72, used: 84800, size: 272000, note: "Codex leaves its first 12K out of the percentage.", parts: [{ name: "Reused from cache", tokens: 75400 }, { name: "New in last request", tokens: 7300 }, { name: "Thinking", tokens: 1300 }, { name: "Reply", tokens: 800 }] }, empty: "? for shortcuts", drafting: "tab to queue message", working: "esc to interrupt" }
     : provider === "antigravity"
-      ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", window: "58% left of 1M", working: "esc to interrupt" }
+      ? { placeholder: hint, items: ["Gemini 4 Neon (high)"], meter: "ctx 42%", context: { left: 58, used: 440400, size: 1048576, parts: [{ name: "Reused from cache", tokens: 421900 }, { name: "New in last request", tokens: 16800 }, { name: "Thinking", tokens: 900 }, { name: "Reply", tokens: 800 }] }, working: "esc to interrupt" }
       : {
         agents: ["Explore", "Plan", "reviewer"],
         items: ["claude-opus-5-5 high"],
         meter: "64% context left",
-        window: "64% left of 1M",
+        context: { left: 64, used: 360000, size: 1000000, held: 33000, parts: [{ name: "System prompt", tokens: 3100 }, { name: "System tools", tokens: 11300 }, { name: "Memory files", tokens: 2600 }, { name: "Skills", tokens: 13200 }, { name: "Messages", tokens: 329800 }] },
         empty: "? for shortcuts",
         working: "esc to interrupt",
         goal: "Ship harness parity",

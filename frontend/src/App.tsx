@@ -15,7 +15,6 @@ import { colorsOf, dress } from "./look";
 import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
-import type { Conversation } from "./conversation";
 import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
 import { Facts, Strip } from "./Focus";
@@ -290,7 +289,6 @@ function RetryStart() {
 }
 
 function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
-  const [conversation, setConversation] = useState<Conversation | null>(null);
   if (!s.loaded) {
     return (
       <Welcome title="Starting Relay">
@@ -329,7 +327,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const comparison = comparisonOf(s, session.id);
   const panes = (
     <main className="panes">
-      <Pane key={session.id} s={s} session={session} split={peer != null} focused open={open} onConversation={setConversation} />
+      <Pane key={session.id} s={s} session={session} split={peer != null} focused open={open} />
       {peer && <Pane key={peer.id} s={s} session={peer} split focused={false} open={open} />}
     </main>
   );
@@ -343,7 +341,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       ) : (
         panes
       )}
-      {(s.focus ? s.panel : s.inspector) && !peer && !s.reviews[session.id]?.shown && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
+      {(s.focus ? s.panel : s.inspector) && !peer && !s.reviews[session.id]?.shown && <Inspector key={session.id} s={s} session={session} open={open} />}
     </>
   );
 }

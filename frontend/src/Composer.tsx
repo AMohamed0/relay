@@ -16,6 +16,7 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
 import { useModes } from "./Modes";
 import { useRewind } from "./Rewind";
+import { ContextMeter } from "./Context";
 import { useVoice } from "./Voice";
 import { modelChoices } from "./models";
 
@@ -630,7 +631,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
         <div className="right">
         {hint && <span className="around hint">{hint}</span>}
-        {shell ? <span className="shellmode">Shell mode</span> : voice.listening ? <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span> : around?.meter && <span className="around left">{around.meter}</span>}
+        {shell ? <span className="shellmode">Shell mode</span> : voice.listening ? <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span> : around?.meter && <ContextMeter meter={around.meter} context={around.context} />}
         <button type="button" className={voice.listening ? "mini voiceon" : "mini"} title={voice.listening ? "Stop voice dictation" : "Voice dictation (/voice)"} aria-label={voice.listening ? "Stop voice dictation" : "Voice dictation"} aria-pressed={voice.listening} disabled={!!held || busy || !view} onClick={voice.toggle}>
           <Icon name="mic" />
         </button>

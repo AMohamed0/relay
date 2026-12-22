@@ -283,7 +283,7 @@ func (c *Chat) publishAround() {
 	if size := c.menu.context.Size; size > 0 {
 		used := (c.menu.context.Used*100 + size/2) / size
 		around.Meter = "ctx " + strconv.FormatInt(used, 10) + "%"
-		around.Window = chat.WindowLeft(100-used, size)
+		around.Context = &chat.Context{Left: min(100, max(0, 100-used)), Used: c.menu.context.Used, Size: size, Parts: c.menu.parts}
 	}
 	chat.PublishAround(c.to, around)
 }

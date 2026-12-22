@@ -11,8 +11,6 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/models"
@@ -347,9 +345,8 @@ type Around struct {
 	Items []string `json:"items,omitempty"`
 	// Meter is how much of the context is left or used, as the terminal words it.
 	Meter string `json:"meter,omitempty"`
-	// Window is the share of the context window that is left and the window's
-	// size, "64% left of 1M", worded the same for every provider.
-	Window string `json:"window,omitempty"`
+	// Context is what fills the context window, once the provider has told.
+	Context *Context `json:"context,omitempty"`
 	// Empty is the hint under an empty box, Drafting the hint beside a draft
 	// while a turn runs, and Working the hint beside the working mark.
 	Empty    string `json:"empty,omitempty"`
@@ -374,20 +371,44 @@ type Around struct {
 	Tasks []BackgroundTask `json:"tasks,omitempty"`
 }
 
-// WindowLeft words how much of a context window of size tokens is left, and
-// says nothing when the size is not known.
-func WindowLeft(percent, size int64) string {
-	if size <= 0 {
-		return ""
+// Context is how full a session's context window is and what fills it, in
+// tokens and as the provider itself counts them.
+type Context struct {
+	// Left is the share that is left, in percent, as the provider's own meter
+	// counts it. Size is the whole window, and zero when it is not known.
+	Left int64 `json:"left"`
+	Used int64 `json:"used"`
+	Size int64 `json:"size,omitempty"`
+	// Parts are what the used tokens are. They are empty when the provider
+	// told only how many there are.
+	Parts []ContextPart `json:"parts,omitempty"`
+	// Held is what the provider keeps free to compact in.
+	Held int64 `json:"held,omitempty"`
+	// Note is what a person has to know to read the numbers.
+	Note string `json:"note,omitempty"`
+}
+
+// ContextPart is one part of the tokens in use.
+type ContextPart struct {
+	Name   string `json:"name"`
+	Tokens int64  `json:"tokens"`
+}
+
+// Request is the context as the provider's last request to the model filled
+// it: what was read from a cache, what was new, and what the model wrote.
+// A provider counts the parts apart from the whole, and after a compaction
+// tells the whole alone. Parts that do not add up to used are left out.
+func Request(used, cached, fresh, thinking, reply int64) []ContextPart {
+	if cached < 0 || fresh < 0 || thinking < 0 || reply < 0 || cached+fresh+thinking+reply != used {
+		return nil
 	}
-	room := strconv.FormatInt(size, 10)
-	switch {
-	case size >= 1_000_000:
-		room = strings.TrimSuffix(strconv.FormatFloat(float64(size)/1_000_000, 'f', 1, 64), ".0") + "M"
-	case size >= 1000:
-		room = strconv.FormatInt(size/1000, 10) + "K"
+	var parts []ContextPart
+	for _, part := range []ContextPart{{"Reused from cache", cached}, {"New in last request", fresh}, {"Thinking", thinking}, {"Reply", reply}} {
+		if part.Tokens > 0 {
+			parts = append(parts, part)
+		}
 	}
-	return strconv.FormatInt(min(100, max(0, percent)), 10) + "% left of " + room
+	return parts
 }
 
 // BackgroundTask is one running background shell, terminal or subagent shown

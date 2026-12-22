@@ -188,7 +188,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-BOX-001 | Placeholder | Dim `Ask Codex to do anything` after `›` when empty. | Relay placeholder text. | done | |
 | CX-BOX-002 | Shortcut hint | `? for shortcuts` when the box is empty and focused. | Relay does this itself. | done | |
 | CX-BOX-003 | Interrupt hint | `esc to interrupt` while a turn streams. | `turn/interrupt`. Relay shows a Stop button. | done | |
-| CX-BOX-004 | Context meter | Right side: `72% context left`, or `{n} used` when the window is unknown. | `thread/tokenUsage/updated`. | done | |
+| CX-BOX-004 | Context meter | Right side: `72% context left`, or `{n} used` when the window is unknown. | `thread/tokenUsage/updated`. | done | Hovering it shows the last request's cached, new, thinking and reply tokens. |
 | CX-BOX-005 | Queue hint | `tab to queue message` with a draft while a turn runs. | Relay does this itself. | done | |
 | CX-BOX-006 | Plan mode indicator | `Plan mode (⇧tab to cycle)` in magenta, or `Plan mode`. | `thread/settings/updated`. | partial | `Plan mode (⇧tab to cycle)` is shown under the box, not in magenta. |
 | CX-BOX-007 | Goal indicator | `Pursuing goal`, `Goal paused (/goal resume)`, `Goal achieved` and other states with usage. | `thread/goal/updated`, `thread/goal/cleared`. | done | Active goal shown around the message box. |

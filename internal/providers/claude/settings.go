@@ -156,7 +156,7 @@ func (c *Chat) publishAround() {
 		}
 	}
 	around := chat.Around{
-		Working: "esc to interrupt", Empty: "? for shortcuts", Meter: meter, Window: c.window,
+		Working: "esc to interrupt", Empty: "? for shortcuts", Meter: meter, Context: c.filled,
 		Suggestion: c.suggestion, Rewind: rewinds, Agents: slices.Clone(c.agents),
 		Items: items, Goal: goal, Tasks: tasks,
 	}

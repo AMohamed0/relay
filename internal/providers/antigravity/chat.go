@@ -848,7 +848,7 @@ func (c *Chat) update(params json.RawMessage, line []byte) {
 		c.took(p.Update)
 		c.publish()
 	case "usage_update":
-		_ = json.Unmarshal(p.Update, &c.menu.context)
+		c.menu.filled(p.Update)
 		c.publishAround()
 	case "agent_message_chunk":
 		c.piece(chat.KindText, p.Update)
@@ -1468,6 +1468,13 @@ type spent struct {
 	CacheRead    int64 `json:"cachedReadTokens"`
 	CacheWritten int64 `json:"cachedWriteTokens"`
 	Output       int64 `json:"outputTokens"`
+	// Thought is the part of the output that was thinking.
+	Thought int64 `json:"thoughtTokens"`
+}
+
+// parts lays out one request's count as what fills the context.
+func (s spent) parts(used int64) []chat.ContextPart {
+	return chat.Request(used, s.CacheRead, s.Input+s.CacheWritten, s.Thought, s.Output-s.Thought)
 }
 
 // ended takes in the end of a turn: agy's answer to the prompt.

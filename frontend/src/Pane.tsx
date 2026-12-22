@@ -1,6 +1,6 @@
 // One session on screen: who runs it, its conversation, and a box to send it
 // a message.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
 import { actions, message, useOnScreen } from "./state";
@@ -183,13 +183,12 @@ function StaleNotice({ s, session }: { s: State; session: Session }) {
   );
 }
 
-export function Pane({ s, session, split, focused, open, onConversation }: { s: State; session: Session; split: boolean; focused: boolean; open: (dialog: Dialog) => void; onConversation?: (conversation: Conversation) => void }) {
+export function Pane({ s, session, split, focused, open }: { s: State; session: Session; split: boolean; focused: boolean; open: (dialog: Dialog) => void }) {
   useOnScreen(session.id);
   const state = stateOf(session);
   // view is the open conversation, which the message box sends through. sent counts the messages sent from here.
   const [conversation] = useState(() => new Conversation());
   // The side panel reads the same conversation.
-  useLayoutEffect(() => onConversation?.(conversation), [conversation, onConversation]);
   const [view, setView] = useState("");
   const [sent, setSent] = useState(0);
   const openAddress = useCallback((address: string) => actions.openAddress(session.id, address), [session.id]);

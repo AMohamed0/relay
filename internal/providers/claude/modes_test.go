@@ -427,11 +427,11 @@ func TestClaudeCodesWorkingNoticesAreShown(t *testing.T) {
 	if around := told.Snapshot().Around; around == nil || around.Meter != "Context left until auto-compact: 14%" || around.Suggestion != "Run the tests" {
 		t.Errorf("around the box: %+v", around)
 	}
-	c.leftAfter(json.RawMessage(`{"percentage":40,"maxTokens":200000}`), true)
+	c.leftAfter(json.RawMessage(`{"percentage":40,"totalTokens":80000,"maxTokens":200000,"categories":[{"name":"System prompt","kind":"used","tokens":3000},{"name":"System tools (deferred)","kind":"deferred","tokens":17000},{"name":"Memory files","kind":"used","tokens":0},{"name":"Messages","kind":"used","tokens":77000},{"name":"Autocompact buffer","kind":"buffer","tokens":33000},{"name":"Free space","kind":"free","tokens":87000}]}`), true)
 	if err := c.Send("go on"); err != nil {
 		t.Fatal(err)
 	}
-	if around := told.Snapshot().Around; around.Meter != "60% context left" || around.Window != "60% left of 200K" || around.Suggestion != "" {
+	if around := told.Snapshot().Around; around.Meter != "60% context left" || !reflect.DeepEqual(around.Context, &chat.Context{Left: 60, Used: 80000, Size: 200000, Held: 33000, Parts: []chat.ContextPart{{Name: "System prompt", Tokens: 3000}, {Name: "Messages", Tokens: 77000}}}) || around.Suggestion != "" {
 		t.Errorf("with room left and a message sent, around the box: %+v", around)
 	}
 }
