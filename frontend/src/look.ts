@@ -364,18 +364,22 @@ function readGhostty(text: string): Terminal {
 // iTerm2 presets are property lists: a name such as "Ansi 4 Color", then its
 // red, green and blue from 0 to 1. One made for both modes marks each name.
 function readITerm(text: string): Terminal {
-  const page = new DOMParser().parseFromString(text, "application/xml");
-  const top = page.querySelector("plist > dict");
-  if (!top || page.querySelector("parsererror")) throw new Error("That iTerm2 colour preset is damaged.");
-  const entries = (dict: Element) => new Map([...dict.children].flatMap((one) => (one.tagName === "key" && one.nextElementSibling ? [[one.textContent ?? "", one.nextElementSibling] as const] : [])));
-  const all = entries(top);
+  if (!text.endsWith("</plist>")) throw new Error("That iTerm2 colour preset is damaged.");
+  // Each colour is a dictionary with no other inside it, so it ends at the next closing tag.
+  const all = new Map<string, Map<string, string>>();
+  for (const part of text.split("</dict>")) {
+    const at = part.lastIndexOf("<dict>");
+    const before = part.slice(0, Math.max(at, 0)).trimEnd();
+    if (!before.endsWith("</key>")) continue;
+    const name = before.slice(before.lastIndexOf("<key>") + 5, -6);
+    all.set(name, new Map([...part.slice(at).matchAll(/<key>([^<]*)<\/key>\s*<\w+>([^<]*)</g)].map((one) => [one[1]!, one[2]!])));
+  }
   const color = (name: string) => {
-    const dict = all.get(name) ?? all.get(name + " (Dark)");
-    if (dict?.tagName !== "dict") return undefined;
-    const parts = entries(dict);
-    const c = ["Red", "Green", "Blue"].map((part) => Number(parts.get(part + " Component")?.textContent ?? NaN));
+    const parts = all.get(name) ?? all.get(name + " (Dark)");
+    if (!parts) return undefined;
+    const c = ["Red", "Green", "Blue"].map((part) => Number(parts.get(part + " Component") ?? NaN));
     if (!c.every((x) => x >= 0 && x <= 1)) return undefined;
-    return parts.get("Color Space")?.textContent === "P3" ? fromP3(c) : hex(c.map((x) => x * 255));
+    return parts.get("Color Space") === "P3" ? fromP3(c) : hex(c.map((x) => x * 255));
   };
   return { background: color("Background Color"), foreground: color("Foreground Color"), cursor: color("Cursor Color"), black: color("Ansi 0 Color"), blue: color("Ansi 4 Color") };
 }
