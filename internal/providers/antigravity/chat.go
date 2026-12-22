@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -43,6 +44,9 @@ type Chat struct {
 	Home      string
 	serverPID int
 	serverLog string
+	// First hands over the message the session was started with, when Relay
+	// still keeps it to send once agy is ready. Nil means Relay keeps none.
+	First func() string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
@@ -72,6 +76,8 @@ type Chat struct {
 	inputs promptCapabilities
 	// turn is the prompt agy is working on. Nil means it is at rest.
 	turn *turn
+	// rest is the state agy was last in with no turn open.
+	rest chat.State
 	// forked means the conversation to carry on has been copied already.
 	forked bool
 	// running is the context agy runs in. A command the person typed is
@@ -92,16 +98,22 @@ type Chat struct {
 	broken error
 	// parity state: auth methods, plan tier, user prompts (for /rewind),
 	// artifacts, subagents, background tasks, /btw forks and extra dirs.
-	authMethods    []authMethod
-	tier           planTier
-	userMessages   []userMessage
+	authMethods  []authMethod
+	tier         planTier
+	userMessages []userMessage
+	// point is agy's ID for the message it has just written, the one place a
+	// conversation can be cut at. It is empty once anything has followed.
+	point          string
 	artifacts      []artifactRecord
 	subagents      []subagentRecord
 	bgTasks        []bgTaskRecord
 	btws           map[string]*btwSession
 	closedSessions map[string]bool
 	extraDirs      []string
-	sandbox        bool
+	// adds means agy takes folders beside the session's own, in a new session
+	// and in a copy of one.
+	adds    bool
+	sandbox bool
 	// skipping auto-approves incoming tool permission requests when the person
 	// switched this running session into Skip permissions.
 	skipping bool
@@ -363,8 +375,12 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 		Version     int          `json:"protocolVersion"`
 		AuthMethods []authMethod `json:"authMethods"`
 		Agent       struct {
-			Load   bool               `json:"loadSession"`
-			Inputs promptCapabilities `json:"promptCapabilities"`
+			Load     bool               `json:"loadSession"`
+			Inputs   promptCapabilities `json:"promptCapabilities"`
+			Sessions struct {
+				Fork *struct{} `json:"fork"`
+				Dirs *struct{} `json:"additionalDirectories"`
+			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if json.Unmarshal(result, &r) != nil || r.Version != 1 {
@@ -377,6 +393,7 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 	}
 	c.authMethods = r.AuthMethods
 	c.inputs = r.Agent.Inputs
+	c.adds = r.Agent.Sessions.Fork != nil && r.Agent.Sessions.Dirs != nil
 	c.greeted = true
 	c.open()
 }
@@ -457,7 +474,14 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 			c.fail(method, failed)
 			return
 		}
-		// agy stays, and is asked again when the person sends a message.
+		// agy stays, and is asked again when the person sends a message. They
+		// are told to send the first one again too, so Relay's copy of it must
+		// not follow theirs.
+		if c.First != nil {
+			if text := c.First(); text != "" {
+				c.queue = slices.Insert(c.queue, 0, chat.Draft{Text: text})
+			}
+		}
 		c.unsent()
 		return
 	}
@@ -503,7 +527,11 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	models.MarkOlder(offered.Models)
 	c.to.Models(offered)
 	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
-	c.configure(0)
+	given := settings{model: c.Launch.Model, effort: c.Launch.Effort, mode: c.Launch.Mode}
+	if Open(given.mode) {
+		given.mode = ""
+	}
+	c.configure(0, given)
 }
 
 // recalled ends the telling of an earlier conversation.
@@ -519,25 +547,28 @@ func (c *Chat) recalled() {
 	c.steps = map[string]*call{}
 }
 
-// configure gives the session what it was launched with, one setting after
-// the other, and then says it is ready. A session starts with the person's
-// own model and with agy's default mode, a loaded one too, so the mode is
-// always set.
-func (c *Chat) configure(step int) {
+// settings are what a session is given once it is open. An empty one is left
+// to agy.
+type settings struct{ model, effort, mode string }
+
+// configure gives the session its settings, one after the other, and then
+// says it is ready. A session starts with the person's own model and with
+// agy's default mode, a loaded one too, so the mode is always set.
+func (c *Chat) configure(step int, given settings) {
 	var err error
 	switch {
-	case step == 0 && c.Launch.Model != "":
+	case step == 0 && given.model != "":
 		// A model ID names the model and its thinking level in one, as
 		// "agy models" lists them.
-		err = c.call("session/set_model", modelRequest{c.session, c.Launch.Model}, func(_ json.RawMessage, failed *problem, _ []byte) {
+		err = c.call("session/set_model", modelRequest{c.session, given.model}, func(_ json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_model", failed)
 				return
 			}
-			c.configure(1)
+			c.configure(1, given)
 		})
-	case step == 1 && c.Launch.Effort != "":
-		err = c.call("session/set_config_option", option{c.session, "thought_level", c.Launch.Effort}, func(_ json.RawMessage, failed *problem, _ []byte) {
+	case step == 1 && given.effort != "":
+		err = c.call("session/set_config_option", option{c.session, "thought_level", given.effort}, func(_ json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				// Each model offers its own levels. One it does not offer
 				// leaves the model at its own, and the person is told.
@@ -547,28 +578,28 @@ func (c *Chat) configure(step int) {
 				}
 				c.to.Put(chat.Item{ID: "notice:effort", Kind: chat.KindNotice, Text: text, Warn: true, Done: true})
 			}
-			c.configure(2)
+			c.configure(2, given)
 		})
-	case step == 2 && !Open(c.Launch.Mode):
-		err = c.call("session/set_config_option", option{c.session, "mode", c.Launch.Mode}, func(result json.RawMessage, failed *problem, _ []byte) {
+	case step == 2 && given.mode != "":
+		err = c.call("session/set_config_option", option{c.session, "mode", given.mode}, func(result json.RawMessage, failed *problem, _ []byte) {
 			if failed != nil {
 				c.fail("session/set_config_option", failed)
 				return
 			}
 			// The mode decides what agy asks before doing, so nothing is
 			// sent until agy says it is in the one that was asked for.
-			if c.took(result) == c.Launch.Mode {
-				c.configure(3)
+			if c.took(result) == given.mode {
+				c.configure(3, given)
 				return
 			}
 			c.broken = errors.New("antigravity: agy did not take the mode it was asked for")
 		})
 	case step < 3:
-		c.configure(step + 1)
+		c.configure(step+1, given)
 	default:
-		c.ready = true
+		c.ready, c.menu.changing = true, false
 		c.publish()
-		c.to.State(chat.State{Status: chat.StatusIdle})
+		c.rested(chat.State{Status: chat.StatusIdle})
 		// A message sent while the session was opening is sent now.
 		c.advance()
 	}
@@ -578,15 +609,63 @@ func (c *Chat) configure(step int) {
 }
 
 // unsent says that nobody is signed in. A message that waited is not kept
-// for later: the person is told it was not sent, and to send it again.
+// for later: it is shown, and the person is told it was not sent, and to send
+// it again.
 func (c *Chat) unsent() {
+	for _, d := range c.queue {
+		c.items++
+		c.to.Put(chat.Item{ID: "unsent:" + strconv.Itoa(c.items), Kind: chat.KindUser, Text: d.Display(), Done: true})
+	}
 	if len(c.queue) > 0 {
 		c.items++
 		c.to.Put(chat.Item{ID: "notice:" + strconv.Itoa(c.items), Kind: chat.KindNotice, Text: "Antigravity is signed out, so your message was not sent.", Warn: true, Done: true})
 	}
 	c.queue = nil
 	c.publishAround()
-	c.to.State(signedOut)
+	c.rested(signedOut)
+}
+
+// rested says agy is at rest, and how. A command the person typed may still
+// run.
+func (c *Chat) rested(s chat.State) {
+	c.rest = s
+	if c.shells.Running() {
+		s = chat.State{Status: chat.StatusWorking}
+	}
+	c.to.State(s)
+}
+
+// resume says what the session is doing once agy waits for no answer. A side
+// question asks for approval with no turn open, so agy may be back at rest. A
+// command the person typed is work too, which they can stop.
+func (c *Chat) resume() {
+	switch {
+	case len(c.asks) > 0:
+	case c.turn != nil || c.shells.Running():
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	case len(c.steps) > 0:
+		c.to.State(chat.State{Status: chat.StatusDone, Background: true})
+	default:
+		c.to.State(c.rest)
+	}
+}
+
+// stirred says agy did something with no turn open: a command outlived its
+// turn, or agy goes on by itself. It never says when it is through, so once
+// no step runs the host is told so each time, and it calls the session
+// finished when nothing more has come for a moment.
+func (c *Chat) stirred() {
+	if c.recalling || !c.ready || c.turn != nil {
+		return
+	}
+	c.rest = chat.State{Status: chat.StatusDone}
+	if len(c.asks) > 0 || c.shells.Running() {
+		return
+	}
+	c.to.State(chat.State{Status: chat.StatusDone, Background: true})
+	if len(c.steps) == 0 {
+		c.to.State(c.rest)
+	}
 }
 
 // unsigned reports whether a request failed because nobody is signed in.
@@ -613,7 +692,7 @@ func (c *Chat) stop() error {
 	}{c.session}})
 	if len(c.asks) > 0 {
 		c.dismiss()
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.resume()
 	}
 	return err
 }
@@ -694,9 +773,7 @@ func (c *Chat) Answer(a chat.Command) error {
 			c.notice("Antigravity did not receive what to do differently. "+err.Error(), true)
 		}
 	}
-	if len(c.asks) == 0 {
-		c.to.State(chat.State{Status: chat.StatusWorking})
-	}
+	c.resume()
 	return nil
 }
 
@@ -800,8 +877,8 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 	if json.Unmarshal(raw, &u) != nil || u.Content.Type != "text" || u.Content.Text == "" {
 		return
 	}
-	if !c.recalling && c.ready && c.turn == nil && kind == chat.KindText {
-		c.to.State(chat.State{Status: chat.StatusWorking})
+	if kind == chat.KindText {
+		c.stirred()
 	}
 	// agy 1.5.30 gives the person's messages no ID and tells each in one
 	// piece, so two in a row are two messages.
@@ -814,21 +891,22 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 	}
 	c.close()
 	c.items++
-	if kind == chat.KindUser {
+	itemID := kind + ":" + strconv.Itoa(c.items)
+	switch kind {
+	case chat.KindUser:
 		c.turns++
+		c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: c.point})
+		c.point = ""
+	case chat.KindText:
+		c.point = u.Message
+	default:
+		c.point = ""
 	}
 	if whole {
-		itemID := kind + ":" + strconv.Itoa(c.items)
-		if kind == chat.KindUser {
-			c.userMessages = append(c.userMessages, userMessage{itemID: itemID, messageID: u.Message, text: u.Content.Text})
-		}
 		c.to.Put(chat.Item{ID: itemID, Kind: kind, Text: u.Content.Text, Done: true})
 		return
 	}
-	*w = stream{id: kind + ":" + strconv.Itoa(c.items), kind: kind, message: u.Message, text: u.Content.Text}
-	if kind == chat.KindUser {
-		c.userMessages = append(c.userMessages, userMessage{itemID: w.id, messageID: u.Message, text: u.Content.Text})
-	}
+	*w = stream{id: itemID, kind: kind, message: u.Message, text: u.Content.Text}
 	c.to.Put(chat.Item{ID: w.id, Kind: kind, Text: w.text})
 }
 
@@ -922,6 +1000,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	known, running := c.steps[u.ID]
 	if !running {
 		c.close()
+		c.point = ""
 		known = &call{ID: u.ID}
 		c.steps[u.ID] = known
 	}
@@ -929,9 +1008,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 	tool := c.shown(*known)
 	c.trackSubagentAndTasks(*known, &tool)
 	if !running && live {
-		if c.ready && c.turn == nil {
-			c.to.State(chat.State{Status: chat.StatusWorking})
-		}
+		c.stirred()
 		c.to.Report(events.Event{Kind: events.ToolStarted, Provider: Provider, Session: c.session, Tool: known.Name, ToolUse: u.ID, Digest: digest(line)})
 	}
 	if running && tool.Equal(known.told) {
@@ -954,6 +1031,7 @@ func (c *Chat) step(raw json.RawMessage, line []byte) {
 			kind = events.ToolFailed
 		}
 		c.to.Report(events.Event{Kind: kind, Provider: Provider, Session: c.session, ToolUse: u.ID, Digest: digest(line)})
+		c.stirred()
 	}
 }
 
@@ -1380,6 +1458,15 @@ func short(reason string) string {
 	return ""
 }
 
+// spent is what a turn used. agy counts what it read from a cache, or wrote
+// to one, apart from the other input.
+type spent struct {
+	Input        int64 `json:"inputTokens"`
+	CacheRead    int64 `json:"cachedReadTokens"`
+	CacheWritten int64 `json:"cachedWriteTokens"`
+	Output       int64 `json:"outputTokens"`
+}
+
 // ended takes in the end of a turn: agy's answer to the prompt.
 func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	turn := c.turn
@@ -1417,28 +1504,18 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	}
 	var r struct {
 		Stop  string `json:"stopReason"`
-		Usage *struct {
-			InputTokens  int64 `json:"inputTokens"`
-			OutputTokens int64 `json:"outputTokens"`
-			TotalTokens  int64 `json:"totalTokens"`
-		} `json:"usage"`
-		Meta struct {
+		Usage *spent `json:"usage"`
+		Meta  struct {
 			Antigravity struct {
-				TurnUsage *struct {
-					InputTokens  int64 `json:"inputTokens"`
-					OutputTokens int64 `json:"outputTokens"`
-					TotalTokens  int64 `json:"totalTokens"`
-				} `json:"turnUsage"`
+				TurnUsage *spent `json:"turnUsage"`
 			} `json:"antigravity"`
 		} `json:"_meta"`
 	}
 	_ = json.Unmarshal(result, &r)
 	event := events.Event{Provider: Provider, Session: c.session, Turn: turn.id, Digest: digest(line)}
 	// What the turn used: agy's own count of it, or the protocol's.
-	if used := r.Meta.Antigravity.TurnUsage; used != nil {
-		event.InputTokens, event.OutputTokens = used.InputTokens, used.OutputTokens
-	} else if used := r.Usage; used != nil {
-		event.InputTokens, event.OutputTokens = used.InputTokens, used.OutputTokens
+	if used := cmp.Or(r.Meta.Antigravity.TurnUsage, r.Usage); used != nil {
+		event.InputTokens, event.OutputTokens = used.Input+used.CacheRead+used.CacheWritten, used.Output
 	}
 	text := short(r.Stop)
 	switch {
@@ -1450,7 +1527,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		// agy already displayed its warning as the final assistant message.
 		event.Kind, event.Detail = events.TurnFailed, "Individual quota reached"
 		c.to.Report(event)
-		c.to.State(chat.State{Status: chat.StatusDone})
+		c.rested(chat.State{Status: chat.StatusDone})
 		return
 	case failed != nil || text != "":
 		if failed != nil {
@@ -1463,7 +1540,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		event.Kind, event.Detail = events.TurnFailed, text
 		c.to.Report(event)
 		if event.QuotaRejected() {
-			c.to.State(chat.State{Status: chat.StatusDone})
+			c.rested(chat.State{Status: chat.StatusDone})
 			return
 		}
 		if failed != nil && unsigned(failed) {
@@ -1474,7 +1551,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 		event.Kind, event.Result = events.TurnEnded, strings.TrimSpace(turn.said)
 		c.to.Report(event)
 	}
-	c.to.State(chat.State{Status: chat.StatusDone})
+	c.rested(chat.State{Status: chat.StatusDone})
 	// A message that waited for this turn is sent now.
 	c.advance()
 }

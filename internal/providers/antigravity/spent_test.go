@@ -3,6 +3,7 @@ package antigravity
 import (
 	"testing"
 
+	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 )
 
@@ -21,6 +22,32 @@ func TestATurnReportsTheTokensItUsed(t *testing.T) {
 		ended := told.reports[len(told.reports)-1]
 		if ended.Kind != events.TurnEnded || ended.InputTokens != 41000 || ended.OutputTokens != 900 {
 			t.Errorf("with %s count the turn's end is reported as %+v", name, ended)
+		}
+	}
+}
+
+// What agy read from a cache is input too, and it counts that apart. Its
+// recordings give the whole beside the parts.
+func TestATurnsInputCountsWhatWasReadFromACache(t *testing.T) {
+	for file, one := range map[string]struct {
+		made int
+		want int64
+	}{
+		"edit.ndjson":         {4, 21847 + 30413},
+		"command.ndjson":      {2, 18878 + 14327},
+		"stop-running.ndjson": {6, 2339 + 17727},
+	} {
+		c, told, _ := resting(t, one.made)
+		if err := c.Send("go"); err != nil {
+			t.Fatal(err)
+		}
+		play(t, c, told, recording(t, file), func(ask chat.Item) {
+			if err := c.Answer(chat.Command{Ask: ask.ID, Option: "allow"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if ended := told.reports[len(told.reports)-1]; ended.InputTokens != one.want {
+			t.Errorf("%s: the turn's end is reported with %d input tokens, want %d", file, ended.InputTokens, one.want)
 		}
 	}
 }

@@ -15,7 +15,7 @@ func TestAShellCommandCanBeStopped(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	c, _, typed := resting(t, 3)
 	told := &chat.Host{}
-	c.to, c.running, c.Dir = told, t.Context(), t.TempDir()
+	c.to, c.running, c.Dir, c.rest = told, t.Context(), t.TempDir(), chat.State{Status: chat.StatusDone}
 	until := func(what string, is func() bool) {
 		t.Helper()
 		for deadline := time.Now().Add(10 * time.Second); !is(); time.Sleep(10 * time.Millisecond) {
@@ -31,6 +31,12 @@ func TestAShellCommandCanBeStopped(t *testing.T) {
 		t.Errorf("while the command runs the session says it is %q", status)
 	}
 	until("the command to run", func() bool { _, err := os.Stat(filepath.Join(c.Dir, "up")); return err == nil })
+	c.mu.Lock()
+	c.rested(chat.State{Status: chat.StatusDone})
+	c.mu.Unlock()
+	if status := told.Snapshot().State.Status; status != chat.StatusWorking {
+		t.Errorf("a turn that ends while the command runs leaves the session %q", status)
+	}
 	if err := c.Interrupt(); err != nil {
 		t.Fatal(err)
 	}

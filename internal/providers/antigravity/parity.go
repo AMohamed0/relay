@@ -20,10 +20,10 @@ import (
 	"github.com/AMohamed0/relay/internal/events"
 )
 
+// userMessage is one of the person's messages. after is agy's ID for its own
+// message just before it, empty when something else came before.
 type userMessage struct {
-	itemID    string
-	messageID string
-	text      string
+	itemID, after string
 }
 
 type authMethod struct {
@@ -123,22 +123,15 @@ var hostCommands = []chat.SlashCommand{
 	{Name: "logout", Description: "Sign out of Antigravity"},
 }
 
-// Rewind goes back to before an earlier user message by forking the session at
-// the preceding point via ACP session/fork and closing the replaced branch.
+// Rewind goes back to before an earlier message of the person's. agy has no
+// such request, but copies a conversation up to a message of its own, so the
+// session goes on in a copy that ends just before theirs. Nothing comes before
+// the first message, so going back to before it begins a new conversation.
 func (c *Chat) Rewind(item, what string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stdin == nil {
-		return errGone
-	}
-	if !c.ready {
-		return errors.New("wait for Antigravity to finish starting")
-	}
-	if c.menu.changing {
-		return errChanging
-	}
-	if c.turn != nil {
-		return errors.New("wait for Antigravity to finish this turn and try again")
+	if err := c.undisturbed(); err != nil {
+		return err
 	}
 	if what != chat.RewindConversation {
 		return errors.New("conversation-only rewind is supported in Antigravity (file revert is not supported over ACP)")
@@ -147,49 +140,110 @@ func (c *Chat) Rewind(item, what string) error {
 	if idx < 0 {
 		return errors.New("pick one of your own messages to go back to")
 	}
-	oldSession := c.session
-	params := map[string]any{
-		"sessionId":  oldSession,
-		"cwd":        c.Dir,
-		"mcpServers": c.mcpServers(),
+	method, point := "session/fork", c.userMessages[idx].after
+	switch {
+	case idx == 0:
+		method = "session/new"
+	case point == "":
+		// Without a point agy copies all of it, and would go on knowing what
+		// the window no longer shows.
+		return errors.New("nothing was rewound: Antigravity can go back only to where its own reply came right before your message")
 	}
-	if len(c.extraDirs) > 0 {
-		params["additionalDirectories"] = slices.Clone(c.extraDirs)
+	return c.reopen(method, point, c.extraDirs, func(failed *problem) {
+		if failed != nil {
+			c.notice(strings.TrimSpace("Antigravity could not rewind the conversation. "+failed.Message), true)
+			return
+		}
+		c.userMessages, c.point = c.userMessages[:idx], point
+		chat.Cut(c.to, item)
+		c.notice("Conversation rewound (history only; files were not reverted).", false)
+	})
+}
+
+// undisturbed says why the session cannot be opened anew now, or nil when
+// agy is at rest and nothing is under way.
+func (c *Chat) undisturbed() error {
+	switch {
+	case c.stdin == nil:
+		return errGone
+	case !c.ready:
+		return errors.New("wait for Antigravity to finish starting")
+	case c.menu.changing:
+		return errChanging
+	case c.turn != nil || len(c.steps) > 0:
+		return errors.New("wait for Antigravity to finish this turn and try again")
+	case len(c.asks) > 0:
+		return errors.New("answer what Antigravity asks first")
 	}
-	if idx > 0 && c.userMessages[idx-1].messageID != "" {
+	return nil
+}
+
+// current is the model, thinking level and mode the session is in now.
+func (c *Chat) current() settings {
+	now := settings{model: c.Launch.Model, effort: c.Launch.Effort, mode: c.menu.mode}
+	for _, cmd := range c.menu.controls() {
+		if cmd.Name == "model" && offered(cmd.Choices, cmd.Current) {
+			now.model, now.effort = cmd.Current, c.menu.effort
+		}
+	}
+	if now.mode == "" && !Open(c.Launch.Mode) {
+		now.mode = c.Launch.Mode
+	}
+	return now
+}
+
+// reopen has agy open a session with the given request and goes on in it,
+// with the settings of the one before, which agy does not carry over. A copy
+// ends at point. Until it is ready nothing can be sent, so that no message
+// goes to the session being left. then is told how it went before that.
+func (c *Chat) reopen(method, point string, dirs []string, then func(failed *problem)) error {
+	given := c.current()
+	params := map[string]any{"cwd": c.Dir, "mcpServers": c.mcpServers()}
+	if method != "session/new" {
+		params["sessionId"] = c.session
+	}
+	if len(dirs) > 0 {
+		params["additionalDirectories"] = slices.Clone(dirs)
+	}
+	if point != "" {
 		params["_meta"] = map[string]any{
 			"jetbrains": map[string]any{
 				"air": map[string]any{
-					"fork": map[string]any{"messageId": c.userMessages[idx-1].messageID},
+					"fork": map[string]any{"messageId": point},
 				},
 			},
 		}
 	}
-	return c.call("session/fork", params, func(result json.RawMessage, failed *problem, _ []byte) {
-		var copied struct {
+	err := c.call(method, params, func(result json.RawMessage, failed *problem, _ []byte) {
+		var opened struct {
 			Session string `json:"sessionId"`
 		}
-		if failed != nil || json.Unmarshal(result, &copied) != nil || !events.SafeID(copied.Session) {
-			msg := "Antigravity could not rewind the conversation."
-			if failed != nil {
-				msg += " " + failed.Message
-			}
-			c.notice(msg, true)
+		_ = json.Unmarshal(result, &opened)
+		if failed == nil && !events.SafeID(opened.Session) {
+			failed = &problem{Message: "It named no session."}
+		}
+		if failed != nil {
+			c.menu.changing = false
+			then(failed)
 			return
 		}
-		c.session = copied.Session
-		c.userMessages = c.userMessages[:idx]
-		chat.Cut(c.to, item)
-		c.to.State(chat.State{Status: chat.StatusIdle})
-		c.notice("Conversation rewound (history only; files were not reverted).", false)
-		if oldSession != "" && oldSession != copied.Session {
-			if c.closedSessions == nil {
-				c.closedSessions = map[string]bool{}
-			}
-			c.closedSessions[oldSession] = true
-			_ = c.call("session/close", map[string]string{"sessionId": oldSession}, func(json.RawMessage, *problem, []byte) {})
+		c.close()
+		old := c.session
+		c.session, c.ready = opened.Session, false
+		c.menu.offered(result)
+		then(nil)
+		if c.closedSessions == nil {
+			c.closedSessions = map[string]bool{}
 		}
+		c.closedSessions[old] = true
+		_ = c.call("session/close", map[string]string{"sessionId": old}, func(json.RawMessage, *problem, []byte) {})
+		// Stored, so that the session is resumed in this conversation and not
+		// the one it left.
+		c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: "resume", Digest: digest([]byte("start " + c.session + c.now().String()))})
+		c.configure(0, given)
 	})
+	c.menu.changing = err == nil
+	return err
 }
 
 // hostSlash carries out one of the host-side Antigravity commands. Caller holds c.mu.
@@ -838,11 +892,30 @@ func (c *Chat) addDir(args string) error {
 	if !info.IsDir() {
 		return errors.New("choose a directory, not a file")
 	}
-	if !slices.Contains(c.extraDirs, abs) {
-		c.extraDirs = append(c.extraDirs, abs)
+	if slices.Contains(c.extraDirs, abs) {
+		c.notice(abs+" is already one of this session's folders.", false)
+		return nil
 	}
-	c.notice("Added directory "+abs+" for Antigravity workspace access.", false)
-	return nil
+	if err := c.undisturbed(); err != nil {
+		return err
+	}
+	if !c.adds {
+		return errors.New("this version of Antigravity cannot add a folder to a running session")
+	}
+	// agy takes folders only as it opens a session, so the conversation goes
+	// on in a copy opened with them, or in a new one while it is still empty.
+	method, dirs := "session/fork", append(slices.Clone(c.extraDirs), abs)
+	if len(c.userMessages) == 0 {
+		method = "session/new"
+	}
+	return c.reopen(method, "", dirs, func(failed *problem) {
+		if failed != nil {
+			c.notice(strings.TrimSpace("Antigravity could not add "+abs+". "+failed.Message), true)
+			return
+		}
+		c.extraDirs = dirs
+		c.notice("Added "+abs+" to this session. If the session is stopped and resumed, add it again.", false)
+	})
 }
 
 func (c *Chat) showCredits() error {
