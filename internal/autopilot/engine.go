@@ -277,10 +277,7 @@ func (e *Engine) transfer(ctx context.Context, session storage.Session, standing
 		if parent.State == storage.TaskCompleted || parent.State == storage.TaskFailed {
 			return nil
 		}
-		// A review is short, and must never end up with the model whose change it checks.
-		if routed, err := e.Store.Routed(ctx, work.Task); err == nil && routed.Role == string(Review) {
-			return nil
-		} else if err != nil && !errors.Is(err, storage.ErrNotFound) {
+		if stays, err := e.checks(ctx, work.Task); err != nil || stays {
 			return err
 		}
 	}
@@ -341,6 +338,17 @@ func (e *Engine) transfer(ctx context.Context, session storage.Session, standing
 		Handoff: done.ID, Work: done.Work, Parked: session.ID, Holder: done.Receiver,
 		Provider: limit.Provider, Account: limit.Account, Group: limit.Group, Key: limit.Key, Reset: limit.Reset,
 	}))
+}
+
+// checks reports whether a task is a review or a security audit. Those are
+// short, and must never end up with the model whose change they check, so they
+// stay with the session they were given to.
+func (e *Engine) checks(ctx context.Context, task string) (bool, error) {
+	routed, err := e.Store.Routed(ctx, task)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
+	return routed.Role == string(Review) || routed.Role == string(Security), err
 }
 
 // stop writes down, once, why Relay stopped and asks instead of acting.

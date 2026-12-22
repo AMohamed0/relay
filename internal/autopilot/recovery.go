@@ -158,7 +158,7 @@ func (e *Engine) recoverOne(
 
 	// Never automatically repeat uncertain external side effects (push/deploy/merge).
 	if inc.UncertainSideEffects {
-		return nil
+		return e.failCheck(ctx, attempt)
 	}
 
 	// Wait if backoff deadline has not elapsed yet.
@@ -183,7 +183,7 @@ func (e *Engine) recoverOne(
 	if !quotaBlocked && inc.Attempts < MaxRecoveryAttempts {
 		if conversation == "" {
 			// Missing saved conversation requires user decision.
-			return nil
+			return e.failCheck(ctx, attempt)
 		}
 		nextAttempt := inc.Attempts + 1
 		nextRetry := now.Add(e.recoveryDelay(nextAttempt))
@@ -222,7 +222,7 @@ func (e *Engine) recoverOne(
 		}
 		// Handoff failed or no eligible provider available -> stop and ask.
 		_ = e.log(ctx, inc.Workspace, "stop", fmt.Sprintf("Stopped automatic recovery for %q after exhausting retries and handoff options; waiting for your decision", worker.Title))
-		return nil
+		return e.failCheck(ctx, attempt)
 	}
 
 	return nil
@@ -232,6 +232,11 @@ func (e *Engine) tryRecoveryHandoff(ctx context.Context, inc storage.Incident, w
 	work, err := e.Store.Work(ctx, worker.ID)
 	if err != nil || work.Holder != worker.ID {
 		return errors.New("work is no longer held by this session")
+	}
+	if stays, err := e.checks(ctx, inc.Task); err != nil {
+		return err
+	} else if stays {
+		return errors.New("a review or an audit is not handed on")
 	}
 	count, err := e.Store.Handoffs(ctx, work.ID)
 	if err != nil || count >= MaxHandoffs {

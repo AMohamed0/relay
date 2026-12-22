@@ -231,8 +231,9 @@ func (e *Engine) readGates(ctx context.Context) error {
 // silence is how long a checker may sit at rest without having reported.
 const silence = time.Minute
 
-// endSilentChecks fails each check whose model ended its turn and never
-// reported, so that the push does not wait for good.
+// endSilentChecks fails each check whose model is out of its turn and never
+// reported, however that turn came to its end, so that the push does not wait
+// for good.
 func (e *Engine) endSilentChecks(ctx context.Context) error {
 	open, err := e.Store.OpenGates(ctx)
 	if err != nil || len(open) == 0 {
@@ -255,7 +256,9 @@ func (e *Engine) endSilentChecks(ctx context.Context) error {
 			continue
 		}
 		program, live := running[attempt.Session]
-		if !live || !atRest(program) || e.now().Sub(time.UnixMilli(program.StatusMS)) < silence {
+		// A provider that is signed out rests in an error.
+		resting := atRest(program) || (program.Status != nil && program.Status.State == "error")
+		if !live || !resting || e.now().Sub(time.UnixMilli(program.StatusMS)) < silence {
 			continue
 		}
 		last, err := e.Store.RecentSessionEvents(ctx, attempt.Session, 1)
@@ -263,13 +266,27 @@ func (e *Engine) endSilentChecks(ctx context.Context) error {
 			problems = append(problems, err)
 			continue
 		}
-		if len(last) == 0 || last[0].Kind != events.TurnEnded {
+		if len(last) == 0 || !slices.Contains([]events.Kind{events.TurnEnded, events.TurnFailed, events.Interrupted}, last[0].Kind) {
 			continue
 		}
 		_, _, err = e.Router.Tasks.Fail(ctx, task.Worker{Session: attempt.Session, Task: check.ID, Attempt: attempt.ID}, "It ended its turn without reporting.")
 		problems = append(problems, err)
 	}
 	return errors.Join(problems...)
+}
+
+// failCheck ends a check before a push whose program stopped and that nothing
+// will finish by itself. Any other task is left as it is, for the person.
+func (e *Engine) failCheck(ctx context.Context, attempt storage.Attempt) error {
+	routed, err := e.Store.Routed(ctx, attempt.Task)
+	if errors.Is(err, storage.ErrNotFound) || (err == nil && routed.GateSession == "") {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, _, err = e.Router.Tasks.Fail(ctx, task.Worker{Session: attempt.Session, Task: attempt.Task, Attempt: attempt.ID}, "Its program stopped before it reported.")
+	return err
 }
 
 func (e *Engine) readGate(ctx context.Context, routed storage.RoutedWork, check storage.Task) error {
