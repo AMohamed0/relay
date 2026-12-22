@@ -28,10 +28,16 @@ const modelsEvery = 6 * time.Hour
 // keeps what it says and tells the window. A tool that cannot be asked keeps
 // the list it gave before, and does not hold up the others.
 func RefreshModels(ctx context.Context, b *Backend, readers map[string]ModelReader) error {
+	return refreshModels(ctx, b, readers, nil)
+}
+
+// refreshModels is RefreshModels for the providers in only, or for every
+// provider when only is nil.
+func refreshModels(ctx context.Context, b *Backend, readers map[string]ModelReader, only map[string]bool) error {
 	var problems []error
 	for _, entry := range catalogue {
 		read, ok := readers[entry.ID]
-		if !ok {
+		if !ok || (only != nil && !only[entry.ID]) {
 			continue
 		}
 		executable, err := b.Launcher.Executable(entry.program)

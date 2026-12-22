@@ -92,6 +92,10 @@ type Backend struct {
 	SettingsChanged func()
 	// OnCoreExit is called when Core reports a terminal finished, removed, or reconnected.
 	OnCoreExit func()
+	// ModelReaders ask a provider's tool for its models again once a new
+	// version of it is installed, since that is when new models appear.
+	// Nil means the list waits for the next regular reading.
+	ModelReaders map[string]ModelReader
 
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.
