@@ -717,6 +717,11 @@ func (t *Tasks) MarkRead(ctx context.Context, id int64) error {
 	return t.Store.MarkRead(ctx, id, time.Now())
 }
 
+// MarkReadBy records that a session read an inbox item itself.
+func (t *Tasks) MarkReadBy(ctx context.Context, session string, id int64) error {
+	return t.Store.MarkReadBy(ctx, session, id, time.Now())
+}
+
 // newID returns a random ID for a task or an attempt.
 func newID() (string, error) {
 	var b [8]byte

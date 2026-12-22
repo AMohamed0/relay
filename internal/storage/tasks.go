@@ -744,6 +744,22 @@ func (s *Store) MarkRead(ctx context.Context, id int64, at time.Time) error {
 	return nil
 }
 
+// MarkReadBy records that a session read an inbox item itself. A result of
+// work it delegated has then reached it, and is not delivered to it again.
+// The person reading an item in the window does not count as that.
+func (s *Store) MarkReadBy(ctx context.Context, session string, id int64, at time.Time) error {
+	if err := s.MarkRead(ctx, id, at); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET parent_delivered_ms = COALESCE(parent_delivered_ms, ?)
+		 WHERE parent = ? AND state = ? AND id = (SELECT task FROM inbox WHERE id = ? AND attempt = tasks.attempt AND kind IN (?, ?))`,
+		at.UnixMilli(), session, string(TaskCompleted), id, string(Result), string(Findings)); err != nil {
+		return fmt.Errorf("storage: inbox item %d: %w", id, err)
+	}
+	return nil
+}
+
 // MarkAllRead records that every unread inbox item was read.
 func (s *Store) MarkAllRead(ctx context.Context, at time.Time) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE inbox SET read_ms = ? WHERE read_ms IS NULL`, at.UnixMilli()); err != nil {

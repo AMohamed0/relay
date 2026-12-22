@@ -197,8 +197,8 @@ func (b *cliMCPBackend) Inbox(ctx context.Context, args mcpserver.InboxArgs) (st
 			state = "read"
 		}
 		fmt.Fprintf(&out, "[#%d %s %s task=%s]\n%s\n\n", r.ID, r.Kind, state, r.Task, r.Text)
-		if args.MarkRead && r.Read.IsZero() {
-			_ = tasks.MarkRead(ctx, r.ID)
+		if args.MarkRead {
+			_ = tasks.MarkReadBy(ctx, b.sessionID, r.ID)
 		}
 	}
 	if args.MarkRead {

@@ -296,6 +296,34 @@ func TestWorkThatMovesUpKeepsItsCriteria(t *testing.T) {
 	}
 }
 
+// Switching Autopilot on starts no turns over reports from before.
+func TestReportsFromBeforeAutopilotAreNotTyped(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	engine := b.engine()
+	main := b.pushing(t, ctx)
+	report := func(text string) {
+		t.Helper()
+		made, err := b.router.Tasks.Delegate(ctx, task.Request{Parent: main.ID, Provider: "codex", Text: "Look at the parser"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.reports(t, ctx, engine, made.ID, storage.Result, text)
+	}
+	report("The old report.")
+	if err := b.store.SetAutopilot(ctx, "w-1", true); err != nil {
+		t.Fatal(err)
+	}
+	settles(t, ctx, engine)
+	report("The new report.")
+	b.shows(t, ctx, main.ID, "The new report.")
+	if screen := b.screen(t, ctx, main.ID); strings.Contains(screen, "The old report.") {
+		t.Errorf("the old report was typed as well:\n%s", screen)
+	}
+}
+
 func TestQuickWorkStartsAtMediumThinking(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

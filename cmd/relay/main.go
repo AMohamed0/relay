@@ -342,7 +342,7 @@ func inbox(ctx context.Context, args []string, stdout io.Writer) error {
 	defer store.Close()
 	tasks := &task.Tasks{Store: store}
 	if marking {
-		if err := tasks.MarkRead(ctx, id); err != nil {
+		if err := tasks.MarkReadBy(ctx, os.Getenv("RELAY_SESSION"), id); err != nil {
 			return err
 		}
 		notify.Send(os.Getenv("RELAY_NOTIFY"), notify.Inbox)

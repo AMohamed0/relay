@@ -10,14 +10,32 @@ import (
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
-// SetAutopilot turns Autopilot on or off for a workspace.
+// SetAutopilot turns Autopilot on or off for a workspace. Reports that came
+// in before it was switched on are old news: they stay in the Inbox, and
+// Autopilot does not deliver them.
 func (s *Store) SetAutopilot(ctx context.Context, workspace string, on bool) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE workspaces SET autopilot = ? WHERE id = ?`, on, workspace)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("storage: set autopilot: %w", err)
+	}
+	defer tx.Rollback()
+	if on {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE tasks SET parent_delivered_ms = ? WHERE workspace = ? AND state = ? AND parent_delivered_ms IS NULL
+			 AND EXISTS (SELECT 1 FROM workspaces WHERE id = tasks.workspace AND NOT autopilot)`,
+			time.Now().UnixMilli(), workspace, string(TaskCompleted)); err != nil {
+			return fmt.Errorf("storage: set autopilot: %w", err)
+		}
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE workspaces SET autopilot = ? WHERE id = ?`, on, workspace)
 	if err != nil {
 		return fmt.Errorf("storage: set autopilot: %w", err)
 	}
 	if changed, err := result.RowsAffected(); err != nil || changed == 0 {
 		return fmt.Errorf("storage: workspace %s: %w", workspace, errors.Join(ErrNotFound, err))
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("storage: set autopilot: %w", err)
 	}
 	return nil
 }
