@@ -40,7 +40,7 @@ func TestSlashUsesOnlyTheCommandsAgyCurrentlyOffers(t *testing.T) {
 		want = append(want, cmd.Name)
 	}
 	same(t, "menu", names, want)
-	if model := told.commands[0]; model.Current != "gemini-4-hydrogen-low" || len(model.Choices) != 20 || model.Choices[0] != (chat.Choice{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon (High)"}) {
+	if model := told.commands[0]; model.Current != "gemini-4-hydrogen" || len(model.Choices) != 8 || model.Choices[0] != (chat.Choice{ID: "gemini-4-neon", Label: "Gemini 4 Neon"}) {
 		t.Fatalf("model choices %+v", model)
 	}
 	for _, name := range []string{"unknown", "goal", "mode"} {
@@ -78,7 +78,7 @@ func TestLiveModelAndEffortUseConfigurationCalls(t *testing.T) {
 			t.Fatalf("accepted an invalid %s", name)
 		}
 	}
-	if err := c.Slash("model", "gemini-4-carbon-high"); err != nil {
+	if err := c.Slash("model", "gemini-4-carbon"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.Slash("effort", "medium"); err == nil {
@@ -90,7 +90,7 @@ func TestLiveModelAndEffortUseConfigurationCalls(t *testing.T) {
 	if len(told.order) != 0 {
 		t.Fatalf("claimed success without an answer: %q", told.shown())
 	}
-	c.read([]byte(`{"id":6,"result":{}}`))
+	c.read([]byte(`{"id":6,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-carbon"},{"id":"thought_level","currentValue":"low"},{"id":"mode","currentValue":"accept-edits"}]}}`))
 	if err := c.Slash("effort", "xhigh"); err == nil {
 		t.Fatal("offered a thinking level the new model lacks")
 	}
@@ -99,7 +99,7 @@ func TestLiveModelAndEffortUseConfigurationCalls(t *testing.T) {
 	}
 	c.read([]byte(`{"id":7,"result":{"configOptions":[{"id":"model","currentValue":"gemini-4-carbon"},{"id":"thought_level","currentValue":"medium"},{"id":"mode","currentValue":"accept-edits"}]}}`))
 	same(t, "requests", written(typed), []string{
-		`{"jsonrpc":"2.0","id":6,"method":"session/set_model","params":{"sessionId":"` + conversation + `","modelId":"gemini-4-carbon-high"}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"session/set_config_option","params":{"sessionId":"` + conversation + `","configId":"model","value":"gemini-4-carbon"}}`,
 		`{"jsonrpc":"2.0","id":7,"method":"session/set_config_option","params":{"sessionId":"` + conversation + `","configId":"thought_level","value":"medium"}}`,
 	})
 	if err := c.Slash("status", ""); err != nil {
@@ -117,7 +117,7 @@ func TestLiveModelAndEffortUseConfigurationCalls(t *testing.T) {
 
 func TestARejectedLiveChangeLeavesTheOldModelInUse(t *testing.T) {
 	c, told, typed := commandSession(t)
-	if err := c.Slash("model", "gemini-4-carbon-medium"); err != nil {
+	if err := c.Slash("model", "gemini-4-carbon"); err != nil {
 		t.Fatal(err)
 	}
 	c.read([]byte(`{"id":6,"error":{"code":-32602,"message":"Unavailable"}}`))
@@ -133,7 +133,7 @@ func TestARejectedLiveChangeLeavesTheOldModelInUse(t *testing.T) {
 	if err := c.Slash("compact", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Slash("model", "gemini-4-carbon-medium"); err == nil {
+	if err := c.Slash("model", "gemini-4-carbon"); err == nil {
 		t.Fatal("changed the model mid-turn")
 	}
 	if !slices.Contains(written(typed), prompt(7, "/compact")) {

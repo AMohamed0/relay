@@ -28,7 +28,7 @@ func TestRoutesTakeTheNewestVersionTheToolLists(t *testing.T) {
 }
 
 func TestASessionOnAnyVersionCountsAsItsFamily(t *testing.T) {
-	for model, want := range map[string]string{"fable": "Fable", "claude-fable-5-2": "Fable", "claude-fable-5-3": "Fable", "gpt-6.4-astra": "Astra", "gemini-4-neon-high": "Neon"} {
+	for model, want := range map[string]string{"fable": "Fable", "claude-fable-5-2": "Fable", "claude-fable-5-3": "Fable", "gpt-6.4-astra": "Astra", "gemini-4-neon-high": "Neon", "gemini-4-neon": "Neon"} {
 		provider := map[string]string{"Fable": "claude", "Astra": "codex", "Neon": "antigravity"}[want]
 		if got := ModelName(storage.Session{Provider: provider, Model: model}); got != want {
 			t.Errorf("ModelName(%s %q) = %q, want %q", provider, model, got, want)

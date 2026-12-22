@@ -14,8 +14,8 @@
 .goalcheck .buttons .link{all:unset;cursor:pointer;border-radius:4px;color:var(--accent);font-size:13px}
 .goalcheck .buttons .link:hover{text-decoration:underline;text-underline-offset:3px}
 .goalcheck .buttons .link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-.homecard .goalline{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
-.homecard .goalline:is(.missing,.unchecked){color:var(--orange)}
+.homerow .goalline{margin:0;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.homerow .goalline:is(.missing,.unchecked){color:var(--orange)}
 .clash .link{all:unset;cursor:pointer;border-radius:4px;color:var(--accent);overflow-wrap:anywhere}
 .clash .link:hover{text-decoration:underline;text-underline-offset:3px}
 .clash .link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}

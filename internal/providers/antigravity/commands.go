@@ -12,6 +12,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 type modelRequest struct {
@@ -27,7 +28,7 @@ type option struct {
 
 type menu struct {
 	commands      []chat.SlashCommand
-	models        []chat.Choice
+	models        []models.Model
 	model, effort string
 	// mode is the mode agy last said it is in, and modes what it offers.
 	mode     string
@@ -96,25 +97,22 @@ func (m *menu) advertise(raw json.RawMessage) {
 	}
 }
 
-// agy offers model IDs including their thinking level, but reports the
-// chosen model and level separately. Only offer combinations it knows.
+// controls are the pickers for the model and for its thinking level. Only
+// the levels the model in use can run at are offered.
 func (m *menu) controls() []chat.SlashCommand {
-	current := m.model
-	var levels []chat.Choice
-	for _, level := range efforts {
-		id := m.model + "-" + level
-		if offered(m.models, id) {
-			levels = append(levels, chat.Choice{ID: level, Label: level})
-			if level == m.effort {
-				current = id
-			}
-		}
-	}
 	var list []chat.SlashCommand
 	if len(m.models) > 0 {
-		list = append(list, chat.SlashCommand{Name: "model", Description: "Switch the model for this session", Choices: m.models, Current: current})
+		choices := make([]chat.Choice, 0, len(m.models))
+		for _, one := range m.models {
+			choices = append(choices, chat.Choice{ID: one.ID, Label: one.Label})
+		}
+		list = append(list, chat.SlashCommand{Name: "model", Description: "Switch the model for this session", Choices: choices, Current: m.model})
 	}
-	if len(levels) > 0 {
+	if known, ok := models.Find(m.models, m.model); ok && len(known.Levels) > 0 {
+		levels := make([]chat.Choice, 0, len(known.Levels))
+		for _, level := range known.Levels {
+			levels = append(levels, chat.Choice{ID: level, Label: level})
+		}
 		list = append(list, chat.SlashCommand{Name: "effort", Description: "Change the thinking level", Choices: levels, Current: m.effort})
 	}
 	return list
@@ -243,35 +241,29 @@ func (c *Chat) slash(name, args string, change events.GoalChange) error {
 // change serializes setting changes. A rejected choice leaves the session
 // usable and is reported to the person, without starting a model turn.
 func (c *Chat) change(name, value string) error {
-	method := "session/set_config_option"
-	var params any = option{c.session, "thought_level", value}
+	config, what := "thought_level", "thinking level"
 	if name == "model" {
-		method, params = "session/set_model", modelRequest{c.session, value}
+		config, what = "model", "model"
 	}
-	err := c.call(method, params, func(result json.RawMessage, failed *problem, _ []byte) {
+	err := c.call("session/set_config_option", option{c.session, config, value}, func(result json.RawMessage, failed *problem, _ []byte) {
 		c.menu.changing = false
 		if failed != nil {
-			c.notice("Antigravity could not change the "+name+". "+failed.Message, true)
+			c.notice("Antigravity could not change the "+what+". "+failed.Message, true)
 			return
 		}
+		// With the model, agy says which level it now runs at: the one before
+		// where the new model has it, and one of its own where it does not.
+		c.menu.configure(result)
+		now := c.menu.effort
 		if name == "model" {
-			// A successful set_model has an empty result.
-			c.menu.model, c.menu.effort = value, ""
-			for _, level := range efforts {
-				if model, ok := strings.CutSuffix(value, "-"+level); ok {
-					c.menu.model, c.menu.effort = model, level
-					break
-				}
-			}
-		} else {
-			c.menu.configure(result)
-			if c.menu.effort != value {
-				c.notice("Antigravity did not confirm the thinking level.", true)
-				return
-			}
+			now = c.menu.model
+		}
+		if now != value {
+			c.notice("Antigravity did not confirm the "+what+".", true)
+			return
 		}
 		c.publish()
-		c.notice("Antigravity set the "+name+" to "+value+".", false)
+		c.notice("Antigravity set the "+what+" to "+value+".", false)
 	})
 	c.menu.changing = err == nil
 	return err

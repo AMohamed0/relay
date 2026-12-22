@@ -12,6 +12,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/autopilot"
 	"github.com/AMohamed0/relay/internal/models"
+	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/session"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
@@ -443,6 +444,10 @@ func (b *Backend) modelLabel(ctx context.Context, provider, model string) string
 		if wanted == "" {
 			// The tool's default, which it named when it listed its models.
 			wanted = list.Default
+		}
+		if provider == antigravity.Provider {
+			wanted, _ = antigravity.Split(wanted)
+			list.Models = antigravity.Offered(list.Models)
 		}
 		if m, ok := models.Find(list.Models, wanted); ok && m.Label != "" {
 			return m.Label

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,47 @@ func ParseModels(output []byte, read time.Time) models.List {
 	}
 	models.MarkOlder(list.Models)
 	return list
+}
+
+// Split parts a model ID that names its thinking level, such as
+// gemini-4-neon-high, into the model and the level. agy takes the model by
+// itself too, and the level apart from it. An ID without a level is returned
+// as it is.
+func Split(id string) (model, level string) {
+	for _, level := range efforts {
+		if model, ok := strings.CutSuffix(id, "-"+level); ok && model != "" {
+			return model, level
+		}
+	}
+	return id, ""
+}
+
+// Offered folds agy's list, which has an entry for each level of a model,
+// into one entry for each model with the levels it can run at.
+func Offered(listed []models.Model) []models.Model {
+	var out []models.Model
+	at := map[string]int{}
+	for _, m := range listed {
+		id, level := Split(m.ID)
+		i, ok := at[id]
+		if !ok {
+			label := m.Label
+			// The name says the level too: "Gemini Neon (High)".
+			if name, said, ok := strings.Cut(label, " ("); ok && strings.EqualFold(said, level+")") {
+				label = name
+			}
+			i, at[id] = len(out), len(out)
+			out = append(out, models.Model{ID: id, Label: label, Exact: id, Description: m.Description, Levels: []string{}})
+		}
+		if level != "" {
+			out[i].Levels = append(out[i].Levels, level)
+		}
+	}
+	for _, m := range out {
+		slices.SortFunc(m.Levels, func(a, b string) int { return slices.Index(efforts, a) - slices.Index(efforts, b) })
+	}
+	models.MarkOlder(out)
+	return out
 }
 
 // model is one of agy's models by its ID and its own name for it.

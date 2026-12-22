@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/crash"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -1010,8 +1012,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("a dismissed report is still pending")
 	}
 	p.until("the same sessions after reopening", `smoke.text(".session b").join() === "review the change,tidy the plan"`)
-	p.until("what happened since the person left", `document.querySelector(".crumb b").textContent === "Home" && document.querySelector("h1").textContent === "2 need you" && smoke.text(".newsrow b").sort().join() === "review the change,tidy the plan"`)
-	p.until("the changed file named", `[...document.querySelectorAll(".newsrow")].some((row) => row.querySelector("b").textContent === "tidy the plan" && row.querySelector(".changed").textContent === "plan.mdshared")`)
+	p.until("what happened since the person left", `document.querySelector(".crumb b").textContent === "Home" && document.querySelector("h1").textContent === "2 need you" && [...document.querySelectorAll(".homerow")].filter((row) => row.querySelector(".fresh")).map((row) => row.querySelector("h3 button").textContent).sort().join() === "review the change,tidy the plan"`)
+	p.until("the changed file named", `[...document.querySelectorAll(".homerow")].some((row) => row.querySelector("h3 button").textContent === "tidy the plan" && row.querySelector(".fresh").textContent === "New · 1 file" && row.querySelector(".fresh").title.endsWith("plan.md"))`)
 	p.do(`smoke.click("Back to workspace")`)
 	p.until("the session it was on", `document.querySelector(".crumb b").textContent === "tidy the plan" && document.querySelector(".pane .chat")`)
 	// That screen opened before this test could stand in for the hidden
@@ -1042,11 +1044,11 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	// Home shows what each session asks, and an answer given there reaches the
 	// provider that asked and no other.
 	p.do(`document.querySelector(".rail nav button").click()`)
-	card := `[...document.querySelectorAll(".homecard.asks")].find((one) => one.querySelector("h3").textContent === "tidy the plan")`
-	p.until("both approvals on Home", `document.querySelectorAll('.homecard.asks .ask button[data-option="allow"]:enabled').length === 2 && `+card)
+	card := `[...document.querySelectorAll(".homerow.asks")].find((one) => one.querySelector("h3 button").textContent === "tidy the plan")`
+	p.until("both approvals on Home", `document.querySelectorAll('.homerow.asks button[data-option="allow"]:enabled').length === 2 && `+card)
 	p.do(card + `.querySelector('button[data-option="allow"]').click()`)
-	p.until("only the other one still waiting", `document.querySelector("h1").textContent === "1 needs you, 1 at rest" && smoke.text(".homecard.asks h3").join() === "review the change"`)
-	p.do(`[...document.querySelectorAll(".homecard h3 button")].find((b) => b.textContent === "tidy the plan").click()`)
+	p.until("only the other one still waiting", `document.querySelector("h1").textContent === "1 needs you" && smoke.text(".home .sum")[0].startsWith("1 at rest") && smoke.text(".homerow.asks h3 button").join() === "review the change"`)
+	p.do(`[...document.querySelectorAll(".homerow h3 button")].find((b) => b.textContent === "tidy the plan").click()`)
 	p.until("the answered session, at work on its message", `document.querySelector(".crumb b").textContent === "tidy the plan" && smoke.screen().includes("Allowed") && smoke.screen().includes("heard tidy the plan")`)
 
 	// A workspace with sessions cannot be removed: the form says to end them first.
@@ -1664,6 +1666,18 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
+	// What Claude Code said it offers, which names no thinking levels.
+	seeded, err := storage.Open(ctx, filepath.Join(support, "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = errors.Join(seeded.SetModels(ctx, models.List{Provider: "claude", Default: "claude-opus-5-5", Models: []models.Model{
+		{ID: "claude-opus-5-5", Label: "Opus 5.5", Exact: "claude-opus-5-5"},
+		{ID: "claude-fable-5-2", Label: "Fable 5.2", Exact: "claude-fable-5-2"},
+	}}), seeded.Close())
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
 		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
@@ -1679,6 +1693,14 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in recovery"`)
 	p.trust()
+	// A model picked by name keeps the thinking levels, and the level picked stays with it.
+	levels := `[...smoke.field("Effort for Claude Code").options].map((o) => o.value).join()`
+	p.until("the levels of the default model", levels+`.includes("low,medium,high")`)
+	offered := p.read(levels)
+	p.do(`smoke.fill("Effort for Claude Code", "high"); smoke.fill("Model for Claude Code", "claude-fable-5-2")`)
+	p.until("the same levels for a model picked by name", `smoke.field("Model for Claude Code").value === "claude-fable-5-2" && smoke.field("Effort for Claude Code").value === "high" && `+levels+` === `+offered)
+	p.do(`smoke.fill("Effort for Claude Code", ""); smoke.fill("Model for Claude Code", "")`)
+	p.until("the default model again", `smoke.field("Model for Claude Code").value === ""`)
 	// The change made above is in the checkout, so the session works there. The form offers a folder of
 	// its own, already ticked, once Git has said this is a repository.
 	p.until("the choice of folder", `document.querySelector(".ownfolder input")?.checked`)

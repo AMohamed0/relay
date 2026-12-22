@@ -38,7 +38,7 @@ func recalled(t *testing.T) (*Chat, *cutRecord, func() []string) {
 }
 
 const (
-	setModel = `{"jsonrpc":"2.0","id":%d,"method":"session/set_model","params":{"sessionId":"%s","modelId":"gemini-4-hydrogen-low"}}`
+	setModel = `{"jsonrpc":"2.0","id":%d,"method":"session/set_model","params":{"sessionId":"%s","modelId":"gemini-4-hydrogen"}}`
 	setLevel = `{"jsonrpc":"2.0","id":%d,"method":"session/set_config_option","params":{"sessionId":"%s","configId":"thought_level","value":"low"}}`
 	setMode  = `{"jsonrpc":"2.0","id":%d,"method":"session/set_config_option","params":{"sessionId":"%s","configId":"mode","value":"%s"}}`
 	closing  = `{"jsonrpc":"2.0","id":%d,"method":"session/close","params":{"sessionId":"%s"}}`
