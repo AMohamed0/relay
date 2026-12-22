@@ -16,6 +16,7 @@ import { Pane } from "./Pane";
 import type { Conversation } from "./conversation";
 import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
+import { Facts, Strip } from "./Focus";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, ResumeDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
 import { home, pages } from "./pages";
 import type { Page } from "./pages";
@@ -199,10 +200,11 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const session = page ? null : activeSession(s);
   const workspace = s.workspaces.find((w) => w.id === s.workspace);
   const place = placeOf(s, s.workspace);
+  const shown = s.focus ? s.panel : s.inspector;
   const peers = session != null && sessionsIn(s, session.workspace).length > 1;
   return (
     <header className="toolbar">
-      {!s.rail && (
+      {!s.rail && !s.focus && (
         <>
           <span className="lights" aria-hidden="true" />
           <Mini icon="panel" label="Show sidebar" onClick={() => actions.rail(true)} />
@@ -214,6 +216,7 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
         <Icon name="right" />
         <b>{page ? page.label : session ? session.title : workspace ? "New session" : "Welcome"}</b>
       </div>
+      {session && s.focus && !s.panel && !place.split && <Facts key={session.id} s={s} session={session} />}
       <span className="gap" />
       {page && (
         <button type="button" className="line" onClick={() => actions.show("workspace")}>
@@ -233,9 +236,10 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
             </>
           )}
           {peers && <Mini icon="split" label={place.split ? "Close split" : "Split view"} on={place.split} onClick={actions.split} />}
-          <Mini icon="inspector" label="Toggle inspector" on={s.inspector && !place.split} onClick={() => actions.inspector()} />
+          <Mini icon="inspector" label="Toggle inspector" on={shown && !place.split} onClick={() => actions.inspector()} />
         </>
       )}
+      <Mini icon="focus" label={s.focus ? "Leave Focus" : "Focus view"} on={s.focus} onClick={actions.focus} />
     </header>
   );
 }
@@ -339,7 +343,7 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       ) : (
         panes
       )}
-      {s.inspector && !peer && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
+      {(s.focus ? s.panel : s.inspector) && !peer && <Inspector key={session.id} s={s} session={session} conversation={conversation} open={open} />}
     </>
   );
 }
@@ -406,6 +410,9 @@ export function App() {
         case "toggle-inspector":
           actions.inspector();
           break;
+        case "toggle-focus":
+          actions.focus();
+          break;
         case "find":
           window.dispatchEvent(new Event("relay:find"));
           break;
@@ -430,8 +437,8 @@ export function App() {
 
   return (
     <>
-      {s.rail && <Sidebar s={s} open={setDialog} />}
-      <div className="surface">
+      {s.focus ? <Strip s={s} open={setDialog} /> : s.rail && <Sidebar s={s} open={setDialog} />}
+      <div className={s.focus ? "surface focused" : "surface"}>
         <Toolbar s={s} open={setDialog} />
         <CrashBanner />
         <div className="workspace">

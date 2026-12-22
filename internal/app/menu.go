@@ -43,6 +43,7 @@ func appMenu(app *application.App) *application.Menu {
 
 	view := menu.AddSubmenu("View")
 	view.Add("Toggle Inspector").SetAccelerator("cmd+i").OnClick(command("toggle-inspector"))
+	view.Add("Focus View").SetAccelerator("cmd+shift+f").OnClick(command("toggle-focus"))
 	view.Add("Find in Session").SetAccelerator("cmd+f").OnClick(command("find"))
 	view.AddSeparator()
 	view.Add("Previous Session").SetAccelerator("cmd+[").OnClick(command("previous-session"))

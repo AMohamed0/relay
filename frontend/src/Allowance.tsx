@@ -32,6 +32,15 @@ export function Wins({ limits }: { limits: Limit[] }) {
   );
 }
 
+// inCharge is the allowance a session's model runs on. It is nothing when the provider meters its
+// model groups apart and Relay does not know which one the model belongs to.
+export function inCharge(s: State, session: Session): Standing | undefined {
+  const mine = s.usage.filter((one) => one.provider === session.provider);
+  // The limits kept for the session's own model group count with the ones
+  // for every model. A model with no group of its own has only those.
+  return mine.find((one) => one.group === session.group) ?? mine.find((one) => one.group === "") ?? (mine.length === 1 ? mine[0] : undefined);
+}
+
 export function Allowance({ s, session }: { s: State; session: Session }) {
   const mine = s.usage.filter((one) => one.provider === session.provider);
   if (mine.length === 0) return null;
@@ -40,10 +49,8 @@ export function Allowance({ s, session }: { s: State; session: Session }) {
       Details <Icon name="right" />
     </button>
   );
-  // The limits kept for the session's own model group count with the ones
-  // for every model. A model with no group of its own has only those.
-  const own = mine.find((one) => one.group === session.group) ?? mine.find((one) => one.group === "");
-  if (mine.length > 1 && !own) {
+  const one = inCharge(s, session);
+  if (!one) {
     // Relay knows the session's provider but not which model group its model
     // belongs to, so no single limit can be named as the one in charge.
     return (
@@ -69,7 +76,6 @@ export function Allowance({ s, session }: { s: State; session: Session }) {
       </section>
     );
   }
-  const one = own ?? mine[0];
   return (
     <section className={"card stat quota" + (one.tone ? " " + one.tone : "")}>
       <div className="between">
