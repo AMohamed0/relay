@@ -242,7 +242,11 @@ func (e *Engine) tryRecoveryHandoff(ctx context.Context, inc storage.Incident, w
 	if err != nil || count >= MaxHandoffs {
 		return errors.New("handoff limit reached")
 	}
-	next, err := PickAmong(Feature, standings, worker.Provider, e.Router.Tasks.Launcher.Installed)
+	// The tool whose program kept stopping would most likely stop again.
+	installed := e.Router.Tasks.Launcher.Installed
+	next, err := PickAmong(Feature, standings, "", func(provider string) bool {
+		return provider != worker.Provider && (installed == nil || installed(provider))
+	})
 	if err != nil {
 		return err
 	}

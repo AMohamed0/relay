@@ -218,6 +218,40 @@ func TestRecoveryBlocksOnUncertainSideEffectsAndQuotaHandoff(t *testing.T) {
 	}
 }
 
+// The one handoff after the last restart goes to another tool, also when the
+// one that keeps stopping is first on the list.
+func TestWorkThatKeepsStoppingGoesToAnotherTool(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, _ := reviewing(t, ctx)
+	clock := now
+	engine := b.clocked(&clock)
+	made, model, err := b.router.Delegate(ctx, "planner", Feature, "Restore sessions", "", "")
+	if err != nil || model.Provider != "antigravity" {
+		t.Fatalf("the feature went to %s, %v; want Neon", model.Name, err)
+	}
+	first := b.worker(t, ctx, made.ID).Session
+	if _, err := b.store.Record(ctx, first, events.Event{Kind: events.SessionStarted, Provider: "antigravity", Session: "conv-1", Digest: "s-1"}, clock); err != nil {
+		t.Fatal(err)
+	}
+	b.atRest(t, ctx, first)
+	for range MaxRecoveryAttempts + 1 {
+		killAndWait(t, ctx, b.client, first)
+		if _, err := b.router.Tasks.ReconcileExits(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clock = clock.Add(5 * time.Minute)
+		if err := engine.Settle(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := b.store.Session(ctx, b.worker(t, ctx, made.ID).Session)
+	if err != nil || after.ID == first || after.Provider == "antigravity" {
+		t.Errorf("the work is with %s on %s, %v; want another tool. The log: %q", after.ID, after.Provider, err, b.steps(t, ctx))
+	}
+}
+
 func TestPRAutopilotDuplicateStaleHostileAndBoundedRounds(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
