@@ -10,6 +10,8 @@ import { actions, activeSession, placeOf, sessionsIn, useRelay } from "./state";
 import type { Session, State, Workspace as Folder } from "./state";
 import { StatusMark, since, stateOf, states, useNow } from "./status";
 import { AboutDialog, SettingsDialog } from "./Settings";
+import { ThemeMenu } from "./Appearance";
+import { colorsOf, dress } from "./look";
 import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
 import { Pane } from "./Pane";
@@ -124,7 +126,6 @@ function PageLink({ s, page }: { s: State; page: Page }) {
 
 function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const now = useNow();
-  const paper = s.theme === "paper";
   return (
     <aside className="rail" aria-label="Sessions">
       <div className="wordmark">
@@ -184,11 +185,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
       </button>
       <div className="gap" />
       <div className="railfoot">
-        <button type="button" className="appearance" aria-label="Switch theme" title="Switch theme" onClick={actions.theme}>
-          <Icon name={paper ? "sun" : "moon"} />
-          {paper ? "Paper" : "Midnight"}
-          <Icon name="switch" />
-        </button>
+        <ThemeMenu s={s} settings={() => open({ kind: "settings" })} />
         <Mini icon="settings" label="Settings" onClick={() => open({ kind: "settings" })} />
         <Mini icon="pulse" label="Session status and motion" onClick={() => open({ kind: "status" })} />
       </div>
@@ -380,9 +377,13 @@ export function App() {
   // They are set before any other effect runs: a session's screen reads its colours from the page
   // when the theme changes, and must find the new ones there.
   useLayoutEffect(() => {
-    document.body.classList.toggle("light", s.theme === "paper");
+    dress(s);
     document.documentElement.classList.toggle("still", s.still);
-  }, [s.theme, s.still]);
+  }, [s.theme, s.themes, s.wallpaper, s.own, s.show, s.cards, s.still]);
+  const day = colorsOf(s).light;
+  useEffect(() => {
+    void actions.wallpaper(day);
+  }, [s.wallpaper, s.own, s.still, day]);
 
   // The window's menu owns the shortcuts and sends each choice here as a command.
   useEffect(() => {

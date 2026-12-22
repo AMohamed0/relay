@@ -10,6 +10,7 @@ import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
 import { acceptedTypes, useDraft } from "./Draft";
 import { useVoice } from "./Voice";
+import { useGoalTick } from "./Goal";
 import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
 import { actions, message } from "./state";
@@ -209,8 +210,10 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     if (modes.some((m) => m.id === "plan")) commands.push({ name: "plan", description: "Start in plan mode", run: () => chooseMode("plan") });
   }
 
+  const goalTick = useGoalTick({ s, provider: provider?.id ?? "", text: prompt, offered: !comparing });
+
   function first(name: string, args: string) {
-    return start("/" + name, { name, args });
+    return start("/" + name, { name, args, check: name === "goal" && goalTick.on });
   }
 
   const slash = useSlash({ field, provider: provider?.name ?? "", text: prompt, setText: draft.setText, whole: draft.whole, problem: setProblem, disabled: !provider || busy,
@@ -365,6 +368,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             </div>
           </div>
           {slash.hint && <small className="argument">{slash.hint}</small>}
+          {goalTick.box}
           {problem && (
             <p className="problem" role="alert">
               {problem}

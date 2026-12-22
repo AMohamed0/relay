@@ -23,7 +23,7 @@ export function generalCommands(open: (dialog: Dialog) => void): Action[] {
     { name: "search", description: "Find a session by name", run: () => open({ kind: "search" }) },
     { name: "resume", description: "Choose a session to return to", run: () => open({ kind: "search" }) },
     { name: "usage", description: "Show provider limits", run: () => actions.show("usage") },
-    { name: "theme", description: "Switch between Paper and Midnight", run: () => actions.theme() },
+    { name: "theme", description: "Choose a theme or wallpaper", run: () => open({ kind: "settings" }) },
     { name: "workspace", description: "Open or create a workspace", run: () => open({ kind: "workspace" }) },
   ];
 }

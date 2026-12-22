@@ -147,7 +147,7 @@ kbd{font:11px var(--code);margin-left:auto;color:var(--dim)}
 /* Window */
 .surface{background:var(--base);border:1px solid var(--line);border-radius:14px;overflow:hidden;flex:1;min-width:0;margin:10px 10px 10px 0;display:flex;flex-direction:column;position:relative}
 .surface:first-child{margin-left:10px}
-body:not(.light) .surface:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.055;background:linear-gradient(104deg,transparent 30%,#b9c4ff 46%,transparent 60%);mask-image:linear-gradient(180deg,#000,transparent 70%)}
+body:not(.light) .surface:before{content:"";position:absolute;inset:0;pointer-events:none;opacity:.055;background:linear-gradient(104deg,transparent 30%,var(--accent) 46%,transparent 60%);mask-image:linear-gradient(180deg,#000,transparent 70%)}
 .toolbar{height:50px;padding:0 14px 0 18px;border-bottom:1px solid var(--line);gap:8px;flex:none;position:relative}
 .crumb{font-size:13px;gap:8px;color:var(--muted);min-width:0}
 .crumb span{max-width:14vw}.crumb .icon{width:15px;height:15px}.crumb .icon:nth-of-type(n+2){width:13px}

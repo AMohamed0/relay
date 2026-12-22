@@ -27,7 +27,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-019 | `/thinking [on, off]` | Streams the full thinking and keeps it expanded (`showThinking`). | Host-side display toggle over `agent_thought_chunk`. | missing | |
 | AG-CMD-020 | `/permissions` | Interactive allow, ask and deny rules editor. | Edit `permissions` in `~/.gemini/antigravity-cli/settings.json`, which ACP honours. | done | Reads and edits allow/ask/deny rules in ~/.gemini/antigravity-cli/settings.json with an interactive card. |
 | AG-CMD-021 | `/config` (`/settings`) | Settings Editor overlay for every settings.json key. | Read and write settings.json; mode and model through ACP. | missing | Relay's `/settings` opens Relay's own settings. |
-| AG-CMD-022 | `/theme [scheme]` | Colour scheme picker with live preview. | Host theme. | partial | Relay's `/theme` toggles its own Paper and Midnight themes; no scheme list or preview. |
+| AG-CMD-022 | `/theme [scheme]` | Colour scheme picker with live preview. | Host theme. | partial | Relay's `/theme` opens its own list of themes in Settings, which shows each at once; it takes no scheme name. |
 | AG-CMD-023 | `/statusline [on, off, cmd]` | Turns the status line on or off, or sets a script. | Host builds the status line from ACP state (see Around the box). | missing | |
 | AG-CMD-024 | `/title [on, off]` | Live terminal window titles. | `session_info_update.title` carries the title. | missing | Relay ignores `session_info_update`. |
 | AG-CMD-025 | `/keybindings` | Opens keybindings.json in the editor. | Host key settings. | missing | |

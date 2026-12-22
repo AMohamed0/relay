@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,6 +182,11 @@ func TestAPagesAnswersReachOnlyTheSessionsOwnServerAndOnce(t *testing.T) {
 	r, _, temporary, serving := reviewer(t, ctx)
 	var took []string
 	handler := http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, reviewPage)
+			return
+		}
 		body, _ := io.ReadAll(q.Body)
 		took = append(took, q.Method+" "+q.URL.Path+" "+q.Header.Get("Content-Type")+" "+q.Header.Get("Origin")+" "+string(body))
 		if q.URL.Path == "/away" {
@@ -195,31 +201,36 @@ func TestAPagesAnswersReachOnlyTheSessionsOwnServerAndOnce(t *testing.T) {
 	defer other.Close()
 	serving[portOf(t, own.URL)], serving[portOf(t, other.URL)] = "one", "another"
 
-	said, err := r.Submit(ctx, "one", own.URL+"/plan", "/submit", "application/json", `{"a":1}`)
+	defer own.Close()
+	opened, err := r.Open(ctx, "one", own.URL+"/plan")
+	if err != nil || opened.HTML == "" {
+		t.Fatal(err)
+	}
+	said, err := r.Submit(ctx, "one", opened.Address, "/submit", "application/json", `{"a":1}`)
 	if want := (Reply{Delivered: true, Status: 201, Type: "application/json", Body: `{"ok":true}`}); err != nil || said != want {
 		t.Errorf("Submit = %+v, %v", said, err)
 	}
-	// A page that is a file may still name its server in full.
-	if said, err := r.Submit(ctx, "one", filepath.Join(temporary, "plan.html"), own.URL+"/submit", "", "b"); err != nil || !said.Delivered {
+	// A file cannot post even when it names the server in full.
+	if said, err := r.Submit(ctx, "one", filepath.Join(temporary, "plan.html"), own.URL+"/submit", "", "b"); err != nil || said.Delivered {
 		t.Errorf("from a file: %+v, %v", said, err)
 	}
-	if said, err := r.Submit(ctx, "one", own.URL, "/away", "", "c"); err != nil || said.Status != http.StatusTemporaryRedirect {
+	if said, err := r.Submit(ctx, "one", opened.Address, "/away", "", "c"); err != nil || said.Status != http.StatusTemporaryRedirect {
 		t.Errorf("sent on elsewhere: %+v, %v", said, err)
 	}
-	want := []string{`POST /submit application/json ` + own.URL + ` {"a":1}`, "POST /submit   b", "POST /away  " + own.URL + " c"}
+	want := []string{`POST /submit application/json ` + own.URL + ` {"a":1}`, "POST /away  " + own.URL + " c"}
 	if strings.Join(took, "\n") != strings.Join(want, "\n") {
 		t.Errorf("the server took %q, want %q", took, want)
 	}
 	// Nothing leaves this Mac.
-	if _, err := r.Submit(ctx, "one", own.URL, "https://example.com/submit", "", "d"); err == nil {
+	if _, err := r.Submit(ctx, "one", opened.Address, "https://example.com/submit", "", "d"); err == nil {
 		t.Error("answers were sent out of this Mac")
 	}
-	if _, err := r.Submit(ctx, "one", own.URL, "/submit", "", strings.Repeat("e", maxAnswer+1)); err == nil {
+	if _, err := r.Submit(ctx, "one", opened.Address, "/submit", "", strings.Repeat("e", maxAnswer+1)); err == nil {
 		t.Error("answers of any size were sent")
 	}
 	// With no server of its own, the window has to send them as a message.
 	own.Close()
-	for _, at := range [][2]string{{own.URL, "/submit"}, {other.URL, "/submit"}, {filepath.Join(temporary, "plan.html"), "/submit"}} {
+	for _, at := range [][2]string{{opened.Address, "/submit"}, {other.URL, "/submit"}, {filepath.Join(temporary, "plan.html"), "/submit"}} {
 		if said, err := r.Submit(ctx, "one", at[0], at[1], "", "f"); err != nil || said.Delivered {
 			t.Errorf("Submit from %q = %+v, %v; want nothing delivered", at[0], said, err)
 		}
@@ -242,5 +253,61 @@ func TestTheNearestProgramThatNamesASessionDecides(t *testing.T) {
 		if found, err := sessionAmong(pid, look); err == nil {
 			t.Errorf("program %d belongs to %q", pid, found)
 		}
+	}
+}
+
+func TestReviewSubmissionsStayOnTheOpenedOrigin(t *testing.T) {
+	ctx := context.Background()
+	r, folder, _, serving := reviewer(t, ctx)
+	var calls atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		calls.Add(1)
+		_, _ = io.WriteString(w, "private response")
+	}))
+	defer other.Close()
+	own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.Method == http.MethodGet {
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, reviewPage)
+			return
+		}
+		if q.URL.Path == "/redirect" {
+			http.Redirect(w, q, other.URL+"/receive", http.StatusTemporaryRedirect)
+			return
+		}
+		calls.Add(1)
+	}))
+	defer own.Close()
+	serving[portOf(t, own.URL)], serving[portOf(t, other.URL)] = "one", "one"
+	opened, err := r.Open(ctx, "one", own.URL+"/plan")
+	if err != nil || opened.HTML == "" {
+		t.Fatal(err)
+	}
+	for _, target := range []string{other.URL + "/receive", strings.TrimPrefix(other.URL, "http:") + "/receive", strings.Replace(own.URL, "127.0.0.1", "localhost", 1), strings.Replace(own.URL, "http:", "https:", 1)} {
+		if reply, err := r.Submit(ctx, "one", opened.Address, target, "", "answer"); err == nil || reply != (Reply{}) {
+			t.Errorf("cross-origin target %s returned %+v, %v", target, reply, err)
+		}
+	}
+	if reply, _ := r.Submit(ctx, "one", other.URL, "/receive", "", "answer"); reply != (Reply{}) {
+		t.Errorf("unopened address returned %+v", reply)
+	}
+	if reply, err := r.Submit(ctx, "one", opened.Address, "/redirect", "", "answer"); err != nil || reply.Status != http.StatusTemporaryRedirect {
+		t.Errorf("redirect: %+v, %v", reply, err)
+	}
+	path := filepath.Join(folder, "plan.html")
+	if err := os.WriteFile(path, []byte(reviewPage), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file, err := r.Open(ctx, "one", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{file.Address, opened.Address} {
+		if reply, err := r.Submit(ctx, "one", base, own.URL+"/receive", "", "answer"); err != nil || reply != (Reply{}) {
+			t.Errorf("after file open: %+v, %v", reply, err)
+		}
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("received %d unauthorized requests", n)
 	}
 }

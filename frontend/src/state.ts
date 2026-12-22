@@ -1,17 +1,20 @@
 // What the window knows and what it remembers about how the person left it.
 //
 // Sessions and workspaces come from Go and are never invented here. The
-// layout (theme, open panels, the session picked in each workspace) is kept
+// layout (theme, wallpaper, open panels, the session picked in each workspace) is kept
 // in this browser's storage so the window reopens as it was closed.
 import { useEffect, useSyncExternalStore } from "react";
 import { Browser, Events } from "@wailsio/runtime";
 import { RelayChatEnded, RelayChatUpdated, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
-import { Autopilot, Chats, Handoffs, Providers, Repositories, Reviews, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Appearance, Autopilot, Chats, Handoffs, Providers, Repositories, Reviews, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 import { arrive, caughtUp, watch } from "./away";
 import { Conversation } from "./conversation";
 import { needsYou, stateOf } from "./status";
 import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Recap, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Kind } from "../bindings/github.com/AMohamed0/relay/internal/wallpaper";
+import { plainLook, rememberedLook } from "./look";
+import type { Look } from "./look";
 
 export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace };
 
@@ -35,8 +38,7 @@ export type Review = { address: string; title: string; html: string; shown: bool
 
 type Place = { active: string | null; split: boolean };
 
-type Layout = {
-  theme: "midnight" | "paper";
+type Layout = Look & {
   rail: boolean;
   inspector: boolean;
   // focus gives the window to one conversation, with the sidebar and the inspector as an icon strip
@@ -71,6 +73,8 @@ export type State = Layout & {
   // folders holds what Git says about each session's own worktree, by session ID,
   // compared with the commit the worktree started from. Null means it could not be read.
   folders: Record<string, Repository | null>;
+  // settled lists the clashes between two sessions' files that the person dealt with (Clash.tsx).
+  settled: string[];
   // vscode says whether VS Code is installed, so folders and files can be opened in it.
   vscode: boolean;
   // inbox holds every report from a delegation, newest first.
@@ -102,7 +106,7 @@ export type State = Layout & {
 const key = "relay.layout.v1";
 
 const defaults: Layout = {
-  theme: "midnight",
+  ...plainLook,
   rail: true,
   inspector: true,
   focus: false,
@@ -121,7 +125,7 @@ function remembered(): Layout {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) return defaults;
     const saved = raw as Partial<Layout>;
     return {
-      theme: saved.theme === "paper" || saved.theme === "midnight" ? saved.theme : defaults.theme,
+      ...rememberedLook(saved),
       rail: typeof saved.rail === "boolean" ? saved.rail : defaults.rail,
       inspector: typeof saved.inspector === "boolean" ? saved.inspector : defaults.inspector,
       focus: typeof saved.focus === "boolean" ? saved.focus : defaults.focus,
@@ -138,15 +142,15 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, settled: [], vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
 function set(change: Partial<State>) {
   state = { ...state, ...change };
-  const { theme, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes } = state;
+  const { theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes } = state;
   try {
-    localStorage.setItem(key, JSON.stringify({ theme, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes }));
+    localStorage.setItem(key, JSON.stringify({ theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes }));
   } catch {
     // Storage failures must never stop the window from updating.
   }
@@ -275,7 +279,10 @@ function recapSoon() {
 // that is not news to them, so the list does not grow.
 function returned(sinceMs: number) {
   const sessions = state.sessions.filter((one) => !one.ended && !one.archived && one.changedMs > sinceMs).map((one) => one.id);
-  if (sessions.length === 0) return;
+  if (sessions.length === 0) {
+    caughtUp();
+    return;
+  }
   set({ away: { sinceMs, sessions, seen: false } });
 }
 
@@ -398,8 +405,8 @@ export async function load() {
 
 // A first slash command belongs to the window, never to the terminal paste
 // path for ordinary prompts. The session's message box claims it once, after
-// the host advertises it.
-export type FirstCommand = { name: string; args: string };
+// the host advertises it. check means another model checks the goal it sets.
+export type FirstCommand = { name: string; args: string; check?: boolean };
 export const firstCommands = new Map<string, FirstCommand>();
 
 // begin sends a new session's first message, one with attachments or a long text, as soon as its
@@ -464,6 +471,10 @@ export const actions = {
   },
   refreshFolder,
   freshen,
+  // settle takes a clash between two sessions' files off both of them, until another file joins it.
+  settle(clash: string) {
+    if (!state.settled.includes(clash)) set({ settled: [...state.settled, clash] });
+  },
   // show switches the middle of the window to a page, or back to the workspace.
   show(screen: string) {
     set({ screen });
@@ -482,8 +493,19 @@ export const actions = {
     set({ screen: "workspace" });
     if (state.workspace) place(state.workspace, { active: null, split: false });
   },
-  theme() {
-    set({ theme: state.theme === "midnight" ? "paper" : "midnight" });
+  // look changes the theme or the wallpaper.
+  look(change: Partial<Look>) {
+    set(change);
+  },
+  // wallpaper has the window put the wallpaper behind the page. A file that is gone gives way to Ridges.
+  async wallpaper(day: boolean) {
+    const { wallpaper, own, still } = state;
+    const yours = wallpaper === "own" ? own : null;
+    try {
+      await Appearance.ShowWallpaper({ kind: (yours?.kind ?? wallpaper) as Kind, file: yours?.file ?? "", day, still });
+    } catch {
+      if (yours && state.own === yours) set({ wallpaper: "ridges", own: null });
+    }
   },
   rail(open?: boolean) {
     set({ rail: typeof open === "boolean" ? open : !state.rail });
@@ -627,6 +649,10 @@ export const actions = {
     merge(started);
     if (draft) void begin(started.id, draft);
     arrive(started);
+  },
+  // dropGoalCheck asks for no check of a session's goal after all, or takes its outcome off the screen.
+  async dropGoalCheck(session: string) {
+    merge(await Sessions.DropGoalCheck(session));
   },
   // compare gives one task to two models, each in a folder of its own, and shows both side by side.
   async compare(request: { workspace: string; provider: string; mode: string; model: string; effort: string; prompt: string }, other: CompareSide) {

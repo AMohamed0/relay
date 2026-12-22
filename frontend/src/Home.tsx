@@ -11,6 +11,7 @@ import type { Ask, Item, Option } from "./conversation";
 import { Agent, Icon } from "./icons";
 import { actions, message, news } from "./state";
 import type { Session, State } from "./state";
+import { GoalLine } from "./Goal";
 import { needsYou, since, stateOf, useNow } from "./status";
 import type { StateKey } from "./status";
 import { useView } from "./view";
@@ -21,7 +22,7 @@ import "./home.css";
 // How many sessions at rest are listed before the rest is asked for.
 const SHOWN = 6;
 
-const working: StateKey[] = ["running", "background", "worker", "starting"];
+const working: StateKey[] = ["running", "background", "checking", "worker", "starting"];
 
 function listed(s: State): Session[] {
   return s.sessions.filter((one) => !one.ended && !one.archived);
@@ -146,6 +147,7 @@ function Row({ fold, session, line, asks = false, buttons, children }: { fold: F
             {s.away && fresh.has(session.id) ? <FreshMark session={session} sinceMs={s.away.sinceMs} /> : helpers.some((one) => fresh.has(one.id)) && <span className="fresh">New</span>}
           </h3>
           {line}
+          <GoalLine s={s} session={session} />
         </div>
         <div className="rowside">
           {helpers.length > 0 && (
@@ -430,7 +432,7 @@ export function Home({ s, open }: { s: State; open: (dialog: Dialog) => void }) 
           <ul className="homerows">
             {busy.map((session) => {
               const place = s.workspaces.find((one) => one.id === session.workspace)?.name;
-              return <Row key={session.id} fold={fold} session={session} line={<p className="said">{(stateOf(session) === "starting" ? "Starting" : "Working") + (place ? " in " + place : "")}</p>} buttons={<Open session={session} />} />;
+              return <Row key={session.id} fold={fold} session={session} line={stateOf(session) !== "checking" && <p className="said">{(stateOf(session) === "starting" ? "Starting" : "Working") + (place ? " in " + place : "")}</p>} buttons={<Open session={session} />} />;
             })}
           </ul>
         </Group>

@@ -17,6 +17,7 @@ internal/providers/codex TestChatCarriesOnWithTheInstalledCodex
 
 # These drive the real window. "make window-ci" runs them.
 tests/appsmoke TestTheWindowFromFirstLaunchToAFinishedSession
+tests/appsmoke TestThemesAndWallpapersInTheWindow
 tests/appsmoke TestADelegationFromTheWindowToItsReportInTheInbox
 tests/appsmoke TestTheWindowShowsWhatIsLeftOfEachProvider
 tests/appsmoke TestWorkIsHandedToAnotherProviderAndBackFromTheWindow

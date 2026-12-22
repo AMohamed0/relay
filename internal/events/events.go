@@ -50,10 +50,27 @@ const (
 	TurnFailed    Kind = "turn_failed"
 	HelperStarted Kind = "helper_started"
 	HelperEnded   Kind = "helper_ended"
+	// GoalChanged confirms a change requested through the goal command.
+	GoalChanged Kind = "goal_changed"
+	// GoalEnded says the provider no longer works towards the goal it was
+	// given, because it judged it met. It comes before the end of the turn.
+	GoalEnded Kind = "goal_ended"
 )
+
+// GoalChange travels with the command and comes back only after acceptance.
+// Objective is empty on a confirmed clear. Since is the starting commit.
+type GoalChange struct {
+	Objective, Since string
+	// Key distinguishes successive goals with the same wording when the provider identifies them.
+	Key         string
+	Check, Edit bool
+}
 
 // Event is one report from a provider. Fields a provider does not supply stay empty.
 type Event struct {
+	// Goal carries the accepted change or the objective that completed. It is
+	// used in the goal table only, never copied into the event log.
+	Goal     GoalChange
 	Kind     Kind
 	Provider string
 	// Session is the provider's own conversation ID.
@@ -77,7 +94,7 @@ type Event struct {
 	// InputTokens and OutputTokens are what a turn used, as its provider
 	// counted them, on the report that ends the turn. Input counts what was
 	// read from a cache too. CostUSD is what the turn would cost at API
-	// prices, when the provider says: zero when it does not.
+	// prices, reported by Claude Code or estimated from known rates.
 	InputTokens, OutputTokens int64
 	CostUSD                   float64
 	// Before is what the provider had counted for the whole conversation

@@ -114,18 +114,6 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
           {providerName(s, session.provider)} · {mode}
         </div>
         <dl>
-          {session.spent.cost && (
-            <>
-              <dt>Session cost</dt>
-              <dd title="What the whole session would cost at API prices, as Claude Code counts it">{session.spent.cost} at API prices</dd>
-            </>
-          )}
-          {session.spent.tokens && (
-            <>
-              <dt>Session tokens</dt>
-              <dd title="What the whole session used, with what was read from the cache">{session.spent.tokens}</dd>
-            </>
-          )}
           {conversation && <ContextWindow conversation={conversation} />}
         </dl>
         <div className="actions">
@@ -196,6 +184,14 @@ export function Inspector({ s, session, conversation, open }: { s: State; sessio
               </dd>
             </>
           )}
+          <dt>Tokens</dt>
+          <dd className="code" title={session.spent.tokens ? `${session.spent.inputTokens.toLocaleString()} input including cache reads, ${session.spent.outputTokens.toLocaleString()} output` : "No token counts reported yet"}>
+            {session.spent.tokens || "Not reported"}
+          </dd>
+          <dt>API cost</dt>
+          <dd title={session.spent.cost ? (session.provider === "claude" ? "API cost reported by Claude Code" : "Estimated at standard API rates. Ranges use the selected model with and without cache hits for older turns.") : "No price is available for this session’s reported usage."}>
+            {session.spent.cost || "Unavailable"}
+          </dd>
           <dt>Branch</dt>
           <dd className="code">{session.branch || repo?.branch || "None"}</dd>
           <dt>Folder</dt>

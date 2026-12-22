@@ -65,7 +65,8 @@ type order struct {
 	author string
 	// movedUp is true for work that has moved up to the Hard list already.
 	movedUp bool
-	// gateSession and gateKind are set for a check before a session's push.
+	// gateSession and gateKind are set for a check of a session's own work:
+	// before its push, or once its goal is met.
 	gateSession string
 	gateKind    string
 }
@@ -92,7 +93,10 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	if err != nil {
 		return storage.Task{}, Model{}, err
 	}
-	if !workspace.Autopilot {
+	// The person asked for a goal's check themselves, for that goal, so it
+	// needs no Autopilot.
+	asked := o.gateKind == storage.GateGoal
+	if !workspace.Autopilot && !asked {
 		return storage.Task{}, Model{}, fmt.Errorf("%w: %s", ErrOff, workspace.Name)
 	}
 	now := time.Now()
@@ -105,13 +109,17 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	}
 	able := r.Tasks.Launcher.Installed
 	if o.gateSession != "" {
-		// A check before a push must not wait for the person, and agy has no
-		// way to run without asking that also keeps it from changing files.
+		// A check must not wait for the person, and agy has no way to run without asking that also keeps it from changing files.
 		able = func(provider string) bool {
 			return provider != antigravity.Provider && r.Tasks.Launcher.Installed(provider)
 		}
 	}
-	model, err := PickAmong(role, usage.Standings(readings, now), o.author, able)
+	skip := func(model Model) bool { return model.Name == o.author }
+	if asked {
+		// The person was told it uses the allowance of another tool.
+		skip = func(model Model) bool { return model.Provider == session.Provider }
+	}
+	model, err := PickApart(role, usage.Standings(readings, now), skip, able)
 	if err != nil {
 		return storage.Task{}, Model{}, err
 	}

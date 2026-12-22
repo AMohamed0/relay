@@ -21,3 +21,8 @@
 .reviewfoot .sent{display:flex;align-items:center;gap:7px;color:var(--muted)}
 .reviewfoot .sent .icon{width:14px;height:14px;color:var(--green)}
 @media(max-width:1000px){.review{position:absolute;inset:0;z-index:6;border-left:none}}
+
+.destination{margin:auto;width:min(460px,90vw);padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--base);color:var(--fg)}
+.destination::backdrop{background:rgb(0 0 0 / 42%)}
+.destination p{margin:14px 0 18px;padding:12px;background:var(--side);border-radius:8px;max-height:40vh;overflow:auto;overflow-wrap:anywhere;font:13px/1.5 var(--code)}
+.destination .buttons{justify-content:flex-end}

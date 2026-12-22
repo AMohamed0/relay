@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
+import { GoalPending, useGoalTick } from "./Goal";
 import { actions, firstCommands, message } from "./state";
 import type { Session, State, Unsent } from "./state";
 import { providerName } from "./App";
@@ -174,12 +175,15 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
 
   const rewind = useRewind({ conversation, view, field, offered: around?.rewind ?? [], setText, problem: setProblem, disabled: !!held || busy || !view });
 
+  const goalTick = useGoalTick({ s, provider: session.provider, text, offered: !session.parent && remote.some((cmd) => cmd.name === "goal") });
+
   async function run(name: string, args: string) {
     onSent();
     // A permissions command that names a mode goes the way a pick from the
     // mode list goes, so the provider's own warning comes first.
     if (name === "permissions" && mode.modes?.options.some((m) => m.id === args)) return mode.pick(args);
-    await Chats.Slash(view, name, args);
+    await (name === "goal" && goalTick.on ? Chats.SetGoal(view, args) : Chats.Slash(view, name, args));
+    goalTick.set(false);
   }
 
   const slash = useSlash({
@@ -198,11 +202,14 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       draft.setText("/");
     } else if (remote.some((cmd) => cmd.name === pending.name)) {
       firstCommands.delete(session.id);
-      void Chats.Slash(view, pending.name, pending.args).catch((error) => setProblem(message(error)));
+      void (pending.check ? Chats.SetGoal(view, pending.args) : Chats.Slash(view, pending.name, pending.args)).catch((error) => setProblem(message(error)));
     } else if (rests) {
       const timer = window.setTimeout(() => {
         firstCommands.delete(session.id);
-        if (!field.current?.value) draft.setText(("/" + pending.name + " " + pending.args).trimEnd());
+        if (!field.current?.value) {
+          draft.setText(("/" + pending.name + " " + pending.args).trimEnd());
+          goalTick.set(pending.check ?? false);
+        }
         setProblem("/" + pending.name + " was not offered by " + name + ". No message was sent.");
       }, 10000);
       return () => clearTimeout(timer);
@@ -248,7 +255,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   useLayoutEffect(fit, [text]);
   useLayoutEffect(() => {
     onResizeRef.current?.();
-  }, [attachments.length, around?.queue?.length, around?.tasks?.length, slash.hint, problem]);
+  }, [attachments.length, around?.queue?.length, around?.tasks?.length, slash.hint, goalTick.shown, problem]);
   useEffect(() => {
     const el = field.current;
     if (!el) return;
@@ -619,6 +626,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         </span>
         {mode.line}
         {around?.goal && <span className="around goal" title={around.goal}>Goal: {around.goal}</span>}
+        <GoalPending session={session} problem={setProblem} />
         {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
         <div className="right">
         {hint && <span className="around hint">{hint}</span>}
@@ -644,6 +652,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         </div>
       </div>
       {slash.hint && <small className="argument">{slash.hint}</small>}
+      {goalTick.box}
       {problem && (
         <p className="problem" role="alert">
           {problem}

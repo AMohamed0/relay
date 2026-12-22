@@ -115,7 +115,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-107 | `/scroll-speed` | Sets terminal scroll speed. | None. | impossible | Terminal renderer setting with no route; the window scrolls natively. |
 | CC-CMD-108 | `/tui` | Terminal UI options. | None. | impossible | Terminal renderer setting with no route and no meaning in a window. |
 | CC-CMD-109 | `/terminal-setup` | Configures the terminal's key handling. | None. | impossible | Configures the terminal emulator itself; nothing to configure in a window. |
-| CC-CMD-110 | `/theme` | Syntax and colour theme picker. | Host theme. | partial | Relay `/theme` switches Relay's own theme; no syntax theme picker. |
+| CC-CMD-110 | `/theme` | Syntax and colour theme picker. | Host theme. | partial | Relay `/theme` opens its own themes and wallpapers in Settings; no syntax theme picker. |
 | CC-CMD-111 | `/voice` | Voice dictation. | Host-local or macOS dictation. | done | Starts or stops native macOS Speech Recognition dictation into the message box via /voice or mic button. |
 | CC-CMD-112 | `/vim` | Removed in 2.1.92; now `/config` Editor mode. | Not applicable. | done | Not in 2.1.347; nothing to match. |
 | CC-CMD-113 | `/setup-bedrock` | Bedrock provider wizard. | Env vars at launch. | missing | |

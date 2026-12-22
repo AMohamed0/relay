@@ -110,12 +110,15 @@ type RoutedWork struct {
 	Model string
 	// MovedUp is true once the work has moved up to the Hard list. It moves once.
 	MovedUp bool
-	// GateSession names the main session this task gates when Autopilot
-	// started a main-session review or security check. Empty otherwise.
+	// GateSession names the main session this task checks: before its push,
+	// or once its goal is met. Empty otherwise.
 	GateSession string
-	// GateKind is "review" or "security" when GateSession is set.
+	// GateKind is "review", "security" or GateGoal when GateSession is set.
 	GateKind string
 }
+
+// GateGoal is the kind of a check of a finished goal.
+const GateGoal = "goal"
 
 const routedColumns = `w.task, w.role, w.model, w.moved_up, w.gate_session, w.gate_kind`
 
@@ -182,14 +185,14 @@ func (s *Store) FailedWork(ctx context.Context) ([]RoutedWork, error) {
 	return s.routed(ctx, "failed work", `t.state = ? AND w.role NOT IN ('review', 'security')`, string(TaskFailed))
 }
 
-// ReportedGates returns the checks before a push that have reported and that
-// Autopilot has not yet acted on, oldest first.
+// ReportedGates returns the checks of a main session's work that have
+// reported and that Relay has not yet acted on, oldest first.
 func (s *Store) ReportedGates(ctx context.Context) ([]RoutedWork, error) {
 	return s.routed(ctx, "reported gates", `w.gate_session != '' AND t.state IN (?, ?, ?)`,
 		string(TaskCompleted), string(TaskFailed), string(TaskAwaitingInput))
 }
 
-// OpenGates returns the checks before a push that have not reported.
+// OpenGates returns the checks of a main session's work that have not reported.
 func (s *Store) OpenGates(ctx context.Context) ([]RoutedWork, error) {
 	return s.routed(ctx, "open gates", `w.gate_session != '' AND t.state = ?`, string(TaskRunning))
 }

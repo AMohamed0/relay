@@ -50,12 +50,32 @@ async function send(session: string, text: string) {
   }
 }
 
-// clicked reports whether the person has just clicked or typed, in the window or in a page. A page cannot pretend it.
-function clicked(frame: HTMLIFrameElement): boolean {
-  return navigator.userActivation?.isActive ?? document.activeElement === frame;
+// The page can request a link without a gesture. Keep the destination fixed
+// until the person chooses it in Relay, outside the untrusted frame.
+function Destination({ address, cancel, open }: { address: string; cancel: () => void; open: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current!;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  return (
+    <dialog className="destination" ref={dialog} onCancel={cancel} aria-labelledby="destination-title">
+      <h3 id="destination-title">Open this link?</h3>
+      <p dir="ltr" tabIndex={0}>{address}</p>
+      <div className="buttons">
+        <button className="line" type="button" onClick={cancel}>Cancel</button>
+        <button className="solid" type="button" onClick={open}>Open link</button>
+      </div>
+    </dialog>
+  );
 }
 
 function Page({ s, session, review, hidden }: { s: State; session: Session; review: Review; hidden: boolean }) {
+  const [destination, setDestination] = useState("");
+  useEffect(() => {
+    if (hidden) setDestination("");
+  }, [hidden]);
   const frame = useRef<HTMLIFrameElement>(null);
   const page = useMemo(() => sealed(review.address, review.html), [review.address, review.html]);
   const [answers, setAnswers] = useState<{ id: number; text: string } | null>(null);
@@ -103,7 +123,15 @@ function Page({ s, session, review, hidden }: { s: State; session: Session; revi
     const said = told(event.data);
     if (said?.relay === "send") void take(said.id, said.url, said.type, said.body);
     else if (said?.relay === "blocked") setLacking(true);
-    else if (said?.relay === "link" && clicked(frame.current)) void actions.openAddress(session.id, said.url).catch((error) => setProblem(message(error)));
+    else if (said?.relay === "link" && !hidden && !document.hidden && !destination) {
+      try {
+        const url = new URL(said.url);
+        if (!["http:", "https:", "file:"].includes(url.protocol) || url.username || url.password) return;
+        setDestination((current) => current || url.href);
+      } catch {
+        // A malformed address is not a destination.
+      }
+    }
   };
   useEffect(() => {
     const listen = (event: MessageEvent) => hear.current(event);
@@ -159,6 +187,12 @@ function Page({ s, session, review, hidden }: { s: State; session: Session; revi
         <Mini icon="x" label="Hide page" onClick={() => actions.page(session.id, false)} />
       </div>
       {lacking && <p className="reviewnote">Parts of this page come from the network, which it can’t reach here. Open it in your browser to see them.</p>}
+      {!hidden && destination && (
+        <Destination address={destination} cancel={() => setDestination("")} open={() => {
+          setDestination("");
+          void actions.openAddress(session.id, destination).catch((error) => setProblem(message(error)));
+        }} />
+      )}
       <iframe ref={frame} title={review.title} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer" srcDoc={page} />
       <div className="reviewfoot" aria-live="polite">
         {answers && (

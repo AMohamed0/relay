@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -29,6 +30,10 @@ import (
 // read, and the window draws it sealed off (frontend/src/Review.tsx).
 type Reviews struct {
 	Backend *Backend
+
+	// Each session has one review pane. Only the last served page opened
+	// there may submit to a server. Opening a file revokes that binding.
+	opened sync.Map // session ID -> page address
 
 	// owner overrides finding the session whose program serves a port, in tests.
 	owner func(ctx context.Context, port int) (string, error)
@@ -80,6 +85,7 @@ func (r *Reviews) Open(ctx context.Context, session, address string) (Page, erro
 		if err != nil {
 			return Page{}, err
 		}
+		r.opened.Delete(session)
 		return Page{Address: path, Title: titleOf(body, filepath.Base(path)), HTML: body}, nil
 	}
 	if !r.serves(ctx, session, at) {
@@ -108,6 +114,7 @@ func (r *Reviews) Open(ctx context.Context, session, address string) (Page, erro
 	if !selfContained(body) {
 		return Page{}, nil
 	}
+	r.opened.Store(session, at.String())
 	return Page{Address: at.String(), Title: titleOf(body, at.Host), HTML: body}, nil
 }
 
@@ -116,22 +123,23 @@ func (r *Reviews) Open(ctx context.Context, session, address string) (Page, erro
 // file: the window then offers to send it as a message. It never retries, so
 // one answer is never taken twice.
 func (r *Reviews) Submit(ctx context.Context, session, page, target, kind, body string) (Reply, error) {
+	if len(body) > maxAnswer {
+		return Reply{}, errors.New("The page's answers are too large to send.")
+	}
+	opened, ok := r.opened.Load(session)
+	if !ok || opened != page {
+		return Reply{}, nil
+	}
 	base, err := url.Parse(page)
-	if err != nil || base.Scheme != "http" {
-		base = &url.URL{}
+	if err != nil || base.Scheme != "http" || !loopback(base) {
+		return Reply{}, errNotAPage
 	}
 	at, err := base.Parse(target)
 	if err != nil {
 		return Reply{}, errors.New("The page sent its answers to an address that cannot be read.")
 	}
-	if at.Scheme == "" {
-		return Reply{}, nil
-	}
-	if at.Scheme != "http" || !loopback(at) {
-		return Reply{}, errors.New("The page tried to send its answers out of this Mac. Nothing was sent.")
-	}
-	if len(body) > maxAnswer {
-		return Reply{}, errors.New("The page's answers are too large to send.")
+	if !sameOrigin(base, at) {
+		return Reply{}, errors.New("The page tried to send answers to a different server. Nothing was sent.")
 	}
 	if !r.serves(ctx, session, at) {
 		return Reply{}, nil
@@ -145,9 +153,7 @@ func (r *Reviews) Submit(ctx context.Context, session, page, target, kind, body 
 	if kind != "" {
 		request.Header.Set("Content-Type", kind)
 	}
-	if base.Host != "" {
-		request.Header.Set("Origin", "http://"+base.Host)
-	}
+	request.Header.Set("Origin", base.Scheme+"://"+base.Host)
 	answer, err := local(at).Do(request)
 	var dial *net.OpError
 	switch {
@@ -296,6 +302,11 @@ func page(path string) bool {
 	return false
 }
 
+// Host includes the port. Loopback aliases are distinct browser origins.
+func sameOrigin(base, target *url.URL) bool {
+	return target.Scheme == base.Scheme && target.Host == base.Host && target.User == nil && target.Opaque == ""
+}
+
 // local is a client that reaches only the port of one address, on this Mac:
 // no proxy, no name looked up, and no redirect to anywhere else.
 func local(at *url.URL) *http.Client {
@@ -318,7 +329,7 @@ func local(at *url.URL) *http.Client {
 			},
 		},
 		CheckRedirect: func(next *http.Request, via []*http.Request) error {
-			if next.URL.Scheme != "http" || next.URL.Host != at.Host || next.Method != via[0].Method || len(via) > 3 {
+			if !sameOrigin(at, next.URL) || next.Method != via[0].Method || len(via) > 3 {
 				return http.ErrUseLastResponse
 			}
 			return nil

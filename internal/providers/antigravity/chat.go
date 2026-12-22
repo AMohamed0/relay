@@ -129,6 +129,9 @@ type turn struct {
 	said string
 	// stopping means the person asked for the turn to stop.
 	stopping bool
+	// goal means the turn was started with /goal: agy works until it judges
+	// the goal met, and the end of the turn is all it says about it.
+	goal events.GoalChange
 }
 
 // stream is an item whose text arrives piece by piece.
@@ -1516,6 +1519,7 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 	// What the turn used: agy's own count of it, or the protocol's.
 	if used := cmp.Or(r.Meta.Antigravity.TurnUsage, r.Usage); used != nil {
 		event.InputTokens, event.OutputTokens = used.Input+used.CacheRead+used.CacheWritten, used.Output
+		event.CostUSD = models.APIPrice(cmp.Or(c.menu.model, c.Launch.Model), event.InputTokens, used.CacheRead, event.OutputTokens)
 	}
 	text := short(r.Stop)
 	switch {
@@ -1548,6 +1552,10 @@ func (c *Chat) ended(result json.RawMessage, failed *problem, line []byte) {
 			return
 		}
 	default:
+		if turn.goal.Objective != "" {
+			c.to.Report(events.Event{Kind: events.GoalChanged, Provider: Provider, Session: c.session, Goal: turn.goal})
+			c.to.Report(events.Event{Kind: events.GoalEnded, Goal: turn.goal, Provider: Provider, Session: c.session, Digest: digest([]byte("goal " + turn.id))})
+		}
 		event.Kind, event.Result = events.TurnEnded, strings.TrimSpace(turn.said)
 		c.to.Report(event)
 	}

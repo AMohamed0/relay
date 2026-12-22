@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 // provider stands in for a session's host and the provider behind it: it
@@ -34,9 +35,27 @@ func (p *provider) note(c chat.Command) error {
 	if c.Op == chat.OpAnswer && c.Ask == "gone" {
 		return errors.New("The provider is no longer waiting for that answer")
 	}
+	if c.Op == chat.OpSlash && c.Text == "refused" {
+		return errors.New("wait for the turn to finish")
+	}
 	return nil
 }
 func (p *provider) Send(text string) error { return p.note(chat.Command{Op: chat.OpSend, Text: text}) }
+func (p *provider) GoalCommand(args string, change events.GoalChange) error {
+	if err := p.Slash("goal", args); err != nil {
+		return err
+	}
+	switch args {
+	case "", "status", "pause", "resume", "edit":
+		return nil
+	case "clear":
+	default:
+		change.Edit = strings.HasPrefix(args, "edit ")
+		change.Objective = strings.TrimPrefix(args, "edit ")
+	}
+	p.host.Report(events.Event{Kind: events.GoalChanged, Goal: change, Provider: "claude", Session: "c-1"})
+	return nil
+}
 func (p *provider) Slash(name, args string) error {
 	return p.note(chat.Command{Op: chat.OpSlash, Name: name, Text: args})
 }

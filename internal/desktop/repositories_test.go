@@ -68,6 +68,10 @@ func TestEachWorktreeSessionSeesOnlyItsOwnChanges(t *testing.T) {
 		if got.Branch != c.session.Branch || len(got.Files) != 1 || got.Files[0] != (ChangedFile{Path: "parser.go", Kind: "modified", Added: c.added}) {
 			t.Errorf("%s's changes = %+v, want only its own edit to parser.go", c.session.Title, got)
 		}
+		// Both have it still to merge, which is what the window warns of.
+		if len(got.Pending) != 1 || got.Pending[0] != "parser.go" {
+			t.Errorf("%s has %q still to merge, want parser.go", c.session.Title, got.Pending)
+		}
 		lines, err := repos.SessionDiff(ctx, c.session.ID, "parser.go")
 		if err != nil || len(lines) == 0 || lines[len(lines)-1].Text != c.line {
 			t.Errorf("%s's diff = %+v, %v; want it to end with %q", c.session.Title, lines, err, c.line)

@@ -483,7 +483,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// Helpers stay off on first launch and are independent after saving.
 	p.do(`smoke.click("Settings")`)
-	p.until("both helpers off", `document.querySelectorAll(".preferences input").length === 2 && !document.querySelector(".preferences input:checked") && smoke.field("Inspector access").value === "gh"`)
+	p.until("both helpers off", `document.querySelectorAll(".preferences section:not(.looks) input").length === 2 && !document.querySelector(".preferences section:not(.looks) input:checked") && smoke.field("Inspector access").value === "gh"`)
 	p.do(`smoke.field("Smart checkpoint summaries").click(); smoke.fill("Helper provider","gemini")`)
 	p.until("an explicit API key source", `smoke.button("Set key in Keychain") && !smoke.field("Use GEMINI_API_KEY").checked`)
 	p.do(`smoke.click("Save settings")`)
@@ -884,6 +884,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// The theme switches and is remembered.
 	p.do(`smoke.click("Switch theme")`)
+	p.do(pickTheme("Paper"))
 	p.until("the Paper theme", `document.body.classList.contains("light") && smoke.button("Switch theme").textContent.includes("Paper")`)
 	if saved := p.read(`JSON.parse(localStorage.getItem("relay.layout.v1")).theme`); saved != `"paper"` {
 		t.Errorf("the remembered theme is %s", saved)

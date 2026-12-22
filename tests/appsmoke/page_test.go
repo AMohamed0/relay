@@ -157,6 +157,9 @@ func TestAPageASessionMadeOpensSealedBesideItsConversation(t *testing.T) {
 	defer quit()
 
 	p.until("the first screen", `document.querySelector("h1")?.textContent === "Open a workspace"`)
+	// A five-minute break with no sessions must not leave an outstanding recap.
+	p.do(`const real = Date.now; try { Date.now = () => real() + 301000; window.dispatchEvent(new Event("focus")); } finally { Date.now = real; }`)
+	p.until("quiet return recorded", `JSON.parse(localStorage.getItem("relay.away.v1")).owed === 0`)
 	p.do(`smoke.click("New workspace")`)
 	p.until("the workspace form", `document.querySelector("dialog[open] #workspaceForm")`)
 	p.do(`[...document.querySelectorAll('dialog[open] input[type=radio]')][1].click()`)
@@ -221,11 +224,29 @@ func TestAPageASessionMadeOpensSealedBesideItsConversation(t *testing.T) {
 		t.Errorf("the answers did not reach the provider once:\n%s", screen)
 	}
 
+	// A frame cannot use unrelated input in the window to open a link.
+	request := `window.dispatchEvent(new MessageEvent("message", {source:document.querySelector(".review iframe").contentWindow, data:{relay:"link",url:"https://example.org/plan"}}))`
+	// The smoke window is offscreen. Exercise both document states independently
+	// of whether the session's own page is visible.
+	p.do(`Object.defineProperty(document,"hidden",{configurable:true,value:true})`)
+	p.do(request)
+	if got := p.read(`!!document.querySelector(".destination")`); got != "false" {
+		t.Fatalf("a hidden window offered a link: %s", got)
+	}
+	p.do(`Object.defineProperty(document,"hidden",{configurable:true,value:false})`)
+	p.do(request)
+	p.until("the destination outside the frame", `document.querySelector(".destination[open] p")?.textContent === "https://example.org/plan"`)
+	p.do(`document.querySelector(".destination .line").click()`)
+	p.until("the cancelled request gone", `!document.querySelector(".destination")`)
+
 	// Hidden, it gives its place back and stays as it was.
 	p.do(`document.querySelector(".review iframe").relaySame = true; smoke.click("Hide page")`)
 	p.until("the inspector back", `document.querySelector(".inspect") && document.querySelector(".review[hidden]")`)
+	p.do(request)
 	p.do(`smoke.click("Show page")`)
-	p.until("the same page back", `document.querySelector(".review:not([hidden]) iframe").relaySame && !document.querySelector(".inspect")`)
+	p.until("the same page back", `document.querySelector(".review:not([hidden]) iframe").relaySame && !document.querySelector(".inspect, .destination")`)
+
+	p.do(`delete document.hidden`)
 
 	// A page that is a file opens from its path. One the session did not make says why not.
 	tell("write")

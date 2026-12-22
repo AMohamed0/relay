@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 // initPrompt is the prompt Codex's terminal sends for /init, copied from
@@ -44,9 +45,10 @@ type tokenUsage struct {
 // tokenCount is how many tokens Codex counted: of the whole thread, or of
 // its last request to the model.
 type tokenCount struct {
-	TotalTokens  int64
-	InputTokens  int64
-	OutputTokens int64
+	CachedInputTokens int64
+	TotalTokens       int64
+	InputTokens       int64
+	OutputTokens      int64
 }
 
 type modelOption struct {
@@ -374,7 +376,7 @@ func (c *Chat) Slash(name, args string) error {
 		}
 		return c.sendInput([]map[string]string{{"type": "text", "text": initPrompt}})
 	case "goal":
-		return c.goal(thread, args)
+		return c.GoalCommand(args, events.GoalChange{})
 	case "warnings":
 		c.mu.Lock()
 		kept := slices.Clone(c.warnings)
@@ -470,7 +472,73 @@ func (c *Chat) updateSetting(name, args string, s commandState, thread string) e
 	})
 }
 
-func (c *Chat) goal(thread, args string) error {
+type threadGoal struct {
+	ThreadID                    string
+	CreatedAt                   int64
+	Objective, Status, TimeUsed string
+	TokensUsed, TokenBudget     int64
+}
+
+func (g threadGoal) key(thread string) string {
+	if g.CreatedAt == 0 {
+		return ""
+	}
+	return thread + ":" + strconv.FormatInt(g.CreatedAt, 10)
+}
+
+// goalUpdated takes in what Codex says about the thread's goal by itself. It
+// is over once Codex calls it complete. One that is paused, blocked or out of
+// its budget still waits to be met.
+func (c *Chat) goalUpdated(params json.RawMessage, line []byte) {
+	var p struct {
+		Goal *threadGoal
+	}
+	if json.Unmarshal(params, &p) != nil {
+		return
+	}
+	goal, complete := "", false
+	if p.Goal != nil {
+		complete = p.Goal.Status == "complete"
+		if !complete && p.Goal.Status != "paused" {
+			goal = p.Goal.Objective
+		}
+	}
+	c.mu.Lock()
+	if p.Goal != nil && p.Goal.ThreadID != "" && p.Goal.ThreadID != c.thread {
+		c.mu.Unlock()
+		return
+	}
+	if complete && c.activeGoal != "" && c.activeGoal != p.Goal.Objective {
+		c.mu.Unlock()
+		return
+	}
+	changed := c.activeGoal != goal
+	c.activeGoal = goal
+	thread := c.thread
+	c.mu.Unlock()
+	if complete {
+		c.to.Report(events.Event{Kind: events.GoalEnded, Goal: events.GoalChange{Objective: p.Goal.Objective, Key: p.Goal.key(thread)}, Provider: Provider, Session: thread, Digest: digest(line)})
+	}
+	if changed {
+		c.publishAround()
+	}
+}
+
+// GoalCommand keeps the requested check with this RPC, including the lookup
+// before a create. A lookup never changes a goal, even when it finds another one.
+func (c *Chat) GoalCommand(args string, change events.GoalChange) error {
+	c.mu.Lock()
+	thread, ready := c.thread, c.ready && c.stdin != nil
+	c.mu.Unlock()
+	if !ready {
+		return errors.New("wait for Codex to finish opening this thread")
+	}
+	args = strings.TrimSpace(args)
+	change.Edit = strings.HasPrefix(args, "edit ")
+	return c.goal(thread, args, change)
+}
+
+func (c *Chat) goal(thread, args string, change events.GoalChange) error {
 	method := "thread/goal/set"
 	params := map[string]string{"threadId": thread, "origin": "user"}
 	switch args {
@@ -496,20 +564,17 @@ func (c *Chat) goal(thread, args string) error {
 	return c.call(method, params, func(raw json.RawMessage, no *refusal) {
 		var r struct {
 			Cleared bool
-			Goal    *struct {
-				Objective   string `json:"objective"`
-				Status      string `json:"status"`
-				TimeUsed    string `json:"timeUsed"`
-				TokensUsed  int64  `json:"tokensUsed"`
-				TokenBudget int64  `json:"tokenBudget"`
-			}
+			Goal    *threadGoal
 		}
 		switch {
 		case no != nil:
 			c.notice("", "Codex declined /goal: "+no.Message)
 		case json.Unmarshal(raw, &r) != nil:
 			c.notice("", "Codex returned an unreadable goal.")
-		case r.Cleared:
+		case r.Goal != nil && r.Goal.ThreadID != "" && r.Goal.ThreadID != thread:
+			c.notice("", "Codex returned a goal for another thread.")
+		case r.Cleared && method == "thread/goal/clear":
+			c.to.Report(events.Event{Kind: events.GoalChanged, Provider: Provider, Session: thread})
 			c.mu.Lock()
 			c.activeGoal = ""
 			c.mu.Unlock()
@@ -521,7 +586,7 @@ func (c *Chat) goal(thread, args string) error {
 			c.mu.Unlock()
 			c.publishAround()
 			if method == "thread/goal/get" && args != "" && args != "status" && args != "edit" {
-				if err := c.goal(thread, "edit "+args); err != nil {
+				if err := c.goal(thread, "edit "+args, change); err != nil {
 					c.notice("", err.Error())
 				}
 				return
@@ -529,13 +594,21 @@ func (c *Chat) goal(thread, args string) error {
 			c.note("", "No current goal. Use /goal <objective> to set one.", false)
 		default:
 			c.mu.Lock()
-			if r.Goal.Status == "paused" || r.Goal.Status == "cleared" {
+			if r.Goal.Status == "paused" || r.Goal.Status == "cleared" || r.Goal.Status == "complete" {
 				c.activeGoal = ""
 			} else {
 				c.activeGoal = r.Goal.Objective
 			}
 			c.mu.Unlock()
 			c.publishAround()
+			if objective := params["objective"]; method == "thread/goal/set" && objective != "" && r.Goal.Objective == objective && r.Goal.Status != "cleared" {
+				change.Objective = objective
+				change.Key = r.Goal.key(thread)
+				c.to.Report(events.Event{Kind: events.GoalChanged, Provider: Provider, Session: thread, Goal: change})
+				if r.Goal.Status == "complete" {
+					c.to.Report(events.Event{Kind: events.GoalEnded, Provider: Provider, Session: thread, Goal: change, Digest: digest(raw)})
+				}
+			}
 			rows := []chat.Row{
 				{Label: "Goal:", Value: r.Goal.Objective},
 				{Label: "Status:", Value: r.Goal.Status},
@@ -559,6 +632,9 @@ func (c *Chat) goal(thread, args string) error {
 			lead := ""
 			if method == "thread/goal/get" {
 				lead = "Use /goal edit <objective> to replace it."
+				if change.Check {
+					lead = "This goal is still in place, so yours was not set and nothing will be checked. Use /goal edit <objective>, ticked again, to replace it."
+				}
 			}
 			c.to.Put(chat.Item{
 				ID:   "card:goal:" + strconv.Itoa(c.next()),

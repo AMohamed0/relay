@@ -90,7 +90,7 @@ A link in a conversation to an `.html` file, or to a page served on this Mac, op
 
 The last layer needs macOS 13.3 or later.
 
-**What a page can ask for.** Relay hears two things from it, and trusts neither. A link opens only after a click, in your browser unless it is another page of the session's. What the page posts goes to the session's own server on this Mac when that is still running. Otherwise Relay shows it word for word below the page, and it goes to the session as a message when you click **Send answers**. That waits while the provider is asking something, and a message is never taken as the answer to an approval.
+**What a page can ask for.** Relay hears two things from it, and trusts neither. Relay ignores links from hidden pages. For a visible page, Relay shows the destination outside the page and waits for you to choose **Open link**. It opens in your browser unless it is another page of the session's. A served page can post only to its original scheme, host and port, including on redirects. Relay checks that the session still owns the server. For files and stopped servers, Relay shows the submission word for word below the page, and it goes to the session as a message when you click **Send answers**. That waits while the provider is asking something, and a message is never taken as the answer to an approval.
 
 ## Autopilot routing
 

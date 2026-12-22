@@ -188,7 +188,10 @@ func (s *Store) Transfer(ctx context.Context, id string, at time.Time) (Handoff,
 			change{`UPDATE tasks SET parent = ? WHERE parent = ?`, []any{h.Receiver, h.Sender}},
 			change{`UPDATE proposals SET parent = ? WHERE parent = ? AND decision = ''`, []any{h.Receiver, h.Sender}},
 			change{`UPDATE OR REPLACE autopilot_gates SET session = ? WHERE session = ?`, []any{h.Receiver, h.Sender}},
-			change{`UPDATE autopilot_work SET gate_session = ? WHERE gate_session = ?`, []any{h.Receiver, h.Sender}})
+			change{`UPDATE autopilot_work SET gate_session = ? WHERE gate_session = ?`, []any{h.Receiver, h.Sender}},
+			// The receiver was given the work, not the goal command, so it is
+			// done when its turn is.
+			change{`UPDATE OR REPLACE goal_checks SET session = ?, by_turn = 1 WHERE session = ?`, []any{h.Receiver, h.Sender}})
 	case h.Return:
 		// The receiver's own attempt is current again. Its program is not
 		// known to run yet, as with any attempt that was just given a task.

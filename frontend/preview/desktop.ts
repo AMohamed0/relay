@@ -17,8 +17,9 @@ type Session = {
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; usedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
   parent: string; task: string; worktree: string; branch: string; version: string; update: string;
   spent: { inputTokens: number; outputTokens: number; costUsd: number; turns: number; tokens: string; cost: string };
-  pinnedMs: number; archived: boolean;
+  pinnedMs: number; archived: boolean; goal?: GoalCheck | null;
 };
+type GoalCheck = { goal: string; state: string; checker: string; model: string; report: string; told: boolean };
 
 // The version of each provider's program the demo sessions run.
 const toolVersions: Record<string, string> = { claude: "2.1.353", codex: "0.179.0", antigravity: "1.6.1" };
@@ -67,6 +68,38 @@ if (crowd === "many") {
   ];
 }
 
+// ?goal=open, checking, met, missing or unchecked shows a session whose goal another model checks.
+const goalView = new URLSearchParams(location.search).get("goal");
+const goalReports: Record<string, string> = {
+  met: "All nine endpoints under internal/api have at least one test, and each covers an error as well as a success. The suite passes. The two streaming endpoints are tested against a stand-in server.",
+  missing: "Eight of nine endpoints have a test. GET /export has none: internal/api/export.go is not named in any test file.\n\nThe goal also asks for the error paths. POST /import is tested only with a valid file, so its 400 and 413 answers are never exercised. Everything else the goal asks for is there, and the suite passes.",
+  unchecked: "No other tool that can check is installed with allowance left, so nothing was checked.",
+};
+if (goalView !== null) {
+  const checking = goalView === "checking";
+  const checker = checking || goalView === "met" || goalView === "missing" ? "e0a1b2c3d4e5f602" : "";
+  const status = goalView === "open" || goalView === "missing" ? "working" : "done";
+  sessions = [
+    ...sessions,
+    session("e0a1b2c3d4e5f601", "w1", "claude", "Test every endpoint", "acceptEdits", status, 2, {
+      model: "claude-opus-5-5", background: checking, branch: "relay/test-every-endpoint-e0a1b2", worktree: "/Users/sam/Library/Application Support/Relay/worktrees/w1/e0a1b2c3d4e5f601",
+      goal: { goal: "Every endpoint in internal/api has a test, including its error paths, and the suite passes", state: goalView, checker, model: checker && "Astra", report: goalReports[goalView] ?? "", told: goalView === "missing" },
+    }),
+    ...(checker ? [session(checker, "w1", "codex", "Goal check: Test every endpoint", "read-only", checking ? "working" : "done", 1, { model: "gpt-6.3-astra", parent: "e0a1b2c3d4e5f601", task: "e7c0a1b2c3d4e5f6" })] : []),
+  ];
+}
+
+// ?clash shows two sessions that changed the same files.
+const clashView = new URLSearchParams(location.search).has("clash");
+if (clashView) {
+  const folder = "/Users/sam/Library/Application Support/Relay/worktrees/w1/";
+  sessions = [
+    ...sessions,
+    session("b7a1b2c3d4e5f601", "w1", "claude", "Back off when GitHub is slow", "acceptEdits", "done", 2, { branch: "relay/back-off-when-github-is-slow-b7a1b2", worktree: folder + "b7a1b2c3d4e5f601" }),
+    session("b7a1b2c3d4e5f602", "w1", "codex", "Watch several pull requests", "workspace-write", "done", 4, { branch: "relay/watch-several-pull-requests-b7a1b2", worktree: folder + "b7a1b2c3d4e5f602" }),
+  ];
+}
+
 // ?compare shows one task given to two models, with the review's pick; ?compare=reviewing shows the review still reading.
 const compareView = new URLSearchParams(location.search).get("compare");
 type Comparison = { id: string; workspace: string; first: string; second: string; reviewer: string; note: string; pick: string; verdict: string; kept: string; createdMs: number };
@@ -77,8 +110,8 @@ if (compareView !== null) {
   sessions = [
     ...sessions,
     session("c0a1b2c3d4e5f601", "w1", "claude", "Reattach safely · Fable 5.2", "acceptEdits", "done", 6, { model: "claude-fable-5-2", ...tree("w1", "c0a1b2c3d4e5f601", "reattach-safely"), spent: spent(612_000, 18_400, "612K in · 18K out") }),
-    session("c0a1b2c3d4e5f602", "w1", "codex", "Reattach safely · GPT-6.3-Astra", "workspace-write", "done", 8, { model: "gpt-6.3-astra", ...tree("w1", "c0a1b2c3d4e5f602", "reattach-safely"), spent: spent(1_080_000, 22_900, "1.1M in · 23K out") }),
-    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon", effort: "high" }),
+    session("c0a1b2c3d4e5f602", "w1", "codex", "Reattach safely · GPT-6.3-Astra", "workspace-write", "done", 8, { model: "gpt-6.3-astra", ...tree("w1", "c0a1b2c3d4e5f602", "reattach-safely"), spent: { ...spent(1_080_000, 22_900, "1.1M in · 23K out"), cost: "≈$1.35–$9.56" } }),
+    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon", effort: "high", spent: { ...spent(184_000, 3_100, "184K in · 3.1K out"), costUsd: 0.1995, cost: "≈$0.20" } }),
   ];
   comparisons = [{
     id: "cmp1", workspace: "w1", first: "c0a1b2c3d4e5f601", second: "c0a1b2c3d4e5f602", reviewer: "c0a1b2c3d4e5f603", note: "", kept: "", createdMs: now - 20 * minute,
@@ -267,6 +300,7 @@ export const Sessions = {
     comparisons = comparisons.filter((one) => one.id !== id);
     toldComparisons();
   },
+  DropGoalCheck: (id: string) => change(id, { goal: null }),
   Pin: (id: string, pinned: boolean) => change(id, { pinnedMs: pinned ? Date.now() : 0 }),
   Archive: (id: string, archived: boolean) => change(id, { archived }),
   // Words are found in the demo conversations' closing lines.
@@ -287,6 +321,17 @@ const chats = conversations({
   provider: (id) => find(id)?.provider ?? "",
   mode: (id) => find(id)?.mode ?? "",
   state: (id, status, kind = "", asks = "") => void change(id, { status, kind, asks }),
+  // A goal is met with the turn it was set in, and another model then looks for a moment.
+  goal: (id, goal) => {
+    const check = { goal, state: "open", checker: "", model: "", report: "", told: false };
+    void change(id, { goal: check });
+    const wait = setInterval(() => {
+      if (find(id)?.status !== "done") return;
+      clearInterval(wait);
+      void change(id, { background: true, goal: { ...check, state: "checking", model: "Astra" } });
+      setTimeout(() => void change(id, { background: false, goal: { ...check, state: "met", model: "Astra", report: goalReports.met } }), 4000);
+    }, 200);
+  },
 });
 export const Chats = chats.service;
 
@@ -445,13 +490,14 @@ export const Repositories = {
     ),
   // ?main=stale shows a folder that started while GitHub could not be reached.
   SessionStatus: (session: string) =>
-    sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session] }) : later({
+    sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session], pending: [] }) : later({
       repository: true, branch: "relay/3f9c2a7d41b06e58", main: "main",
       behind: mainView === "stale" ? 0 : 3, stale: mainView === "stale", startedMs: Date.now() - 3 * 86400000,
       files: [
         { path: "internal/desktop/pull_monitor_test.go", kind: "modified", added: 18, removed: 4 },
         { path: "internal/desktop/pull_monitor.go", kind: "modified", added: 6, removed: 2 },
       ],
+      pending: clashView && session.startsWith("b7a1") ? ["internal/desktop/pull_monitor.go", "internal/desktop/pull_monitor_test.go"] : [],
     }),
   SessionDiff: (_session: string, _path: string) => later(diff),
 };
@@ -718,3 +764,5 @@ export const Voice = {
   },
   async Stop() {},
 };
+
+export { Appearance } from "./appearance";

@@ -511,14 +511,14 @@ func TestOnlyAClickInTheWindowAnswersWhatAProviderAsks(t *testing.T) {
 }
 
 // A provider's own command runs only when the person picks it. It leaves
-// Relay by one road, as an answer does: the window calls Chats.Slash, which
+// Relay by one road, as an answer does: the window calls Chats.Slash or Chats.SetGoal, which
 // sends it to the session's host, which hands it to the provider. A message
 // is never run as a command, whoever sent it: not one the person typed, and
 // not one Relay sends by itself, such as a handoff's text.
 func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 	_, files := source(t)
 	hands := map[string]int{"internal/chat/host.go": 1}
-	builds := map[string]int{"internal/desktop/chats.go": 1}
+	builds := map[string]int{"internal/desktop/chats.go": 2} // Slash and the checked /goal command.
 	handed, built := map[string]int{}, map[string]int{}
 	for name, file := range files {
 		ast.Inspect(file, func(node ast.Node) bool {
@@ -577,6 +577,9 @@ func TestAProvidersCommandRunsOnlyWhenThePersonPicksIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		src := string(data)
+		if strings.Contains(src, "Chats.SetGoal(") && filepath.Base(path) != "Composer.tsx" {
+			t.Errorf("%s asks for a goal check outside the composer", filepath.Base(path))
+		}
 		count := strings.Count(src, "Chats.Slash(")
 		switch filepath.Base(path) {
 		case "Composer.tsx":
@@ -691,8 +694,6 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			"https://api.github.com/repos/AMohamed0/relay/releases/latest",
 		},
 		report: {"https://github.com/AMohamed0/relay/issues/new?"},
-		// The origin a page's own server on this Mac is told its answers come from.
-		reviews: {"http://"},
 		// Links opened by a click, and the scheme check that only lets GitHub pages open.
 		settings: {"https://github.com/AMohamed0/relay/releases/latest", "https://github.com/AMohamed0/relay/releases/"},
 		pull:     {"https://github.com/%s/pull/%d", "https://", `(?i)^(?:https://(?:[^/@\s]+@)?github\.com(?::443)?/|git@github\.com:|ssh://git@github\.com(?::22)?/)([a-z0-9-]+)/([a-z0-9_.-]+)/?$`},

@@ -21,6 +21,14 @@ func commandSession(t *testing.T) (*Chat, *record, *bytes.Buffer) {
 	return c, told, typed
 }
 
+func lastKinds(told *record, count int) []events.Kind {
+	var kinds []events.Kind
+	for _, e := range told.reports[len(told.reports)-count:] {
+		kinds = append(kinds, e.Kind)
+	}
+	return kinds
+}
+
 func TestSlashUsesOnlyTheCommandsAgyCurrentlyOffers(t *testing.T) {
 	c, told, typed := commandSession(t)
 	var names []string
@@ -48,6 +56,7 @@ func TestSlashUsesOnlyTheCommandsAgyCurrentlyOffers(t *testing.T) {
 	}
 	same(t, "command", written(typed), []string{prompt(6, "/goal fix the tests")})
 	c.read([]byte(`{"jsonrpc":"2.0","result":{"stopReason":"end_turn"},"id":6}`))
+	same(t, "end of the goal", lastKinds(told, 2), []events.Kind{events.GoalEnded, events.TurnEnded})
 	c.read([]byte(`{"method":"session/update","params":{"sessionId":"` + conversation + `","update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"check","description":"Run checks","input":{"hint":"package"}},{"name":"bad name"},{"name":"model"},{"name":"check"}]}}}`))
 	if len(told.commands) != 5+len(hostCommands) || told.commands[4].Name != "check" || told.commands[4].Argument != "package" {
 		t.Fatalf("updated menu %+v", told.commands)

@@ -65,3 +65,38 @@ func TestSpendingIsWordedForTheWindow(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionPriceIncludesHistoricalTokensOnce(t *testing.T) {
+	ctx := context.Background()
+	store, err := storage.Open(ctx, t.TempDir()+"/prices.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	now := time.Now()
+	for _, e := range []events.Event{
+		{Kind: events.TurnEnded, Provider: "codex", Session: "thread", Turn: "one", Digest: "one", InputTokens: 500000},
+		{Kind: events.TurnEnded, Provider: "codex", Session: "thread", Turn: "two", Digest: "two", InputTokens: 1000, CostUSD: .008, Before: events.Tally{InputTokens: 1000000}},
+	} {
+		if _, err = store.Record(ctx, "session", e, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := store.SessionSpent(ctx, "session")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionSpending(s, "codex", "gpt-6.3-astra"); got.Cost != "≈$0.41–$8.01" {
+		t.Errorf("session: %+v", got)
+	}
+	if got := sessionSpending(s, "codex", "unknown"); got.Cost != "" {
+		t.Errorf("unknown rate shows a partial total: %+v", got)
+	}
+	week, err := store.SpentSince(ctx, now.Add(-time.Hour))
+	if err != nil || len(week) != 1 {
+		t.Fatalf("week %v: %v", week, err)
+	}
+	if got := sessionSpending(week[0], "codex", "gpt-6.3-astra"); got.Cost != "≈$0.21–$4.01" {
+		t.Errorf("week: %+v", got)
+	}
+}

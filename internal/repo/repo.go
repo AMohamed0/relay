@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -295,6 +296,51 @@ func (r Reader) Unmerged(ctx context.Context, dir, since string) string {
 		return since
 	}
 	return shared
+}
+
+// Pending returns the files whose changes in dir origin's main branch does not
+// have yet, sorted. What came in from main is left out, and so is a file that
+// is the same there by now, as after a squash merge. A renamed file counts
+// under both names, since either can be in the way of someone else's change.
+func (r Reader) Pending(ctx context.Context, dir, since string) ([]string, error) {
+	start := r.Unmerged(ctx, dir, since)
+	if start == "" {
+		var err error
+		if start, _, err = r.base(ctx, dir); err != nil {
+			return nil, err
+		}
+	}
+	changed, err := r.differing(ctx, dir, start)
+	if err != nil {
+		return nil, err
+	}
+	if branch := r.MainBranch(ctx, dir); branch != "" {
+		// Without an origin there is no main to compare with.
+		if apart, err := r.differing(ctx, dir, "refs/remotes/origin/"+branch); err == nil {
+			changed = slices.DeleteFunc(changed, func(path string) bool { return !slices.Contains(apart, path) })
+		}
+	}
+	others, err := r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	changed = append(changed, split(others)...)
+	slices.Sort(changed)
+	return slices.Compact(changed), nil
+}
+
+// differing lists the tracked files in dir that are not as they are in base.
+func (r Reader) differing(ctx context.Context, dir, base string) ([]string, error) {
+	out, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--no-renames", "--name-only", "-z", base, "--")
+	if err != nil {
+		return nil, err
+	}
+	return split(out), nil
+}
+
+// split takes apart paths that Git ended with a zero byte each.
+func split(paths []byte) []string {
+	return slices.DeleteFunc(strings.Split(string(paths), "\x00"), func(path string) bool { return path == "" })
 }
 
 // Ancestor reports whether the commit earlier is in the history of later.

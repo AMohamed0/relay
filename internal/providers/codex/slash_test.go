@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 func TestCodexPublishesModelsAndEnabledSkillsFromItsServer(t *testing.T) {
@@ -184,5 +185,96 @@ func TestCodexShowsCurrentContextAndBackgroundTerminals(t *testing.T) {
 	c.read([]byte(`{"id":2,"result":{"data":[{"processId":"job","command":"go test ./..."}],"nextCursor":null}}`))
 	if items := rec.Snapshot().Items; len(items) != 2 || items[1].Card == nil || len(items[1].Card.Sections[0].Rows) != 2 || items[1].Card.Sections[0].Rows[0].Value != "proc" || items[1].Card.Sections[0].Rows[1].Label != "go test ./..." {
 		t.Errorf("terminals = %+v", items)
+	}
+}
+
+func TestAGoalIsOverOnlyOnceCodexCallsItComplete(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	says := func(thread, status string) {
+		c.read([]byte(`{"method":"thread/goal/updated","params":{"threadId":"` + thread + `","turnId":null,"goal":{"threadId":"` + thread + `","objective":"Ship parity","status":"` + status + `","tokensUsed":10,"timeUsedSeconds":3}}}`))
+	}
+	ended := func() int {
+		count := 0
+		for _, e := range rec.reports {
+			if e.Kind == events.GoalEnded {
+				count++
+			}
+		}
+		return count
+	}
+	for _, status := range []string{"active", "blocked", "usageLimited", "paused"} {
+		says(threadEdit, status)
+	}
+	says("a-helper", "complete")
+	if ended() != 0 {
+		t.Fatal("a goal that is not met was taken for one that is")
+	}
+	says(threadEdit, "active")
+	if around := rec.Snapshot().Around; around == nil || around.Goal != "Ship parity" {
+		t.Fatalf("the window was told %+v", around)
+	}
+	says(threadEdit, "complete")
+	if around := rec.Snapshot().Around; ended() != 1 || around.Goal != "" {
+		t.Errorf("%d goals ended, the window shows %q; want one, and nothing", ended(), around.Goal)
+	}
+}
+
+func TestGoalWatchWaitsForConfirmedMutation(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	ask := func(args string, check bool) {
+		t.Helper()
+		if err := c.GoalCommand(args, events.GoalChange{Check: check, Since: "abc"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ask("B", true)
+	c.read([]byte(`{"id":1,"result":{"goal":{"objective":"A","status":"active"}}}`))
+	ask("edit B", false)
+	c.read([]byte(`{"id":2,"error":{"message":"refused"}}`))
+	ask("clear", false)
+	c.read([]byte(`{"id":3,"error":{"message":"refused"}}`))
+	ask("B", true)
+	c.read([]byte(`{"id":4,"result":{"goal":null}}`))
+	if len(rec.reports) != 0 {
+		t.Fatalf("unconfirmed change: %+v", rec.reports)
+	}
+	c.read([]byte(`{"id":5,"result":{"goal":{"objective":"B","status":"active"}}}`))
+	if len(rec.reports) != 1 || rec.reports[0].Kind != events.GoalChanged || rec.reports[0].Goal != (events.GoalChange{Check: true, Since: "abc", Objective: "B"}) {
+		t.Fatalf("confirmed creation: %+v", rec.reports)
+	}
+	ask("edit C", false)
+	c.read([]byte(`{"id":6,"result":{"goal":{"objective":"C","status":"active"}}}`))
+	c.read([]byte(`{"method":"thread/goal/updated","params":{"threadId":"` + threadEdit + `","goal":{"objective":"B","status":"complete"}}}`))
+	if len(rec.reports) != 2 || !rec.reports[1].Goal.Edit || rec.reports[1].Goal.Objective != "C" {
+		t.Fatal(rec.reports)
+	}
+	ask("clear", false)
+	c.read([]byte(`{"id":7,"result":{"cleared":true}}`))
+	if len(rec.reports) != 3 || rec.reports[2].Kind != events.GoalChanged || rec.reports[2].Goal.Objective != "" {
+		t.Fatal(rec.reports)
+	}
+}
+
+// A goal that replaces another can be checked too, and one that was not set
+// because another is in place says that nothing will be checked.
+func TestAGoalInPlaceOfAnotherCanBeChecked(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	if err := c.GoalCommand("B", events.GoalChange{Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":1,"result":{"goal":{"objective":"A","status":"complete"}}}`))
+	said := false
+	for _, item := range rec.Snapshot().Items {
+		said = said || item.Card != nil && strings.Contains(item.Card.Lead, "nothing will be checked")
+	}
+	if !said || len(rec.reports) != 0 {
+		t.Fatalf("said %t, reported %+v", said, rec.reports)
+	}
+	if err := c.GoalCommand("edit B", events.GoalChange{Check: true}); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":2,"result":{"goal":{"objective":"B","status":"active"}}}`))
+	if len(rec.reports) != 1 || !rec.reports[0].Goal.Check || rec.reports[0].Goal.Objective != "B" {
+		t.Fatalf("replaced: %+v", rec.reports)
 	}
 }

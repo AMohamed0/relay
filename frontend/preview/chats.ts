@@ -29,6 +29,7 @@ const offered: Record<string, SlashCommand[]> = {
     { name: "sandbox", description: "Toggle sandbox for this session", argument: "", current: "off", choices: pick("on", "off") },
     { name: "model", description: "Switch the model", argument: "", current: "opus", choices: [{ id: "fable", label: "Fable" }, { id: "opus", label: "Opus" }, { id: "haiku", label: "Haiku" }] },
     { name: "effort", description: "Set thinking effort", argument: "", current: "high", choices: pick("low", "medium", "high", "xhigh", "max") },
+    { name: "goal", description: "Keep working until a goal is met", argument: "[goal or clear]" },
     { name: "compact", description: "Summarise the conversation to free context", argument: "[instructions]" },
     { name: "review", description: "Review the changes on this branch", argument: "[instructions]" },
     { name: "release-notes", description: "Draft release notes from the commits since the last tag", argument: "[version]" },
@@ -39,6 +40,7 @@ const offered: Record<string, SlashCommand[]> = {
     { name: "effort", description: "Set reasoning effort", argument: "", current: "medium", choices: pick("low", "medium", "high", "xhigh") },
     { name: "plan", description: "Switch to plan mode", argument: "[task]" },
     { name: "status", description: "Show the thread's model, effort and sandbox", argument: "" },
+    { name: "goal", description: "Show or update the task goal", argument: "[objective, edit, pause, resume or clear]" },
     { name: "review", description: "Review uncommitted changes or give instructions", argument: "[instructions]" },
     { name: "test-plan", description: "Write a test plan for the change in hand", argument: "[task]" },
   ],
@@ -57,6 +59,8 @@ type Host = {
   provider: (session: string) => string;
   mode: (session: string) => string;
   state: (session: string, status: string, kind?: string, asks?: string) => void;
+  // goal is told when a goal is set that another model is to check.
+  goal: (session: string, goal: string) => void;
 };
 
 const minute = 60_000;
@@ -545,6 +549,10 @@ export function conversations(host: Host) {
       if (talk(session).state.status === "working" || talk(session).state.status === "blocked") return;
       work(session);
       write(session, "text", "Running `" + line + "` on the work so far.", () => finish(session));
+    },
+    SetGoal: async (view: string, goal: string) => {
+      await service.Slash(view, "goal", goal);
+      host.goal(views.get(view)!, goal);
     },
     SendDraft: async (view: string, draft: { text: string; attachments: { name: string }[]; steer: boolean }) => {
       const input = [draft.text, ...draft.attachments.map((file) => "[" + file.name + "]")].filter(Boolean).join("\n");

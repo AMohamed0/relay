@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"cmp"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
+	"github.com/AMohamed0/relay/internal/events"
 )
 
 // The lines Claude Code's terminal shows while it works that are no part of
@@ -248,9 +250,15 @@ func (c *Chat) taskEvent(subtype string, line []byte) {
 	}
 }
 
-// goalEvent tracks Claude Code's active goal so the box can show its indicator.
-func (c *Chat) goalEvent(line []byte) {
+// goalEvent tracks Claude Code's active goal so the box can show its
+// indicator. Claude Code says so each time it has judged the goal at the end
+// of a turn's work: value holds a goal it still works towards, and is null
+// once it is met. The goal is over only when that happens within a turn, since
+// a program that has just started has no goal either.
+func (c *Chat) goalEvent(conversation string, line []byte) {
 	var m struct {
+		Value json.RawMessage `json:"value"`
+		// What older versions said instead.
 		Goal      string `json:"goal"`
 		Condition string `json:"condition"`
 		Active    *bool  `json:"active"`
@@ -259,17 +267,45 @@ func (c *Chat) goalEvent(line []byte) {
 	if json.Unmarshal(line, &m) != nil {
 		return
 	}
-	goal := strings.TrimSpace(m.Goal)
-	if goal == "" {
-		goal = strings.TrimSpace(m.Condition)
-	}
+	goal := strings.TrimSpace(cmp.Or(m.Goal, m.Condition))
 	if m.Cleared || (m.Active != nil && !*m.Active) {
 		goal = ""
 	}
+	over := string(m.Value) == "null"
+	if len(m.Value) > 0 {
+		var value struct {
+			Condition string `json:"condition"`
+		}
+		_ = json.Unmarshal(m.Value, &value)
+		goal = strings.TrimSpace(value.Condition)
+	}
 	c.mu.Lock()
+	previous := c.goal
+	pending := c.pendingGoal
+	over = over && !c.resting
+	switch {
+	case pending == nil:
+	case pending.Objective == goal:
+		c.pendingGoal = nil
+		over = false
+	case over && pending.Objective != "" && (previous == "" || !c.pendingNext):
+		// Claude Code names a goal only when it judges it not met yet. One
+		// met at the first look is never named, and this is all it says. A
+		// goal typed during another's turn is not what that turn met.
+		c.pendingGoal = nil
+		previous = pending.Objective
+	default:
+		pending = nil
+	}
 	changed := c.goal != goal
 	c.goal = goal
 	c.mu.Unlock()
+	if pending != nil {
+		c.to.Report(events.Event{Kind: events.GoalChanged, Provider: Provider, Session: conversation, Goal: *pending})
+	}
+	if over && previous != "" {
+		c.to.Report(events.Event{Kind: events.GoalEnded, Goal: events.GoalChange{Objective: previous}, Provider: Provider, Session: conversation, Digest: digest(line)})
+	}
 	if changed {
 		c.publishAround()
 	}

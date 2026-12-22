@@ -507,9 +507,10 @@ const (
 // Command is what the person does in the window. Relay passes it on as it
 // is: it never makes one up.
 type Command struct {
-	Op      string `json:"op"`
-	Draft   *Draft `json:"draft,omitempty"`
-	Request string `json:"request,omitempty"`
+	Goal    *events.GoalChange `json:"goal,omitempty"`
+	Op      string             `json:"op"`
+	Draft   *Draft             `json:"draft,omitempty"`
+	Request string             `json:"request,omitempty"`
 	// Name is the provider command, the mode to change to, or the queued
 	// message to take back. Text holds a
 	// command's arguments.
