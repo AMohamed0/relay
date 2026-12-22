@@ -73,6 +73,8 @@ export type State = Layout & {
   // folders holds what Git says about each session's own worktree, by session ID,
   // compared with the commit the worktree started from. Null means it could not be read.
   folders: Record<string, Repository | null>;
+  // settled lists the clashes between two sessions' files that the person dealt with (Clash.tsx).
+  settled: string[];
   // vscode says whether VS Code is installed, so folders and files can be opened in it.
   vscode: boolean;
   // inbox holds every report from a delegation, newest first.
@@ -140,7 +142,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, settled: [], vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -469,6 +471,10 @@ export const actions = {
   },
   refreshFolder,
   freshen,
+  // settle takes a clash between two sessions' files off both of them, until another file joins it.
+  settle(clash: string) {
+    if (!state.settled.includes(clash)) set({ settled: [...state.settled, clash] });
+  },
   // show switches the middle of the window to a page, or back to the workspace.
   show(screen: string) {
     set({ screen });

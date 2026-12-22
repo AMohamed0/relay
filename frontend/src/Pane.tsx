@@ -15,6 +15,7 @@ import { Opener } from "./Review";
 import { Composer } from "./Composer";
 import { Side, comparisonOf } from "./Compare";
 import { GoalNotice } from "./Goal";
+import { ClashNotice } from "./Clash";
 
 // why says in plain words why a program is no longer running.
 function why(session: Session): string {
@@ -225,6 +226,7 @@ export function Pane({ s, session, split, focused, open, onConversation }: { s: 
         <Chat conversation={conversation} session={session} name={provider} focused={focused} view={view} sent={sent} onView={setView} settleRef={settleChat} gone={session.legacy ? <LegacyChat s={s} session={session} /> : session.live ? null : <Gone s={s} session={session} />} />
       </Opener.Provider>
       <StaleNotice s={s} session={session} />
+      <ClashNotice s={s} session={session} view={view} />
       <LimitNotice s={s} session={session} open={open} />
       <GoalNotice s={s} session={session} />
       <Composer conversation={conversation} s={s} session={session} view={view} focused={focused} open={open} onSent={() => setSent((n) => n + 1)} onResize={onComposerResize} />

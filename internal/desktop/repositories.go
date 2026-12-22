@@ -29,6 +29,9 @@ type Repository struct {
 	// StartedMs is when the commit the folder started from was made, in
 	// milliseconds since 1970. Zero when not known.
 	StartedMs int64 `json:"startedMs"`
+	// Pending are the files a session's own folder changed that main does not
+	// have yet. Two sessions with the same one here will have to be merged.
+	Pending []string `json:"pending"`
 }
 
 // ChangedFile is one file that differs from the last commit.
@@ -51,7 +54,7 @@ type DiffLine struct {
 }
 
 func repository(state repo.State) Repository {
-	out := Repository{Repository: state.Repository, Branch: state.Branch, Files: make([]ChangedFile, 0, len(state.Files))}
+	out := Repository{Repository: state.Repository, Branch: state.Branch, Files: make([]ChangedFile, 0, len(state.Files)), Pending: []string{}}
 	for _, file := range state.Files {
 		out.Files = append(out.Files, ChangedFile{Path: file.Path, Kind: file.Kind, Added: file.Added, Removed: file.Removed})
 	}
@@ -156,6 +159,9 @@ func (r *Repositories) SessionStatus(ctx context.Context, session string) (Repos
 		return Repository{}, err
 	}
 	out := repository(state)
+	if pending, err := reader.Pending(ctx, path, since); err == nil {
+		out.Pending = append(out.Pending, pending...)
+	}
 	if behind, branch, ok := reader.Behind(ctx, path); ok {
 		out.Behind, out.Main = behind, branch
 	}

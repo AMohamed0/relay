@@ -16,5 +16,9 @@
 .goalcheck .buttons .link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .homecard .goalline{font-size:13px;color:var(--muted);overflow-wrap:anywhere}
 .homecard .goalline:is(.missing,.unchecked){color:var(--orange)}
+.clash .link{all:unset;cursor:pointer;border-radius:4px;color:var(--accent);overflow-wrap:anywhere}
+.clash .link:hover{text-decoration:underline;text-underline-offset:3px}
+.clash .link:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.clash .paths{font:12.5px var(--code);color:var(--text);overflow-wrap:anywhere}
 /* In a low window the notice gives way before the message box does. */
 .pane>.goalcheck{flex:0 1 auto;min-height:92px;overflow-y:auto}

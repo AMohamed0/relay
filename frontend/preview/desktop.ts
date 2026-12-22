@@ -87,6 +87,17 @@ if (goalView !== null) {
   ];
 }
 
+// ?clash shows two sessions that changed the same files.
+const clashView = new URLSearchParams(location.search).has("clash");
+if (clashView) {
+  const folder = "/Users/sam/Library/Application Support/Relay/worktrees/w1/";
+  sessions = [
+    ...sessions,
+    session("b7a1b2c3d4e5f601", "w1", "claude", "Back off when GitHub is slow", "acceptEdits", "done", 2, { branch: "relay/back-off-when-github-is-slow-b7a1b2", worktree: folder + "b7a1b2c3d4e5f601" }),
+    session("b7a1b2c3d4e5f602", "w1", "codex", "Watch several pull requests", "workspace-write", "done", 4, { branch: "relay/watch-several-pull-requests-b7a1b2", worktree: folder + "b7a1b2c3d4e5f602" }),
+  ];
+}
+
 // ?compare shows one task given to two models, with the review's pick; ?compare=reviewing shows the review still reading.
 const compareView = new URLSearchParams(location.search).get("compare");
 type Comparison = { id: string; workspace: string; first: string; second: string; reviewer: string; note: string; pick: string; verdict: string; kept: string; createdMs: number };
@@ -476,13 +487,14 @@ export const Repositories = {
     ),
   // ?main=stale shows a folder that started while GitHub could not be reached.
   SessionStatus: (session: string) =>
-    sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session] }) : later({
+    sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session], pending: [] }) : later({
       repository: true, branch: "relay/3f9c2a7d41b06e58", main: "main",
       behind: mainView === "stale" ? 0 : 3, stale: mainView === "stale", startedMs: Date.now() - 3 * 86400000,
       files: [
         { path: "internal/desktop/pull_monitor_test.go", kind: "modified", added: 18, removed: 4 },
         { path: "internal/desktop/pull_monitor.go", kind: "modified", added: 6, removed: 2 },
       ],
+      pending: clashView && session.startsWith("b7a1") ? ["internal/desktop/pull_monitor.go", "internal/desktop/pull_monitor_test.go"] : [],
     }),
   SessionDiff: (_session: string, _path: string) => later(diff),
 };

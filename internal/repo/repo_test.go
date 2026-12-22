@@ -420,3 +420,47 @@ func TestOnlyTheWindowsDiffIsCutShort(t *testing.T) {
 		}
 	}
 }
+
+// What still has to be merged is the folder's own work: not what came in from
+// main, nor what main has by now.
+func TestPendingLeavesOutWhatMainHas(t *testing.T) {
+	t.Parallel()
+	ctx, r := context.Background(), reader(t)
+	origin, dir := t.TempDir(), t.TempDir()
+	git(t, origin, "init", "-q", "-b", "main")
+	for _, name := range []string{"own.go", "theirs.go", "squashed.go", "old.go"} {
+		write(t, origin, name, "package a\n")
+	}
+	git(t, origin, "add", ".")
+	git(t, origin, "commit", "-q", "-m", "start")
+	git(t, dir, "clone", "-q", origin, ".")
+	since, err := r.Head(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(when string, want ...string) {
+		t.Helper()
+		if got, err := r.Pending(ctx, dir, since); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: got %q, %v; want %q", when, got, err, want)
+		}
+	}
+	expect("a fresh folder")
+
+	git(t, dir, "switch", "-q", "-c", "work")
+	write(t, dir, "own.go", "package a\n\n// own\n")
+	write(t, dir, "squashed.go", "package a\n\n// squashed\n")
+	git(t, dir, "commit", "-q", "-am", "work")
+	git(t, dir, "mv", "old.go", "new.go")
+	write(t, dir, "untracked.go", "package a\n")
+	expect("committed, renamed and new files", "new.go", "old.go", "own.go", "squashed.go", "untracked.go")
+
+	// Main takes one of the changes in, as a squash merge does, and changes another file.
+	write(t, origin, "squashed.go", "package a\n\n// squashed\n")
+	write(t, origin, "theirs.go", "package a\n\n// theirs\n")
+	git(t, origin, "commit", "-q", "-am", "main moves on")
+	git(t, dir, "fetch", "-q", "origin")
+	expect("after a squash merge", "new.go", "old.go", "own.go", "untracked.go")
+	git(t, dir, "commit", "-q", "-m", "rename")
+	git(t, dir, "merge", "-q", "--no-edit", "origin/main")
+	expect("after main was merged in", "new.go", "old.go", "own.go", "untracked.go")
+}
