@@ -362,30 +362,9 @@ func (s *Store) RecentSessionEvents(ctx context.Context, session string, limit i
 	return out, rows.Err()
 }
 
-// externalSideEffectMarkers identify tool commands whose completion may have
-// caused an irreversible external side effect (push, publish, deploy, merge)
-// that Relay must not automatically repeat after an interrupted session.
-var externalSideEffectMarkers = []string{
-	"git push",
-	"gh pr merge",
-	"gh pr create",
-	"gh release",
-	"npm publish",
-	"pnpm publish",
-	"cargo publish",
-	"docker push",
-	"kubectl apply",
-	"kubectl delete",
-	"terraform apply",
-	"terraform destroy",
-	"helm upgrade",
-	"fly deploy",
-	"vercel --prod",
-	"wrangler deploy",
-}
-
-// InspectSideEffects reports whether recent local session events indicate an
-// unfinished pending action or a potentially irreversible external side effect.
+// InspectSideEffects reports whether recent local session events, newest first,
+// indicate an unfinished pending action or a potentially irreversible external
+// side effect. A step that finished well is neither, even if it was asked about.
 func InspectSideEffects(recent []events.Event) (pendingAction string, uncertain bool) {
 	finished := map[string]bool{}
 	for _, ev := range recent {
@@ -394,22 +373,19 @@ func InspectSideEffects(recent []events.Event) (pendingAction string, uncertain 
 		}
 	}
 	for _, ev := range recent {
-		detail := strings.ToLower(strings.TrimSpace(ev.Tool + " " + ev.Detail))
-		for _, marker := range externalSideEffectMarkers {
-			if strings.Contains(detail, marker) {
-				if ev.Kind == events.ToolStarted || ev.Kind == events.ApprovalRequested || ev.Result != "ok" {
-					uncertain = true
-				}
-			}
+		if finished[ev.ToolUse] {
+			continue
+		}
+		if events.External(ev.Tool+" "+ev.Detail) != "" &&
+			(ev.Kind == events.ToolStarted || ev.Kind == events.ApprovalRequested || ev.Result != "ok") {
+			uncertain = true
 		}
 		if pendingAction == "" {
 			switch ev.Kind {
 			case events.ApprovalRequested:
 				pendingAction = strings.TrimSpace(ev.Detail)
 			case events.ToolStarted:
-				if ev.ToolUse == "" || !finished[ev.ToolUse] {
-					pendingAction = strings.TrimSpace(strings.TrimSpace(ev.Tool + " " + ev.Detail))
-				}
+				pendingAction = strings.TrimSpace(ev.Tool + " " + ev.Detail)
 			}
 		}
 	}

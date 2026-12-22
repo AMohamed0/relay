@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,11 +105,17 @@ func play(t *testing.T, name string, answer func(c *Chat, ask chat.Item)) (*reco
 		t.Fatal(err)
 	}
 	defer file.Close()
+	return playFrom(t, file, answer)
+}
+
+// playFrom is play for a recording that is not one of the files.
+func playFrom(t *testing.T, recording io.Reader, answer func(c *Chat, ask chat.Item)) (*record, *bytes.Buffer) {
+	t.Helper()
 	told, typed := &record{}, &bytes.Buffer{}
 	c := &Chat{Dir: "/Users/sam/Developer/relay", to: told, stdin: typed, Now: func() time.Time { return time.UnixMilli(1_797_165_000_000) }}
 	c.asks, c.streamed, c.block = map[string]request{}, map[string]bool{}, map[int]string{}
 	c.shown, c.steps = map[string]chat.Item{}, map[string]chat.Item{}
-	lines := bufio.NewReader(file)
+	lines := bufio.NewReader(recording)
 	answered := map[string]bool{}
 	for {
 		line, err := lines.ReadBytes('\n')
@@ -126,6 +133,24 @@ func play(t *testing.T, name string, answer func(c *Chat, ask chat.Item)) (*reco
 		}
 	}
 	return told, typed
+}
+
+// A push is named when it starts, asked about or not, so that a crash during
+// it is not taken for a safe one. The rest of the command may hold a secret.
+func TestAPushIsNamedWhenItStarts(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "approved.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = bytes.ReplaceAll(data, []byte("touch probe.txt"), []byte("git push https://sam:token@example.com/x"))
+	told, _ := playFrom(t, bytes.NewReader(data), nil)
+	if began := told.reports[1]; began.Kind != events.ToolStarted || began.Detail != "git push" {
+		t.Errorf("the push was reported as %+v", began)
+	}
+	told, _ = play(t, "approved.ndjson", nil)
+	if began := told.reports[1]; began.Kind != events.ToolStarted || began.Detail != "" {
+		t.Errorf("another command was reported as %+v", began)
+	}
 }
 
 func TestAnApprovedCommandIsShownFromRequestToResult(t *testing.T) {
