@@ -3,8 +3,11 @@ package chat
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // The person's command runs in the session's folder with their shell, and
@@ -40,5 +43,40 @@ func TestALongOutputIsCutShort(t *testing.T) {
 	output, code, err := Shell(t.Context(), t.TempDir(), nil, "yes relay | head -c 200000")
 	if err != nil || code != 0 || len(output) != outputLimit || !strings.HasPrefix(output, "relay\n") {
 		t.Errorf("kept %d bytes, code %d, %v, want %d", len(output), code, err, outputLimit)
+	}
+}
+
+// A command that is stopped takes with it whatever it started.
+func TestAStoppedShellCommandLeavesNothingRunning(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	dir := t.TempDir()
+	var shells Shells
+	ctx, done := shells.Begin(t.Context())
+	defer done()
+	ended := make(chan error, 1)
+	go func() {
+		_, _, err := Shell(ctx, dir, os.Environ(), "sleep 60 & echo $! > started; mv started pid; wait")
+		ended <- err
+	}()
+	var pid int
+	for deadline := time.Now().Add(10 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		raw, _ := os.ReadFile(filepath.Join(dir, "pid"))
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+	}
+	if pid == 0 {
+		t.Fatal("the command did not start")
+	}
+	defer func() { _ = syscall.Kill(pid, syscall.SIGKILL) }()
+	if !shells.Stop() {
+		t.Error("no command was running to stop")
+	}
+	if err := <-ended; err == nil || err.Error() != "the command was stopped" {
+		t.Errorf("the command says %v", err)
+	}
+	// It is gone once its new parent has taken note of its end.
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the program it started (%d) still runs", pid)
+		}
 	}
 }

@@ -344,6 +344,7 @@ func TestAnEarlierConversationIsShownFromClaudeCodesOwnHistory(t *testing.T) {
 		`{"type":"user","uuid":"um","message":{"role":"user","content":"<command-name>/model</command-name>\n    <command-message>model</command-message>\n    <command-args>haiku</command-args>"}}`,
 		`{"type":"system","uuid":"sm","subtype":"local_command","content":"<local-command-stdout>Set model to Haiku</local-command-stdout>"}`,
 		`{"type":"user","uuid":"u3","isMeta":true,"message":{"role":"user","content":"a note to itself"}}`,
+		`{"type":"user","uuid":"u5","isCompactSummary":true,"isVisibleInTranscriptOnly":true,"message":{"role":"user","content":"This session is being continued from a previous conversation."}}`,
 		`{"type":"assistant","uuid":"a1","message":{"id":"m1","content":[{"type":"thinking","thinking":"","signature":"s"},{"type":"text","text":"I'll guard Attach."}]}}`,
 		`{"type":"assistant","uuid":"a2","message":{"id":"m1","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/Users/sam/Developer/relay/internal/session/session.go","old_string":"a","new_string":"b\nc"}}]}}`,
 		`{"type":"user","uuid":"u4","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"ok"}]},"toolUseResult":{"structuredPatch":[{"lines":[" x","-a","+b","+c"]}]}}`,
@@ -370,6 +371,16 @@ func TestAnEarlierConversationIsShownFromClaudeCodesOwnHistory(t *testing.T) {
 	}
 	if got := told.shown(); !slices.Equal(got, want) {
 		t.Errorf("the history is\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// A search of the same file finds what the person wrote under their name.
+	var you []string
+	if err := Said(home, c.Dir, "c1", func(who, text string) bool {
+		if who == "you" {
+			you = append(you, text)
+		}
+		return true
+	}); err != nil || !slices.Equal(you, []string{"Make reattach safe.", "/model haiku"}) {
+		t.Errorf("the person is searched as saying %q, %v", you, err)
 	}
 	if edit := told.items["t1"].Tool; edit.Diff != " x\n-a\n+b\n+c" || edit.Added != 2 || edit.Removed != 1 {
 		t.Errorf("the edit is shown as %+v", edit)

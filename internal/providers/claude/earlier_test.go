@@ -28,6 +28,7 @@ func TestClaudeCodesOwnConversationsForAFolderAreListed(t *testing.T) {
 	}
 	write("10000000-0000-4000-8000-000000000001", `{"type":"mode","sessionId":"x"}
 {"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>ignore</local-command-caveat>"}}
+{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation."}}
 {"type":"user","message":{"role":"user","content":"Fix the parser\nso that it reads dates"}}
 {"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}
 `, 3*time.Hour)

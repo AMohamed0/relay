@@ -75,8 +75,9 @@ type Chat struct {
 	// forked means the conversation to carry on has been copied already.
 	forked bool
 	// running is the context agy runs in. A command the person typed is
-	// stopped with it.
+	// stopped with it, and shells are those that still run.
 	running context.Context
+	shells  chat.Shells
 	// turns and items count what was shown, to name each item.
 	turns, items int
 	// writing is the message or the thinking that is still arriving.
@@ -268,6 +269,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.stdin = nil
 	broken, session := c.broken, c.session
 	c.mu.Unlock()
+	c.shells.End()
 	if broken != nil {
 		// Nothing was asked of it yet, so there is no turn to end first.
 		_ = cmd.Process.Kill()
@@ -592,8 +594,9 @@ func unsigned(failed *problem) bool {
 	return failed.Code == authRequired || strings.Contains(strings.ToLower(failed.Message), "authentication required")
 }
 
-// Interrupt stops the turn agy is in.
+// Interrupt stops the turn agy is in, and any command of the person's own.
 func (c *Chat) Interrupt() error {
+	c.shells.Stop()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.stop()

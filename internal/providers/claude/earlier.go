@@ -88,6 +88,7 @@ func titled(path string) string {
 			Summary   string `json:"summary"`
 			Sidechain bool   `json:"isSidechain"`
 			Meta      bool   `json:"isMeta"`
+			Compact   bool   `json:"isCompactSummary"`
 			Message   struct {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
@@ -96,7 +97,7 @@ func titled(path string) string {
 			if given := strings.TrimSpace(m.Title + m.AITitle + m.Summary); given != "" && (m.Type == "custom-title" || m.Type == "ai-title" || m.Type == "summary") {
 				return chat.Brief(given)
 			}
-			if first == "" && m.Type == "user" && !m.Sidechain && !m.Meta {
+			if first == "" && m.Type == "user" && !m.Sidechain && !m.Meta && !m.Compact {
 				var text string
 				if json.Unmarshal(m.Message.Content, &text) == nil && said(text) {
 					first = chat.Brief(text)

@@ -84,11 +84,13 @@ type Chat struct {
 	// another. A turn it begins by itself, such as when a background task it
 	// started finishes, comes with no message to say so: its reply does.
 	resting bool
-	// mode is the permission mode Claude Code last said it is in.
-	mode string
+	// mode is the permission mode Claude Code last said it is in, and picked
+	// the one the person asked for that it has not changed to yet.
+	mode, picked string
 	// running is the context Claude Code runs in. A command the person
-	// typed is stopped with it.
+	// typed is stopped with it, and shells are those that still run.
 	running context.Context
+	shells  chat.Shells
 	// asides are the side questions asked and answered so far, which each
 	// new one is asked with; questions are those still being answered.
 	asides    []map[string]string
@@ -118,12 +120,17 @@ type request struct {
 	id    string
 	tool  string
 	input json.RawMessage
+	// kind is what the session waits for while this is unanswered: an
+	// approval or an answer.
+	kind string
 	// form is the form an MCP server asked for, when the request is one.
 	form *chat.Form
-	// main says the request came from the main conversation, and labels how
-	// each remembering answer reads.
+	// main says the request came from the main conversation and not from a
+	// subagent, and labels how each remembering answer reads.
 	main   bool
 	labels map[string]string
+	// held says the request needs the person whatever the permission mode.
+	held bool
 	// rules are what Claude Code offered to remember, already limited to
 	// this session.
 	rules []json.RawMessage
@@ -246,6 +253,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Lock()
 	c.stdin = nil
 	c.mu.Unlock()
+	c.shells.End()
 	to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
 	if ctx.Err() != nil {
 		// It was asked to stop, so how it left is no failure.
@@ -351,8 +359,15 @@ func (c *Chat) say(body any, plain bool) error {
 	return err
 }
 
-// Interrupt stops the turn Claude Code is in.
+// Interrupt stops the turn Claude Code is in, and any command of the
+// person's own. At rest such a command is all there is to stop.
 func (c *Chat) Interrupt() error {
+	c.mu.Lock()
+	resting := c.resting
+	c.mu.Unlock()
+	if c.shells.Stop() && resting {
+		return nil
+	}
 	id, err := newConversation()
 	if err != nil {
 		return err
@@ -427,6 +442,9 @@ func (c *Chat) Answer(a chat.Command) error {
 			response["message"], said = text, "No: "+text
 		} else if asked.main {
 			response["interrupt"] = true
+			c.mu.Lock()
+			c.stopping = true
+			c.mu.Unlock()
 		}
 	default:
 		// A yes that also has Claude Code remember what it offered, as it
@@ -435,6 +453,12 @@ func (c *Chat) Answer(a chat.Command) error {
 		if found {
 			response = map[string]any{"behavior": "allow", "updatedInput": asked.input, "updatedPermissions": []json.RawMessage{offer}}
 			said = asked.labels[a.Option]
+			var o offered
+			if json.Unmarshal(offer, &o) == nil && o.Type == "setMode" {
+				c.mu.Lock()
+				c.picked = o.Mode
+				c.mu.Unlock()
+			}
 			break
 		}
 		c.mu.Lock()
@@ -452,7 +476,7 @@ func (c *Chat) Answer(a chat.Command) error {
 		return err
 	}
 	c.settle(a.Ask, said)
-	c.to.State(chat.State{Status: chat.StatusWorking})
+	c.resume()
 	return nil
 }
 
@@ -482,6 +506,7 @@ type message struct {
 	Synthetic bool            `json:"isSynthetic"`
 	Meta      bool            `json:"isMeta"`
 	Sidechain bool            `json:"isSidechain"`
+	Compact   bool            `json:"isCompactSummary"`
 	Message   json.RawMessage `json:"message"`
 	Event     json.RawMessage `json:"event"`
 	// APIMessage names the reply a streamed piece belongs to.
@@ -589,7 +614,7 @@ func (c *Chat) read(conversation string, line []byte) {
 		c.mu.Unlock()
 		if ask != "" {
 			c.settle(ask, "No longer needed")
-			c.to.State(chat.State{Status: chat.StatusWorking})
+			c.resume()
 		}
 	case "active_goal":
 		c.goalEvent(line)
@@ -613,7 +638,9 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 	var body struct {
 		Content json.RawMessage `json:"content"`
 	}
-	if m.Meta || m.Synthetic || json.Unmarshal(m.Message, &body) != nil {
+	// The summary Claude Code writes when it compacts is filed as a message
+	// of the person's too.
+	if m.Meta || m.Synthetic || m.Compact || json.Unmarshal(m.Message, &body) != nil {
 		return
 	}
 	var text string
@@ -846,11 +873,15 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		Input       json.RawMessage   `json:"input"`
 		Suggestions []json.RawMessage `json:"permission_suggestions"`
 		ToolUse     string            `json:"tool_use_id"`
+		Agent       string            `json:"agent_id"`
 		Title       string            `json:"title"`
 		Description string            `json:"description"`
 		Why         string            `json:"decision_reason"`
 		NoRule      bool              `json:"suppress_always_allow_rule"`
 		DefaultNo   bool              `json:"default_to_no"`
+		Because     string            `json:"decision_reason_type"`
+		Safety      *bool             `json:"classifier_approvable"`
+		Person      bool              `json:"requires_user_interaction"`
 	}
 	if json.Unmarshal(m.Request, &r) != nil {
 		return
@@ -863,7 +894,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		return
 	}
 	id := "ask:" + m.RequestID
-	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input, main: m.Parent == "", labels: map[string]string{}}
+	waiting := request{id: m.RequestID, tool: r.Tool, input: r.Input, main: m.Parent == "" && r.Agent == "", labels: map[string]string{}}
 	ask := chat.Ask{Kind: chat.AskPermission}
 	state := chat.State{Status: chat.StatusBlocked, Kind: "permission"}
 	var input struct {
@@ -942,6 +973,11 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 	for _, o := range ask.Options {
 		waiting.labels[o.ID] = o.Label
 	}
+	waiting.kind = state.Kind
+	// The person's own ask rules and hooks, and Claude Code's safety checks,
+	// ask in every mode, and so do a question and a plan.
+	waiting.held = r.Tool == "AskUserQuestion" || r.Tool == "ExitPlanMode" || r.Person || r.Safety != nil ||
+		slices.Contains([]string{"rule", "hook", "safetyCheck", "classifier"}, r.Because)
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
 	c.mu.Lock()
 	c.asks[id], c.shown[id] = waiting, item
@@ -959,9 +995,16 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Unlock()
 	c.askContext()
 	c.mu.Lock()
-	// Whatever was still waiting or running when the turn ended is over.
-	waiting, running := c.shown, c.steps
+	// Whatever was still waiting or running when the turn ended is over,
+	// except what a subagent asks that goes on in the background.
+	waiting, running, asks := c.shown, c.steps, c.asks
 	c.asks, c.shown, c.steps = map[string]request{}, map[string]chat.Item{}, map[string]chat.Item{}
+	for id, asked := range asks {
+		if !asked.main && len(c.background) > 0 {
+			c.asks[id], c.shown[id] = asked, waiting[id]
+			delete(waiting, id)
+		}
+	}
 	c.mu.Unlock()
 	for _, item := range waiting {
 		answered := *item.Ask
@@ -1002,7 +1045,31 @@ func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Lock()
 	c.resting = true
 	c.mu.Unlock()
-	c.rest()
+	c.resume()
+}
+
+// resume says what Claude Code is doing now: waiting, as long as anything it
+// asked is unanswered, and otherwise at rest or working. A subagent can ask
+// while the conversation itself is at rest, and a command the person typed
+// is work too, which they can stop.
+func (c *Chat) resume() {
+	c.mu.Lock()
+	resting, kind := c.resting, ""
+	for _, asked := range c.asks {
+		// An approval and a question waiting together count as an approval.
+		if kind != chat.AskPermission {
+			kind = asked.kind
+		}
+	}
+	c.mu.Unlock()
+	switch {
+	case kind != "":
+		c.to.State(chat.State{Status: chat.StatusBlocked, Kind: kind})
+	case resting && !c.shells.Running():
+		c.rest()
+	default:
+		c.to.State(chat.State{Status: chat.StatusWorking})
+	}
 }
 
 // rest says a turn is done, and whether something it started still runs. A
@@ -1038,7 +1105,7 @@ func (c *Chat) busy() {
 	c.mu.Lock()
 	c.resting = false
 	c.mu.Unlock()
-	c.to.State(chat.State{Status: chat.StatusWorking})
+	c.resume()
 }
 
 // stirred says Claude Code is in a turn when it replies while at rest: a
@@ -1050,7 +1117,7 @@ func (c *Chat) stirred() {
 	c.resting = false
 	c.mu.Unlock()
 	if was {
-		c.to.State(chat.State{Status: chat.StatusWorking})
+		c.resume()
 	}
 }
 
