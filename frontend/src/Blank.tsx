@@ -152,8 +152,9 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
       setProblem("");
       try {
         const typed = draft.current;
-        await actions.compare({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: text }, { provider: rival.id, model: rivalPick, effort: "", mode: rivalMode.id });
-        draft.sent(typed, true, typed);
+        const sent = { ...typed, text: draft.whole(typed.text) };
+        await actions.compare({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: sent.text }, { provider: rival.id, model: rivalPick, effort: "", mode: rivalMode.id });
+        draft.sent(sent, true, typed);
         setOnce(undefined);
       } catch (error) {
         setBusy(false);
@@ -168,7 +169,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     setProblem("");
     try {
       const typed = draft.current;
-      const sent = command ? typed : draft.whole(typed);
+      const sent = { ...typed, text: draft.whole(typed.text) };
       const full = command ? text : sent.text;
       const rich = !command && (sent.attachments.length > 0 || new TextEncoder().encode(full).length > 4000);
       await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name, ownFolder },
@@ -207,7 +208,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     return start("/" + name, { name, args });
   }
 
-  const slash = useSlash({ field, provider: provider?.name ?? "", text: prompt, setText: draft.setText, problem: setProblem, disabled: !provider || busy,
+  const slash = useSlash({ field, provider: provider?.name ?? "", text: prompt, setText: draft.setText, whole: draft.whole, problem: setProblem, disabled: !provider || busy,
     commands: combined(commands, initialCommands(tool, skills), first),
   });
 

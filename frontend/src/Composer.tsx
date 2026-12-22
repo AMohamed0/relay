@@ -183,7 +183,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   }
 
   const slash = useSlash({
-    field, provider: name, commands: combined(local, controls, run), text, setText, problem: setProblem, disabled: !!held || busy || !view,
+    field, provider: name, commands: combined(local, controls, run), text, setText, whole: draft.whole, problem: setProblem, disabled: !!held || busy || !view,
   });
 
   // A provider can announce commands after initialisation. Wait for the
@@ -312,8 +312,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     if (slash.submit()) return;
     // Long pastes held as placeholders go whole.
     const typed = draft.current;
-    const sent = draft.whole(typed);
-    const full = sent.text;
+    const full = draft.whole(typed.text);
+    const sent = { ...typed, text: full };
     const waits = session.provider === "codex" && doing.status === "working";
     setBusy(true);
     setProblem("");
