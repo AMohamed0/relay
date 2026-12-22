@@ -53,7 +53,10 @@ type Task struct {
 	// Worktree is the folder the task's worker writes in. It is empty for a
 	// task that only reads, which runs in the workspace folder.
 	Worktree string
-	State    TaskState
+	// Unattended is a review or a security audit. Its worker never waits for
+	// the person: what its provider would ask is declined.
+	Unattended bool
+	State      TaskState
 	// Attempt is the task's current attempt. Only it may report.
 	Attempt string
 	Created time.Time
@@ -169,6 +172,9 @@ func (s *Store) CreateDelegation(ctx context.Context, t Task, worker Session, br
 			`INSERT INTO tasks (id, workspace, parent, provider, text, worktree, state, attempt, created_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			t.ID, t.Workspace, t.Parent, t.Provider, t.Text, t.Worktree, string(TaskQueued), t.Attempt, created)
 	}
+	if taskErr == nil && t.Unattended {
+		_, taskErr = tx.ExecContext(ctx, `UPDATE tasks SET unattended = 1 WHERE id = ?`, t.ID)
+	}
 	if taskErr != nil {
 		return fmt.Errorf("storage: create delegation: %w", taskErr)
 	}
@@ -240,14 +246,14 @@ func (s *Store) NextAttempt(ctx context.Context, task, previous, next string, wo
 	return nil
 }
 
-const taskColumns = `id, workspace, parent, provider, text, criteria, worktree, state, attempt, created_ms, parent_delivered_ms`
+const taskColumns = `id, workspace, parent, provider, text, criteria, worktree, state, attempt, created_ms, parent_delivered_ms, unattended`
 
 func scanTask(row interface{ Scan(...any) error }) (Task, error) {
 	var t Task
 	var state string
 	var created int64
 	var delivered sql.NullInt64
-	if err := row.Scan(&t.ID, &t.Workspace, &t.Parent, &t.Provider, &t.Text, &t.Criteria, &t.Worktree, &state, &t.Attempt, &created, &delivered); err != nil {
+	if err := row.Scan(&t.ID, &t.Workspace, &t.Parent, &t.Provider, &t.Text, &t.Criteria, &t.Worktree, &state, &t.Attempt, &created, &delivered, &t.Unattended); err != nil {
 		return Task{}, err
 	}
 	t.State, t.Created = TaskState(state), time.UnixMilli(created)

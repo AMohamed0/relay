@@ -42,6 +42,14 @@ stateDiagram-v2
 | **Codex** | `read-only` | `workspace-write` in worktree | None; asks as usual |
 | **Antigravity** | `plan` | `accept-edits` in worktree | None; asks as usual |
 
+A review or security audit runs by itself in Claude Code and Codex, without asking you: the provider itself decides what it would otherwise ask.
+
+| Provider | Review or security audit | May do without asking |
+|---|---|---|
+| **Claude Code** | `auto` mode, without its file editing tools, permission prompts, your other MCP servers, or `git commit` and `git push` | What auto mode clears, and reporting to Relay |
+| **Codex** | `read-only`, with Codex's own reviewer deciding what it would ask | What that reviewer clears, and reporting to Relay |
+| **Antigravity** | `plan`; asks as usual, so checks before a push never go to it | None |
+
 ## Checkpoints, handoff and return
 
 Under Autopilot, one piece of work moves at most 3 times, handoffs and returns together, before Relay stops and asks.
@@ -72,9 +80,9 @@ Fixed lists of model families by kind of work. Each family takes the newest vers
 | Kind | `--role` | Models (in order) | Notes |
 |---|---|---|---|
 | **Plan** | Main session only | Fable (Claude), Astra (Codex) | Splits goals into features; not delegable |
-| **Hard** | `hard` | Fable (Claude), Astra (Codex) | Writes in worktree; auto-reviewed; stops in Inbox if it fails |
-| **Feature** | `feature` | Neon (Antigravity), Opus (Claude), Sol (Codex) | Writes in worktree; reviewed by another model against any `--criteria` rubric |
-| **Quick** | `quick` | Haiku (Claude), Luna (Codex), Terra (Codex), Hydrogen (Antigravity) | Writes in worktree; medium thinking, never low; not reviewed |
+| **Hard** | `hard` | Fable (Claude), Astra (Codex) | Writes in worktree; stops in Inbox if it fails |
+| **Feature** | `feature` | Neon (Antigravity), Opus (Claude), Sol (Codex) | Writes in worktree, against any `--criteria` rubric |
+| **Quick** | `quick` | Haiku (Claude), Luna (Codex), Terra (Codex), Hydrogen (Antigravity) | Writes in worktree; medium thinking, never low |
 | **Review** | `review` | Astra (Codex), Fable (Claude) | Read-only; never the model that wrote the change |
 | **Security** | `security` | Fable (Claude), Astra (Codex), Neon (Antigravity) | Read-only OWASP audit; never the model that wrote the change |
 
@@ -83,11 +91,11 @@ Fixed lists of model families by kind of work. Each family takes the newest vers
 | Rule | Behaviour |
 |---|---|
 | **Selection** | Picks the first installed model with over 5% left on its governing limit. Unknown allowance is treated as having room; uninstalled providers are skipped. |
-| **Session MCP tools** | Every session gets Relay's built-in session-scoped `relay mcp` server (`relay_delegate`, `relay_inbox`, and `relay_report` for workers) without touching user provider config files. |
-| **Named `--provider`** | Runs on that provider as asked and is not automatically reviewed. |
-| **Automatic gates** | Delegated `feature`/`hard` work is auto-reviewed (plus auto-security audited on sensitive diffs). Main-session edits trigger cross-model review (2+ code files or 25+ lines) and security audits (auth, SQL, shell/exec, crypto, permissions, network) when enabled in Autopilot. |
-| **Auto-return** | Completed worker reports and review/security findings deliver back to the parent session automatically once it is at rest (capped at 2 fix rounds before stopping in Inbox). |
-| **Escalation** | Failed `quick` moves to `feature`. Failed `feature` or 2 failed reviews moves to `hard` (once). Failure on `hard` stops in the Inbox. |
+| **Session MCP tools** | Every session gets Relay's built-in session-scoped `relay mcp` server (`relay_delegate`, `relay_before_push`, `relay_inbox`, and `relay_report` for workers) without touching user provider config files. |
+| **Named `--provider`** | Runs on that provider as asked. |
+| **Checks before a push** | Nothing is checked while work is being done. Before a session pushes or opens a pull request it asks Relay, which has another model review a change of 200 lines or more, and audit one of 50 or more that touches sign-in, secrets, permissions or running programs. An audit reports only high and medium risks. Tests do not count, and neither does what main already has. The session waits for the outcome, fixes what was found and pushes. A change is checked once, and again only after growing by as much. A check that could not be done never counts as done: the session tells you, and pushes only if you say so. Workers leave pushing to the session that delegated. A push you run yourself is not held. |
+| **Auto-return** | Completed worker reports and the outcome of each check deliver back to the session automatically once it is at rest. |
+| **Escalation** | Failed `quick` moves to `feature`. Failed `feature` moves to `hard` (once). Failure on `hard` stops in the Inbox. |
 | **Auto-handoff & return** | Hands off at 5% left or less (at most 3 moves total, handoffs and returns together). Returns automatically only after a verified reading of the exhausted limit taken after reset, within 10 minutes, with over 10% left. Limits scoped to a model group (`Gemini Models`) or without a reset time return manually. |
 
 ## Where things are

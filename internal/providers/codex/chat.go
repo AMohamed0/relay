@@ -342,6 +342,9 @@ func (c *Chat) begin() {
 func (c *Chat) open() {
 	method, source := "thread/start", "startup"
 	params := map[string]any{"approvalPolicy": approval(c.Launch.Sandbox), "sandbox": c.Launch.Sandbox}
+	if c.Launch.Unattended {
+		params["approvalsReviewer"] = "auto_review"
+	}
 	if c.Dir != "" {
 		params["cwd"] = c.Dir
 	}
@@ -352,11 +355,18 @@ func (c *Chat) open() {
 		params["developerInstructions"] = c.Launch.DeveloperInstructions
 	}
 	if c.Launch.MCPCommand != "" {
+		// Asking about a push, and a checker's report, change nothing
+		// outside Relay, so Codex does not ask the person first.
+		approved := map[string]any{"relay_before_push": map[string]string{"approval_mode": "approve"}}
+		if c.Launch.Unattended {
+			approved["relay_report"] = map[string]string{"approval_mode": "approve"}
+		}
 		params["config"] = map[string]any{
 			"mcp_servers": map[string]any{
 				"relay": map[string]any{
 					"command": c.Launch.MCPCommand,
 					"args":    c.Launch.MCPArgs,
+					"tools":   approved,
 				},
 			},
 		}

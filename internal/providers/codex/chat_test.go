@@ -1040,3 +1040,34 @@ func TestChatCarriesOnWithTheInstalledCodex(t *testing.T) {
 		t.Errorf("the session started as %+v, want the thread carried on", started)
 	}
 }
+
+func TestAnUnattendedThreadIsReviewedByCodexAndStaysReadOnly(t *testing.T) {
+	for _, unattended := range []bool{false, true} {
+		c, _, wrote := driver(Launch{Sandbox: "read-only", MCPCommand: "/relay", MCPArgs: []string{"mcp"}, Unattended: unattended})
+		c.open()
+		var opened struct {
+			Params struct {
+				Policy   string `json:"approvalPolicy"`
+				Reviewer string `json:"approvalsReviewer"`
+				Sandbox  string `json:"sandbox"`
+				Config   struct {
+					Servers map[string]struct {
+						Tools map[string]struct {
+							Mode string `json:"approval_mode"`
+						} `json:"tools"`
+					} `json:"mcp_servers"`
+				} `json:"config"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(sent(wrote)[0]), &opened); err != nil {
+			t.Fatal(err)
+		}
+		p, tools := opened.Params, opened.Params.Config.Servers["relay"].Tools
+		if p.Sandbox != "read-only" || p.Policy != "on-request" || (p.Reviewer == "auto_review") != unattended {
+			t.Errorf("unattended %v: the thread opens with %+v", unattended, p)
+		}
+		if tools["relay_before_push"].Mode != "approve" || (tools["relay_report"].Mode == "approve") != unattended || len(tools) > 2 {
+			t.Errorf("unattended %v: tools allowed without asking = %+v", unattended, tools)
+		}
+	}
+}

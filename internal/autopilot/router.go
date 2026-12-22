@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/providers/antigravity"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/task"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -64,11 +65,7 @@ type order struct {
 	author string
 	// movedUp is true for work that has moved up to the Hard list already.
 	movedUp bool
-	// reviews is the task whose result this work checks, when Autopilot
-	// starts the review itself.
-	reviews string
-	// gateSession and gateKind are set when Autopilot starts an automatic
-	// review or security gate for a main session.
+	// gateSession and gateKind are set for a check before a session's push.
 	gateSession string
 	gateKind    string
 }
@@ -106,7 +103,15 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	if err != nil {
 		return storage.Task{}, Model{}, err
 	}
-	model, err := PickAmong(role, usage.Standings(readings, now), o.author, r.Tasks.Launcher.Installed)
+	able := r.Tasks.Launcher.Installed
+	if o.gateSession != "" {
+		// A check before a push must not wait for the person, and agy has no
+		// way to run without asking that also keeps it from changing files.
+		able = func(provider string) bool {
+			return provider != antigravity.Provider && r.Tasks.Launcher.Installed(provider)
+		}
+	}
+	model, err := PickAmong(role, usage.Standings(readings, now), o.author, able)
 	if err != nil {
 		return storage.Task{}, Model{}, err
 	}
@@ -114,7 +119,7 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	// Reviews and security audits read. Everything else changes files, in a worktree of its own.
 	made, err := r.Tasks.Delegate(ctx, task.Request{
 		Parent: parent, Provider: model.Provider, Model: model.ID, Text: text, Criteria: o.criteria, Title: title,
-		Writes: role != Review && role != Security,
+		Writes: role != Review && role != Security, Unattended: role == Review || role == Security,
 		// Quick work runs at medium thinking and never low. Other work keeps the provider's default.
 		Effort: Effort(role, ""),
 	})
@@ -125,10 +130,10 @@ func (r *Router) delegate(ctx context.Context, o order) (storage.Task, Model, er
 	if name == "" {
 		name, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
 	}
-	// Remembered so that its outcome can move the work to the right list or start its review.
+	// Remembered so that its outcome can move the work to the right list or reach the session it checks.
 	if err := r.Store.RouteWork(ctx, storage.RoutedWork{
 		Task: made.ID, Role: string(role), Model: model.Name, MovedUp: o.movedUp,
-		Reviews: o.reviews, GateSession: o.gateSession, GateKind: o.gateKind,
+		GateSession: o.gateSession, GateKind: o.gateKind,
 	}); err != nil {
 		return made, model, err
 	}

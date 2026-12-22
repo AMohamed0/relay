@@ -44,6 +44,9 @@ type Backend interface {
 	Delegate(ctx context.Context, args DelegateArgs) (string, error)
 	Inbox(ctx context.Context, args InboxArgs) (string, error)
 	Report(ctx context.Context, args ReportArgs) (string, error)
+	// BeforePush says whether the session may push now, or has to wait for
+	// a check of its change that it started.
+	BeforePush(ctx context.Context) (string, error)
 }
 
 // Server serves MCP JSON-RPC 2.0 requests over newline-delimited stdio.
@@ -62,7 +65,7 @@ type Server struct {
 // shared across MCP initialize instructions and provider system/developer prompts.
 func PolicyInstructions(isWorker bool, installed []string) string {
 	if isWorker {
-		return "You are a delegated Relay worker session. Do not delegate tasks further. " +
+		return "You are a delegated Relay worker session. Do not delegate tasks further. Do not push or open a pull request: the session that delegated the task does that. " +
 			"When finished, report once using the relay_report MCP tool (or the relay task CLI) with kind=\"complete\", \"findings\" (for reviews/security audits with issues), \"block\" (if you need an answer), or \"fail\"."
 	}
 	harnesses := "Claude Code, Codex, and Antigravity"
@@ -71,11 +74,12 @@ func PolicyInstructions(isWorker bool, installed []string) string {
 	}
 	return "You are running inside Relay with multi-agent coordination across installed harnesses (" + harnesses + "). " +
 		"Use the relay_delegate MCP tool when work benefits from another harness or parallel execution: " +
-		"role=\"feature\" or \"hard\" for independent implementation slices (always include concrete acceptance criteria in `criteria` so Relay's cross-model reviewer grades accurately), " +
+		"role=\"feature\" or \"hard\" for independent implementation slices (always include concrete acceptance criteria in `criteria`), " +
 		"role=\"quick\" for small self-contained tasks, " +
 		"role=\"review\" for an independent cross-model code review, and " +
 		"role=\"security\" for a focused cross-model security audit (auth, SQL, shell/exec, crypto, permissions, network, secrets). " +
 		"You may also pass `provider` (claude, codex, antigravity) instead of `role` to target a specific harness directly. " +
+		"Before you push to a remote or open a pull request, call relay_before_push and do what it says: Relay has a large or sensitive change checked by another model at that point, and only then, so do not ask for a review or an audit of your own work unless the user wants one. To push work a delegated session did, bring its branch into your own folder first, so that the check covers it. " +
 		"Do not delegate trivial single-file edits. Do not poll or wait for workers: Relay automatically delivers completed results and findings back to this session when you are at rest, and you can inspect unread reports anytime via relay_inbox."
 }
 
@@ -240,7 +244,7 @@ func (s *Server) tools() []toolSpec {
 					},
 					"criteria": map[string]any{
 						"type":        "string",
-						"description": "Optional acceptance criteria / rubric checklist the worker must satisfy and the cross-model reviewer will grade against.",
+						"description": "Optional acceptance criteria / rubric checklist the worker must satisfy.",
 					},
 					"title": map[string]any{
 						"type":        "string",
@@ -257,6 +261,11 @@ func (s *Server) tools() []toolSpec {
 				},
 				"required": []string{"task"},
 			},
+		},
+		{
+			Name:        "relay_before_push",
+			Description: "Call this before every push to a remote and before opening a pull request, once the work is finished. It answers either to go ahead, or that another model is checking the change first: then end your turn without pushing, and Relay sends you the outcome.",
+			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}},
 		},
 		{
 			Name:        "relay_inbox",
@@ -291,6 +300,15 @@ func (s *Server) callTool(ctx context.Context, name string, raw json.RawMessage)
 			return errResult("invalid arguments: " + err.Error())
 		}
 		out, err := s.Backend.Delegate(ctx, args)
+		if err != nil {
+			return errResult(err.Error())
+		}
+		return okResult(out)
+	case "relay_before_push":
+		if s.IsWorker {
+			return errResult("leave pushing to the session that delegated this task")
+		}
+		out, err := s.Backend.BeforePush(ctx)
 		if err != nil {
 			return errResult(err.Error())
 		}

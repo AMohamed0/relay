@@ -363,3 +363,28 @@ func TestStatusSinceKeepsCommitsMadeAfterTheStart(t *testing.T) {
 		}
 	}
 }
+
+// The window is given the start of a large file. A decision is given all of it.
+func TestOnlyTheWindowsDiffIsCutShort(t *testing.T) {
+	r, dir, ctx := reader(t), t.TempDir(), context.Background()
+	git(t, dir, "init", "-q", "-b", "main")
+	write(t, dir, "long.go", strings.Repeat("call()\n", maxDiff+500))
+	write(t, dir, "huge.go", strings.Repeat("call()\n", maxUntracked/7+1))
+	write(t, dir, "vast.go", strings.Repeat("call()\n", maxWhole/7+1))
+	for _, one := range []struct {
+		name         string
+		shown, lines int
+		whole        bool
+	}{
+		{"long.go", maxDiff, maxDiff + 500, true},
+		{"huge.go", 1, maxUntracked/7 + 1, true},
+		{"vast.go", 1, 0, false},
+	} {
+		if shown, err := r.Diff(ctx, dir, one.name); err != nil || len(shown) != one.shown {
+			t.Errorf("%s in the window: %d lines, %v; want %d", one.name, len(shown), err, one.shown)
+		}
+		if lines, whole, err := r.WholeDiff(ctx, dir, "", one.name); err != nil || whole != one.whole || len(lines) != one.lines {
+			t.Errorf("all of %s: %d lines, whole %v, %v; want %d, %v", one.name, len(lines), whole, err, one.lines, one.whole)
+		}
+	}
+}

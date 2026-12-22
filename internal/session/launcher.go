@@ -406,6 +406,9 @@ func (l *Launcher) place(ctx context.Context, n storage.Session, workspace stora
 		return "", nil, err
 	}
 	env["RELAY_TASK"], env["RELAY_ATTEMPT"] = task.ID, attempt.ID
+	if task.Unattended {
+		env["RELAY_UNATTENDED"] = "1"
+	}
 	if task.Worktree == "" {
 		return workspace.Path, env, nil
 	}

@@ -125,6 +125,10 @@ type Request struct {
 	// Effort is the thinking level the worker starts at. Empty means the
 	// person's own default.
 	Effort string
+	// Unattended is for a task that only reads and that nobody watches, a
+	// review or a security audit: its worker runs in its provider's own
+	// automatic mode, and what would still be asked is declined.
+	Unattended bool
 }
 
 // modes are what a worker may do without asking when a request does not say,
@@ -143,7 +147,9 @@ func ReadMode(provider string) string {
 
 // asking are the modes in which a provider changes no file without asking the
 // person first. A worker that only reads runs in the workspace folder itself,
-// beside whoever writes there, so these are the only modes it may be given.
+// beside whoever writes there, so these are the only modes a request
+// may name. A review or an audit nobody watches is the exception: see
+// Request.Unattended.
 var asking = map[string][]string{
 	claude.Provider:      {"plan", "manual"},
 	codex.Provider:       {"read-only"},
@@ -201,7 +207,7 @@ func (t *Tasks) Delegate(ctx context.Context, r Request) (storage.Task, error) {
 		return storage.Task{}, err
 	}
 	criteria := strings.TrimSpace(r.Criteria)
-	task := storage.Task{ID: id, Workspace: workspace.ID, Parent: parent.ID, Provider: r.Provider, Text: text, Criteria: criteria, Attempt: attempt}
+	task := storage.Task{ID: id, Workspace: workspace.ID, Parent: parent.ID, Provider: r.Provider, Text: text, Criteria: criteria, Attempt: attempt, Unattended: r.Unattended && !r.Writes}
 	branch := ""
 	if r.Writes {
 		if task.Worktree, err = t.reserve(ctx, workspace, id); err != nil {
@@ -629,16 +635,20 @@ func Brief(reporter, text string, writes bool) string {
 func ReviewNote(reporter string) string {
 	return "\n\nThis is a review. If you find something that must be fixed before the change is done, report it with this command (or the relay_report MCP tool with kind=\"findings\") and not with complete:\n" +
 		shellQuote(reporter) + " task findings \"<what must be fixed>\"\n" +
-		"Report complete only when you found nothing that must be fixed."
+		"Report complete only when you found nothing that must be fixed. " + unattended
 }
+
+// unattended tells a checker that no question of its own will be answered.
+const unattended = "Nobody is watching this session, so ask nothing and wait for nothing: what you are refused, do without. " +
+	"Only inspect. Create, change and delete no file, and commit and push nothing. Always end with one of the reports, through the relay_report tool when you have it."
 
 // SecurityNote is added to a security audit task: focused vulnerability
 // review with findings vs complete verdict semantics.
 func SecurityNote(reporter string) string {
-	return "\n\nThis is a read-only security audit. Inspect the change for real security flaws (injection, command/SQL execution, auth/session/permission bypass, path traversal, SSRF, secret exposure, unsafe deserialization, cryptographic misuse). Ignore style nits.\n" +
-		"If you find a concrete security issue that must be fixed, report it with this command (or the relay_report MCP tool with kind=\"findings\") and not with complete:\n" +
-		shellQuote(reporter) + " task findings \"<concrete vulnerability, file/line, and minimal fix>\"\n" +
-		"Report complete only when you found no actionable security issues."
+	return "\n\nThis is a read-only security audit. Inspect the change for real security flaws (injection, command/SQL execution, auth/session/permission bypass, path traversal, SSRF, secret exposure, unsafe deserialization, cryptographic misuse). Rate each by how likely and how harmful it is, and report only high and medium severity. Leave out low severity, hardening ideas and style nits altogether.\n" +
+		"If you find a concrete high or medium severity issue, report it with this command (or the relay_report MCP tool with kind=\"findings\") and not with complete:\n" +
+		shellQuote(reporter) + " task findings \"<severity, concrete vulnerability, file/line, and minimal fix>\"\n" +
+		"Report complete when you found nothing of high or medium severity. " + unattended
 }
 
 // shellQuote makes a path safe as one word of a POSIX shell command.
