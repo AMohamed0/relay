@@ -235,6 +235,28 @@ func TestAFeatureThatCannotBeFinishedMovesUpOnce(t *testing.T) {
 	}
 }
 
+// Work that moves up is held to the same criteria, under the same name.
+func TestWorkThatMovesUpKeepsItsCriteria(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, engine := reviewing(t, ctx)
+	const criteria = "Quote every field that holds a comma."
+	feature, _, err := b.router.DelegateWith(ctx, Delegation{Parent: "planner", Role: Feature, Text: "Export the table as CSV", Criteria: criteria, Title: "CSV export"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.reports(t, ctx, engine, feature.ID, storage.Failure, "The writer needs a redesign.")
+	tasks, err := b.store.Delegated(ctx, "planner")
+	if err != nil || len(tasks) != 2 {
+		t.Fatalf("tasks = %d, %v; want the failed feature and the one that moved up", len(tasks), err)
+	}
+	hard, err := b.store.Session(ctx, b.worker(t, ctx, tasks[1].ID).Session)
+	if err != nil || tasks[1].Criteria != criteria || hard.Title != "CSV export" || !strings.Contains(hard.Prompt, criteria) {
+		t.Errorf("moved up with criteria %q to %q, %v, told:\n%s", tasks[1].Criteria, hard.Title, err, hard.Prompt)
+	}
+}
+
 func TestQuickWorkStartsAtMediumThinking(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

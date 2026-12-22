@@ -847,6 +847,31 @@ func TestTheReceiverIsToldWhetherAPersonOrAutopilotDecided(t *testing.T) {
 	}
 }
 
+// A worker that takes a task over is told what the task is checked against.
+func TestAHandoffOfATaskNamesItsCriteria(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	parent := b.start(t, ctx, "claude", "Plan")
+	const criteria = "Quote every field that holds a comma."
+	made, err := b.tasks.Delegate(ctx, task.Request{Parent: parent.ID, Provider: "claude", Text: "Export the table as CSV", Criteria: criteria, Writes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := b.store.Attempt(ctx, made.Attempt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := b.handoffs.Preview(ctx, Request{Session: attempt.Session, Provider: "codex", Mode: "workspace-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(preview.Text, criteria) {
+		t.Errorf("the receiver is not told the criteria:\n%s", preview.Text)
+	}
+}
+
 func TestOnlyManualPreviewsIncludeGeneratedSummaries(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

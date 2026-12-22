@@ -132,7 +132,7 @@ func (t transfer) text() string {
 		"To read an earlier checkpoint in full, run " + relay + " checkpoint show <number>.")
 	if t.task != nil {
 		b.WriteString("\n\nThe task as it was first given follows, with how to report on it.\n\n" +
-			task.Brief(t.reporter, t.task.Text, t.task.Worktree != ""))
+			task.Brief(t.reporter, task.Body(t.task.Text, t.task.Criteria), t.task.Worktree != ""))
 	}
 	return b.String()
 }

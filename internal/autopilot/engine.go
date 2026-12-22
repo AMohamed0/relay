@@ -407,7 +407,17 @@ func (e *Engine) moveUp(ctx context.Context) error {
 			problems = append(problems, err)
 			continue
 		}
-		_, model, err := e.Router.delegate(ctx, order{parent: task.Parent, role: after.Role, text: task.Text, movedUp: after.MovedUp})
+		attempt, err := e.Store.Attempt(ctx, task.Attempt)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		worker, err := e.Store.Session(ctx, attempt.Session)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		_, model, err := e.Router.delegate(ctx, order{parent: task.Parent, role: after.Role, text: task.Text, criteria: task.Criteria, title: worker.Title, movedUp: after.MovedUp})
 		if err != nil {
 			problems = append(problems, fmt.Errorf("autopilot: moving %q to the %s list: %w", name, after.Role, err))
 			continue
