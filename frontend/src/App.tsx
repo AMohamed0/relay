@@ -17,7 +17,8 @@ import type { Conversation } from "./conversation";
 import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
 import { DiffDialog, EndDialog, ForgetDialog, RenameDialog, ResumeDialog, SearchDialog, StatusDialog, WorkspaceDialog } from "./dialogs";
-import { pages } from "./pages";
+import { home, pages } from "./pages";
+import type { Page } from "./pages";
 import { CheckpointDialog, HandoffDialog, HistoryDialog } from "./Checkpoint";
 import { DelegateDialog } from "./Delegate";
 import { delegatedBy, nested } from "./Delegations";
@@ -106,6 +107,19 @@ function Archived({ s, sessions, now }: { s: State; sessions: Session[]; now: nu
   );
 }
 
+function PageLink({ s, page }: { s: State; page: Page }) {
+  const count = page.badge?.(s) ?? 0;
+  const note = page.note?.(s) ?? "";
+  return (
+    <button type="button" className={s.screen === page.id ? "on" : undefined} aria-current={s.screen === page.id ? "page" : undefined} onClick={() => actions.show(page.id)}>
+      <Icon name={page.icon} />
+      {page.label}
+      {note && <span className="note">{note}</span>}
+      {count > 0 && <span className="badge">{count}</span>}
+    </button>
+  );
+}
+
 function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
   const now = useNow();
   const paper = s.theme === "paper";
@@ -119,6 +133,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
         <Mini icon="panel" label="Hide sidebar" onClick={() => actions.rail(false)} />
       </div>
       <nav>
+        <PageLink s={s} page={home} />
         <button type="button" onClick={actions.newSession}>
           <Icon name="compose" />
           New session<kbd>⌘ N</kbd>
@@ -127,16 +142,7 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
           <Icon name="search" />
           Search<kbd>⌘ K</kbd>
         </button>
-        {pages.map((page) => {
-          const count = page.badge?.(s) ?? 0;
-          return (
-            <button type="button" key={page.id} className={s.screen === page.id ? "on" : undefined} aria-current={s.screen === page.id ? "page" : undefined} onClick={() => actions.show(page.id)}>
-              <Icon name={page.icon} />
-              {page.label}
-              {count > 0 && <span className="badge">{count}</span>}
-            </button>
-          );
-        })}
+        {pages.map((page) => page !== home && <PageLink key={page.id} s={s} page={page} />)}
       </nav>
       <div className="sectionTitle">Workspaces</div>
       <div className="groups">

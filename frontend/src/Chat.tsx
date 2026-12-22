@@ -2,10 +2,7 @@
 // provider said and did, and what it asks. The provider's own screen is never shown.
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { MutableRefObject, ReactNode } from "react";
-import { Events } from "@wailsio/runtime";
-import { RelayChatEnded, RelayChatUpdated } from "../bindings/events";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import type { ChatEvent } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Icon } from "./icons";
 import { message } from "./state";
 import type { Session } from "./state";
@@ -13,6 +10,7 @@ import { Conversation, Finding, Viewing, useAround, useDoing, useKnown, useList,
 import { Entry, span } from "./ChatItems";
 import { useFind } from "./ChatFind";
 import { useStick } from "./ChatScroll";
+import { useView } from "./view";
 import "./chat.css";
 
 // A long conversation is drawn from its end: the newest items at once, so the session opens where
@@ -166,11 +164,6 @@ function Spoken({ conversation, name }: { conversation: Conversation; name: stri
 // only: the provider keeps running. gone is drawn after the conversation when the session's
 // program has ended, so what it last said can still be read.
 export function Chat({ conversation, session, name, focused, view, sent, onView, settleRef, gone }: { conversation: Conversation; session: Session; name: string; focused: boolean; view: string; sent: number; onView: (view: string) => void; settleRef?: MutableRefObject<() => void>; gone: ReactNode }) {
-  // round counts the views that closed under the person, so a new one opens when the program is back.
-  const [round, setRound] = useState(0);
-  // trouble is why the conversation could not be opened, and refusal what the provider's side turned down.
-  const [trouble, setTrouble] = useState("");
-  const [refusal, setRefusal] = useState({ text: "", count: 0 });
   const scroller = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const { away, latest, reveal, settle } = useStick(scroller, column);
@@ -184,68 +177,7 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
     };
   }, [settleRef, settle]);
 
-  useEffect(() => {
-    if (!session.live || session.legacy) return;
-    let open = "";
-    let closed = false;
-    let retry = 0;
-    // Changes or an immediate close can arrive before Open returns the view's ID.
-    let early: ChatEvent[] = [];
-    const earlyEnded = new Set<string>();
-    const take = (event: ChatEvent) => {
-      if (event.updates?.length) conversation.apply(event.updates);
-      if (event.problem) setRefusal((now) => ({ text: event.problem, count: now.count + 1 }));
-    };
-    const again = () => {
-      if (!closed) retry = window.setTimeout(() => setRound((n) => n + 1), 1000);
-    };
-    const offUpdate = Events.On(RelayChatUpdated, (event) => {
-      if (!open) early.push(event.data);
-      else if (event.data.view === open) take(event.data);
-    });
-    // The provider's program has gone. If the session is still live, it is being started again: look in a moment.
-    const offEnd = Events.On(RelayChatEnded, (event) => {
-      if (!open) {
-        if (typeof event.data === "string") earlyEnded.add(event.data);
-        return;
-      }
-      if (event.data !== open) return;
-      open = "";
-      onView("");
-      again();
-    });
-    Chats.Open(session.id).then(
-      (id) => {
-        if (closed) return void Chats.Close(id);
-        for (const event of early) if (event.view === id) take(event);
-        early = [];
-        if (earlyEnded.has(id)) {
-          earlyEnded.clear();
-          onView("");
-          again();
-          return;
-        }
-        earlyEnded.clear();
-        open = id;
-        setTrouble("");
-        onView(id);
-      },
-      // The core refused, most likely because the program just ended. Ask again in a moment, not in a tight loop.
-      (error) => {
-        if (closed) return;
-        setTrouble(message(error));
-        again();
-      },
-    );
-    return () => {
-      closed = true;
-      clearTimeout(retry);
-      offUpdate();
-      offEnd();
-      if (open) void Chats.Close(open);
-      onView("");
-    };
-  }, [conversation, session.id, session.live, session.legacy, session.terminal, round, onView]);
+  const { trouble, refusal, setRefusal } = useView(session, conversation, onView);
 
   // A message the person just sent is theirs to see, wherever they had scrolled to.
   // What was turned down before it no longer applies.
@@ -253,7 +185,7 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
     if (sent === 0) return;
     latest();
     setRefusal((now) => ({ text: "", count: now.count }));
-  }, [sent, latest]);
+  }, [sent, latest, setRefusal]);
 
   const viewing = useMemo(() => ({ view, name, refusals: refusal.count }), [view, name, refusal.count]);
 

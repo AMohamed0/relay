@@ -2,7 +2,10 @@ package storage
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"time"
 )
 
 // SessionConversations names the provider conversations a session has had,
@@ -35,4 +38,20 @@ func (s *Store) strings(ctx context.Context, what, query string, args ...any) ([
 		out = append(out, one)
 	}
 	return out, rows.Err()
+}
+
+// LastResult is the closing message of a session's latest turn that had one,
+// and when it arrived. It is empty when no turn has had one.
+func (s *Store) LastResult(ctx context.Context, session string) (string, time.Time, error) {
+	var result string
+	var at int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT result, received_ms FROM events WHERE relay_session = ? AND result <> '' ORDER BY id DESC LIMIT 1`, session).Scan(&result, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", time.Time{}, nil
+	}
+	if err != nil {
+		return "", time.Time{}, fmt.Errorf("storage: last result: %w", err)
+	}
+	return result, time.UnixMilli(at), nil
 }

@@ -85,6 +85,8 @@ small,.muted,kbd{font-size:12px;color:var(--muted)}
 .rail .icon{color:var(--muted)}
 .rail button:enabled:hover{background:var(--soft)}
 .rail nav .on{background:var(--soft);color:var(--text);font-weight:550}
+/* In Paper the usual ground of the page picked is the sidebar's own colour. */
+.light .rail nav .on{background:var(--bar)}
 kbd{font:11px var(--code);margin-left:auto;color:var(--dim)}
 .badge{margin-left:auto;background:var(--brand);color:#fff;min-width:18px;line-height:18px;text-align:center;border-radius:6px;font:600 11px/18px var(--code)}
 .light .badge{background:var(--solid)}

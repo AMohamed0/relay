@@ -56,6 +56,12 @@ export function stateOf(session: Session): StateKey {
   }
 }
 
+// needsYou means a session goes no further until the person answers it.
+export function needsYou(session: Session): boolean {
+  const state = stateOf(session);
+  return state === "approval" || state === "waiting";
+}
+
 export function StatusMark({ state, word = false }: { state: StateKey; word?: boolean }) {
   const look = states[state];
   return (

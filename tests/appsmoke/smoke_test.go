@@ -966,6 +966,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 
 	// Quit the app and open it again. The sessions kept running, the window
 	// comes back to the session it was on, and its screen is repainted.
+	// The person was away for twenty minutes by then, so Home comes first.
+	p.do(`localStorage.setItem("relay.away.v1", JSON.stringify({here: Date.now() - 20 * 60000}))`)
 	before, err := client.List(ctx, nil)
 	if err != nil || len(before) != 2 {
 		t.Fatalf("before quitting the core runs %d programs, %v; want 2", len(before), err)
@@ -989,6 +991,9 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		t.Error("a dismissed report is still pending")
 	}
 	p.until("the same sessions after reopening", `smoke.text(".session b").join() === "review the change,tidy the plan"`)
+	p.until("what happened since the person left", `document.querySelector(".crumb b").textContent === "Home" && document.querySelector("h1").textContent === "2 need you" && smoke.text(".newsrow b").sort().join() === "review the change,tidy the plan"`)
+	p.until("the changed file named", `[...document.querySelectorAll(".newsrow")].some((row) => row.querySelector("b").textContent === "tidy the plan" && row.querySelector(".changed").textContent === "plan.mdshared")`)
+	p.do(`smoke.click("Back to workspace")`)
 	p.until("the session it was on", `document.querySelector(".crumb b").textContent === "tidy the plan" && document.querySelector(".pane .chat")`)
 	// That screen opened before this test could stand in for the hidden
 	// window's animation frames, so look at each session's screen afresh.
@@ -1014,6 +1019,16 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	if pids(before) != pids(after) {
 		t.Errorf("reopening the window restarted a program: %s became %s", pids(before), pids(after))
 	}
+
+	// Home shows what each session asks, and an answer given there reaches the
+	// provider that asked and no other.
+	p.do(`document.querySelector(".rail nav button").click()`)
+	card := `[...document.querySelectorAll(".homecard.asks")].find((one) => one.querySelector("h3").textContent === "tidy the plan")`
+	p.until("both approvals on Home", `document.querySelectorAll('.homecard.asks .ask button[data-option="allow"]:enabled').length === 2 && `+card)
+	p.do(card + `.querySelector('button[data-option="allow"]').click()`)
+	p.until("only the other one still waiting", `document.querySelector("h1").textContent === "1 needs you, 1 at rest" && smoke.text(".homecard.asks h3").join() === "review the change"`)
+	p.do(`[...document.querySelectorAll(".homecard h3 button")].find((b) => b.textContent === "tidy the plan").click()`)
+	p.until("the answered session, at work on its message", `document.querySelector(".crumb b").textContent === "tidy the plan" && smoke.screen().includes("Allowed") && smoke.screen().includes("heard tidy the plan")`)
 
 	// A workspace with sessions cannot be removed: the form says to end them first.
 	p.do(`document.querySelector(".folderline .forget").click()`)

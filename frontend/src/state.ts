@@ -8,8 +8,10 @@ import { Events } from "@wailsio/runtime";
 import { RelayChatEnded, RelayChatUpdated, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Autopilot, Chats, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import { arrive, caughtUp, watch } from "./away";
 import { Conversation } from "./conversation";
-import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { needsYou, stateOf } from "./status";
+import type { Allowance, Comparison, CompareSide, InboxItem, IncidentItem, Proposal, Provider, Recap, Repository, Session, Task, Workspace } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 
 export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository, Session, Task, Workspace };
 
@@ -17,6 +19,16 @@ export type { Allowance, InboxItem, IncidentItem, Proposal, Provider, Repository
 export type Update = Awaited<ReturnType<typeof Settings.CheckUpdate>>;
 
 export type Unsent = { draft: Pick<Draft, "text" | "attachments">; problem: string };
+
+// Away is a break the person came back from.
+export type Away = {
+  // sinceMs is when they left.
+  sinceMs: number;
+  // sessions are the ones something happened in before they were back, by ID.
+  sessions: string[];
+  // seen means Home has shown it.
+  seen: boolean;
+};
 
 type Place = { active: string | null; split: boolean };
 
@@ -66,6 +78,10 @@ export type State = Layout & {
   usage: Allowance[];
   // comparisons are the tasks given to two models that the person has not settled, newest first.
   comparisons: Comparison[];
+  // recaps are what each session said last, by session ID, as Go keeps it.
+  recaps: Record<string, Recap>;
+  // away is the last break the person came back from, until they clear it.
+  away: Away | null;
   // unsent holds each first message that could not be sent, and why, by session ID, until the
   // session's message box takes it.
   unsent: Record<string, Unsent>;
@@ -110,7 +126,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], unsent: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -216,6 +232,32 @@ function merge(changed: Session) {
     if (changed.worktree) void refreshFolder(changed.id);
     else void refreshRepo(changed.workspace);
   }
+  if (changed.status !== "working") recapSoon();
+}
+
+async function readRecaps(): Promise<Record<string, Recap>> {
+  const recaps = (await Sessions.Recaps()) ?? [];
+  return Object.fromEntries(recaps.map((one) => [one.session, one]));
+}
+
+// recapSoon reads what the sessions said last again, once for changes that come together.
+let recapTimer = 0;
+function recapSoon() {
+  clearTimeout(recapTimer);
+  recapTimer = window.setTimeout(() => {
+    void readRecaps().then(
+      (recaps) => set({ recaps }),
+      () => undefined,
+    );
+  }, 250);
+}
+
+// returned notes which sessions something happened in since the person left. What they do after
+// that is not news to them, so the list does not grow.
+function returned(sinceMs: number) {
+  const sessions = state.sessions.filter((one) => !one.ended && !one.archived && one.changedMs > sinceMs).map((one) => one.id);
+  if (sessions.length === 0) return;
+  set({ away: { sinceMs, sessions, seen: false } });
 }
 
 // refreshFolder asks Git about one session's own worktree again.
@@ -272,6 +314,7 @@ async function refreshInbox() {
 }
 
 let following = false;
+let launched = false;
 
 // load asks Go for everything once, then follows each session as it changes.
 export async function load() {
@@ -305,10 +348,18 @@ export async function load() {
     window.addEventListener("relay:check-updates", () => void actions.checkUpdates());
   }
   try {
-    const [workspaces, sessions, providers, inbox, incidents, proposals] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Incidents(), Tasks.Proposals()]);
+    const [workspaces, sessions, providers, inbox, incidents, proposals, recaps] = await Promise.all([Workspaces.List(), Sessions.List(), Providers.List(), Tasks.Inbox(), Tasks.Incidents(), Tasks.Proposals(), readRecaps().catch(() => ({}))]);
     const workspace = workspaces.some((w) => w.id === state.workspace) ? state.workspace : (workspaces[0]?.id ?? null);
     const provider = providers.find((p) => p.id === state.provider && p.installed) ?? providers.find((p) => p.installed);
-    set({ workspaces, sessions, providers, inbox, incidents, proposals, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
+    set({ workspaces, sessions, providers, inbox, incidents, proposals, recaps, workspace, provider: provider?.id ?? state.provider, loaded: true, problem: "" });
+    if (!launched) {
+      launched = true;
+      const since = arrive(true);
+      if (since) returned(since);
+      // Relay opens on what happened while it was closed, and where it was left when nothing did.
+      if (news(state).length > 0) set({ screen: "home" });
+      watch(returned);
+    }
     for (const one of workspaces) void refreshRepo(one.id);
     if (workspace) void freshen(workspace);
     void lookForVSCode();
@@ -371,6 +422,18 @@ async function begin(session: string, draft: Draft) {
   }
 }
 
+// news lists the sessions with something to tell since the person left: the ones that wait for them
+// first, the longest wait leading, then those that ended badly, then the rest, the latest first.
+export function news(s: State): Session[] {
+  if (!s.away) return [];
+  const { sinceMs, sessions } = s.away;
+  const rank = (one: Session) => (needsYou(one) ? 0 : ["lost", "failed"].includes(stateOf(one)) ? 1 : 2);
+  return s.sessions
+    .filter((one) => sessions.includes(one.id) && !one.ended && !one.archived)
+    .filter((one) => (s.recaps[one.id]?.saidMs ?? 0) > sinceMs || !["idle", "starting"].includes(stateOf(one)))
+    .sort((a, b) => rank(a) - rank(b) || (needsYou(a) ? a.changedMs - b.changedMs : b.changedMs - a.changedMs));
+}
+
 export const actions = {
   reload: load,
   refreshRepo,
@@ -385,6 +448,15 @@ export const actions = {
   // show switches the middle of the window to a page, or back to the workspace.
   show(screen: string) {
     set({ screen });
+  },
+  // sawNews says that Home has shown what happened while the person was away, and clearNews takes it off Home.
+  sawNews() {
+    caughtUp();
+    if (state.away && !state.away.seen) set({ away: { ...state.away, seen: true } });
+  },
+  clearNews() {
+    caughtUp();
+    set({ away: null });
   },
   // newSession shows the New session form of the selected workspace.
   newSession() {
