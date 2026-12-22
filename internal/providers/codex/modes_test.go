@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -188,11 +189,46 @@ func TestTheQueueIsShownAndAMessageCanBeTakenBack(t *testing.T) {
 	if around == nil || around.QueueTitle != "Queued follow-up inputs" || !slices.Equal(around.Queue, []chat.Queued{{ID: "q-1", Text: "Then show the day for far limits [README.md]"}, {ID: "q-2", Text: "[image]"}}) {
 		t.Fatalf("the queue shown: %+v", around)
 	}
-	if err := c.Unqueue("q-9"); err == nil || wrote.Len() != 0 {
+	if _, err := c.Unqueue("q-9"); err == nil || wrote.Len() != 0 {
 		t.Errorf("a message that is not waiting was taken back: %v", err)
 	}
-	if err := c.Unqueue("q-1"); err != nil || !strings.Contains(wrote.String(), `"method":"thread/queue/delete","params":{"queuedSubmissionId":"q-1","threadId":"`+threadEdit+`"}`) {
-		t.Errorf("taking back: %v, wrote %q", err, wrote.String())
+	// Another program queued it, so its text is what Codex holds of it.
+	back, err := c.Unqueue("q-1")
+	if err != nil || back.Text != "Then show the day\nfor far limits\n[README.md]" || !strings.Contains(wrote.String(), `"method":"thread/queue/delete","params":{"queuedSubmissionId":"q-1","threadId":"`+threadEdit+`"}`) {
+		t.Errorf("taking back: %+v, %v, wrote %q", back, err, wrote.String())
+	}
+}
+
+// A message is shown in the queue cut to one line. Taken back, it is all
+// there: every line of its text and what was attached to it.
+func TestAMessageTakenBackIsWholeWithItsAttachments(t *testing.T) {
+	c, rec, _ := midway(threadEdit)
+	c.enter("turn42")
+	draft := chat.Draft{
+		Text:        strings.Repeat("Rename the store and update every caller. ", 8) + "\n\nThen run the tests.",
+		Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: "iVBORw0KGgo="}},
+	}
+	wire, err := submitDraft(t, c, draft, `"result":{"queuedSubmission":{"id":"q-1"}}`)
+	var m struct {
+		Params struct {
+			Client string `json:"clientUserMessageId"`
+			Input  json.RawMessage
+		}
+	}
+	if err != nil || json.Unmarshal([]byte(wire), &m) != nil || m.Params.Client == "" {
+		t.Fatalf("queued %s, %v", wire, err)
+	}
+	c.stdin = &bytes.Buffer{}
+	// Codex lists its queue each time it changes.
+	for i := 1; i <= 2; i++ {
+		say(c, "thread/queue/changed", `{"threadId":"`+threadEdit+`"}`)
+		c.read([]byte(`{"id":` + strconv.Itoa(asides+i) + `,"result":{"data":[{"id":"q-1","clientUserMessageId":"` + m.Params.Client + `","input":` + string(m.Params.Input) + `}],"nextCursor":null}}`))
+	}
+	if around := rec.Snapshot().Around; around == nil || len(around.Queue) != 1 || !strings.HasSuffix(around.Queue[0].Text, "…") {
+		t.Fatalf("the queue shown: %+v", around)
+	}
+	if back, err := c.Unqueue("q-1"); err != nil || back.Text != draft.Text || !slices.Equal(back.Attachments, draft.Attachments) {
+		t.Errorf("taken back: %+v, %v", back, err)
 	}
 }
 

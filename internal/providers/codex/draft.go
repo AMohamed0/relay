@@ -76,6 +76,14 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 		c.drafts[id] = d.Display()
 		c.mu.Unlock()
 	}
+	if method == "thread/queue/add" {
+		c.mu.Lock()
+		if c.waiting == nil {
+			c.waiting = map[string]chat.Draft{}
+		}
+		c.waiting[id] = d
+		c.mu.Unlock()
+	}
 	answered := make(chan error, 1)
 	err = c.call(method, params, func(result json.RawMessage, no *refusal) {
 		if no != nil {
@@ -97,6 +105,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	if err != nil {
 		c.mu.Lock()
 		delete(c.drafts, id)
+		delete(c.waiting, id)
 		c.mu.Unlock()
 		return err
 	}

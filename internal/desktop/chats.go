@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -152,7 +153,7 @@ func (c *Chats) follow(id string, one *conversation) {
 				flush()
 				if target, ok := one.replies.Load(line.Reply.Request); ok {
 					select {
-					case target.(chan string) <- line.Reply.Problem:
+					case target.(chan chat.Reply) <- *line.Reply:
 					default:
 					}
 				} else if line.Reply.Problem != "" {
@@ -195,6 +196,37 @@ func (one *conversation) send(command chat.Command) error {
 	_ = one.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
 	_, err = one.conn.Write(append(line, '\n'))
 	return err
+}
+
+// Why a command that asked for its outcome has none.
+var (
+	errClosed     = errors.New("the conversation closed")
+	errUnanswered = errors.New("the session's host did not answer")
+)
+
+// ask sends one command to the host and waits for its outcome. A command the
+// host turns down is an error, in the host's own words.
+func (one *conversation) ask(ctx context.Context, command chat.Command) (chat.Reply, error) {
+	command.Request = rand.Text()
+	reply := make(chan chat.Reply, 1)
+	one.replies.Store(command.Request, reply)
+	defer one.replies.Delete(command.Request)
+	if err := one.send(command); err != nil {
+		return chat.Reply{}, err
+	}
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	select {
+	case told := <-reply:
+		if told.Problem != "" {
+			return chat.Reply{}, errors.New(told.Problem)
+		}
+		return told, nil
+	case <-one.done:
+		return chat.Reply{}, errClosed
+	case <-wait.Done():
+		return chat.Reply{}, errUnanswered
+	}
 }
 
 // Send gives the provider a message the person wrote. A parked session
@@ -266,9 +298,39 @@ func (c *Chats) Rewind(ctx context.Context, view, item, what string) error {
 }
 
 // Unqueue takes back a message the person sent that still waits for the
-// provider's turn to end, so that it is never sent.
-func (c *Chats) Unqueue(ctx context.Context, view, id string) error {
-	return c.submit(ctx, view, chat.Command{Op: chat.OpUnqueue, Name: id})
+// provider's turn to end, so that it is never sent, and returns it for the
+// person to change. A host from before this Relay takes it back without
+// saying what it was, which returns nil.
+func (c *Chats) Unqueue(ctx context.Context, view, id string) (*chat.Draft, error) {
+	one, err := c.writable(ctx, view)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := one.ask(ctx, chat.Command{Op: chat.OpUnqueue, Name: id})
+	switch {
+	case errors.Is(err, errClosed):
+		return nil, errors.New("the conversation closed before Relay could take the message back")
+	case errors.Is(err, errUnanswered):
+		return nil, errors.New("Relay could not confirm that the message was taken back. Check the conversation before sending it again.")
+	case err != nil || reply.Draft == nil:
+		return nil, err
+	}
+	// The provider was given a workspace file by its full path. The message
+	// box names it from the workspace's folder, as it was picked.
+	for i := range reply.Draft.Attachments {
+		file := &reply.Draft.Attachments[i]
+		if !filepath.IsAbs(file.Path) {
+			continue
+		}
+		base, err := c.Backend.composerRoot(ctx, "", one.session)
+		if err != nil {
+			continue
+		}
+		if inside, err := filepath.Rel(base, file.Path); err == nil {
+			file.Path = inside
+		}
+	}
+	return reply.Draft, nil
 }
 
 // SteerQueued sends messages waiting in the provider's queue straight into
@@ -336,28 +398,18 @@ func (c *Chats) SendDraft(ctx context.Context, view string, draft chat.Draft) er
 	if err := c.resolveAttachments(ctx, one.session, &draft); err != nil {
 		return err
 	}
-	request := rand.Text()
-	reply := make(chan string, 1)
-	one.replies.Store(request, reply)
-	defer one.replies.Delete(request)
-	if err := one.send(chat.Command{Op: chat.OpDraft, Draft: &draft, Request: request}); err != nil {
+	_, err = one.ask(ctx, chat.Command{Op: chat.OpDraft, Draft: &draft})
+	switch {
+	case errors.Is(err, errClosed):
+		return errors.New("the conversation closed before Relay could confirm delivery")
+	case errors.Is(err, errUnanswered):
+		return errors.New("Relay could not confirm delivery. Check the conversation before sending again.")
+	case err != nil:
 		return err
 	}
-	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	select {
-	case problem := <-reply:
-		if problem != "" {
-			return errors.New(problem)
-		}
-		c.Backend.remember(ctx, one.session, draft.Text)
-		c.touch(ctx, one.session)
-		return nil
-	case <-one.done:
-		return errors.New("the conversation closed before Relay could confirm delivery")
-	case <-wait.Done():
-		return errors.New("Relay could not confirm delivery. Check the conversation before sending again.")
-	}
+	c.Backend.remember(ctx, one.session, draft.Text)
+	c.touch(ctx, one.session)
+	return nil
 }
 
 // Answer gives the provider the answer the person chose for something it

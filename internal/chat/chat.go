@@ -414,7 +414,9 @@ func Cut(to Sink, id string) {
 
 // Queued is a message the person sent that waits for the provider's turn to end.
 type Queued struct {
-	ID   string `json:"id"`
+	ID string `json:"id"`
+	// Text is the message cut to one line. The whole of it comes back when
+	// it is taken out of the queue.
 	Text string `json:"text"`
 }
 

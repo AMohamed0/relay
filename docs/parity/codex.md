@@ -139,7 +139,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-023 | F9 | Mute voice. | Realtime methods. | missing | |
 | CX-KEY-024 | Alt+, or Shift+Down | Less reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+, works; Shift+Down does not. |
 | CX-KEY-025 | Alt+. or Shift+Up | More reasoning effort. | `thread/settings/update {effort}`. | partial | Alt+. works; Shift+Up does not. |
-| CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | partial | Alt+Up takes the last queued message back into an empty box; Shift+Left does not. |
+| CX-KEY-026 | Shift+Left or Alt+Up | Edit the last queued message. | Client queue or `thread/queue/update`. | partial | Alt+Up takes the last queued message back into the box; Shift+Left does not. |
 | CX-KEY-027 | Shift+Right or Alt+Down | Prompt stack back. | Relay does this itself. | missing | |
 | CX-KEY-028 | Ctrl+] | Skip a question. | Answer with empty answers. | missing | Skip is a button only. |
 | CX-KEY-029 | Enter | Submit; steers while running. | `turn/start`, `turn/steer`. | done | |

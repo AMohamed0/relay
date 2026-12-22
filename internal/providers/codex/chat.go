@@ -77,7 +77,11 @@ type Chat struct {
 	// began is the turn each message of the person's began, by the message's item.
 	began map[string]string
 	// queued are the messages that wait in Codex's queue for the turn to end.
-	queued []chat.Queued
+	// written holds each of them as the person wrote it, by the same ID.
+	// waiting are those Codex has not listed yet, by the ID it echoes back.
+	queued  []chat.Queued
+	written map[string]chat.Draft
+	waiting map[string]chat.Draft
 	// drafts is how each draft the person sent with attachments reads in the
 	// conversation, by the ID Codex echoes it back under.
 	drafts map[string]string
@@ -1170,6 +1174,7 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			text = shown
 			delete(c.drafts, m.Client)
 		}
+		delete(c.waiting, m.Client)
 		c.mu.Unlock()
 		if strings.TrimSpace(text) == "" {
 			return

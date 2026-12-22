@@ -260,15 +260,16 @@ func (c *Chat) publishAround() {
 }
 
 // Unqueue takes back a message that waits for agy's turn to end, so that it
-// is never sent. A message is named by its place in the line.
-func (c *Chat) Unqueue(id string) error {
+// is never sent, and returns it. A message is named by its place in the line.
+func (c *Chat) Unqueue(id string) (chat.Draft, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	at, err := strconv.Atoi(strings.TrimPrefix(id, "q"))
 	if err != nil || !strings.HasPrefix(id, "q") || at < 0 || at >= len(c.queue) {
-		return errors.New("that message is no longer waiting: Antigravity has taken it")
+		return chat.Draft{}, errors.New("that message is no longer waiting: Antigravity has taken it")
 	}
+	back := c.queue[at]
 	c.queue = slices.Delete(c.queue, at, at+1)
 	c.publishAround()
-	return nil
+	return back, nil
 }

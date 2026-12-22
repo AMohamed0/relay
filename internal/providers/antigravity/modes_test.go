@@ -151,23 +151,27 @@ func TestAMessageThatWaitsIsShownAndCanBeTakenBack(t *testing.T) {
 	c, _, typed := resting(t, 0)
 	told := &modeRecord{}
 	c.to = told
+	c.inputs.Image = true
 	if err := c.Send("first"); err != nil {
 		t.Fatal(err)
 	}
 	typed.Reset()
-	for _, text := range []string{"second", "third"} {
-		if err := c.SendDraft(chat.Draft{Text: text}); err != nil {
+	// It is shown cut to one line, and comes back whole.
+	long := chat.Draft{Text: strings.Repeat("second ", 20) + "\n\nand its last line", Attachments: []chat.Attachment{{Kind: "image", Name: "shot.png", MediaType: "image/png", Data: "iVBORw0KGgo="}}}
+	for _, d := range []chat.Draft{long, {Text: "third"}} {
+		if err := c.SendDraft(d); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if typed.Len() != 0 || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: "second"}, {ID: "q1", Text: "third"}}) {
+	if typed.Len() != 0 || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: chat.Brief(long.Text)}, {ID: "q1", Text: "third"}}) {
 		t.Fatalf("the queue shown: %+v, wrote %q", told.around.Queue, typed.String())
 	}
-	if err := c.Unqueue("q5"); err == nil {
+	if _, err := c.Unqueue("q5"); err == nil {
 		t.Error("a message that is not waiting was taken back")
 	}
-	if err := c.Unqueue("q0"); err != nil || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: "third"}}) {
-		t.Errorf("after taking one back: %+v, %v", told.around.Queue, err)
+	back, err := c.Unqueue("q0")
+	if err != nil || back.Text != long.Text || !slices.Equal(back.Attachments, long.Attachments) || !slices.Equal(told.around.Queue, []chat.Queued{{ID: "q0", Text: "third"}}) {
+		t.Errorf("took back %+v, %v, and left %+v", back, err, told.around.Queue)
 	}
 }
 

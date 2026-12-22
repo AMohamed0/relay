@@ -498,12 +498,16 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   }
 
   // takeBack takes a queued message out of the provider's queue, so that it
-  // is never sent, and puts it in an empty box to be changed.
+  // is never sent, and puts it in the box to be changed, below any draft
+  // already there. queued is the message as the list shows it, cut to a line.
   async function takeBack(id: string, queued: string) {
     setProblem("");
     try {
-      await Chats.Unqueue(view, id);
-      if (!textRef.current && !attachmentsRef.current.length) setText(queued);
+      const back = (await Chats.Unqueue(view, id)) ?? { text: queued, attachments: [] };
+      draft.store({
+        text: [textRef.current, back.text].filter((part) => part.trim()).join("\n"),
+        attachments: [...attachmentsRef.current, ...(back.attachments ?? [])],
+      });
       field.current?.focus();
     } catch (error) {
       setProblem(message(error));
