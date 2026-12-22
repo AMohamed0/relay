@@ -89,7 +89,7 @@ func (r *Repositories) PullRequest(ctx context.Context, workspace, task string) 
 	}
 	if task != "" && r.Backend.Store != nil {
 		if linked, err := r.Backend.Store.LinkedPRByTask(ctx, task); err == nil && linked.Workspace == workspace {
-			if state, ok := r.followUpTaskPR(ctx, workspace, task, linked); ok {
+			if state, ok := r.followUpTaskPR(ctx, workspace, task, linked, false); ok {
 				return state
 			}
 			return linkedPRToState(linked)
@@ -107,7 +107,7 @@ func (r *Repositories) RefreshPullRequest(ctx context.Context, workspace, task s
 	}
 	if task != "" && r.Backend.Store != nil {
 		if linked, err := r.Backend.Store.LinkedPRByTask(ctx, task); err == nil && linked.Workspace == workspace {
-			if state, ok := r.followUpTaskPR(ctx, workspace, task, linked); ok {
+			if state, ok := r.followUpTaskPR(ctx, workspace, task, linked, true); ok {
 				return state
 			}
 			if r.Backend.PullMonitor != nil {
@@ -184,7 +184,7 @@ func (r *Repositories) SessionPullRequest(ctx context.Context, session string, r
 	}
 	if linked, err := r.Backend.Store.LinkedPRFor(ctx, tree.MadeFor); err == nil {
 		if (linked.State == "MERGED" || linked.State == "CLOSED") && tree.Removed.IsZero() {
-			if state, ok := r.discoverFollowUp(ctx, tree.Workspace, pullOwner{session: tree.MadeFor}, tree.Path, linked.Branch); ok {
+			if state, ok := r.discoverFollowUp(ctx, tree.Workspace, pullOwner{session: tree.MadeFor}, tree.Path, linked.Branch, refresh); ok {
 				return state
 			}
 		}
@@ -202,8 +202,8 @@ func (r *Repositories) SessionPullRequest(ctx context.Context, session string, r
 }
 
 // followUpTaskPR checks whether a task whose linked PR is already MERGED or
-// CLOSED has moved its dedicated worktree onto a new branch with an open PR.
-func (r *Repositories) followUpTaskPR(ctx context.Context, workspace, task string, linked storage.LinkedPR) (PullState, bool) {
+// CLOSED has an open one from its dedicated worktree now.
+func (r *Repositories) followUpTaskPR(ctx context.Context, workspace, task string, linked storage.LinkedPR, refresh bool) (PullState, bool) {
 	if linked.State != "MERGED" && linked.State != "CLOSED" {
 		return PullState{}, false
 	}
@@ -211,18 +211,20 @@ func (r *Repositories) followUpTaskPR(ctx context.Context, workspace, task strin
 	if err != nil || t.Workspace != workspace || t.Worktree == "" {
 		return PullState{}, false
 	}
-	return r.discoverFollowUp(ctx, workspace, pullOwner{task: task}, t.Worktree, linked.Branch)
+	return r.discoverFollowUp(ctx, workspace, pullOwner{task: task}, t.Worktree, linked.Branch, refresh)
 }
 
-// discoverFollowUp discovers and links a new open PR when a dedicated worktree
-// has switched off the branch of a previously merged or closed linked PR.
-func (r *Repositories) discoverFollowUp(ctx context.Context, workspace string, who pullOwner, folder, prevBranch string) (PullState, bool) {
+// discoverFollowUp discovers and links the open PR of a dedicated worktree
+// whose linked PR was merged or closed: a new one, or the same one reopened.
+// A worktree still on that PR's branch usually has none, so GitHub is asked
+// about it only when the person refreshes and when the folders are swept.
+func (r *Repositories) discoverFollowUp(ctx context.Context, workspace string, who pullOwner, folder, prevBranch string, sameBranch bool) (PullState, bool) {
 	reader, err := r.reader()
 	if err != nil {
 		return PullState{}, false
 	}
 	_, ref := reader.Origin(ctx, folder)
-	if ref == "" || ref == prevBranch {
+	if ref == "" || (ref == prevBranch && !sameBranch) {
 		return PullState{}, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -281,7 +283,13 @@ func (r *Repositories) discoverIn(ctx context.Context, workspace string, who pul
 		pull.OwnerTask = owner
 		if owner != "" {
 			pull.Linked = owner == who.id()
-			return PullState{Pull: pull}
+			if !pull.Linked {
+				return PullState{Pull: pull}
+			}
+			// One that was reopened is linked again, which has it watched.
+			if stored, err := r.Backend.Store.LinkedPRFor(ctx, owner); err != nil || stored.State == pull.State {
+				return PullState{Pull: pull}
+			}
 		}
 	}
 	confirmed := expectedNumber > 0 && pull != nil && pull.Repo == expectedRepo && pull.Number == expectedNumber

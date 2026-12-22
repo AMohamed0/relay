@@ -26,9 +26,10 @@ var errFolderChanged = errors.New("This folder has changes that are not in a mer
 
 // SweepFolders looks at every folder Relay made that is still there. One from
 // a branch with a pull request that is not linked yet gets it linked, so it
-// is watched without the inspector being open. One whose pull request merged
-// is removed once no program runs in it and its work is safe in the pull
-// request; one with more than that is kept, and the Inbox says so.
+// is watched without the inspector being open, also after an earlier one was
+// merged or closed. One whose pull request merged is removed once no program
+// runs in it and its work is safe in the pull request; one with more than
+// that is kept, and the Inbox says so.
 func (m *PullMonitor) SweepFolders(ctx context.Context) error {
 	if m.Backend == nil || m.Backend.Store == nil || m.Backend.Launcher == nil {
 		return nil
@@ -57,6 +58,13 @@ func (m *PullMonitor) SweepFolders(ctx context.Context) error {
 		if err != nil {
 			errs = append(errs, err)
 			continue
+		}
+		if pr.State != "OPEN" && github && folder.Base != "" && now.Sub(folder.Reserved) < folderWatch {
+			// Work that went on in the folder may have a pull request again.
+			who := pullOwner{task: pr.Task, session: pr.Session}
+			if _, found := repos.discoverFollowUp(ctx, folder.Workspace, who, folder.Path, pr.Branch, true); found {
+				continue
+			}
 		}
 		if pr.State != "MERGED" {
 			continue
