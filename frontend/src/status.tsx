@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import type { Session } from "./state";
 
-export type StateKey = "running" | "worker" | "waiting" | "approval" | "done" | "idle" | "starting" | "parked" | "exited" | "lost" | "failed";
+export type StateKey = "running" | "background" | "worker" | "waiting" | "approval" | "done" | "idle" | "starting" | "parked" | "exited" | "lost" | "failed";
 
 type Look = {
   name: string;
@@ -19,6 +19,7 @@ type Look = {
 
 export const states: Record<StateKey, Look> = {
   running: { name: "Working", hint: "The provider is in a turn", shape: "running" },
+  background: { name: "Working", hint: "Something it started is still running", shape: "running" },
   worker: { name: "Delegated", hint: "A delegation is working on its task", shape: "worker" },
   waiting: { name: "Needs input", hint: "Waiting for your answer", shape: "waiting", word: "Reply" },
   approval: { name: "Needs approval", hint: "The provider asks before it runs something", shape: "approval", word: "Approval" },
@@ -44,6 +45,7 @@ export function stateOf(session: Session): StateKey {
     case "blocked":
       return session.kind === "permission" ? "approval" : "waiting";
     case "done":
+      if (session.background) return session.parent ? "worker" : "background";
       return "done";
     case "idle":
       return "idle";

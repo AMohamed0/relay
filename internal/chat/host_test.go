@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -418,3 +419,70 @@ func TestOpeningNoticesFollowTheEarlierConversation(t *testing.T) {
 		t.Fatalf("a notice after rest left the conversation %+v, want it added at once", got)
 	}
 }
+
+// A turn that is done while something it started still runs has not finished
+// the work. The host says so before the core hears of the turn's end, and
+// says the session is finished only once nothing has happened for a moment.
+func TestASessionIsFinishedOnlyOnceNothingItStartedRuns(t *testing.T) {
+	var mu sync.Mutex
+	var told []string
+	note := func(what string) {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, what)
+	}
+	all := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return strings.Join(told, ", ")
+	}
+	h := &Host{
+		Terminal: writes(func(p []byte) {
+			_, word, _ := strings.Cut(strings.TrimSuffix(string(p), "\x1b\\"), "state=")
+			note(word)
+		}),
+		Background: func(running bool) { note(fmt.Sprintf("background %v", running)) },
+		Settle:     50 * time.Millisecond,
+	}
+	done, running := State{Status: StatusDone}, State{Status: StatusDone, Background: true}
+
+	// Two subagents: the first to report back begins a turn, and the second still runs after it.
+	h.State(State{Status: StatusWorking})
+	h.State(running)
+	h.State(State{Status: StatusWorking})
+	h.State(running)
+	// The last one is over, and the turn that uses its outcome begins before the wait is up.
+	h.State(done)
+	h.State(State{Status: StatusWorking})
+	time.Sleep(150 * time.Millisecond)
+	before := "working, background true, done, working, background true, done, working"
+	if got := all(); got != before {
+		t.Fatalf("told %q, want %q", got, before)
+	}
+	h.State(done)
+	if got, want := all(), before+", background false, done"; got != want {
+		t.Fatalf("told %q, want %q", got, want)
+	}
+
+	// A task that ends and begins no turn leaves the session finished after the wait.
+	h.State(running)
+	h.State(done)
+	if got, want := all(), before+", background false, done, background true"; got != want {
+		t.Fatalf("called finished at once: told %q, want %q", got, want)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for want := before + ", background false, done, background true, background false"; all() != want; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("told %q, want %q", all(), want)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.state != done {
+		t.Errorf("the state is %+v, want finished", h.state)
+	}
+}
+
+type writes func([]byte)
+
+func (w writes) Write(p []byte) (int, error) { w(p); return len(p), nil }

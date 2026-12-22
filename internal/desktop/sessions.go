@@ -48,6 +48,9 @@ type Session struct {
 	// Kind says what a blocked provider waits for: permission, question or auth.
 	Kind    string `json:"kind"`
 	Message string `json:"message"`
+	// Background means the provider is done with its turn and something the
+	// turn started still runs, such as a subagent or a shell.
+	Background bool `json:"background"`
 	// Asks is what the provider wants approval for, such as a command, when
 	// its own report said so. It is empty unless the session is blocked.
 	Asks string `json:"asks"`
@@ -119,6 +122,7 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 	s.Legacy = session.LegacyTerminal(n.Provider, *t)
 	if t.Status != nil {
 		s.Status, s.Kind, s.Message = t.Status.State, t.Status.Kind, t.Status.Msg
+		s.Background = t.Live() && s.Status == "done" && n.Background
 	}
 	return s
 }
@@ -145,16 +149,17 @@ type Sessions struct {
 // terminal is doing. The window asks once when it opens and follows
 // SessionChanged from then on.
 func (s *Sessions) List(ctx context.Context) ([]Session, error) {
-	stored, err := s.Backend.Store.Sessions(ctx)
-	if err != nil {
-		return nil, err
-	}
 	client, err := terminal.Dial(ctx, s.Backend.Socket)
 	if err != nil {
 		return nil, err
 	}
 	defer client.Close()
 	terminals, err := client.ListAll(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	// Read after the core: see current.
+	stored, err := s.Backend.Store.Sessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -504,16 +509,19 @@ func (s *Sessions) Send(ctx context.Context, id, text string) error {
 
 // current returns one session's picture as it is now.
 func (s *Sessions) current(ctx context.Context, id string) (Session, error) {
-	n, err := s.Backend.Store.Session(ctx, id)
-	if err != nil {
-		return Session{}, err
-	}
 	client, err := terminal.Dial(ctx, s.Backend.Socket)
 	if err != nil {
 		return Session{}, err
 	}
 	defer client.Close()
 	terminals, err := client.ListAll(ctx, map[string]string{terminal.LabelSession: id})
+	if err != nil {
+		return Session{}, err
+	}
+	// Read after the core: a host stores that something still runs before it
+	// tells the core its turn is done, so a turn seen as done is never read
+	// without it.
+	n, err := s.Backend.Store.Session(ctx, id)
 	if err != nil {
 		return Session{}, err
 	}

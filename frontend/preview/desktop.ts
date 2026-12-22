@@ -12,7 +12,7 @@ const now = Date.now();
 
 type Session = {
   id: string; workspace: string; provider: string; title: string; model: string; effort: string; mode: string;
-  createdMs: number; ended: boolean; terminal: string; live: boolean; status: string; kind: string; message: string; asks: string;
+  createdMs: number; ended: boolean; terminal: string; live: boolean; status: string; kind: string; message: string; asks: string; background: boolean;
   reason: string; exitCode: number | null; signal: number | null; changedMs: number; usedMs: number; resumable: boolean; parked?: boolean; legacy?: boolean;
   parent: string; task: string; worktree: string; branch: string; version: string; update: string;
   spent: { inputTokens: number; outputTokens: number; costUsd: number; turns: number; tokens: string; cost: string };
@@ -23,7 +23,7 @@ type Session = {
 const toolVersions: Record<string, string> = { claude: "2.1.353", codex: "0.179.0", antigravity: "1.6.1" };
 const session = (id: string, workspace: string, provider: string, title: string, mode: string, status: string, agoMinutes: number, more: Partial<Session> = {}): Session => ({
   id, workspace, provider, title, model: "", effort: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
-  status, kind: "", message: "", asks: "", reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, usedMs: now - agoMinutes * minute, resumable: true,
+  status, kind: "", message: "", asks: "", background: false, reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, usedMs: now - agoMinutes * minute, resumable: true,
   parent: "", task: "", worktree: "", branch: "", version: toolVersions[provider] ?? "", update: "",
   spent: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0, tokens: "", cost: "" }, pinnedMs: 0, archived: false, ...more,
 });

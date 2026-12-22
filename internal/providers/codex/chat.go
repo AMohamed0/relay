@@ -95,6 +95,11 @@ type Chat struct {
 	// helpers are the threads of Codex's own helpers, each with the tool
 	// item that stands for it.
 	helpers map[string]string
+	// helping are the threads other than the conversation's own that are in
+	// a turn now.
+	helping map[string]bool
+	// done means the last turn ended and none has begun since.
+	done bool
 	// said is the last thing Codex said in the turn, and problem the last
 	// error it gave for it.
 	said, problem string
@@ -555,7 +560,7 @@ func (c *Chat) taken(result json.RawMessage, no *refusal) {
 		c.mu.Unlock()
 		c.notice("", "Codex did not take the message: "+no.Message)
 		if !busy {
-			c.to.State(chat.State{Status: chat.StatusDone})
+			c.rest()
 		}
 		return
 	}
@@ -979,10 +984,14 @@ func (c *Chat) told(m message, line []byte) {
 		if main {
 			c.enter(p.Turn.ID)
 			c.resume()
+		} else {
+			c.helps(p.Thread, true)
 		}
 	case "turn/completed":
 		if main {
 			c.ended(p.Turn, line)
+		} else {
+			c.helps(p.Thread, false)
 		}
 	case "item/started":
 		c.item(p.Item, p.Thread, p.TurnID, began, line)
@@ -1418,7 +1427,7 @@ func (c *Chat) output(id, text string) {
 func (c *Chat) ended(t turn, line []byte) {
 	c.mu.Lock()
 	session, stopped, said, problem := c.thread, c.stopping, c.said, c.problem
-	c.stopping, c.said, c.problem, c.turn = false, "", "", ""
+	c.stopping, c.said, c.problem, c.turn, c.done = false, "", "", "", true
 	if c.over != nil {
 		close(c.over)
 		c.over = nil
@@ -1476,7 +1485,39 @@ func (c *Chat) ended(t turn, line []byte) {
 	default:
 		c.to.Report(spent(events.Event{Kind: events.TurnEnded, Provider: Provider, Session: session, Turn: t.ID, Result: said, Digest: digest(line)}))
 	}
-	c.to.State(chat.State{Status: chat.StatusDone})
+	c.rest()
+}
+
+// rest says the turn is done, and whether a helper Codex started still works.
+func (c *Chat) rest() {
+	c.mu.Lock()
+	running := false
+	for thread := range c.helping {
+		_, ours := c.helpers[thread]
+		running = running || ours
+	}
+	c.mu.Unlock()
+	c.to.State(chat.State{Status: chat.StatusDone, Background: running})
+}
+
+// helps notes whether a thread that is not the conversation's own is in a
+// turn. A helper may go on after the turn that started it.
+func (c *Chat) helps(thread string, working bool) {
+	c.mu.Lock()
+	if working && c.helping == nil {
+		c.helping = map[string]bool{}
+	}
+	if working {
+		c.helping[thread] = true
+	} else {
+		delete(c.helping, thread)
+	}
+	_, ours := c.helpers[thread]
+	after := ours && c.turn == "" && len(c.shown) == 0 && c.done
+	c.mu.Unlock()
+	if after {
+		c.rest()
+	}
 }
 
 // asked takes in something Codex wants from Relay. What the person can

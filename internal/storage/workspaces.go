@@ -74,6 +74,9 @@ type Session struct {
 	// workspace, and Archived when they took it out of the list. Zero
 	// means it is not.
 	Pinned, Archived time.Time
+	// Background means something the session's last turn started still ran
+	// when the turn was done. It says nothing once another turn has begun.
+	Background bool
 }
 
 // CreateWorkspace stores a new workspace. A second workspace for the same
@@ -218,13 +221,13 @@ func insertSession(ctx context.Context, db interface {
 	return nil
 }
 
-const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms, tool_version, pinned_ms, archived_ms`
+const sessionColumns = `id, workspace, provider, title, model, mode, prompt, effort, created_ms, updated_ms, ended_ms, tool_version, pinned_ms, archived_ms, background`
 
 func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	var n Session
 	var created int64
 	var updated, ended, pinned, archived sql.NullInt64
-	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended, &n.Version, &pinned, &archived); err != nil {
+	if err := row.Scan(&n.ID, &n.Workspace, &n.Provider, &n.Title, &n.Model, &n.Mode, &n.Prompt, &n.Effort, &created, &updated, &ended, &n.Version, &pinned, &archived, &n.Background); err != nil {
 		return Session{}, err
 	}
 	if pinned.Valid {
@@ -414,6 +417,15 @@ func (s *Store) markSession(ctx context.Context, update, id string, at time.Time
 func (s *Store) SetSessionVersion(ctx context.Context, id, version string) error {
 	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET tool_version = ? WHERE id = ?`, version, id); err != nil {
 		return fmt.Errorf("storage: session version: %w", err)
+	}
+	return nil
+}
+
+// SetSessionBackground records whether something a session's last turn
+// started still runs, now that the turn is done.
+func (s *Store) SetSessionBackground(ctx context.Context, id string, running bool) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE sessions SET background = ? WHERE id = ?`, running, id); err != nil {
+		return fmt.Errorf("storage: session background: %w", err)
 	}
 	return nil
 }
