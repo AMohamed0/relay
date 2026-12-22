@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/crash"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/notify"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
@@ -1663,6 +1665,18 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(support) })
+	// What Claude Code said it offers, which names no thinking levels.
+	seeded, err := storage.Open(ctx, filepath.Join(support, "relay.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = errors.Join(seeded.SetModels(ctx, models.List{Provider: "claude", Default: "claude-opus-5-5", Models: []models.Model{
+		{ID: "claude-opus-5-5", Label: "Opus 5.5", Exact: "claude-opus-5-5"},
+		{ID: "claude-fable-5-2", Label: "Fable 5.2", Exact: "claude-fable-5-2"},
+	}}), seeded.Close())
+	if err != nil {
+		t.Fatal(err)
+	}
 	env := append(os.Environ(), "RELAY_SMOKE_SUPPORT="+support, "RELAY_SMOKE_SOCKET="+core.Socket,
 		"RELAY_SMOKE_PROVIDERS="+providers, "RELAY_SMOKE_HOST="+standIn(t, ctx), "RELAY_SMOKE_CHATS="+chats(t), "RELAY_SMOKE_HOME="+home, "RELAY_REPORTER="+reporter)
 	p, quit := launch(t, ctx, program, env, true)
@@ -1678,6 +1692,14 @@ func TestWorkIsHandedToAnotherProviderAndBackFromTheWindow(t *testing.T) {
 	p.do(`smoke.click("Open workspace")`)
 	p.until("the New session form", `document.querySelector("h1")?.textContent === "New session in recovery"`)
 	p.trust()
+	// A model picked by name keeps the thinking levels, and the level picked stays with it.
+	levels := `[...smoke.field("Effort for Claude Code").options].map((o) => o.value).join()`
+	p.until("the levels of the default model", levels+`.includes("low,medium,high")`)
+	offered := p.read(levels)
+	p.do(`smoke.fill("Effort for Claude Code", "high"); smoke.fill("Model for Claude Code", "claude-fable-5-2")`)
+	p.until("the same levels for a model picked by name", `smoke.field("Model for Claude Code").value === "claude-fable-5-2" && smoke.field("Effort for Claude Code").value === "high" && `+levels+` === `+offered)
+	p.do(`smoke.fill("Effort for Claude Code", ""); smoke.fill("Model for Claude Code", "")`)
+	p.until("the default model again", `smoke.field("Model for Claude Code").value === ""`)
 	// The change made above is in the checkout, so the session works there. The form offers a folder of
 	// its own, already ticked, once Git has said this is a repository.
 	p.until("the choice of folder", `document.querySelector(".ownfolder input")?.checked`)

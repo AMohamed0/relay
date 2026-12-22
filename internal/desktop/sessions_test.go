@@ -529,7 +529,8 @@ func TestProvidersListTheModelsAndEffortsTheyTake(t *testing.T) {
 		if p.ID != "claude" {
 			continue
 		}
-		want := []ModelOption{{ID: "claude-opus-5-5", Name: "Opus 5.5", Exact: "claude-opus-5-5"}, {ID: "claude-fable-5-2", Name: "Fable 5.2", Exact: "claude-fable-5-2"}, {ID: "claude-fable-5-1", Name: "Fable 5.1", Exact: "claude-fable-5-1", Older: true}}
+		// Claude Code names no levels for a model, so each takes all of them.
+		want := []ModelOption{{ID: "claude-opus-5-5", Name: "Opus 5.5", Exact: "claude-opus-5-5", Efforts: p.Efforts}, {ID: "claude-fable-5-2", Name: "Fable 5.2", Exact: "claude-fable-5-2", Efforts: p.Efforts}, {ID: "claude-fable-5-1", Name: "Fable 5.1", Exact: "claude-fable-5-1", Older: true, Efforts: p.Efforts}}
 		if !reflect.DeepEqual(p.Models, want) || p.DefaultModel != "Opus 5.5" {
 			t.Errorf("Claude Code lists %+v with default %q; want the tool's own list %+v with default Opus 5.5", p.Models, p.DefaultModel, want)
 		}

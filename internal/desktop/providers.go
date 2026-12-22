@@ -48,7 +48,8 @@ type ModelOption struct {
 	// Older marks a version the tool lists apart from its current ones.
 	Older bool `json:"older"`
 	// Efforts are the thinking levels this model can run at, mildest first.
-	// Nil means the tool did not say, and empty that it has none.
+	// They are the provider's own where the tool did not say, and empty where it
+	// said there are none. The window reads nil as empty, so nil is never sent.
 	Efforts []string `json:"efforts"`
 }
 
@@ -70,7 +71,8 @@ var catalogue = []struct {
 
 // modelsOf lists the models a provider's tool last said it offers, with the
 // name of the one it starts by default. A tool not asked yet offers none.
-func (b *Backend) modelsOf(ctx context.Context, provider string) ([]ModelOption, string) {
+// efforts are the levels of a model the tool named none for.
+func (b *Backend) modelsOf(ctx context.Context, provider string, efforts []string) ([]ModelOption, string) {
 	out := []ModelOption{}
 	list, found, err := b.Store.Models(ctx, provider)
 	if err != nil || !found {
@@ -81,7 +83,11 @@ func (b *Backend) modelsOf(ctx context.Context, provider string) ([]ModelOption,
 		listed = antigravity.Offered(listed)
 	}
 	for _, m := range listed {
-		out = append(out, ModelOption{ID: m.ID, Name: m.Label, Exact: m.Exact, Older: m.Older, Efforts: m.Levels})
+		levels := m.Levels
+		if levels == nil {
+			levels = efforts
+		}
+		out = append(out, ModelOption{ID: m.ID, Name: m.Label, Exact: m.Exact, Older: m.Older, Efforts: levels})
 	}
 	defaultName := ""
 	if m, ok := models.Find(list.Models, list.Default); ok {
@@ -95,7 +101,7 @@ func (p *Providers) List(ctx context.Context) []Provider {
 	out := make([]Provider, 0, len(catalogue))
 	for _, entry := range catalogue {
 		one := entry.Provider
-		one.Models, one.DefaultModel = p.Backend.modelsOf(ctx, one.ID)
+		one.Models, one.DefaultModel = p.Backend.modelsOf(ctx, one.ID, one.Efforts)
 		if one.ID == antigravity.Provider {
 			// Which model agy starts by itself is not known here, so only what suits any is offered.
 			one.Efforts = slices.DeleteFunc(antigravity.Efforts(), func(level string) bool {
