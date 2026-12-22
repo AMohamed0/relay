@@ -75,7 +75,7 @@ If an earlier version of Relay connected Antigravity, select it on the New sessi
 | **Updates** | Settings and the Relay menu check GitHub for a newer release when you ask. Nothing is checked in the background. |
 | **Session helpers** | Optional and off by default: auto-title sessions and draft checkpoint summaries, using a provider you pick in Settings. |
 | **Crash reports** | After a crash, the next launch offers the local report to read, dismiss or open as a pre-filled GitHub issue. |
-| **Models** | Each tool's own list of models and versions, read from the tool when Relay opens and whenever a session starts, so a new release shows up without an update to Relay. Picking a version starts that exact version. |
+| **Models** | Each tool's own list of models and versions, read from the tool when Relay opens, whenever a session starts and when a new version of the tool is installed, so a new release shows up without an update to Relay. Picking a version starts that exact version. |
 | **Tokens and cost** | Each session shows the tokens its turns used, as its provider counts them, and Claude Code's cost at API prices. The Usage page lists the week's sessions, costliest first. |
 | **Search** | Finds sessions by title, workspace, provider or what was said in them. Claude Code's and Codex's conversations are read where those tools keep them, and Antigravity's closing messages from Relay's record. Nothing more is stored. |
 | **Compare models** | Gives one task to two models, each in a folder of its own made from the same commit of main, side by side. Once both finish, a model that wrote neither reads both changes and says which it would keep. You keep one: it carries on as a normal session, and the other ends and its folder is removed. |

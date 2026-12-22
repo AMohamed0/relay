@@ -112,9 +112,10 @@ func (b *Backend) stampUpdate(one *Session) {
 }
 
 // readTools asks each installed provider's program its version, and reports
-// whether any is not what was read before. A program that cannot say keeps
-// what was read before.
-func readTools(ctx context.Context, b *Backend) bool {
+// whether any is not what was read before, and which providers replaced a
+// version read before with another. A program that cannot say keeps what was
+// read before.
+func readTools(ctx context.Context, b *Backend) (bool, map[string]bool) {
 	read := map[string]string{}
 	for _, p := range catalogue {
 		if !b.Launcher.Installed(p.ID) {
@@ -130,25 +131,33 @@ func readTools(ctx context.Context, b *Backend) bool {
 	if b.tools.installed == nil {
 		b.tools.installed = map[string]string{}
 	}
-	changed := false
+	changed, replaced := false, map[string]bool{}
 	for provider, version := range read {
-		if b.tools.installed[provider] != version {
+		if before := b.tools.installed[provider]; before != version {
 			b.tools.installed[provider], changed = version, true
+			if before != "" {
+				replaced[provider] = true
+			}
 		}
 	}
-	return changed
+	return changed, replaced
 }
 
 // checkTools reads the programs' versions and, when one changed, tells the
-// window which sessions run an older one. Each time, it moves those at rest
-// that the person is not using: a session left on screen moves once it has
-// been off it for a while.
+window which sessions run an older one, and asks a program replaced by
+// another version for its models again. Each time, it moves the sessions at
+// rest that the person is not using: a session left on screen moves once it
+// has been off it for a while.
 func checkTools(ctx context.Context, b *Backend) error {
-	changed := readTools(ctx, b)
+	changed, replaced := readTools(ctx, b)
+	var models error
+	if len(replaced) > 0 && b.ModelReaders != nil {
+		models = refreshModels(ctx, b, b.ModelReaders, replaced)
+	}
 	s := &Sessions{Backend: b}
 	all, err := s.List(ctx)
 	if err != nil {
-		return err
+		return errors.Join(models, err)
 	}
 	for _, one := range all {
 		if changed && b.Emit != nil && one.Live {
@@ -158,7 +167,7 @@ func checkTools(ctx context.Context, b *Backend) error {
 			s.moveOn(ctx, one.ID)
 		}
 	}
-	return nil
+	return models
 }
 
 // WatchTools reads the providers' programs' versions when the app starts and

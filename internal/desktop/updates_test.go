@@ -3,6 +3,7 @@ package desktop
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/terminal"
 )
 
@@ -81,9 +83,23 @@ func TestASessionAtRestMovesToANewerProgram(t *testing.T) {
 	if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.SessionStarted, Provider: "antigravity", Session: "conv-1", Digest: "d-conv-1"}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	// A newer program is when new models appear, so its models are asked for again then, and only then.
+	asked := 0
+	b.backend.ModelReaders = map[string]ModelReader{"antigravity": func(_ context.Context, executable string) (models.List, error) {
+		asked++
+		out, err := exec.Command(executable, "--version").Output()
+		if err != nil {
+			return models.List{}, err
+		}
+		version := strings.Fields(string(out))[0]
+		return models.List{Models: []models.Model{{ID: "gemini-" + version, Exact: "gemini-" + version}}, Version: version, Read: time.Now()}, nil
+	}}
 	providers := &Providers{Backend: b.backend}
 	if err := providers.CheckTools(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if asked != 0 {
+		t.Errorf("the first reading of the versions asked for models %d times; the regular reading covers it", asked)
 	}
 	if now, err := b.sessions.current(ctx, one.ID); err != nil || now.Version != "1.6.1" || now.Update != "" {
 		t.Fatalf("on the program installed now the session reads %+v, %v; want version 1.6.1 and no update", now, err)
@@ -94,6 +110,9 @@ func TestASessionAtRestMovesToANewerProgram(t *testing.T) {
 	b.backend.tools.read = time.Time{}
 	if err := providers.CheckTools(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if list, found, err := b.backend.Store.Models(ctx, "antigravity"); err != nil || !found || list.Version != "1.7.0" || len(list.Models) != 1 || list.Models[0].ID != "gemini-1.7.0" {
+		t.Errorf("after 1.7.0 was installed the models read %+v, %v, %v; want the list 1.7.0 gives", list, found, err)
 	}
 	ready := b.change(t, "that an update is ready", func(s Session) bool { return s.ID == one.ID && s.Update == "1.7.0" })
 	b.sessions.moveOn(ctx, one.ID)

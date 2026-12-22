@@ -97,6 +97,10 @@ type Backend struct {
 	// before then with no version recorded was started by an older Relay,
 	// which kept no versions. Zero leaves such sessions where they are.
 	Opened time.Time
+	// ModelReaders ask a provider's tool for its models again once a new
+	// version of it is installed, since that is when new models appear.
+	// Nil means the list waits for the next regular reading.
+	ModelReaders map[string]ModelReader
 
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.
