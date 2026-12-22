@@ -1,0 +1,23 @@
+/* A page a session made, beside its conversation. */
+.review{display:flex;flex-direction:column;flex:1.3 1 0;min-width:0;min-height:0;border-left:1px solid var(--line);background:var(--base)}
+.review[hidden]{display:none}
+.reviewhead{display:flex;align-items:center;gap:8px;flex:none;height:46px;padding:0 12px 0 16px;border-bottom:1px solid var(--line);font-size:13px}
+.reviewhead>.icon{width:15px;height:15px;flex:none;color:var(--muted)}
+.reviewhead b{font-weight:600}
+.reviewhead b,.reviewhead .muted{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reviewhead .muted{flex:0 4 auto;min-width:0;font:12px var(--code)}
+.reviewhead .mini{margin-left:-4px}
+.reviewnote{flex:none;padding:8px 16px;border-bottom:1px solid var(--line);font-size:12.5px;line-height:1.5;color:var(--muted)}
+/* A page that sets no colours of its own is dark text on nothing, so it gets the paper a browser gives it. */
+.review iframe{display:block;flex:1;min-height:0;width:100%;border:0;color-scheme:light;background:Canvas}
+.reviewfoot{flex:none;max-height:55%;display:flex;flex-direction:column;padding:0 16px;font-size:13px}
+.reviewfoot:not(:empty){padding-block:12px;border-top:1px solid var(--line)}
+.answers{display:flex;flex-direction:column;min-height:0;gap:8px}
+.answers b{font-weight:600}
+.answers pre{margin:0;padding:10px 12px;min-height:60px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--side);font:12.5px/1.55 var(--code);white-space:pre-wrap;overflow-wrap:anywhere}
+.answers p{line-height:1.5;color:var(--muted)}
+.reviewfoot .problem{margin-top:8px}
+.reviewfoot .buttons{flex:none;margin-top:12px}
+.reviewfoot .sent{display:flex;align-items:center;gap:7px;color:var(--muted)}
+.reviewfoot .sent .icon{width:14px;height:14px;color:var(--green)}
+@media(max-width:1000px){.review{position:absolute;inset:0;z-index:6;border-left:none}}

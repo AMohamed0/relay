@@ -4,9 +4,9 @@
 // layout (theme, open panels, the session picked in each workspace) is kept
 // in this browser's storage so the window reopens as it was closed.
 import { useEffect, useSyncExternalStore } from "react";
-import { Events } from "@wailsio/runtime";
+import { Browser, Events } from "@wailsio/runtime";
 import { RelayChatEnded, RelayChatUpdated, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
-import { Autopilot, Chats, Handoffs, Providers, Repositories, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { Autopilot, Chats, Handoffs, Providers, Repositories, Reviews, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 import { arrive, caughtUp, watch } from "./away";
 import { Conversation } from "./conversation";
@@ -29,6 +29,9 @@ export type Away = {
   // seen means Home has shown it.
   seen: boolean;
 };
+
+// Review is a page a session made for the person. made counts the versions of it that were opened.
+export type Review = { address: string; title: string; html: string; shown: boolean; made: number };
 
 type Place = { active: string | null; split: boolean };
 
@@ -90,6 +93,8 @@ export type State = Layout & {
   // unsent holds each first message that could not be sent, and why, by session ID, until the
   // session's message box takes it.
   unsent: Record<string, Unsent>;
+  // reviews holds the page each session opened last, by session ID, for as long as the window is open.
+  reviews: Record<string, Review>;
   // update is the last check for a newer Relay, or why it could not be made.
   update: { checking: boolean; result: Update | null; problem: string };
 };
@@ -133,7 +138,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -183,6 +188,13 @@ export function useRelay(): State {
     },
     () => state,
   );
+}
+
+// isPage reports whether an address may be a page a session made: one served on this Mac, or an
+// .html file. Go decides whether it is this session's.
+export function isPage(address: string): boolean {
+  if (/^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):\d+(?![^/?#])/i.test(address)) return true;
+  return /^(file:\/\/|(?![a-z][a-z0-9+.-]*:|\/\/))[^?#]+\.html?$/i.test(address);
 }
 
 // message turns whatever a call rejected with into a line for the person.
@@ -484,6 +496,12 @@ export const actions = {
   // In split view the inspector is hidden, so toggling it exits split view and shows it.
   inspector(open?: boolean) {
     const splitOpen = state.workspace != null && placeOf(state, state.workspace).split && sessionsIn(state, state.workspace).length > 1;
+    const page = activeSession(state)?.id;
+    // The inspector and a page take turns beside the conversation.
+    if (page && state.reviews[page]?.shown && open !== false) {
+      actions.page(page, false);
+      open = true;
+    }
     if (splitOpen && open !== false) {
       place(state.workspace!, { split: false });
       set(state.focus ? { panel: true } : { inspector: true });
@@ -491,6 +509,33 @@ export const actions = {
     }
     if (state.focus) set({ panel: typeof open === "boolean" ? open : !state.panel });
     else set({ inspector: typeof open === "boolean" ? open : !state.inspector });
+  },
+  // openAddress opens what a session's conversation or its page links to: a page the session made
+  // beside the conversation, and anything else in the person's browser.
+  async openAddress(session: string, address: string) {
+    if (!isPage(address)) {
+      if (/^https?:/i.test(address)) await Browser.OpenURL(address);
+      return;
+    }
+    const page = await Reviews.Open(session, address);
+    const before = state.reviews[session];
+    if (page.address) {
+      const same = before?.address === page.address && before.html === page.html;
+      set({ reviews: { ...state.reviews, [session]: { ...page, shown: true, made: same ? before.made : (before?.made ?? 0) + 1 } } });
+    } else if (before?.address !== address) {
+      await Browser.OpenURL(address);
+      return;
+    }
+    // A page whose server has gone since is still here.
+    actions.page(session, true);
+  },
+  // page shows or hides the page a session made.
+  page(session: string, shown: boolean) {
+    const review = state.reviews[session];
+    if (!review) return;
+    set({ reviews: { ...state.reviews, [session]: { ...review, shown } } });
+    const workspace = state.sessions.find((one) => one.id === session)?.workspace;
+    if (shown && workspace) place(workspace, { split: false });
   },
   // focus enters or leaves the Focus view.
   focus() {

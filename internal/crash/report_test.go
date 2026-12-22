@@ -148,10 +148,10 @@ func TestReportsStayInApplicationSupport(t *testing.T) {
 
 // A file left off the allowlist drops out of every report without a sign.
 func TestEverySourceFileInTheAppCanAppearInAReport(t *testing.T) {
-	// None of these is built into the Mac app: two are for other systems,
+	// None of these is built into the Mac app: some are for other systems,
 	// and two only help tests.
 	skip := []string{
-		"internal/chat/peer_other.go", "internal/desktop/sound_other.go", "internal/desktop/voice_other.go", "internal/integration/keychain_other.go",
+		"internal/chat/peer_other.go", "internal/desktop/reviews_other.go", "internal/desktop/sound_other.go", "internal/desktop/voice_other.go", "internal/integration/keychain_other.go",
 		"internal/session/sessiontest/sessiontest.go", "internal/terminal/coretest/coretest.go",
 	}
 	root := filepath.Join("..", "..")

@@ -197,7 +197,7 @@ function opening(): Record<string, Talk> {
         reply("I'll guard `Attach` with the session mutex, then cover it with a test.\n\n- Take `s.mu` at the top of `Attach`, as `Detach` already does\n- Return early when the session is **already attached**, so a second window subscribes once"),
         step("Edited", "internal/session/session.go", { diff: attachDiff }),
         step("Ran", "go test -race ./internal/session/", { output: "ok  \trelay/internal/session\t1.284s" }),
-        reply("The race detector is quiet with two windows attaching at once. One thing left: I stashed an earlier attempt before starting, and it is no longer needed."),
+        reply("The race detector is quiet with two windows attaching at once. The plan is on [one page](/tmp/reattach-plan.html), with two choices for you. One thing left: I stashed an earlier attempt before starting, and it is no longer needed."),
         stash,
       ],
     },

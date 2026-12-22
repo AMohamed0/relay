@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Reattach plan</title>
+<style>
+:root{color-scheme:light;--ink:#1d2430;--soft:#5b6576;--line:#dfe3ea;--key:#2f5bd7}
+body{margin:0;background:#fff;color:var(--ink);font:15px/1.6 -apple-system,system-ui,sans-serif}
+main{max-width:620px;margin:0 auto;padding:34px 26px 40px}
+h1{font-size:25px;line-height:1.2;letter-spacing:-.02em;margin:0 0 8px}
+.lead{color:var(--soft);margin:0 0 24px}
+svg{display:block;width:100%;height:auto;margin:0 0 28px}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:18px 0}
+legend{float:left;width:100%;font-weight:600;margin-bottom:6px}
+label{clear:both;display:flex;gap:9px;align-items:baseline;padding:4px 0}
+label span{color:var(--soft)}
+textarea{box-sizing:border-box;width:100%;min-height:70px;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font:inherit}
+.end{display:flex;gap:14px;align-items:center;margin-top:16px}
+button{padding:9px 18px;border:0;border-radius:8px;background:var(--key);color:#fff;font:600 14px/1.4 inherit;font-family:inherit}
+a{color:var(--key)}
+</style>
+</head>
+<body>
+<main>
+<h1>Two windows, one session</h1>
+<p class="lead">Attach takes the session lock, so the second window joins the first subscription instead of starting another.</p>
+<svg viewBox="0 0 560 150" role="img" aria-label="Both windows go through the lock to one subscription">
+<g fill="none" stroke="#c4cbd8" stroke-width="1.5"><path d="M130 40h70q20 0 20 20v0q0 15 20 15h20M130 110h70q20 0 20-20v0q0-15 20-15h20M350 75h80"/></g>
+<g fill="#fff" stroke="#c4cbd8" stroke-width="1.5"><rect x="10" y="18" width="120" height="44" rx="9"/><rect x="10" y="88" width="120" height="44" rx="9"/><rect x="430" y="53" width="120" height="44" rx="9"/></g>
+<rect x="260" y="53" width="90" height="44" rx="9" fill="#2f5bd7"/>
+<g font-size="13" text-anchor="middle" fill="#1d2430"><text x="70" y="45">Window one</text><text x="70" y="115">Window two</text><text x="490" y="80">Subscription</text><text x="305" y="80" fill="#fff">Attach</text></g>
+</svg>
+<form method="post" action="/submit">
+<fieldset><legend>When the second window closes</legend>
+<label><input type="radio" name="close" value="keep the subscription" checked>Keep the subscription <span>for the window that is left</span></label>
+<label><input type="radio" name="close" value="subscribe again">Subscribe again <span>from the window that is left</span></label></fieldset>
+<fieldset><legend>Old stash</legend>
+<label><input type="checkbox" name="stash" value="drop it" checked>Drop it once the tests pass</label></fieldset>
+<textarea name="comment" aria-label="Comment" placeholder="Anything to change?"></textarea>
+<div class="end"><button>Send answers</button><a href="https://pkg.go.dev/sync#Mutex">About the lock</a></div>
+</form>
+</main>
+</body>
+</html>
