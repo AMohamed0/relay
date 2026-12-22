@@ -129,6 +129,18 @@ import (
 	"unsafe"
 )
 
+// The largest picture Relay opens.
+const (
+	// maxSide bounds each side, and maxPixels the whole picture, so that a
+	// small file cannot unpack into more memory than the Mac has.
+	maxSide   = 20000
+	maxPixels = 120_000_000
+	// maxGIFPixels is lower, since every frame is unpacked as it plays.
+	maxGIFPixels = 16_000_000
+	// maxVideoPixels is 8K, with room for other shapes.
+	maxVideoPixels = 36_000_000
+)
+
 // inspect has macOS open the copy, and reads its tone.
 func inspect(path string, kind Kind) (Tone, error) {
 	const frame = sampleWidth * sampleHeight * 4

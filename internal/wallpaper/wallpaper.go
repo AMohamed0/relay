@@ -55,19 +55,12 @@ type Tone struct {
 	Average [3]int `json:"average"`
 }
 
-// The largest files Relay copies, and the largest picture in them.
+// The largest files Relay copies. The largest picture in them is checked
+// where macOS opens it, in inspect_darwin.go.
 const (
 	maxPicture = 60 << 20
 	maxGIF     = 120 << 20
 	maxVideo   = 600 << 20
-	// maxSide bounds each side, and maxPixels the whole picture, so that a
-	// small file cannot unpack into more memory than the Mac has.
-	maxSide   = 20000
-	maxPixels = 120_000_000
-	// maxGIFPixels is lower, since every frame is unpacked as it plays.
-	maxGIFPixels = 16_000_000
-	// maxVideoPixels is 8K, with room for other shapes.
-	maxVideoPixels = 36_000_000
 )
 
 const folder = "wallpaper"
