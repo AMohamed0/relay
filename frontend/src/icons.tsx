@@ -27,6 +27,7 @@ const paths = {
   split: "M3 4h7v16H3zM14 4h7v16h-7z",
   search: "M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Zm-2 6 5 5",
   workspace: "M3 4h18v16H3zM7 9l3 3-3 3m6 0h4",
+  home: "M3 11 12 3l9 8M5 9.5V21h5v-6h4v6h5V9.5",
   inbox: "M3 13l4-9h10l4 9v6H3zM3 13h5l2 3h4l2-3h5",
   usage: "M4 20V10m5 10V4m6 16v-7m5 7V7",
   auto: "M4 12a8 8 0 0 1 13.7-5.6M20 12a8 8 0 0 1-13.7 5.6M18 2v5h-5M6 22v-5h5",

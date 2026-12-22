@@ -52,6 +52,18 @@ let sessions: Session[] = [
   session("a1b2c3d4e5f60009", "w2", "codex", "Profile the importer", "read-only", "", 26, { parent: "a1b2c3d4e5f60004", task: "e7b3f0a2c5d81964", live: false, reason: "exited", exitCode: 0 }),
 ];
 
+// ?sessions=none, one or many shows the Home page with that many.
+const crowd = new URLSearchParams(location.search).get("sessions");
+if (crowd === "none") sessions = [];
+if (crowd === "one") sessions = sessions.slice(5, 6).map((one) => ({ ...one, parent: "", task: "" }));
+if (crowd === "many") {
+  const titles = ["Tidy the settings form", "Explain the reconnect loop", "Upgrade the SQLite driver and read its changelog for anything that touches the event store", "Release notes", "Voice permissions", "Sidebar spacing", "Trim the log", "Faster search"];
+  sessions = [
+    ...sessions,
+    ...titles.map((title, i) => session("d0a1b2c3d4e5f60" + i, i % 3 ? "w1" : "w2", ["claude", "codex", "antigravity"][i % 3], title, "manual", i % 4 === 1 ? "working" : i === 2 ? "error" : "done", 8 + i * 37, i === 2 ? { message: "the model is overloaded, try again in a few minutes" } : {})),
+  ];
+}
+
 // ?compare shows one task given to two models, with the review's pick; ?compare=reviewing shows the review still reading.
 const compareView = new URLSearchParams(location.search).get("compare");
 type Comparison = { id: string; workspace: string; first: string; second: string; reviewer: string; note: string; pick: string; verdict: string; kept: string; createdMs: number };
@@ -219,6 +231,19 @@ export const Sessions = {
     return change(id, { ended: true, live: false });
   },
   Rename: (id: string, title: string) => change(id, { title }),
+  Recaps: () =>
+    later(
+      [
+        { session: "a1b2c3d4e5f60006", said: "Only sequential reconnects are covered. Nothing attaches twice at the same moment, so I suggest one parallel attach test.", ago: 41 },
+        { session: "a1b2c3d4e5f60003", said: "The adapters for all three providers read their limits the same way now.", ago: 15 },
+        { session: "a1b2c3d4e5f60008", said: "The column names are mapped. Should rows with an empty customer ID be skipped or reported?", ago: 4 },
+        { session: "a1b2c3d4e5f60009", said: "Needs testdata/large.csv, which is not in the repository.", ago: 26 },
+        { session: "d0a1b2c3d4e5f600", said: "The form keeps its values when a save fails, and says why it failed.", ago: 8 },
+        { session: "d0a1b2c3d4e5f603", said: "Drafted the notes from the 14 commits since 0.2.0. Two of them have no user-facing change, so I left those out and listed them at the end.", ago: 119 },
+      ]
+        .filter((one) => sessions.some((other) => other.id === one.session))
+        .map(({ ago, ...one }) => ({ ...one, saidMs: now - ago * minute })),
+    ),
   Showing: (_ids: string[]) => later(undefined),
   Comparisons: () => later(comparisons),
   Compare: async (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt: string; other: { provider: string; model: string; effort: string; mode: string } }) => {
@@ -408,6 +433,12 @@ export const Repositories = {
   Status: (workspace: string) => later(repos[workspace] ?? { repository: false, branch: "", files: [] }),
   Diff: (_workspace: string, _path: string) => later(diff),
   Freshen: (_workspace: string) => later(undefined),
+  ChangedSince: (session: string, _sinceMs: number) =>
+    later(
+      session === "a1b2c3d4e5f60007" ? { files: ["internal/session/attach_test.go", "internal/session/attach.go"], shared: false }
+        : session === "a1b2c3d4e5f60001" ? { files: ["internal/session/session.go", "internal/session/session_test.go", "docs/recovery.md"], shared: true }
+          : { files: [], shared: !find(session).worktree },
+    ),
   // ?main=stale shows a folder that started while GitHub could not be reached.
   SessionStatus: (session: string) =>
     sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session] }) : later({
