@@ -73,7 +73,7 @@ function usePull(workspace: string, task: string, own: string) {
       // A session's PR is linked to the session its folder was made for,
       // which after a handoff is not this one: read it again from Go.
       if (own && update.session) load(false);
-      else if (!own && update.task === task) setRead(update.state);
+      else if (!own && !update.session && update.task === task) setRead(update.state);
     });
     window.addEventListener("relay:settings-changed", changed);
     return () => {
