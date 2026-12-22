@@ -716,13 +716,13 @@ func newID() (string, error) {
 }
 
 // RemoveWorktree removes a worktree's folder once its work is safe elsewhere:
-// the folder holds nothing beyond merged, the given commit of its merged pull
-// request, and has no change that is not committed. Git itself refuses a
+// the folder holds nothing beyond one of the saved commits, such as that of its
+// merged pull request, and has no change that is not committed. Git itself refuses a
 // folder with changes or untracked files. The branch goes too when Git agrees
 // its commits are merged; otherwise it stays. discard removes the folder even
 // with changes, for when the person asked for that. It reports whether the
 // folder is gone.
-func RemoveWorktree(ctx context.Context, program, checkout string, tree storage.Worktree, merged string, discard bool) (bool, error) {
+func RemoveWorktree(ctx context.Context, program, checkout string, tree storage.Worktree, saved []string, discard bool) (bool, error) {
 	if _, err := os.Stat(tree.Path); errors.Is(err, os.ErrNotExist) {
 		// Removed by hand: Git forgets its record of it.
 		_, err := git(ctx, program, checkout, "worktree", "prune")
@@ -730,16 +730,19 @@ func RemoveWorktree(ctx context.Context, program, checkout string, tree storage.
 	}
 	if !discard {
 		head, err := git(ctx, program, tree.Path, "rev-parse", "--verify", "-q", "HEAD^{commit}")
-		if err != nil || !repo.Commit(head) || !repo.Commit(merged) {
+		if err != nil || !repo.Commit(head) {
 			return false, err
 		}
 		// Git refusing is the answer here, not a failure: the folder stays.
-		if head != merged {
-			_, outside := git(ctx, program, tree.Path, "merge-base", "--is-ancestor", head, merged)
-			if contained := outside == nil; !contained {
-				// Commits that were never in the pull request.
-				return false, nil
+		if !slices.ContainsFunc(saved, func(commit string) bool {
+			if !repo.Commit(commit) {
+				return false
 			}
+			_, outside := git(ctx, program, tree.Path, "merge-base", "--is-ancestor", head, commit)
+			return head == commit || outside == nil
+		}) {
+			// Commits that are nowhere else.
+			return false, nil
 		}
 		_, refused := git(ctx, program, checkout, "worktree", "remove", tree.Path)
 		if removed := refused == nil; !removed {

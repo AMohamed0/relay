@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/AMohamed0/relay/internal/integration"
+	"github.com/AMohamed0/relay/internal/repo"
 	"github.com/AMohamed0/relay/internal/storage"
 )
 
@@ -327,6 +328,68 @@ func (r *Repositories) executeGraphQL(ctx context.Context, request map[string]an
 	default:
 		return problemOff, errors.New("github off")
 	}
+}
+
+// mergedQuery asks by commit, since a merged pull request's branch is gone.
+const mergedQuery = `query RelayMerged($owner: String!, $name: String!, $head: GitObjectID!) {
+  repository(owner: $owner, name: $name) {
+    object(oid: $head) {
+      ... on Commit {
+        associatedPullRequests(first: 10) { nodes { state headRefOid repository { nameWithOwner } } }
+      }
+    }
+  }
+}`
+
+// mergedHead returns the commit a folder has checked out when it is the last
+// one of a merged pull request in the folder's own repository and the folder
+// has no other change. Otherwise, or when GitHub does not say, it is "".
+func (r *Repositories) mergedHead(ctx context.Context, reader repo.Reader, folder string) string {
+	if r.Backend.Preferences == nil {
+		return ""
+	}
+	state, err := reader.Status(ctx, folder)
+	if err != nil || state.Revision == "" || len(state.Files) > 0 {
+		return ""
+	}
+	remote, _ := reader.Origin(ctx, folder)
+	match := githubOrigin.FindStringSubmatch(remote)
+	if match == nil {
+		return ""
+	}
+	owner, name := match[1], strings.TrimSuffix(match[2], ".git")
+	if !githubRepo.MatchString(owner + "/" + name) {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var result struct {
+		Data struct {
+			Repository struct {
+				Object struct {
+					AssociatedPullRequests struct {
+						Nodes []struct {
+							State      string
+							HeadRefOid string
+							Repository struct{ NameWithOwner string }
+						}
+					}
+				}
+			}
+		}
+	}
+	if problem, err := r.executeGraphQL(ctx, map[string]any{
+		"query":     mergedQuery,
+		"variables": map[string]string{"owner": owner, "name": name, "head": state.Revision},
+	}, &result); err != nil || problem != "" {
+		return ""
+	}
+	for _, pr := range result.Data.Repository.Object.AssociatedPullRequests.Nodes {
+		if pr.State == "MERGED" && pr.HeadRefOid == state.Revision && strings.EqualFold(pr.Repository.NameWithOwner, owner+"/"+name) {
+			return state.Revision
+		}
+	}
+	return ""
 }
 
 // fetchLinkedPR queries GitHub for a specific repository + PR number across
