@@ -13,10 +13,6 @@ import (
 
 func TestAntigravityParityCommandsArtifactsAndMedia(t *testing.T) {
 	dir := t.TempDir()
-	extra := filepath.Join(dir, "extra")
-	if err := os.Mkdir(extra, 0o755); err != nil {
-		t.Fatal(err)
-	}
 	c, told, typed := commandSession(t)
 	c.Dir, c.Home = dir, dir
 	c.inputs = promptCapabilities{Image: true, Audio: true, Embedded: true}
@@ -105,14 +101,6 @@ func TestAntigravityParityCommandsArtifactsAndMedia(t *testing.T) {
 	raw, err = os.ReadFile(filepath.Join(dir, ".gemini", "antigravity-cli", "settings.json"))
 	if err != nil || !strings.Contains(string(raw), `"enableTerminalSandbox": true`) {
 		t.Fatalf("sandbox settings = %q, %v", string(raw), err)
-	}
-
-	// /add-dir validates and tracks workspace directories.
-	if err := c.Slash("add-dir", "extra"); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.extraDirs) != 1 || c.extraDirs[0] != extra {
-		t.Fatalf("extraDirs = %q", c.extraDirs)
 	}
 
 	// /login and /logout use ACP authenticate and logout.

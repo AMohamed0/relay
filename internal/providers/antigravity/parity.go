@@ -892,11 +892,30 @@ func (c *Chat) addDir(args string) error {
 	if !info.IsDir() {
 		return errors.New("choose a directory, not a file")
 	}
-	if !slices.Contains(c.extraDirs, abs) {
-		c.extraDirs = append(c.extraDirs, abs)
+	if slices.Contains(c.extraDirs, abs) {
+		c.notice(abs+" is already one of this session's folders.", false)
+		return nil
 	}
-	c.notice("Added directory "+abs+" for Antigravity workspace access.", false)
-	return nil
+	if err := c.undisturbed(); err != nil {
+		return err
+	}
+	if !c.adds {
+		return errors.New("this version of Antigravity cannot add a folder to a running session")
+	}
+	// agy takes folders only as it opens a session, so the conversation goes
+	// on in a copy opened with them, or in a new one while it is still empty.
+	method, dirs := "session/fork", append(slices.Clone(c.extraDirs), abs)
+	if len(c.userMessages) == 0 {
+		method = "session/new"
+	}
+	return c.reopen(method, "", dirs, func(failed *problem) {
+		if failed != nil {
+			c.notice(strings.TrimSpace("Antigravity could not add "+abs+". "+failed.Message), true)
+			return
+		}
+		c.extraDirs = dirs
+		c.notice("Added "+abs+" to this session. If the session is stopped and resumed, add it again.", false)
+	})
 }
 
 func (c *Chat) showCredits() error {

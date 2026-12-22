@@ -50,7 +50,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-042 | `/plugin` (`/plugins`) | Plugins Manager and Marketplace: list, install, uninstall, enable, disable, disconnect. | `agy plugin list --json`, `install`, `uninstall`, `enable`, `disable`. | done | Interactive /plugin card via agy plugin list --json with Enable, Disable, Uninstall, Install and Import. |
 | AG-CMD-043 | `/migrate-agent-settings` | Imports Claude Code, Codex, Cursor or Gemini CLI settings into a plugin. | `agy plugin import [source]` (partial equivalent). | missing | |
 | AG-CMD-044 | `/projects` | Creates and edits local or remote projects. | None: `agy acp` has no `--project` or `--new-project`. | impossible | Evidence: `agy acp --help` lists neither flag and no session method exists. |
-| AG-CMD-045 | `/add-dir <path>` | Adds a folder to the workspace. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | done | Supports /add-dir, --add-dir launch flag, and additionalDirectories on session/new. |
+| AG-CMD-045 | `/add-dir <path>` | Adds a folder to the workspace. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | done | agy takes folders only as it opens a session, so /add-dir goes on in a copy made with `additionalDirectories`, or in a new session while nothing was said. A resumed session needs the folder added again. |
 | AG-CMD-046 | `/open <path>` | Opens a file in the external editor. | Host opens the file. | missing | |
 | AG-CMD-047 | `/memory [on, off, clear]` | Per-conversation memory toggle and clear. | None known over ACP. | missing | Seen only in binary strings; may be gated. |
 | AG-CMD-048 | `/remote-control [on, off]` | Exposes the session to web and mobile Remote Control. | `agy remote-control start, status, stop` (machine-wide daemon). | missing | |
@@ -261,7 +261,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-SES-022 | Rules | AGENTS.md, GEMINI.md, `.agents/rules`. | Loaded by agy itself. | done | |
 | AG-SES-023 | Hooks | `/hooks`. | `agy acp` runs the hooks files. | done | Browses configured hooks via /hooks. |
 | AG-SES-024 | Permission rules | `/permissions`. | settings.json `permissions`, honoured by ACP. | done | Views and edits allow/ask/deny permission rules via /permissions. |
-| AG-SES-025 | Additional directories | `/add-dir`, `--add-dir`. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | done | Supports /add-dir, --add-dir, and additionalDirectories. |
+| AG-SES-025 | Additional directories | `/add-dir`, `--add-dir`. | `additionalDirectories` on `session/new` or `load`, or `agy acp --add-dir`. | done | Added through a copy opened with `additionalDirectories` (see AG-CMD-045); a resumed session needs them added again. |
 | AG-SES-026 | Sandbox | `--sandbox`, `enableTerminalSandbox`. | `agy acp --sandbox`; `auto` mode turns it on. | done | Supports --sandbox launch flag and /sandbox toggle in settings.json. |
 | AG-SES-027 | Remote control | `/remote-control`, `--remote-control`. | `agy remote-control start, status, stop`. | missing | |
 | AG-SES-028 | Remote agents | `--remote-agent`, `/credentials`. | None in `agy acp`. | impossible | Evidence: `agy acp --help` has no `--remote-agent`. |

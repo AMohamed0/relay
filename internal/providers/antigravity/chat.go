@@ -110,7 +110,10 @@ type Chat struct {
 	btws           map[string]*btwSession
 	closedSessions map[string]bool
 	extraDirs      []string
-	sandbox        bool
+	// adds means agy takes folders beside the session's own, in a new session
+	// and in a copy of one.
+	adds    bool
+	sandbox bool
 	// skipping auto-approves incoming tool permission requests when the person
 	// switched this running session into Skip permissions.
 	skipping bool
@@ -372,8 +375,12 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 		Version     int          `json:"protocolVersion"`
 		AuthMethods []authMethod `json:"authMethods"`
 		Agent       struct {
-			Load   bool               `json:"loadSession"`
-			Inputs promptCapabilities `json:"promptCapabilities"`
+			Load     bool               `json:"loadSession"`
+			Inputs   promptCapabilities `json:"promptCapabilities"`
+			Sessions struct {
+				Fork *struct{} `json:"fork"`
+				Dirs *struct{} `json:"additionalDirectories"`
+			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	if json.Unmarshal(result, &r) != nil || r.Version != 1 {
@@ -386,6 +393,7 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 	}
 	c.authMethods = r.AuthMethods
 	c.inputs = r.Agent.Inputs
+	c.adds = r.Agent.Sessions.Fork != nil && r.Agent.Sessions.Dirs != nil
 	c.greeted = true
 	c.open()
 }
