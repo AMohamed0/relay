@@ -125,3 +125,70 @@ func TestASessionAtRestMovesToANewerProgram(t *testing.T) {
 	}
 	gone(t, ctx, one.ID, b.backend.Socket)
 }
+
+func TestASessionAnOlderRelayStartedMovesToo(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	agy, err := b.backend.Launcher.Executable("agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(filepath.Dir(agy), "agy-host")
+	b.backend.Launcher.Executable = func(name string) (string, error) {
+		if name == "agy" {
+			return bin, nil
+		}
+		return filepath.Join(filepath.Dir(agy), name), nil
+	}
+	if err := os.WriteFile(bin, []byte(versioned), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(bin), "agy.version"), []byte("1.7.0 (agy)\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.backend.HostShows = func(context.Context, string) (chat.Snapshot, error) {
+		return chat.Snapshot{State: chat.State{Status: chat.StatusIdle}}, nil
+	}
+
+	// An older Relay's host recorded no version for the program it started.
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "antigravity", Title: "Parser", Mode: "accept-edits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if now, err := b.sessions.current(ctx, one.ID); err == nil && now.Status == "idle" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the provider never came to rest")
+		}
+	}
+	if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.SessionStarted, Provider: "antigravity", Session: "conv-1", Digest: "d-conv-1"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := (&Providers{Backend: b.backend}).CheckTools(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Started while this app runs, a missing version says nothing about its age.
+	b.backend.Opened = time.Now().Add(-time.Hour)
+	if now, _ := b.sessions.current(ctx, one.ID); now.Update != "" {
+		t.Fatalf("a session started after the app opened, with no version, is marked for %q", now.Update)
+	}
+
+	// Started before the app opened, it was an older Relay's, and moves.
+	b.backend.Opened = time.Now().Add(time.Hour)
+	before, err := b.sessions.current(ctx, one.ID)
+	if err != nil || before.Update != "1.7.0" {
+		t.Fatalf("a session an older Relay started reads %+v, %v; want it marked for 1.7.0", before, err)
+	}
+	b.sessions.moveOn(ctx, one.ID)
+	after, err := b.sessions.current(ctx, one.ID)
+	if err != nil || after.Terminal == before.Terminal || !after.Live {
+		t.Fatalf("the session reads %+v, %v; want a new program running", after, err)
+	}
+	if _, err := b.sessions.End(ctx, one.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ctx, one.ID, b.backend.Socket)
+}

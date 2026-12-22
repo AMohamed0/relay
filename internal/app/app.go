@@ -168,6 +168,7 @@ func run(o Options) error {
 			Env:        map[string]string{"PATH": path},
 			Executable: o.Executable,
 		},
+		Opened: time.Now(),
 	}
 	ho := &handoff.Handoffs{Store: store, Launcher: backend.Launcher, Auto: true}
 	tasks := &task.Tasks{Store: store, Launcher: backend.Launcher, Checkpoint: ho.SnapshotLocal}

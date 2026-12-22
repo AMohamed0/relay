@@ -82,6 +82,8 @@ type Session struct {
 	// session moves to once it is at rest. Empty means none is waiting.
 	Version string `json:"version"`
 	Update  string `json:"update"`
+	// startedMs is when the session's current program was started.
+	startedMs int64
 	// Spent is what the session's turns used, as its provider counted them.
 	Spent Spending `json:"spent"`
 	// PinnedMs is when the person pinned the session to the top of its
@@ -109,6 +111,7 @@ func picture(n storage.Session, t *terminal.Terminal) Session {
 	}
 	s.ChangedMs = max(s.ChangedMs, t.CreatedMS, t.StatusMS, t.FinishedMS)
 	s.Terminal, s.Live, s.Reason, s.ExitCode, s.Signal = t.Address, t.Live(), t.Reason, t.ExitCode, t.Signal
+	s.startedMs = t.CreatedMS
 	s.Legacy = session.LegacyTerminal(n.Provider, *t)
 	if t.Status != nil {
 		s.Status, s.Kind, s.Message = t.Status.State, t.Status.Kind, t.Status.Msg

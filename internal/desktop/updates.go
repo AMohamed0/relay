@@ -46,12 +46,20 @@ func (b *Backend) toolsRead() bool {
 }
 
 // stampUpdate marks a running session whose program is older than the one
-// installed now, with the installed version.
+// installed now, with the installed version. A program an older Relay
+// started, before versions were recorded, counts as older.
 func (b *Backend) stampUpdate(one *Session) {
-	if !one.Live || one.Ended || one.Version == "" {
+	if !one.Live || one.Ended {
 		return
 	}
-	if now := b.installedVersion(one.Provider); now != "" && now != one.Version {
+	now := b.installedVersion(one.Provider)
+	if now == "" {
+		return
+	}
+	if one.Version != "" && now != one.Version {
+		one.Update = now
+	}
+	if one.Version == "" && !b.Opened.IsZero() && one.startedMs < b.Opened.UnixMilli() {
 		one.Update = now
 	}
 }

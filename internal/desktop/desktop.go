@@ -7,6 +7,7 @@ package desktop
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -92,6 +93,10 @@ type Backend struct {
 	SettingsChanged func()
 	// OnCoreExit is called when Core reports a terminal finished, removed, or reconnected.
 	OnCoreExit func()
+	// Opened is when the app started. A session whose program was started
+	// before then with no version recorded was started by an older Relay,
+	// which kept no versions. Zero leaves such sessions where they are.
+	Opened time.Time
 
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.
