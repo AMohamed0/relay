@@ -306,6 +306,50 @@ func TestAnMCPServersFormIsAskedThroughCodex(t *testing.T) {
 	}
 }
 
+// Codex asks before it runs a tool of an MCP server with a form that has no
+// fields. It is shown with what the tool would be given and the answers
+// Codex offers for it, and nothing is answered until the person picks one.
+func TestAnMCPToolIsAskedForWithTheAnswersCodexOffers(t *testing.T) {
+	request := func(persist string) string {
+		return `{"method":"mcpServer/elicitation/request","id":40,"params":{"threadId":"` + threadEdit + `","turnId":"t","serverName":"tickets","mode":"form",
+		"_meta":{"codex_approval_kind":"mcp_tool_call",` + persist + `"tool_name":"close_ticket","tool_params":{"note":"Fixed","id":7}},
+		"message":"Allow the tickets MCP server to run tool \"close_ticket\"?","requestedSchema":{"type":"object","properties":{}}}}`
+	}
+	for _, one := range []struct {
+		persist, option, want string
+		labels                []string
+	}{
+		{`"persist":["session","always"],`, "allow", `{"action":"accept","content":null,"_meta":null}`, []string{"Allow", "Allow for this session", "Always allow", "Cancel"}},
+		{`"persist":["session","always"],`, "always", `{"action":"accept","content":null,"_meta":{"persist":"session"}}`, []string{"Allow", "Allow for this session", "Always allow", "Cancel"}},
+		{`"persist":"always",`, "saved", `{"action":"accept","content":null,"_meta":{"persist":"always"}}`, []string{"Allow", "Always allow", "Cancel"}},
+		{``, "cancel", `{"action":"cancel","content":null,"_meta":{"codex_approval_cancellation_reason":"user"}}`, []string{"Allow", "Cancel"}},
+	} {
+		c, rec, wrote := midway(threadEdit)
+		c.read([]byte(request(one.persist)))
+		if got := sent(wrote); len(got) != 0 {
+			t.Fatalf("answered %v before the person did", got)
+		}
+		ask := rec.item("ask:40").Ask
+		if ask == nil || ask.Kind != chat.AskPermission || ask.Title != "Asks before using tickets" || ask.Detail != "tickets: close_ticket" ||
+			ask.Note != "id: 7\nnote: Fixed" || ask.Prompt != `Allow the tickets MCP server to run tool "close_ticket"?` {
+			t.Fatalf("asked as %+v", ask)
+		}
+		var labels []string
+		for _, o := range ask.Options {
+			labels = append(labels, o.Label)
+		}
+		same(t, "the answers", labels, one.labels)
+		c.approvePending()
+		if err := c.Answer(chat.Command{Ask: "ask:40", Option: "accept"}); err == nil || wrote.Len() != 0 {
+			t.Errorf("an answer nobody gave was sent: %q", wrote.String())
+		}
+		if err := c.Answer(chat.Command{Ask: "ask:40", Option: one.option}); err != nil {
+			t.Fatal(err)
+		}
+		same(t, "the reply", sent(wrote), []string{`{"id":40,"result":` + one.want + `}`})
+	}
+}
+
 // /init sends the prompt Codex's own terminal sends, word for word.
 func TestInitSendsCodexsOwnPrompt(t *testing.T) {
 	c, _, wrote := midway(threadEdit)

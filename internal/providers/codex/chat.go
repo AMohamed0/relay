@@ -646,6 +646,10 @@ func (r request) answer(a chat.Command) (result any, said string) {
 	switch r.method {
 	case "mcpServer/elicitation/request":
 		switch {
+		case r.wire != nil:
+			if picked, offered := r.wire[a.Option]; offered {
+				return picked, said
+			}
 		case r.form == nil && (a.Option == "accept" || a.Option == "decline" || a.Option == "cancel"):
 			return map[string]any{"action": a.Option, "content": nil, "_meta": nil}, said
 		case r.form != nil && a.Option == optionDeny:
