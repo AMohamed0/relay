@@ -139,7 +139,7 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 // commits. A fork's folder is a copy of its source's: "stash create" only
 // writes an object of the source's changes, and "stash apply" puts them in
 // the new folder. A session's own folder starts from the latest main, so
-// "fetch" brings origin's main branch into Git's copy of it, and moves
+// "fetch" brings in main and missing linked PR commits, and moves
 // neither the checkout nor its branches. "rev-list" only counts and dates
 // commits: how far a session's folder is behind main, and how old the main
 // it started from is. The two places that run Git are

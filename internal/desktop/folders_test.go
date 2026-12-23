@@ -561,3 +561,87 @@ func TestASessionsFolderSaysHowFarBehindMainItIs(t *testing.T) {
 		gone(t, ctx, s.ID, b.backend.Socket)
 	}
 }
+
+// GitHub updates the PR in another clone. The local branch must stay put
+// until the person syncs it, even with a dirty working tree.
+func TestGitHubUpdateAndSquashMerge(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, _, _ := delegating(t, ctx)
+	b.backend.Preferences = integration.Load(t.TempDir(), b.backend.Launcher.Executable)
+	repos := &Repositories{Backend: b.backend}
+	home, origin, other := b.workspace.Path, t.TempDir(), t.TempDir()
+	gitIn(t, origin, "init", "-q", "--bare", "-b", "main")
+	gitIn(t, home, "init", "-q", "-b", "main")
+	writeIn(t, home, "base", "base")
+	gitIn(t, home, "add", ".")
+	gitIn(t, home, "commit", "-qm", "base")
+	gitIn(t, home, "remote", "add", "origin", origin)
+	gitIn(t, home, "push", "-q", "origin", "main")
+	one, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "PR", Mode: "manual", OwnFolder: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := b.backend.Store.SessionWorktree(ctx, one.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := func(dir string) string {
+		t.Helper()
+		out, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(dir, name string) {
+		t.Helper()
+		writeIn(t, dir, name, name)
+		gitIn(t, dir, "add", name)
+		gitIn(t, dir, "commit", "-qm", name)
+	}
+	commit(tree.Path, "feature")
+	local := head(tree.Path)
+	gitIn(t, tree.Path, "push", "-q", "origin", "HEAD")
+	gitIn(t, other, "clone", "-q", origin, ".")
+	commit(other, "upstream")
+	gitIn(t, other, "push", "-q", "origin", "main")
+	gitIn(t, other, "checkout", "-q", tree.Branch)
+	gitIn(t, other, "merge", "-q", "--no-edit", "main")
+	gitIn(t, other, "push", "-q", "origin", "HEAD")
+	tip := head(other)
+	_, err = b.backend.Store.LinkPR(ctx, storage.LinkedPR{Session: one.ID, Workspace: tree.Workspace, Number: 72, Repo: "org/repo", Branch: "refs/heads/" + tree.Branch, State: "OPEN", HeadSHA: tip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repos.Freshen(ctx, tree.Workspace); err != nil {
+		t.Fatal(err)
+	}
+	check := func(behind int, sync bool) {
+		t.Helper()
+		got, err := repos.SessionStatus(ctx, one.ID)
+		if err != nil || got.Behind != behind || got.PullAhead != sync {
+			t.Fatalf("status %+v, %v; want behind %d and sync %v", got, err, behind, sync)
+		}
+	}
+	writeIn(t, tree.Path, "base", "unsaved")
+	check(1, true)
+	if head(tree.Path) != local {
+		t.Fatal("reading status moved the local branch")
+	}
+	if data, err := os.ReadFile(filepath.Join(tree.Path, "base")); err != nil || string(data) != "unsaved" {
+		t.Fatal("local edit lost")
+	}
+	gitIn(t, tree.Path, "merge", "--ff-only", tip)
+	check(0, false)
+	gitIn(t, other, "checkout", "-q", "main")
+	gitIn(t, other, "merge", "--squash", tree.Branch)
+	gitIn(t, other, "commit", "-qm", "squashed")
+	gitIn(t, other, "push", "-q", "origin", "main")
+	gitIn(t, home, "fetch", "origin", "main")
+	check(0, false)
+	commit(other, "next")
+	gitIn(t, other, "push", "-q", "origin", "main")
+	gitIn(t, home, "fetch", "origin", "main")
+	check(2, false)
+}

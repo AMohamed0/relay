@@ -23,6 +23,8 @@ type Repository struct {
 	// Behind is how many commits origin's main branch has that a session's
 	// own folder lacks, as Git last fetched it.
 	Behind int `json:"behind"`
+	// PullAhead means the PR includes both this checkout and origin's main.
+	PullAhead bool `json:"pullAhead,omitempty"`
 	// Stale means the folder started from a main branch Git could not fetch
 	// afresh, and no fetch has worked since.
 	Stale bool `json:"stale"`
@@ -62,7 +64,7 @@ func repository(state repo.State) Repository {
 }
 
 // Repositories reads what Git knows about workspaces. It never writes, but
-// for fetching origin's main branch into Git's copy of it.
+// for fetching origin's main branch and missing linked PR commits.
 type Repositories struct {
 	Backend *Backend
 }
@@ -169,12 +171,56 @@ func (r *Repositories) SessionStatus(ctx context.Context, session string) (Repos
 		out.StartedMs = at.UnixMilli()
 	}
 	if tree, err := r.Backend.Store.SessionWorktree(ctx, session); err == nil {
+		if out.Behind > 0 && tree.Branch == state.Branch {
+			out.PullAhead = r.pullAhead(ctx, reader, tree, state.Revision, out.Main)
+		}
 		if stale, err := r.Backend.Store.WorktreeStale(ctx, tree.Path); err == nil && stale {
 			fetched, ok := r.Backend.fetched.Load(tree.Workspace)
 			out.Stale = !ok || fetched.(time.Time).Before(tree.Reserved)
 		}
 	}
 	return out, nil
+}
+
+// GitHub's Update branch changes the PR head without changing the local
+// worktree. Offer a fast-forward only when both histories are included.
+func (r *Repositories) pullAhead(ctx context.Context, reader repo.Reader, tree storage.Worktree, local, main string) bool {
+	b := r.Backend
+	if b.Preferences.Current().GitHubMode == "off" {
+		return false
+	}
+	owner := tree.MadeFor
+	if owner == "" {
+		owner, _ = b.Store.WorktreeTask(ctx, tree.Path)
+	}
+	if owner == "" {
+		return false
+	}
+	pr, err := b.Store.LinkedPRFor(ctx, owner)
+	if err != nil || pr.Workspace != tree.Workspace || pr.State != "OPEN" || pr.Branch != "refs/heads/"+tree.Branch || !repo.Commit(pr.HeadSHA) || pr.HeadSHA == local {
+		return false
+	}
+	if _, err := reader.CommitTime(ctx, tree.Path, pr.HeadSHA); err != nil {
+		type attempt struct {
+			head string
+			at   time.Time
+		}
+		now := attempt{pr.HeadSHA, time.Now()}
+		last, loaded := b.pullFetch.LoadOrStore(tree.Path, now)
+		if loaded {
+			prev := last.(attempt)
+			if prev.head == now.head && now.at.Sub(prev.at) < freshenEvery {
+				return false
+			}
+			if !b.pullFetch.CompareAndSwap(tree.Path, prev, now) {
+				return false
+			}
+		}
+		if task.FetchPullHead(ctx, reader.Git, tree.Path, pr.HeadSHA) != nil {
+			return false
+		}
+	}
+	return reader.Ancestor(ctx, tree.Path, local, pr.HeadSHA) && reader.IncludesMain(ctx, tree.Path, main, pr.HeadSHA)
 }
 
 // freshenEvery bounds how often a workspace's main branch is fetched.
