@@ -38,6 +38,33 @@ type menu struct {
 		Used int64 `json:"used"`
 		Size int64 `json:"size"`
 	}
+	// parts are what the context in use is, and counted agy's count of the
+	// turn so far, from which the next request's own is told.
+	parts   []chat.ContextPart
+	counted spent
+}
+
+// filled takes in how full the context is. agy adds up what a turn's
+// requests used, so the last request is what is new since the count before,
+// or the whole count when it is the turn's first.
+func (m *menu) filled(raw json.RawMessage) {
+	_ = json.Unmarshal(raw, &m.context)
+	var u struct {
+		Meta struct {
+			Antigravity struct {
+				TurnUsage spent `json:"turnUsage"`
+			} `json:"antigravity"`
+		} `json:"_meta"`
+	}
+	_ = json.Unmarshal(raw, &u)
+	now, was := u.Meta.Antigravity.TurnUsage, m.counted
+	m.counted = now
+	if m.parts = now.parts(m.context.Used); m.parts == nil {
+		m.parts = spent{
+			Input: now.Input - was.Input, CacheRead: now.CacheRead - was.CacheRead, CacheWritten: now.CacheWritten - was.CacheWritten,
+			Output: now.Output - was.Output, Thought: now.Thought - was.Thought,
+		}.parts(m.context.Used)
+	}
 }
 
 // configure reads the selected values from agy's full set of options. Return

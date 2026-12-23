@@ -1,6 +1,8 @@
 package antigravity
 
 import (
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/AMohamed0/relay/internal/chat"
@@ -49,6 +51,29 @@ func TestATurnsInputCountsWhatWasReadFromACache(t *testing.T) {
 		})
 		if ended := told.reports[len(told.reports)-1]; ended.InputTokens != one.want {
 			t.Errorf("%s: the turn's end is reported with %d input tokens, want %d", file, ended.InputTokens, one.want)
+		}
+	}
+}
+
+// What fills the context is the last request alone, though agy's count goes
+// on through the turn. A count that does not explain it gives no parts.
+func TestWhatFillsAgysContext(t *testing.T) {
+	var m menu
+	for _, one := range []struct {
+		update string
+		want   []chat.ContextPart
+	}{
+		{`{"used":16632,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":16539,"outputTokens":93,"cachedReadTokens":0,"thoughtTokens":49}}}}`,
+			[]chat.ContextPart{{Name: "New in last request", Tokens: 16539}, {Name: "Thinking", Tokens: 49}, {Name: "Reply", Tokens: 44}}},
+		{`{"used":16674,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":18878,"outputTokens":101,"cachedReadTokens":14327,"thoughtTokens":55}}}}`,
+			[]chat.ContextPart{{Name: "Reused from cache", Tokens: 14327}, {Name: "New in last request", Tokens: 2339}, {Name: "Thinking", Tokens: 6}, {Name: "Reply", Tokens: 2}}},
+		// The next turn counts from nothing again.
+		{`{"used":20133,"size":1048576,"_meta":{"antigravity":{"turnUsage":{"inputTokens":2339,"outputTokens":67,"cachedReadTokens":17727,"thoughtTokens":14}}}}`,
+			[]chat.ContextPart{{Name: "Reused from cache", Tokens: 17727}, {Name: "New in last request", Tokens: 2339}, {Name: "Thinking", Tokens: 14}, {Name: "Reply", Tokens: 53}}},
+		{`{"used":5000,"size":1048576}`, nil},
+	} {
+		if m.filled(json.RawMessage(one.update)); !slices.Equal(m.parts, one.want) {
+			t.Errorf("after %s: %+v, want %+v", one.update, m.parts, one.want)
 		}
 	}
 }

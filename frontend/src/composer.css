@@ -105,3 +105,27 @@ dialog .slash.modewarn{position:static;box-shadow:none}
 .composer .bgtasks .taskbtn{flex:none;width:auto;height:22px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;line-height:20px;cursor:pointer}
 .composer .bgtasks .taskbtn:hover:not(:disabled){background:var(--soft);color:var(--text)}
 .composer .between .voiceon{color:var(--orange)}
+
+/* The context meter, and the panel that says what fills the context. */
+.composer .between{position:relative}
+.composer .between .contextmeter{display:flex;min-width:0;margin:0 -7px}
+.composer .between .contextmeter>button{height:22px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:400}
+.composer .between .contextmeter>button:is(:hover,[aria-expanded=true]){background:var(--soft);color:var(--text)}
+/* It stands on the last row, where the meter is, and is never wider than the box. */
+.contextuse{position:absolute;right:-6px;bottom:36px;z-index:5;width:min(326px,100% + 18px);padding:12px 14px;border-radius:12px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3);font-size:12.5px;color:var(--fg);cursor:default}
+body.light .contextuse{box-shadow:0 10px 24px rgba(32,32,30,.12)}
+.contextuse .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.contextuse .top b{font-size:14px;font-weight:600;color:var(--text)}
+.composer .between .contextuse .top span{display:block;color:var(--muted)}
+.contextuse .fill{display:flex;gap:2px;height:8px;margin:10px 0 0;border-radius:4px;overflow:hidden;background:var(--bar)}
+.contextuse .fill i{flex:none;min-width:2px}
+.contextuse .fill .held{margin-left:auto}
+.contextuse i.held{background:repeating-linear-gradient(135deg,var(--dim) 0 1px,transparent 1px 4px)}
+.contextuse dl{margin:8px 0 0}
+.contextuse dl div{display:flex;align-items:center;line-height:22px}
+.contextuse dt{display:flex;align-items:center;gap:9px;flex:1;min-width:0}
+.contextuse dt i{flex:none;width:8px;height:8px;border-radius:2px}
+.contextuse dd{margin:0;text-align:right;color:var(--text)}
+.contextuse dd+dd{width:52px;color:var(--dim)}
+.contextuse dl .free{margin-top:6px;padding-top:5px;border-top:1px solid var(--line)}
+.contextuse .note{margin-top:7px;font-size:11.5px;color:var(--dim)}

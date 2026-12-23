@@ -156,8 +156,29 @@ func TestWhatCodexShowsAroundItsBox(t *testing.T) {
 	c.read([]byte(`{"method":"thread/tokenUsage/updated","params":{"threadId":"` + threadEdit + `","turnId":"t","tokenUsage":{"total":{"totalTokens":90000},"last":{"totalTokens":77000},"modelContextWindow":272000}}}`))
 	around := rec.Snapshot().Around
 	if around == nil || around.Placeholder != "Ask Codex to do anything" || !slices.Equal(around.Items, []string{"gpt-6-luna low", "~/project"}) ||
-		around.Meter != "75% context left" || around.Window != "75% left of 272K" || around.Empty != "? for shortcuts" || around.Drafting != "tab to queue message" || around.Working != "esc to interrupt" {
+		around.Meter != "75% context left" || around.Context == nil || around.Context.Left != 75 || around.Context.Size != 272000 || around.Empty != "? for shortcuts" || around.Drafting != "tab to queue message" || around.Working != "esc to interrupt" {
 		t.Errorf("around the box: %+v", around)
+	}
+}
+
+// What fills the context is Codex's count of its last request. After a
+// compaction Codex tells the whole alone, and no parts are made up for it.
+func TestWhatFillsCodexsContext(t *testing.T) {
+	last := tokenCount{TotalTokens: 77000, InputTokens: 75100, CachedInputTokens: 68200, OutputTokens: 1900, ReasoningOutputTokens: 1100}
+	parts := []chat.ContextPart{{Name: "Reused from cache", Tokens: 68200}, {Name: "New in last request", Tokens: 6900}, {Name: "Thinking", Tokens: 1100}, {Name: "Reply", Tokens: 800}}
+	const note = "Codex leaves its first 12K out of the percentage."
+	for name, one := range map[string]struct {
+		usage tokenUsage
+		want  *chat.Context
+	}{
+		"nothing counted yet": {tokenUsage{ModelContextWindow: 272000}, nil},
+		"a request":           {tokenUsage{Last: last, ModelContextWindow: 272000}, &chat.Context{Left: 75, Used: 77000, Size: 272000, Parts: parts, Note: note}},
+		"no window size":      {tokenUsage{Last: last}, &chat.Context{Used: 77000, Parts: parts}},
+		"after a compaction":  {tokenUsage{Last: tokenCount{TotalTokens: 20000}, ModelContextWindow: 272000}, &chat.Context{Left: 97, Used: 20000, Size: 272000, Note: note}},
+	} {
+		if got := one.usage.context(); !reflect.DeepEqual(got, one.want) {
+			t.Errorf("%s: %+v, want %+v", name, got, one.want)
+		}
 	}
 }
 

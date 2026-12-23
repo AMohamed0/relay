@@ -149,7 +149,13 @@ const warnAt = 20
 func (c *Chat) leftAfter(raw json.RawMessage, ok bool) {
 	var usage struct {
 		Percentage float64 `json:"percentage"`
+		Total      int64   `json:"totalTokens"`
 		Max        int64   `json:"maxTokens"`
+		Categories []struct {
+			Name   string `json:"name"`
+			Kind   string `json:"kind"`
+			Tokens int64  `json:"tokens"`
+		} `json:"categories"`
 	}
 	if !ok || json.Unmarshal(raw, &usage) != nil || usage.Max <= 0 {
 		return
@@ -159,8 +165,19 @@ func (c *Chat) leftAfter(raw json.RawMessage, ok bool) {
 	if left <= warnAt {
 		meter = fmt.Sprintf("Context left until auto-compact: %d%%", max(0, left))
 	}
+	filled := &chat.Context{Left: int64(min(100, max(0, left))), Used: usage.Total, Size: usage.Max}
+	for _, one := range usage.Categories {
+		// What Claude Code only loads when it is needed is not in the context.
+		switch {
+		case one.Tokens <= 0:
+		case one.Kind == "used":
+			filled.Parts = append(filled.Parts, chat.ContextPart{Name: one.Name, Tokens: one.Tokens})
+		case one.Kind == "buffer":
+			filled.Held += one.Tokens
+		}
+	}
 	c.mu.Lock()
-	c.meter, c.window = meter, chat.WindowLeft(int64(left), usage.Max)
+	c.meter, c.filled = meter, filled
 	c.mu.Unlock()
 	c.publishAround()
 }

@@ -325,10 +325,25 @@ func (c *Chat) publishAround() {
 		Queue: queued, QueueTitle: "Queued follow-up inputs", Rewind: []string{chat.RewindConversation},
 		Items: items, Goal: goal, Title: title, Tasks: tasks,
 	}
-	if s.usage.ModelContextWindow > baseline {
-		around.Window = chat.WindowLeft(s.usage.left(), s.usage.ModelContextWindow)
-	}
+	around.Context = s.usage.context()
 	chat.PublishAround(c.to, around)
+}
+
+// context is what fills the context window: Codex's count of its last
+// request, whose input includes what was cached and whose output includes
+// the thinking. It is nothing until Codex has counted one.
+func (u tokenUsage) context() *chat.Context {
+	last := u.Last
+	if last.TotalTokens <= 0 {
+		return nil
+	}
+	filled := &chat.Context{Used: last.TotalTokens, Parts: chat.Request(last.TotalTokens, last.CachedInputTokens,
+		last.InputTokens-last.CachedInputTokens, last.ReasoningOutputTokens, last.OutputTokens-last.ReasoningOutputTokens)}
+	if u.ModelContextWindow > baseline {
+		filled.Left, filled.Size = u.left(), u.ModelContextWindow
+		filled.Note = "Codex leaves its first " + compact(baseline) + " out of the percentage."
+	}
+	return filled
 }
 
 // window words the context window as Codex's status card does: the share

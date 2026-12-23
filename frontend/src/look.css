@@ -46,7 +46,7 @@ body.over{
 .over .rail{--card:color-mix(in srgb,var(--o-tab) var(--veil-open),transparent)}
 .over .surface:before{display:none}
 /* Menus and dialogs lie over words, so they stay solid. */
-.over :is(.surface,.rail) :is(dialog,.thememenu,.slash,.attachmenu,.find,.latest,.tip,.copy){--side:var(--o-side);--base:var(--o-base);--tab:var(--o-tab);--soft:var(--o-soft);--card:var(--o-card);--line:var(--o-line);--line2:var(--o-line2);--card-line:var(--o-card-line);--add:var(--o-add);--del:var(--o-del)}
+.over :is(.surface,.rail) :is(dialog,.thememenu,.slash,.attachmenu,.contextuse,.find,.latest,.tip,.copy){--side:var(--o-side);--base:var(--o-base);--tab:var(--o-tab);--soft:var(--o-soft);--card:var(--o-card);--line:var(--o-line);--line2:var(--o-line2);--card-line:var(--o-card-line);--add:var(--o-add);--del:var(--o-del)}
 .over .inspect .quota{position:static;box-shadow:var(--card-glow)}
 @media(max-width:800px){.over .surface .inspect{background:var(--o-base)}}
 @media(max-width:630px){.over .rail{background:var(--o-side)}}

@@ -584,6 +584,11 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	// Around the box is what the provider's own terminal shows there: its
 	// placeholder, its status line, its context meter and its hint.
 	p.until("what the provider shows around its box", box+`.placeholder === "Ask the stand-in" && smoke.text(".pane .composer .between .around").join("|") === "stand-in 1|? for shortcuts|90% context left"`)
+	// The meter opens what fills the context, and Escape closes it again.
+	p.do(`document.querySelector(".pane .contextmeter button").click()`)
+	p.until("what fills the context", `smoke.text(".pane .contextuse .top b, .pane .contextuse dl div").join("|") === "90% left|Messages15K7.5%|Instructions5K2.5%|Held for auto-compact30K15.0%|Free150K75.0%"`)
+	p.do(box + `.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
+	p.until("the context panel closed", `!document.querySelector(".pane .contextuse")`)
 
 	// The provider's mode is shown under the message box in the provider's
 	// own words. Shift+Tab steps through the provider's cycle.
