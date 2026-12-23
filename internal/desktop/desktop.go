@@ -117,6 +117,7 @@ type Backend struct {
 	// freshened is when each workspace's main branch was last fetched, or
 	// tried, and fetched when it last worked, by workspace ID.
 	freshened, fetched sync.Map
+	pullFetch          sync.Map // last attempt to read a missing PR commit, by folder
 	// tools are the providers' programs' versions as last read. moving marks
 	// the sessions being moved to a newer program now, and moved when each
 	// was last moved.

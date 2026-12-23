@@ -41,6 +41,8 @@ make run   # build and open it
 
 Run `make` on its own to list every target.
 
+Live conversations accept connections from the app path that started them. If a build opened elsewhere finds live sessions from `/Applications/Relay.app` or `~/Applications/Relay.app`, choose **Install This Build** to replace that copy or **Open Installed** to keep it. Only install a build you trust. For a custom install location, replace the app there before reopening it.
+
 ### First run
 
 1. Click **New workspace** and open an existing folder, or create one.
@@ -137,7 +139,7 @@ Worker permissions, handoff and return, and Autopilot's routing lists are in [do
 | **Shell commands** | Runs a command you type after `!` in the message box, in the session's folder, as the provider's terminal does: through Codex's own request, and with your shell for Claude Code and Antigravity | Run a command anything else wrote: a message, a provider's reply, a handoff or Autopilot |
 | **Folder trust** | Asks once for each workspace whether you trust its folder, before the first session there. A provider run without its screen never asks, and runs the folder's own hooks and tools | Start a session in a folder you have not said you trust |
 | **Conversations** | Keeps a conversation in memory while its provider runs, and reads an earlier one back from the provider's own history. Stores only each turn's closing message, with the provider's report of the turn and the tokens and cost it says the turn used | Keep a transcript of its own |
-| **Git** | Runs Git read-only to inspect changes, `git worktree add` to make a worktree and branch for a writing worker, and `git worktree remove` for a folder you remove or the side of a comparison you didn't keep. A session in its own folder starts from the latest main: Relay fetches only origin's main branch first, and uses the main it already has when origin can't be reached, saying so in the session. The same fetch runs when the window comes to the front, at most once a minute, to count how far each session is behind | Merge, push or delete, or move your checkout or its branches |
+| **Git** | Runs Git read-only to inspect changes, `git worktree add` to make a worktree and branch for a writing worker, and `git worktree remove` for a folder you remove or the side of a comparison you didn't keep. A session in its own folder starts from the latest main: Relay fetches only origin's main branch first, and uses the main it already has when origin can't be reached, saying so in the session. The same fetch runs when the window comes to the front, at most once a minute, to count how far each session is behind. If a linked PR may already include main, Relay can also fetch its exact commit to check whether the local folder can fast-forward | Merge, push or delete, or move your checkout or its branches |
 | **GitHub** | Reads the branch's PR and checks through your signed-in `gh`, or a token you set in Settings. Can be switched off | Push, or change a PR, review or check |
 | **Helper calls** | Only with a helper switched on: sends the opening message for a title, or the objective and tracked changes for a summary, to the provider you chose. Keys you enter are stored in macOS Keychain | Call a provider because a key exists, or pass your keys to sessions |
 | **Crash reports** | Keeps the time, build and Relay source locations of a crash on this Mac | Upload a report by itself, or record prompts, code, keys or paths |

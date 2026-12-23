@@ -470,6 +470,18 @@ func FetchMain(ctx context.Context, program, checkout string) (branch string, er
 	return branch, err
 }
 
+// FetchPullHead obtains a linked pull request's exact commit for ancestry
+// checks. No local or tracking ref moves, even if the branch was rewritten.
+func FetchPullHead(ctx context.Context, program, checkout, head string) error {
+	if !repo.Commit(head) {
+		return errors.New("task: invalid pull request commit")
+	}
+	fetching, cancel := context.WithTimeout(ctx, fetchTime)
+	defer cancel()
+	_, err := git(fetching, program, checkout, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", head)
+	return err
+}
+
 // commitAt is the commit a fully named ref points at, or "".
 func commitAt(ctx context.Context, program, checkout, ref string) string {
 	commit, err := git(ctx, program, checkout, "rev-parse", "--verify", "-q", ref+"^{commit}")

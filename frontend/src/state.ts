@@ -368,7 +368,13 @@ export async function load() {
     });
     // A merged pull request moves main on.
     Events.On(RelayPullChanged, (event) => {
-      if (event.data?.state?.pull?.state === "MERGED") void freshen(event.data.workspace);
+      const update = event.data;
+      if (update?.state?.pull?.state === "MERGED") void freshen(update.workspace);
+      if (update?.state?.pull?.state === "OPEN") {
+        for (const one of state.sessions) {
+          if (one.workspace === update.workspace && one.worktree && !one.ended && state.folders[one.id]?.behind) void refreshFolder(one.id);
+        }
+      }
     });
     // The Check for Updates command comes from the menu. Its answer is kept in the store, where Settings and About both read it.
     window.addEventListener("relay:check-updates", () => void actions.checkUpdates());

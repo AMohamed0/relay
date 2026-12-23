@@ -142,15 +142,24 @@ function Behind({ s, session, view }: { s: State; session: Session; view: string
   const folder = session.worktree ? s.folders[session.id] : undefined;
   const [sending, setSending] = useState(false);
   const [problem, setProblem] = useState("");
-  useEffect(() => setProblem(""), [folder?.behind]);
+  useEffect(() => setProblem(""), [folder?.behind, folder?.pullAhead]);
   if (!folder || folder.behind <= 0 || !folder.main || session.ended) return null;
   const busy = session.status === "working" || session.status === "blocked";
+  const sync = folder.pullAhead;
   const count = folder.behind === 1 ? "1 commit" : `${folder.behind} commits`;
+  const label = sync ? "Local copy behind PR" : `${folder.behind} behind ${folder.main}`;
+  const detail = sync
+    ? `The pull request includes ${folder.main}. This folder still needs the remote commits.`
+    : `origin/${folder.main} has ${count} this session’s folder doesn’t`;
+  const action = sync ? "fast-forward this folder to the remote branch" : `merge ${folder.main} into this branch`;
+  const title = busy ? "Available once the session is at rest" : `Ask ${providerName(s, session.provider)} to ${action}`;
   async function update(main: string) {
     setSending(true);
     setProblem("");
     try {
-      await Chats.Send(view, updateFromMain(main));
+      await Chats.Send(view, sync
+        ? "Fetch the current branch from origin and fast-forward this folder to its remote tip only if the folder is clean and the update is a fast-forward. Otherwise stop and tell me why. Do not reset, rebase or push."
+        : updateFromMain(main));
     } catch (error) {
       setProblem(message(error));
     }
@@ -158,11 +167,11 @@ function Behind({ s, session, view }: { s: State; session: Session; view: string
   }
   return (
     <>
-      <span className="behind" title={problem || `origin/${folder.main} has ${count} this session’s folder doesn’t`} role={problem ? "alert" : undefined}>
-        {problem ? "Couldn’t send" : `${folder.behind} behind ${folder.main}`}
+      <span className="behind" title={problem || detail} role={problem ? "alert" : undefined}>
+        {problem ? "Couldn’t send" : label}
       </span>
-      <button type="button" className="line" disabled={sending || busy || !view || !session.live || session.parked} title={busy ? "Available once the session is at rest" : `Ask ${providerName(s, session.provider)} to merge ${folder.main} into this branch`} onClick={() => void update(folder.main)}>
-        Update from {folder.main}
+      <button type="button" className="line" disabled={sending || busy || !view || !session.live || session.parked} title={title} onClick={() => void update(folder.main)}>
+        {sync ? "Sync folder" : `Update from ${folder.main}`}
       </button>
     </>
   );

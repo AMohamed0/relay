@@ -222,8 +222,8 @@ func (r Reader) MainBranch(ctx context.Context, dir string) string {
 }
 
 // Behind counts the commits on origin's main branch, as Git last fetched it,
-// that HEAD in dir does not have. ok is false when there is no origin main
-// to compare with.
+// that HEAD in dir lacks, counting identical trees as up to date.
+// ok is false when there is no origin main to compare with.
 func (r Reader) Behind(ctx context.Context, dir string) (count int, branch string, ok bool) {
 	branch = r.MainBranch(ctx, dir)
 	if branch == "" {
@@ -234,7 +234,23 @@ func (r Reader) Behind(ctx context.Context, dir string) (count int, branch strin
 		return 0, branch, false
 	}
 	count, err = strconv.Atoi(strings.TrimSpace(string(out)))
+	// A squash merge creates a different commit for the exact same files.
+	// Compare the committed trees, never edits in the working directory.
+	if count > 0 {
+		if _, diffErr := r.run(ctx, dir, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "refs/remotes/origin/"+branch, "--"); diffErr == nil {
+			return 0, branch, true
+		}
+	}
 	return count, branch, err == nil
+}
+
+// IncludesMain checks the same tracking ref as Behind, at a PR's tip.
+func (r Reader) IncludesMain(ctx context.Context, dir, branch, tip string) bool {
+	if branch == "" || !Commit(tip) {
+		return false
+	}
+	_, err := r.run(ctx, dir, "merge-base", "--is-ancestor", "refs/remotes/origin/"+branch, tip)
+	return err == nil
 }
 
 // CommitTime returns when a commit was made, by its committer's clock.
