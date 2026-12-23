@@ -108,6 +108,15 @@ func run(o Options) error {
 	}
 	if o.Support == "" {
 		o.Support = filepath.Dir(database)
+		if !o.Hidden && o.Socket == "" && os.Getenv("RELAY_DB") == "" {
+			handled, err := reopenInstalled(o.Home, o.Support)
+			if err != nil {
+				return &startError{err: err, say: "Relay could not reopen your conversations. Quit Relay and replace the copy in Applications with this build, then open it there. " + err.Error()}
+			}
+			if handled {
+				return nil
+			}
+		}
 	} else {
 		database = filepath.Join(o.Support, "relay.db")
 	}

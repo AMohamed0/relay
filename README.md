@@ -41,6 +41,8 @@ make run   # build and open it
 
 Run `make` on its own to list every target.
 
+Live conversations accept connections from the app path that started them. If a build opened elsewhere finds live sessions from `/Applications/Relay.app` or `~/Applications/Relay.app`, choose **Install This Build** to replace that copy or **Open Installed** to keep it. Only install a build you trust. For a custom install location, replace the app there before reopening it.
+
 ### First run
 
 1. Click **New workspace** and open an existing folder, or create one.

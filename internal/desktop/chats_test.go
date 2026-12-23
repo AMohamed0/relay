@@ -294,3 +294,34 @@ func TestAQueuedMessageComesBackAsThePersonWroteIt(t *testing.T) {
 		t.Errorf("a message that is not waiting came back as %+v, %v", back, err)
 	}
 }
+
+func TestRejectedHostDoesNotOpenAnEmptyView(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b := newBench(t, ctx)
+	started, err := b.sessions.Start(ctx, StartRequest{Workspace: b.workspace.ID, Provider: "claude", Title: "Reconnect", Mode: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("/tmp", "relay-reject-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	b.backend.Launcher.ChatsDir = dir
+	listener, err := net.Listen("unix", chat.Socket(dir, started.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		if conn, err := listener.Accept(); err == nil {
+			conn.Close()
+		}
+	}()
+	chats := &Chats{Backend: b.backend}
+	defer chats.ServiceShutdown()
+	if id, err := chats.Open(ctx, started.ID); id != "" || err == nil || !strings.Contains(err.Error(), "Reopen Relay") {
+		t.Fatalf("rejected view = %q, %v", id, err)
+	}
+}

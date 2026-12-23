@@ -78,6 +78,7 @@ func selector(call *ast.CallExpr, pkg string, names ...string) bool {
 // the moment to ask what it runs and on whose word.
 func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	allowed := map[string]int{
+		"internal/app/reopen_darwin.go":             5, // macOS upgrade dialog, inspect the installed bundle, copy and verify the selected build, then open Relay.
 		"internal/chat/setup.go":                    1, // The workspace's setup command the person saved in Settings, once per new session folder, with a deadline and bounded output.
 		"internal/chat/shell.go":                    1, // The person's own command, typed after "!" in the message box, with a deadline and bounded output.
 		"internal/crash/monitor.go":                 1, // Relay itself reads a private runtime crash pipe, with a bounded buffer.

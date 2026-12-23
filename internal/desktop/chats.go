@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"strings"
@@ -84,6 +85,20 @@ func (c *Chats) Open(ctx context.Context, session string) (string, error) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	// A successful dial alone does not mean this copy of Relay was
+	// accepted. Hosts close unauthorized connections before the snapshot.
+	in := bufio.NewScanner(conn)
+	in.Buffer(make([]byte, 64<<10), 64<<20)
+	_ = conn.SetReadDeadline(time.Now().Add(hostWait))
+	var first chat.Update
+	if !in.Scan() || json.Unmarshal(in.Bytes(), &first) != nil || first.Snapshot == nil {
+		conn.Close()
+		if err := in.Err(); err != nil {
+			return "", fmt.Errorf("could not read the conversation: %w", err)
+		}
+		return "", errors.New("the session closed the connection before sending its history. Reopen Relay from the location where you started this session")
+	}
+	_ = conn.SetReadDeadline(time.Time{})
 	var random [8]byte
 	if _, err := rand.Read(random[:]); err != nil {
 		conn.Close()
@@ -102,12 +117,15 @@ func (c *Chats) Open(ctx context.Context, session string) (string, error) {
 	}
 	c.views[id] = one
 	c.mu.Unlock()
-	go c.follow(id, one)
+	go func() {
+		c.Backend.Emit(ChatUpdated, ChatEvent{View: id, Updates: []chat.Update{first}})
+		c.follow(id, one, in)
+	}()
 	return id, nil
 }
 
 // follow carries the host's updates to the window until the view ends.
-func (c *Chats) follow(id string, one *conversation) {
+func (c *Chats) follow(id string, one *conversation, in *bufio.Scanner) {
 	type told struct {
 		chat.Update
 		Reply *chat.Reply `json:"reply"`
@@ -115,8 +133,6 @@ func (c *Chats) follow(id string, one *conversation) {
 	lines := make(chan told)
 	go func() {
 		defer close(lines)
-		in := bufio.NewScanner(one.conn)
-		in.Buffer(make([]byte, 64<<10), 64<<20)
 		for in.Scan() {
 			var line told
 			if json.Unmarshal(in.Bytes(), &line) == nil {
