@@ -317,6 +317,9 @@ func (c *Chat) publishAround() {
 			items = append(items, val)
 		}
 	}
+	if mark := c.lasting(); mark != "" {
+		items = append(items, mark)
+	}
 	title := c.buildTitleLocked()
 	c.mu.Unlock()
 	around := chat.Around{

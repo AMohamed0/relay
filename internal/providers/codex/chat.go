@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/backstage"
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/models"
@@ -47,6 +48,20 @@ type Chat struct {
 	Env []string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// Terminal is the path of a socket on which Codex's own program may join
+	// this conversation, hidden, for the commands only it has. Empty means
+	// this session has no such program: nobody is there to answer it.
+	Terminal string
+	// Menu is what Codex's own program was last known to list.
+	Menu chat.Menu
+
+	// stage runs the hidden program. acting is true while a command the
+	// person picked is open in it.
+	stage  *backstage.Stage
+	mirror mirror
+	acting bool
+	// dozing are the sleeps Codex is in, by their item.
+	dozing map[string]bool
 
 	to chat.Sink
 	// seen is the thread's token count as Codex last told it, spent what
@@ -76,8 +91,14 @@ type Chat struct {
 	// other way is not kept in it.
 	kept   chat.Settings
 	picked bool
-	// looked counts the lookups asked of Codex.
-	looked int
+	// looked counts the lookups asked of Codex, and guested what the hidden
+	// terminal program asked of it through gate.
+	looked, guested int
+	gate            *gateway
+	// hello is what Codex answered to Relay's greeting, opened what it
+	// answered when the thread was opened, and settled the thread's settings
+	// as it last told them. The gateway answers with them.
+	hello, opened, settled json.RawMessage
 	// warnings are what Codex warned of in this session, kept for /warnings.
 	warnings []chat.Row
 	// began is the turn each message of the person's began, by the message's
@@ -141,8 +162,9 @@ type Chat struct {
 
 // refusal is one side saying no to the other's request.
 type refusal struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 // request is one thing Codex asked the person, kept until it is answered.
@@ -195,6 +217,10 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		return err
 	}
 	c.attach(to)
+	c.prepare()
+	if c.stage != nil {
+		defer c.stage.Close()
+	}
 	cmd := exec.CommandContext(ctx, c.Launch.Executable, "app-server")
 	cmd.Dir, cmd.Env, cmd.Stderr = c.Dir, c.Env, os.Stderr
 	stdin, err := cmd.StdinPipe()
@@ -251,7 +277,7 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 
 // attach says where the conversation is reported, before anything is.
 func (c *Chat) attach(to chat.Sink) {
-	c.to = to
+	c.to, c.dozing = to, map[string]bool{}
 	c.commands.initialEffort = c.Launch.Effort
 	c.kept = chat.Settings{Mode: c.Launch.Sandbox, Model: c.Launch.Model, Effort: c.Launch.Effort}
 	c.picked = Open(c.Launch.Sandbox)
@@ -347,11 +373,12 @@ func (c *Chat) begin() {
 		var initResp struct {
 			UserAgent string `json:"userAgent"`
 		}
+		c.mu.Lock()
+		c.hello = slices.Clone(raw)
 		if json.Unmarshal(raw, &initResp) == nil && initResp.UserAgent != "" {
-			c.mu.Lock()
 			c.version = initResp.UserAgent
-			c.mu.Unlock()
 		}
+		c.mu.Unlock()
 		_ = c.write(struct {
 			Method string `json:"method"`
 		}{"initialized"})
@@ -438,6 +465,7 @@ func (c *Chat) open() {
 		thread := opened.Thread.ID
 		c.mu.Lock()
 		c.thread, c.root, c.permission = thread, opened.Cwd, c.Launch.Sandbox
+		c.opened = slices.Clone(result)
 		c.threadName, c.forkedFrom, c.gitBranch = opened.Thread.Name, opened.Thread.ForkedFrom, opened.Thread.GitInfo.Branch
 		c.commands.model, c.commands.effort, c.commands.tier = opened.Model, opened.Effort, opened.Tier
 		c.commands.provider, c.commands.sources = opened.Provider, opened.Sources
@@ -473,6 +501,9 @@ func (c *Chat) admit() {
 		if err := c.Send(text); err != nil {
 			c.notice("", "Codex did not take the message: "+err.Error())
 		}
+	}
+	if c.stage != nil {
+		c.stage.Learn()
 	}
 }
 
@@ -872,6 +903,12 @@ func (c *Chat) read(line []byte) {
 		c.asked(m, line)
 	case m.Method != "":
 		c.told(m, line)
+		c.mu.Lock()
+		gate := c.gate
+		c.mu.Unlock()
+		if gate != nil {
+			gate.overheard(m.Method, bytes.TrimSpace(line))
+		}
 	case named:
 		id, err := strconv.Atoi(string(m.ID))
 		if err != nil {
@@ -927,6 +964,9 @@ func (c *Chat) told(m message, line []byte) {
 	// Route ephemeral /side and /recap forked threads directly to their cards.
 	if p.Thread != "" && !main && c.handleSideEvent(m.Method, p.Thread, p.Delta, p.Item) {
 		return
+	}
+	if main && c.stage != nil && strings.HasPrefix(m.Method, "item/") {
+		c.mirror.hear(m.Params)
 	}
 	switch m.Method {
 	case "thread/name/updated":
@@ -1294,6 +1334,14 @@ func (c *Chat) item(raw json.RawMessage, thread, turn string, when int, line []b
 			c.helper(raw, session, turn, parent, when, at, line)
 		}
 	default:
+		if head.Type == "sleep" && parent == "" {
+			c.mu.Lock()
+			if c.dozing[head.ID] = when == began; !c.dozing[head.ID] {
+				delete(c.dozing, head.ID)
+			}
+			c.mu.Unlock()
+			defer c.publishAround()
+		}
 		tool, name, status, shown := step(head.Type, raw, root)
 		if !shown {
 			return
@@ -1621,8 +1669,14 @@ func (c *Chat) asked(m message, line []byte) {
 		c.elicitation(m, line)
 	default:
 		c.refuse(m)
+		if !slices.Contains(unasked, m.Method) {
+			c.notice("", "Codex asked for something this version of Relay cannot show, and was told no: "+spelled(m.Method)+".")
+		}
 	}
 }
+
+// unasked are requests Codex makes of its client, not of the person.
+var unasked = []string{"account/chatgptAuthTokens/refresh", "attestation/generate", "item/tool/call"}
 
 // refuse turns down a request of Codex's that Relay has no answer to. If
 // it cannot be written Codex has gone, and waits for nothing.
@@ -1862,6 +1916,11 @@ func step(kind string, raw json.RawMessage, root string) (tool chat.Tool, name, 
 			URL  string `json:"url"`
 		} `json:"action"`
 		Path string `json:"path"`
+		// A sleep, and what an unknown step may say of itself.
+		Duration int64  `json:"durationMs"`
+		Title    string `json:"title"`
+		Name     string `json:"name"`
+		Text     string `json:"text"`
 	}
 	// The returns of a tool are read apart: every tool shapes its own.
 	var returned struct {
@@ -1923,8 +1982,13 @@ func step(kind string, raw json.RawMessage, root string) (tool chat.Tool, name, 
 			return tool, "", "", false
 		}
 		tool.Verb, tool.Title, name = "Delegated", strings.TrimSpace(m.Prompt), m.Tool
+	case "sleep":
+		tool.Verb, tool.Title, name = "Sleeping", "for "+slept(m.Duration), "clock.sleep"
 	default:
-		return tool, "", "", false
+		// A kind of step from after this was written. That it happened is
+		// told, with whatever Codex says of it in words.
+		tool.Verb, name = spelled(kind), kind
+		tool.Title = firstText(m.Title, m.Name, m.Text, m.Query, m.Path)
 	}
 	return tool, name, status, true
 }
