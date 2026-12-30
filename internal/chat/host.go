@@ -49,6 +49,9 @@ type Host struct {
 	// Catalogue stores the models the provider's tool said it offers. Nil
 	// means they are not kept.
 	Catalogue func(models.List)
+	// Learnt stores the commands the provider's own program lists. Nil means
+	// they are not kept.
+	Learnt func(Menu)
 	// Allow says whether a connection may follow the conversation and act
 	// in it. An answer to an ask is the person's alone to give, so the app
 	// lets in the window and nothing else: least of all the provider, which
@@ -67,6 +70,7 @@ type Host struct {
 	commands  []SlashCommand
 	modes     *Modes
 	around    *Around
+	panel     *Panel
 	index     map[string]int
 	state     State
 	said      string
@@ -361,7 +365,7 @@ func (h *Host) Commands(commands []SlashCommand) {
 
 // snapshot is the whole conversation as it is now. The lock is held.
 func (h *Host) snapshot() *Snapshot {
-	return &Snapshot{Commands: h.commands, Modes: h.modes, Around: h.around, Items: append([]Item{}, h.items...), State: h.state}
+	return &Snapshot{Commands: h.commands, Modes: h.modes, Around: h.around, Panel: h.panel, Items: append([]Item{}, h.items...), State: h.state}
 }
 
 // Snapshot returns the whole conversation as it is now.
@@ -577,6 +581,8 @@ func (h *Host) Do(c Command) error {
 		return h.Driver.Answer(c)
 	case OpInterrupt:
 		return h.Driver.Interrupt()
+	case OpWarm, OpPress:
+		return h.stage(c)
 	}
 	return errors.New("chat: unknown command")
 }

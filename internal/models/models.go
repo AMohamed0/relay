@@ -4,6 +4,7 @@
 package models
 
 import (
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -27,7 +28,7 @@ type Model struct {
 	ThinkingOff *bool `json:"thinkingOff,omitempty"`
 	// Levels are the thinking levels the model can run at, mildest first.
 	// Nil means the tool did not say, and empty that the model has none.
-	Levels []string `json:"levels,omitempty"`
+	Levels []string `json:"levels"`
 }
 
 // List is what one tool said it offers, and when.
@@ -132,3 +133,11 @@ func Find(list []Model, id string) (Model, bool) {
 	}
 	return Model{}, false
 }
+
+// level is what the name of a thinking level looks like. Which ones there
+// are is each tool's to say.
+var level = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// IsLevel reports whether a tool can be started with a name as its thinking
+// level.
+func IsLevel(name string) bool { return level.MatchString(name) }

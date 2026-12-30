@@ -14,6 +14,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/models"
+	"github.com/AMohamed0/relay/internal/screen"
 	"github.com/AMohamed0/relay/internal/usage"
 )
 
@@ -53,9 +54,12 @@ type Card struct {
 	Lead string `json:"lead,omitempty"`
 	// Body is text the panel shows in full, written in Markdown, such as
 	// the answer to a side question.
-	Body     string    `json:"body,omitempty"`
-	Actions  []Action  `json:"actions,omitempty"`
-	Sections []Section `json:"sections"`
+	Body string `json:"body,omitempty"`
+	// Lines is text the provider's own program laid out itself. It is shown
+	// as it is, in even columns.
+	Lines    []screen.Line `json:"lines,omitempty"`
+	Actions  []Action      `json:"actions,omitempty"`
+	Sections []Section     `json:"sections"`
 }
 
 // Section is one group of a card's rows. Its title may be empty.
@@ -493,6 +497,8 @@ type Update struct {
 	// Append adds to an item that is still being written.
 	Append *Append `json:"append,omitempty"`
 	State  *State  `json:"state,omitempty"`
+	// Panel is the command screen that is open now.
+	Panel *Panel `json:"panel,omitempty"`
 }
 
 // Snapshot is a whole conversation.
@@ -500,6 +506,7 @@ type Snapshot struct {
 	Commands []SlashCommand `json:"commands,omitempty"`
 	Modes    *Modes         `json:"modes,omitempty"`
 	Around   *Around        `json:"around,omitempty"`
+	Panel    *Panel         `json:"panel,omitempty"`
 	Items    []Item         `json:"items"`
 	State    State          `json:"state"`
 }
@@ -523,6 +530,8 @@ const (
 	OpRewind      = "rewind"
 	OpAnswer      = "answer"
 	OpInterrupt   = "interrupt"
+	OpWarm        = "warm"
+	OpPress       = "press"
 )
 
 // Command is what the person does in the window. Relay passes it on as it
@@ -545,6 +554,8 @@ type Command struct {
 	Option string `json:"option,omitempty"`
 	// Answers are the options picked for each question, by question ID.
 	Answers map[string][]string `json:"answers,omitempty"`
+	// Press is what the person clicked in a command screen.
+	Press *Press `json:"press,omitempty"`
 }
 
 // Driver runs one provider without its screen.
