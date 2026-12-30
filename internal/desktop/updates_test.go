@@ -368,6 +368,8 @@ func TestARestartKeepsTheModeAndModelThePersonChangedTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	// Its command menu is read from a program of its own, once a version.
+	runs = slices.DeleteFunc(runs, func(run string) bool { return !strings.HasPrefix(run, "--print") })
 	if len(runs) != 2 || !strings.Contains(runs[1], "--resume ") || strings.Contains(runs[1], "bypassPermissions") {
 		t.Errorf("Claude Code was started with %q; want it started again, asking", runs)
 	}

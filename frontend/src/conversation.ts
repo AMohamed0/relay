@@ -4,7 +4,7 @@
 // is kept by its ID and has its own listeners, so a change to one item draws
 // that item again and nothing else.
 import { createContext, useCallback, useSyncExternalStore } from "react";
-import type { Around, Item, Modes, State as Doing, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import type { Around, Item, Modes, Panel, State as Doing, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 
 export type { Item, Doing };
 export type { Ask, Option, Question, Tool } from "../bindings/github.com/AMohamed0/relay/internal/chat";
@@ -17,6 +17,7 @@ const none: string[] = [];
 const COMMANDS = "commands";
 const MODES = "modes";
 const AROUND = "around";
+const PANEL = "panel";
 const LIST = "\u0000list";
 const DOING = "\u0000doing";
 const NEWS = "\u0000news";
@@ -50,6 +51,8 @@ export class Conversation {
   modes: Modes | null = null;
   // around is what the provider's terminal shows around its message box.
   around: Around | null = null;
+  // panel is the provider's command screen that is open, if one is.
+  panel: Panel | null = null;
   private doing: Doing = starting;
   private listeners = new Map<string, Set<() => void>>();
   // told is false until Go has sent the conversation once.
@@ -110,6 +113,11 @@ export class Conversation {
       if (update.snapshot || update.around) {
         this.around = update.snapshot ? (update.snapshot.around ?? null) : update.around!;
         dirty.add(AROUND);
+      }
+      if (update.snapshot || update.panel) {
+        const next = update.snapshot ? update.snapshot.panel : update.panel;
+        this.panel = next?.command ? next : null;
+        dirty.add(PANEL);
       }
       if (update.snapshot || update.modes) {
         this.modes = update.snapshot ? (update.snapshot.modes ?? null) : update.modes!;
@@ -208,6 +216,10 @@ function useKey<T>(conversation: Conversation, key: string, read: () => T): T {
 
 export function useAround(conversation: Conversation) {
   return useKey(conversation, AROUND, () => conversation.around);
+}
+
+export function useCommandPanel(conversation: Conversation) {
+  return useKey(conversation, PANEL, () => conversation.panel);
 }
 
 export function useOffered(conversation: Conversation) {
