@@ -15,6 +15,21 @@ internal/providers/codex TestUsageReadsTheInstalledCodex
 # named. It sends no prompt.
 internal/providers/codex TestChatCarriesOnWithTheInstalledCodex
 
+# These run commands in the installed Codex's own program, and hold what Relay
+# asks of Codex to what it takes. The second sends a few short prompts.
+internal/providers/codex TestCommandsRunInTheInstalledCodex
+internal/providers/codex TestTurnsAndTheHiddenProgramOfTheInstalledCodex
+internal/providers/codex TestTheInstalledCodexTakesWhatRelayAsks
+
+# These run commands in the installed Claude Code's own program, in a folder
+# it trusts when one is named. The second sends a few short prompts.
+internal/providers/claude TestCommandsRunInTheInstalledClaudeCode
+internal/providers/claude TestTurnsAndTheHiddenProgramsOfTheInstalledClaudeCode
+
+# The same for the installed Antigravity CLI.
+internal/providers/antigravity TestCommandsRunInTheInstalledAntigravity
+internal/providers/antigravity TestTurnsAndTheHiddenProgramOfTheInstalledAntigravity
+
 # These drive the real window. "make window-ci" runs them.
 tests/appsmoke TestTheWindowFromFirstLaunchToAFinishedSession
 tests/appsmoke TestThemesAndWallpapersInTheWindow

@@ -73,6 +73,37 @@ sequenceDiagram
     R->>A: Return with unseen checkpoints and Git state
 ```
 
+## A provider's own commands
+
+A provider's structured connection carries the conversation, its approvals and its usage. Many commands are not on it: the provider keeps them in its terminal program. For those Relay runs that program with no window, against a terminal held in memory, and reads its screen as a list, switches, a field, tabs or text.
+
+```mermaid
+---
+config:
+  look: handDrawn
+---
+flowchart LR
+    You["You pick /command"] --> Has{"On the structured<br/>connection?"}
+    Has -- yes --> Direct["Relay asks the provider"]
+    Has -- no --> Hidden["The provider's own program,<br/>out of sight"]
+    Hidden --> Read["Its screen, read"]
+    Read --> Panel["A panel over the message box"]
+    Panel -- "your click" --> Hidden
+    Hidden --> Line["What it said,<br/>in the conversation"]
+```
+
+Nothing in this knows a command by what it does. A screen that cannot be laid out is shown as text with its keys as buttons.
+
+| Provider | How its hidden program joins | While it replies |
+|---|---|---|
+| **Codex** | On the same thread, through a private socket that lets in that one program. It cannot answer approvals, stop the turn or leave for another thread | Commands open at once |
+| **Claude Code** | Settings and account commands run beside the conversation. The others take it over, and hand it back when they are done | Settings open at once, the others wait |
+| **Antigravity** | Takes the conversation over, and hands it back in about two seconds. In a folder agy has not been told to trust it asks that first. It starts in the session's own mode, where agy's terminal by itself would go into Auto | Commands wait |
+
+**When a provider's version changes**, the first session on it reads the command list again by typing `/` and moving down, never Enter. For Codex, Relay also compares what it asks of the app server with the protocol the new version publishes, and names what is gone. The result is kept for that version, so other starts do none of this. If the list cannot be read, the commands that need the hidden program are marked with the reason, and the conversation goes on as before.
+
+A few names are still Relay's to know: the commands it has a form of its own for, such as `/resume` and `/model`, and which of Claude Code's are about settings and not the conversation. A new command that is not among them is taken to be about the conversation. A worker or a session under Autopilot has no hidden program, and keeps the commands of the structured connection.
+
 ## Review pages
 
 A link in a conversation to an `.html` file, or to a page served on this Mac, opens beside the conversation when it is that session's own. Everything on such a page is treated as a stranger's.
@@ -125,6 +156,7 @@ Fixed lists of model families by kind of work. Each family takes the newest vers
 | `internal/app`, `internal/desktop` | Wiring, Wails services and typed window events |
 | `internal/session`, `internal/terminal` | Session lifecycle, message delivery and Herdr Core JSON-RPC client |
 | `internal/chat` | The conversation as the window draws it, and the host that runs a provider without its screen |
+| `internal/screen`, `internal/backstage` | A provider's own program in a terminal held in memory, its screen as a page the window can draw, and the life of one command in it |
 | `internal/providers` | Claude Code, Codex and Antigravity: how each is run without its screen, and its usage adapter |
 | `internal/storage` | Local SQLite store and migrations |
 | `internal/workspace`, `internal/repo` | Workspace folders and read-only Git status/diff reader |
