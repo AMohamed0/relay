@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/AMohamed0/relay/internal/chat"
@@ -134,6 +135,17 @@ func (c *Chat) answeredBy(m message) {
 	c.to.Put(chat.Item{ID: "model:" + m.UUID, Kind: chat.KindNotice, Text: "Answered by " + label, Done: true})
 }
 
+// levelsOf are the thinking levels Claude Code says a model can run at.
+func levelsOf(m commandModel) []string {
+	levels := []string{}
+	for _, name := range m.SupportedEffortLevels {
+		if models.IsLevel(name) {
+			levels = append(levels, name)
+		}
+	}
+	return levels
+}
+
 // modelList turns the models Claude Code lists in its answer to initialize
 // into Relay's list. Its "default" entry is not a model of its own: it says
 // which model Claude Code starts with when given none. Every other entry is
@@ -142,6 +154,8 @@ func (c *Chat) answeredBy(m message) {
 func modelList(listed []commandModel, version string, read time.Time) models.List {
 	list := models.List{Provider: Provider, Version: version, Read: read}
 	seen := map[string]bool{}
+	// A model listed without levels has none, once any is listed with some.
+	levelled := slices.ContainsFunc(listed, func(m commandModel) bool { return len(m.SupportedEffortLevels) > 0 })
 	for _, m := range listed {
 		if m.Value == "" {
 			continue
@@ -162,7 +176,11 @@ func modelList(listed []commandModel, version string, read time.Time) models.Lis
 		if label == "" {
 			label = id
 		}
-		list.Models = append(list.Models, models.Model{ID: id, Label: label, Exact: id, Description: m.Description, Older: m.Overflow, ThinkingOff: m.SupportsThinkingOff})
+		one := models.Model{ID: id, Label: label, Exact: id, Description: m.Description, Older: m.Overflow, ThinkingOff: m.SupportsThinkingOff}
+		if levelled {
+			one.Levels = levelsOf(m)
+		}
+		list.Models = append(list.Models, one)
 	}
 	return list
 }

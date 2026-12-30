@@ -138,9 +138,9 @@ func TestLaunchCanSetTheThinkingLevel(t *testing.T) {
 	if got := options(t, base); !slices.Equal(got[len(got)-2:], []string{"--effort", "medium"}) {
 		t.Errorf("options = %q, want them to end with --effort medium", got)
 	}
-	base.Effort = "enormous"
+	base.Effort = "--help"
 	if _, err := base.ChatArgv(); err == nil {
-		t.Error("a thinking level Claude Code does not have was accepted")
+		t.Error("a thinking level that is no name was accepted")
 	}
 }
 
