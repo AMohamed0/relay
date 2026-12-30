@@ -40,8 +40,8 @@ func TestLaunchCanSetTheReasoningEffort(t *testing.T) {
 	if err := (Launch{Executable: "/opt/homebrew/bin/agy", Mode: "plan", Effort: "high"}).Check(); err != nil {
 		t.Errorf("a high effort: %v", err)
 	}
-	if err := (Launch{Executable: "/opt/homebrew/bin/agy", Mode: "plan", Effort: "none"}).Check(); err == nil {
-		t.Error("an effort Relay does not support was accepted")
+	if err := (Launch{Executable: "/opt/homebrew/bin/agy", Mode: "plan", Effort: "--help"}).Check(); err == nil {
+		t.Error("an effort that is no name was accepted")
 	}
 }
 

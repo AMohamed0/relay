@@ -18,8 +18,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/backstage"
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/models"
@@ -41,7 +43,12 @@ type Chat struct {
 	// Env is the environment it runs with. Nil means Relay's own.
 	Env []string
 	// Home is the person's home folder, where agy keeps its settings.
-	Home      string
+	Home string
+	// Terminal lets the session run agy's own program, hidden, for the
+	// commands only it has. Without it nobody is there to answer one.
+	Terminal bool
+	// Menu is what that program was last known to list.
+	Menu      chat.Menu
 	serverPID int
 	serverLog string
 	// First hands over the message the session was started with, when Relay
@@ -50,6 +57,11 @@ type Chat struct {
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
 
+	// stage runs the commands only agy's own program has. It is called
+	// without mu held, as it calls back with its own lock held.
+	stage *backstage.Stage
+	facts atomic.Pointer[facts]
+
 	to chat.Sink
 
 	// mu guards everything below. It is held while one line from agy is
@@ -57,6 +69,13 @@ type Chat struct {
 	// sees the conversation whole.
 	mu    sync.Mutex
 	stdin io.Writer
+	// part lets the running agy go. visit is the command that waits for the
+	// conversation, or has it, and recall takes in what it left there. resumed
+	// is true until agy is ready again after one.
+	part    func()
+	visit   *visit
+	recall  *recall
+	resumed bool
 	// calls are the requests Relay made that agy has not answered, by their
 	// ID, each with what to do with the answer.
 	calls map[int]func(result json.RawMessage, failed *problem, line []byte)
@@ -166,6 +185,7 @@ var signedOut = chat.State{Status: chat.StatusError, Kind: "auth", Message: "Ant
 // The window shows each as it is, so each is written as a sentence.
 var (
 	errGone     = errors.New("Antigravity is not running")
+	errAway     = errors.New("close the command that is open first")
 	errAnswered = errors.New("Antigravity is no longer waiting for that answer")
 )
 
@@ -208,14 +228,38 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	if err := c.Launch.Check(); err != nil {
 		return err
 	}
+	c.prepare(to)
+	if c.stage != nil {
+		defer c.stage.Close()
+	}
+	for {
+		err := c.serve(ctx, to)
+		c.mu.Lock()
+		away, session := c.away(), c.session
+		c.mu.Unlock()
+		if away && ctx.Err() == nil {
+			c.takeOver(ctx.Done())
+			if ctx.Err() == nil {
+				continue
+			}
+		}
+		if session != "" {
+			to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: session, Detail: "exit", Digest: digest([]byte("end " + session + c.now().String()))})
+		}
+		if ctx.Err() != nil {
+			// Relay ended the session, so how agy left is not a failure.
+			return nil
+		}
+		return err
+	}
+}
+
+// serve runs agy without its screen until it has gone.
+func (c *Chat) serve(ctx context.Context, to chat.Sink) error {
 	// The mode is set once the session is open. agy has no way to name it
 	// here, and the flags it does have are none Relay wants.
 	argv := []string{"acp"}
-	if Open(c.Launch.Mode) {
-		// The person picked this for the session, knowing agy then approves
-		// every tool by itself.
-		argv = append(argv, "--dangerously-skip-permissions")
-	}
+	argv = append(argv, c.Launch.open()...)
 	if c.Launch.Sandbox {
 		argv = append(argv, "--sandbox")
 	}
@@ -256,9 +300,12 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	c.mu.Lock()
 	c.running = ctx
-	c.serverPID = cmd.Process.Pid
-	c.mu.Unlock()
-	c.mu.Lock()
+	c.serverPID, c.serverLog = cmd.Process.Pid, ""
+	c.part = func() {
+		_ = c.call("session/close", map[string]string{"sessionId": c.session}, func(json.RawMessage, *problem, []byte) {})
+		_ = stdin.Close()
+		time.AfterFunc(goTime, func() { _ = cmd.Process.Kill() })
+	}
 	c.broken = c.start(to, stdin)
 	c.mu.Unlock()
 
@@ -282,23 +329,16 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}
 	c.mu.Lock()
 	c.stdin = nil
-	broken, session := c.broken, c.session
+	broken, away := c.broken, c.away()
 	c.mu.Unlock()
-	c.shells.End()
+	if !away {
+		c.shells.End()
+	}
 	if broken != nil {
 		// Nothing was asked of it yet, so there is no turn to end first.
 		_ = cmd.Process.Kill()
 	}
 	err = cmd.Wait()
-	if session != "" {
-		to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: session, Detail: "exit", Digest: digest([]byte("end " + session + c.now().String()))})
-	}
-	select {
-	case <-ctx.Done():
-		// Relay ended the session, so how agy left is not a failure.
-		return nil
-	default:
-	}
 	if broken != nil {
 		return broken
 	}
@@ -309,6 +349,15 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 // has answered.
 func (c *Chat) start(to chat.Sink, stdin io.Writer) error {
 	c.to, c.stdin = to, stdin
+	c.greeted, c.opening, c.ready, c.menu.changing = false, false, false, false
+	if v := c.visit; v != nil {
+		if c.visit = nil; v.next != "" {
+			go c.take(v.next)
+		}
+	}
+	if c.recall != nil {
+		c.recall.Sink, c.to = to, c.recall
+	}
 	c.calls = map[int]func(json.RawMessage, *problem, []byte){}
 	c.steps, c.asks, c.denied = map[string]*call{}, map[string]approval{}, map[string]bool{}
 	c.extraDirs = slices.Clone(c.Launch.AddDirs)
@@ -377,7 +426,10 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 	var r struct {
 		Version     int          `json:"protocolVersion"`
 		AuthMethods []authMethod `json:"authMethods"`
-		Agent       struct {
+		Info        struct {
+			Version string `json:"version"`
+		} `json:"agentInfo"`
+		Agent struct {
 			Load     bool               `json:"loadSession"`
 			Inputs   promptCapabilities `json:"promptCapabilities"`
 			Sessions struct {
@@ -394,6 +446,9 @@ func (c *Chat) met(result json.RawMessage, failed *problem, _ []byte) {
 		c.broken = errors.New("antigravity: this agy cannot carry on an earlier conversation")
 		return
 	}
+	seen := c.known()
+	seen.version = r.Info.Version
+	c.facts.Store(&seen)
 	c.authMethods = r.AuthMethods
 	c.inputs = r.Agent.Inputs
 	c.adds = r.Agent.Sessions.Fork != nil && r.Agent.Sessions.Dirs != nil
@@ -471,8 +526,18 @@ func (c *Chat) open() {
 // opened takes in the session agy gave, or why it gave none.
 func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	c.opening = false
+	again := c.recall
+	c.recall = nil
+	c.resumed = again != nil
 	if failed != nil {
 		c.recalling = false
+		if again != nil {
+			// It is asked for again with the next message.
+			c.to, c.userMessages, c.session = again.Sink, again.known, ""
+			for _, item := range again.said {
+				c.to.Put(item)
+			}
+		}
 		if !unsigned(failed) {
 			c.fail(method, failed)
 			return
@@ -510,6 +575,10 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	if c.recalling {
 		r.Session, source = c.Launch.Conversation, "resume"
 		c.recalled()
+		if again != nil {
+			c.to = again.Sink
+			c.recollect(again)
+		}
 	}
 	// Stored, the ID is given back to agy when the session is resumed.
 	if !events.SafeID(r.Session) {
@@ -529,7 +598,9 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	models.MarkOlder(offered.Models)
 	c.menu.models = Offered(offered.Models)
 	c.to.Models(offered)
-	c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
+	if again == nil {
+		c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
+	}
 	given := settings{model: c.Launch.Model, effort: c.Launch.Effort, mode: c.Launch.Mode}
 	if Open(given.mode) {
 		given.mode = ""
@@ -602,7 +673,11 @@ func (c *Chat) configure(step int, given settings) {
 	default:
 		c.ready, c.menu.changing = true, false
 		c.publish()
-		c.rested(chat.State{Status: chat.StatusIdle})
+		rest := chat.State{Status: chat.StatusIdle}
+		if c.resumed {
+			c.resumed, rest = false, chat.State{Status: chat.StatusDone}
+		}
+		c.rested(rest)
 		// A message sent while the session was opening is sent now.
 		c.advance()
 	}
@@ -680,6 +755,10 @@ func unsigned(failed *problem) bool {
 func (c *Chat) Interrupt() error {
 	c.shells.Stop()
 	c.mu.Lock()
+	if c.away() {
+		c.mu.Unlock()
+		return c.stage.Press(chat.Press{Kind: chat.PressClose})
+	}
 	defer c.mu.Unlock()
 	return c.stop()
 }
@@ -844,6 +923,10 @@ func (c *Chat) update(params json.RawMessage, line []byte) {
 	case "available_commands_update":
 		c.menu.advertise(p.Update)
 		c.publish()
+		if c.stage != nil {
+			// To one side: it takes the stage's lock.
+			go c.stage.Learn()
+		}
 	case "config_option_update":
 		c.took(p.Update)
 		c.publish()
@@ -898,7 +981,7 @@ func (c *Chat) piece(kind string, raw json.RawMessage) {
 	switch kind {
 	case chat.KindUser:
 		c.turns++
-		c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: c.point})
+		c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: c.point, text: u.Content.Text})
 		c.point = ""
 	case chat.KindText:
 		c.point = u.Message

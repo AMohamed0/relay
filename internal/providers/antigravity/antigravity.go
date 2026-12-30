@@ -20,6 +20,7 @@ import (
 	"slices"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Provider is the name Relay stores for Antigravity.
@@ -166,10 +167,11 @@ type Launch struct {
 	MCPArgs    []string
 }
 
-// efforts are the reasoning efforts Relay passes to Antigravity.
+// efforts are the reasoning efforts offered until agy has said which ones
+// its models have, mildest first.
 var efforts = []string{"low", "medium", "high", "xhigh"}
 
-// Efforts returns the reasoning efforts Relay passes to Antigravity.
+// Efforts returns the reasoning efforts offered until agy has said more.
 func Efforts() []string { return slices.Clone(efforts) }
 
 // Check reports what Relay will not start Antigravity with, or nil.
@@ -180,7 +182,7 @@ func (l Launch) Check() error {
 	if !slices.Contains(modes, l.Mode) && !Open(l.Mode) {
 		return errors.New("antigravity: launch needs an agent mode Relay supports")
 	}
-	if l.Effort != "" && !slices.Contains(efforts, l.Effort) {
+	if l.Effort != "" && !models.IsLevel(l.Effort) {
 		return errors.New("antigravity: launch needs a reasoning effort Relay supports")
 	}
 	if l.Conversation != "" && !events.SafeID(l.Conversation) {

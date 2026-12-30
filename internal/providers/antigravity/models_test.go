@@ -23,13 +23,14 @@ func TestParseModelsReadsOneModelALine(t *testing.T) {
 }
 
 func TestOfferedListsEachModelOnceWithItsLevels(t *testing.T) {
-	output := "gemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-xhigh\tGemini Neon (XHigh)\ngemini-4-neon-low\tGemini Neon (Low)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\ngemini-3-neon-high\tGemini 3 Neon (High)\n"
+	output := "gemini-4-neon-hyper\tGemini Neon (Hyper)\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-xhigh\tGemini Neon (XHigh)\ngemini-4-neon-low\tGemini Neon (Low)\ngemini-pro-orchestrator-neon\tOrchestrator (Neon)\ngemini-pro-orchestrator\tOrchestrator (Carbon)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\ngemini-3-neon-high\tGemini 3 Neon (High)\n"
 	want := []struct {
 		id, label string
 		levels    []string
 		older     bool
 	}{
-		{"gemini-4-neon", "Gemini Neon", []string{"low", "high", "xhigh"}, false},
+		{"gemini-4-neon", "Gemini Neon", []string{"low", "high", "xhigh", "hyper"}, false},
+		{"gemini-pro-orchestrator-neon", "Orchestrator (Neon)", []string{}, false},
 		{"gemini-pro-orchestrator", "Orchestrator (Carbon)", []string{}, false},
 		{"claude-opus-5-5", "Claude Opus 5.5", []string{"low", "high"}, false},
 		{"gemini-3-neon", "Gemini 3 Neon", []string{"high"}, true},

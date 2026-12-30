@@ -66,13 +66,32 @@ func Split(id string) (model, level string) {
 	return id, ""
 }
 
+// levelOf is Split for a model with its name, which says the level too, as in
+// "Gemini Neon (High)". It finds a level that is not known here where the same
+// model has one that is: "Orchestrator (Neon)" is no level of an Orchestrator.
+func levelOf(m models.Model, listed []models.Model) (id, level string) {
+	if id, level = Split(m.ID); level != "" {
+		return id, level
+	}
+	_, said, _ := strings.Cut(m.Label, " (")
+	level = strings.ToLower(strings.TrimSuffix(said, ")"))
+	id, ok := strings.CutSuffix(m.ID, "-"+level)
+	if ok && models.IsLevel(level) && slices.ContainsFunc(listed, func(other models.Model) bool {
+		same, known := Split(other.ID)
+		return same == id && known != ""
+	}) {
+		return id, level
+	}
+	return m.ID, ""
+}
+
 // Offered folds agy's list, which has an entry for each level of a model,
 // into one entry for each model with the levels it can run at.
 func Offered(listed []models.Model) []models.Model {
 	var out []models.Model
 	at := map[string]int{}
 	for _, m := range listed {
-		id, level := Split(m.ID)
+		id, level := levelOf(m, listed)
 		i, ok := at[id]
 		if !ok {
 			label := m.Label
@@ -88,7 +107,14 @@ func Offered(listed []models.Model) []models.Model {
 		}
 	}
 	for _, m := range out {
-		slices.SortFunc(m.Levels, func(a, b string) int { return slices.Index(efforts, a) - slices.Index(efforts, b) })
+		// One that is not known here comes after those that are.
+		place := func(level string) int {
+			if i := slices.Index(efforts, level); i >= 0 {
+				return i
+			}
+			return len(efforts)
+		}
+		slices.SortStableFunc(m.Levels, func(a, b string) int { return place(a) - place(b) })
 	}
 	models.MarkOlder(out)
 	return out
