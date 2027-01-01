@@ -66,6 +66,12 @@ func main() {
 	// What a piece of JavaScript reports comes back as a request to the page's own server.
 	options.Middleware = func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/__smoke/blank" {
+				// Let the test seed a saved layout after the old app has unloaded.
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				io.WriteString(w, `<!doctype html><title>Blank</title>`)
+				return
+			}
 			if r.URL.Path == "/__smoke/reset" {
 				// A page with none of the app on it, so nothing can save the
 				// layout again between clearing it and loading the app afresh.

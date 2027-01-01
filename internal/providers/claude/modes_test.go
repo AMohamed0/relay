@@ -533,3 +533,67 @@ func TestASessionIsKeptAsClaudeCodeConfirmsIt(t *testing.T) {
 		t.Errorf("an unattended session is kept in %q", got)
 	}
 }
+
+func TestLiveModeTransitions(t *testing.T) {
+	c := &Chat{Dir: t.TempDir(), to: &modeRecord{}, Launch: Launch{Mode: "manual"}, asks: map[string]request{}, shown: map[string]chat.Item{}}
+	out := &bytes.Buffer{}
+	c.stdin = out
+	c.moded("default")
+	change := func(mode string) string {
+		t.Helper()
+		if err := c.SetMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		var req struct {
+			ID string `json:"request_id"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &req); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		return req.ID
+	}
+	reply := func(id, mode string) {
+		c.read("s", []byte(`{"type":"control_response","response":{"request_id":"`+id+`","subtype":"success","response":{"mode":"`+mode+`"}}}`))
+	}
+	c.read("s", []byte(`{"type":"control_request","request_id":"edit","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"a"},"permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}]}}`))
+	c.read("s", []byte(`{"type":"control_request","request_id":"cmd","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls"}}}`))
+	reply(change("acceptEdits"), "acceptEdits")
+	if len(c.asks) != 1 || c.asks["ask:cmd"].id != "cmd" || !strings.Contains(out.String(), `"request_id":"edit"`) {
+		t.Error("approved the wrong requests", out.String())
+	}
+	out.Reset()
+	old, latest := change(skipping), change("plan")
+	reply(latest, "plan")
+	reply(old, skipping)
+	if c.mode != "plan" || out.Len() != 0 {
+		t.Error("late reply replaced the latest mode", c.mode)
+	}
+	c.read("s", []byte(`{"type":"control_request","request_id":"protected","request":{"subtype":"can_use_tool","tool_name":"Bash","decision_reason_type":"rule","input":{"command":"ls"}}}`))
+	reply(change("dontAsk"), "dontAsk")
+	if !strings.Contains(out.String(), `"behavior":"deny"`) || len(c.asks) != 1 || c.asks["ask:protected"].id != "protected" {
+		t.Error("Don't ask did not deny just the ordinary command", out.String())
+	}
+	out.Reset()
+	for _, mode := range []string{"default", "auto", "plan", "acceptEdits", skipping, "default"} {
+		reply(change(mode), mode)
+		if c.mode != mode || out.Len() != 0 || len(c.asks) != 1 {
+			t.Errorf("wanted %s with the protected request intact, got %s, %s", mode, c.mode, out)
+		}
+	}
+}
+
+func TestOnlyWorkspaceEditsAreCovered(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	if err := os.Symlink(other, filepath.Join(dir, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if !workspaceEdit(dir, filepath.Join(dir, "file")) {
+		t.Fatal("expected a new workspace file")
+	}
+	for _, name := range []string{"", "../outside", filepath.Join(other, "file"), "outside", "outside/file"} {
+		if workspaceEdit(dir, name) {
+			t.Errorf("unexpectedly covered %q", name)
+		}
+	}
+}

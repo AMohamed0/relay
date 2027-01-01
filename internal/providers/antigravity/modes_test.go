@@ -66,17 +66,21 @@ func TestTheModeFollowsWhatThePersonPicksAndAgyReports(t *testing.T) {
 	}
 }
 
-// Started with agy's switch that approves everything, the session says so
-// beside whatever mode agy is in, and the mode is left to agy.
+// Skip chosen at launch must also be reversible without replacing agy.
 func TestASessionThatSkipsPermissionsSaysSo(t *testing.T) {
 	if err := (Launch{Executable: "/opt/homebrew/bin/agy", Mode: proceeding}).Check(); err != nil {
 		t.Fatal(err)
 	}
 	told := &modeRecord{}
-	c := &Chat{Launch: Launch{Mode: proceeding}, to: told}
+	c, _, out := began(t, Launch{Mode: proceeding})
+	c.to, c.ready = told, true
+	out.Reset()
 	c.took([]byte(strings.Replace(options, "%s", "default", 1)))
-	if len(told.modes) != 1 || told.modes[0].Current != "default" || told.modes[0].Flag != "always-proceed (turbo)" {
+	if len(told.modes) != 1 || told.modes[0].Current != proceeding || c.Launch.Mode != "default" {
 		t.Errorf("the window was told %+v", told.modes)
+	}
+	if err := c.SetMode("default"); err != nil || c.skipping || out.Len() != 0 || told.modes[len(told.modes)-1].Current != "default" {
+		t.Fatalf("leaving Skip: %v, wrote %s, modes %+v", err, out, told.modes)
 	}
 	last := LaunchModes()[len(LaunchModes())-1]
 	if last.ID != proceeding || !last.Open || last.Confirm == nil {
@@ -298,8 +302,7 @@ func TestASessionIsKeptAsAgyConfirmsIt(t *testing.T) {
 		t.Errorf("on a model listed without levels it is kept as %+v", got)
 	}
 
-	// Skip permissions picked while it runs can be turned off again. agy's own
-	// switch cannot, so the session is not started again with that.
+	// Skip lasts only while this session is running.
 	if err := c.SetMode(proceeding); err != nil {
 		t.Fatal(err)
 	}
@@ -308,10 +311,79 @@ func TestASessionIsKeptAsAgyConfirmsIt(t *testing.T) {
 		t.Errorf("switched to Skip permissions it is kept in %q, want agy's own mode", got)
 	}
 
-	// Started with that switch it skips in every mode, and is kept so.
-	c.skipping, c.Launch.Mode = false, proceeding
+	if err := c.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
 	c.took([]byte(strings.Replace(options, "%s", "default", 1)))
-	if got := last(told).Mode; got != proceeding {
-		t.Errorf("started with agy's switch it is kept in %q", got)
+	if got := last(told).Mode; got != "default" {
+		t.Errorf("after leaving Skip it is kept in %q", got)
+	}
+}
+
+func TestLiveModeTransitions(t *testing.T) {
+	c, _, out := resting(t, 0)
+	rec := &modeRecord{}
+	c.to = rec
+	c.took([]byte(strings.Replace(options, "%s", "default", 1)))
+	if err := c.SetMode(proceeding); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetMode("plan"); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"failed"}}`))
+	if c.skipping || rec.modes[len(rec.modes)-1].Current != "default" {
+		t.Error("failed switch silently restored skip permissions")
+	}
+	if err := c.SetMode(proceeding); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	c.read([]byte(`{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"` + conversation + `","toolCall":{"toolCallId":"x","kind":"execute"},"options":[{"optionId":"remember","kind":"allow_always"}]},"id":20}`))
+	if out.Len() != 0 || len(c.asks) != 1 {
+		t.Error("saved a permanent permission", out.String())
+	}
+}
+
+func TestLiveModeCycleAndRewind(t *testing.T) {
+	c, _, out := resting(t, 0)
+	all := strings.Replace(options, `{"value":"plan"`, `{"value":"auto","name":"Auto"},{"value":"plan"`, 1)
+	c.took([]byte(strings.Replace(all, "%s", "default", 1)))
+	for _, mode := range []string{"plan", "accept-edits", "auto", "default"} {
+		out.Reset()
+		if err := c.SetMode(mode); err != nil {
+			t.Fatal(err)
+		}
+		var sent struct{ ID json.RawMessage }
+		if json.Unmarshal(out.Bytes(), &sent) != nil || len(sent.ID) == 0 {
+			t.Fatal(out.String())
+		}
+		c.read([]byte(`{"jsonrpc":"2.0","id":` + string(sent.ID) + `,"result":` + strings.Replace(all, "%s", mode, 1) + `}`))
+		if c.menu.mode != mode || c.menu.changing {
+			t.Fatalf("wanted %s, got %s", mode, c.menu.mode)
+		}
+	}
+	if err := c.SetMode(proceeding); err != nil {
+		t.Fatal(err)
+	}
+	c.userMessages = []userMessage{{itemID: "item"}}
+	if err := c.Rewind("item", chat.RewindConversation); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"jsonrpc":"2.0","id":5,"result":{"sessionId":"replacement"}}`))
+	if c.session != "replacement" || c.skipping {
+		t.Fatal("skip persisted into a new session")
+	}
+}
+
+func TestSkipLeavesUnrelatedRequestsForThePerson(t *testing.T) {
+	c, _, out := resting(t, 0)
+	if err := c.SetMode(proceeding); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	c.read([]byte(`{"jsonrpc":"2.0","id":25,"method":"session/request_permission","params":{"sessionId":"unrelated","toolCall":{"toolCallId":"call","kind":"execute"},"options":[{"optionId":"yes","kind":"allow_once"}]}}`))
+	if len(c.asks) != 1 || out.Len() != 0 {
+		t.Fatalf("answered a different session: %s", out)
 	}
 }
