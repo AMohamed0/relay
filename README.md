@@ -47,7 +47,7 @@ Live conversations accept connections from the app path that started them. If a 
 
 1. Click **New workspace** and open an existing folder, or create one.
 2. Say that you trust the folder, pick a provider, type what it should work on and press Return.
-3. When the provider asks before it runs something, answer with the buttons in the conversation. Relay passes on what you click and never answers for you.
+3. When the provider asks before it runs something, answer with the buttons in the conversation. Relay passes on what you click, and answers by itself only in a mode you confirmed for that.
 
 ### Keyboard shortcuts
 
