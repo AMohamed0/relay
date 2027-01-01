@@ -186,7 +186,7 @@ func (c *Chat) current() settings {
 			now.model, now.effort = cmd.Current, c.menu.effort
 		}
 	}
-	if now.mode == "" && !Open(c.Launch.Mode) {
+	if now.mode == "" {
 		now.mode = c.Launch.Mode
 	}
 	return now
@@ -230,6 +230,10 @@ func (c *Chat) reopen(method, point string, dirs []string, then func(failed *pro
 		c.close()
 		old := c.session
 		c.session, c.ready = opened.Session, false
+		if c.session != old && c.skipping {
+			c.skipping = false
+			c.publishModes()
+		}
 		c.menu.offered(result)
 		then(nil)
 		if c.closedSessions == nil {

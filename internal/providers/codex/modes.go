@@ -42,6 +42,7 @@ var presets = []preset{
 	{chat.Mode{ID: fullAccess, Label: "Full Access", Description: "Use with caution: Codex can edit files outside this workspace and access the internet without approval", Open: true, Confirm: &chat.Confirm{
 		Title: "Enable full access?",
 		Body: "When Codex runs with full access, it can edit any file on your computer and run commands with network, without your approval. " +
+			"This also allows pending and later command, file and network requests in the current turn. " +
 			"Exercise caution when enabling full access. This significantly increases the risk of data loss, leaks, or unexpected behavior.",
 		Accept: "Yes, continue anyway", Cancel: "Cancel",
 	}}, ":danger-full-access", "never", "user", "dangerFullAccess"},
@@ -117,6 +118,9 @@ func (c *Chat) allowed(raw json.RawMessage) {
 	c.mu.Lock()
 	if id != "" {
 		c.permission = id
+		if !Open(id) {
+			c.fullTurn = ""
+		}
 	}
 	c.mu.Unlock()
 	c.publishModes()
@@ -134,12 +138,27 @@ func (c *Chat) keep() {
 	chat.PublishSettings(c.to, kept)
 }
 
+// effectiveLocked is what the current turn can do. Codex applies thread
+// settings to subsequent turns, even if it reports them immediately.
+func (c *Chat) effectiveLocked() string {
+	if c.turn != "" && c.turnPermission != "" && c.fullTurn != c.turn {
+		return c.turnPermission
+	}
+	return c.permission
+}
+
+// Only the reviewer can be changed live. Full Access has a separate
+// confirmation for requests still coming from the old sandbox.
+func needsStop(from string, to preset) bool {
+	return from != "" && !Open(to.ID) && Again(chat.Modes{Current: from}) != Again(chat.Modes{Current: to.ID})
+}
+
 // publishModes tells the window the permissions Codex runs with and the rows
 // of its list. Shift+Tab in Codex's terminal steps between its default mode
 // and plan mode, and changes no permission.
 func (c *Chat) publishModes() {
 	c.mu.Lock()
-	out := chat.Modes{Current: c.permission, Title: "Update Model Permissions", Cycle: []string{"default", "plan"}, At: "default", Key: "(⇧tab to cycle)"}
+	out := chat.Modes{Current: c.effectiveLocked(), Title: "Update Model Permissions", Cycle: []string{"default", "plan"}, At: "default", Key: "(⇧tab to cycle)"}
 	if c.commands.mode == "plan" {
 		out.At, out.AtLabel = "plan", "Plan mode"
 	}
@@ -147,10 +166,22 @@ func (c *Chat) publishModes() {
 		if one.reviewer == "auto_review" && !c.reviews {
 			continue
 		}
-		out.Options = append(out.Options, one.Mode)
+		m := one.Mode
+		if c.turn != "" && needsStop(out.Current, one) {
+			m.Confirm = &chat.Confirm{
+				Title:  "Stop this turn and switch to " + m.Label + "?",
+				Body:   "Codex needs a new turn to change the sandbox. Your conversation and completed changes stay here. Send a message to continue.",
+				Accept: "Stop and switch", Cancel: "Cancel",
+			}
+		}
+		if c.turn != "" && c.permission != out.Current && one.ID == c.permission {
+			out.AtLabel = "Next turn: " + one.Label
+		}
+		out.Options = append(out.Options, m)
 	}
 	c.mu.Unlock()
 	if out.Current == "" {
+		c.publishAround()
 		return
 	}
 	chat.PublishModes(c.to, out)
@@ -178,64 +209,115 @@ func (c *Chat) SetMode(id string) error {
 	}
 	one := presets[at]
 	c.mu.Lock()
+	// A later choice revokes the running turn's grant immediately, even
+	// if Codex has yet to acknowledge an earlier switch.
 	c.picked = c.picked || Open(one.ID)
+	c.modeChange++
+	change, turn, from := c.modeChange, c.turn, c.effectiveLocked()
+	c.fullTurn = ""
 	c.mu.Unlock()
 	params := map[string]any{"threadId": thread, "permissions": one.profile, "approvalPolicy": one.approval, "approvalsReviewer": one.reviewer}
 	return c.call("thread/settings/update", params, func(_ json.RawMessage, no *refusal) {
+		c.mu.Lock()
+		if change != c.modeChange || thread != c.thread {
+			c.mu.Unlock()
+			return
+		}
 		if no != nil {
+			c.mu.Unlock()
+			c.publishModes()
 			c.notice("", "Codex did not change its permissions: "+no.Message)
 			return
 		}
-		c.mu.Lock()
 		c.permission = one.ID
+		live := turn != "" && turn == c.turn && !c.stopping
+		stop := live && needsStop(from, one)
+		review := live && !stop && (c.reviewerPending || (from == "auto-review") != (one.ID == "auto-review"))
+		if review {
+			c.reviewerPending = true
+		}
+		if live && Open(one.ID) {
+			c.fullTurn = turn
+		}
 		c.mu.Unlock()
-		if Open(one.ID) {
+		c.keep()
+		if live && Open(one.ID) {
 			c.approvePending()
 		}
 		c.publishModes()
-		c.keep()
+		if stop {
+			// Only stop the turn named in the confirmation. No message or
+			// command is replayed, even if the previous step was interrupted.
+			if err := c.interruptTurn(thread, turn, one.Label); err != nil {
+				c.notice("", "Codex could not stop this turn. The new permissions apply on the next turn. "+err.Error())
+			}
+			return
+		}
+		if review {
+			c.changeReviewer(thread, turn, change, one)
+			return
+		}
 		c.note("", "Permissions updated to "+one.Label, false)
 	})
 }
 
-// approvePending auto-approves any waiting tool permission requests once the
-// person switches a running Codex session to Full Access, leaving user input
-// questions and MCP elicitations untouched.
-func (c *Chat) approvePending() {
-	type pendingAsk struct {
-		key string
-		req request
-	}
-	c.mu.Lock()
-	var pending []pendingAsk
-	for _, key := range slices.Sorted(maps.Keys(c.asks)) {
-		req := c.asks[key]
-		if req.method == "mcpServer/elicitation/request" || req.method == "item/tool/requestUserInput" {
-			continue
+// Codex 0.180 supports approvalsReviewer on the running turn. It leaves
+// already captured steps and decisions with their original reviewer.
+func (c *Chat) changeReviewer(thread, turn string, change int, one preset) {
+	params := map[string]string{"threadId": thread, "turnId": turn, "approvalsReviewer": one.reviewer}
+	done := func(raw json.RawMessage, no *refusal) {
+		var result struct{ Status string }
+		applied := no == nil && json.Unmarshal(raw, &result) == nil && result.Status == "applied"
+		c.mu.Lock()
+		if c.modeChange != change || c.thread != thread || c.turn != turn || c.permission != one.ID {
+			c.mu.Unlock()
+			return
 		}
-		pending = append(pending, pendingAsk{key: key, req: req})
-		delete(c.asks, key)
+		c.reviewerPending = false
+		if applied && !Open(one.ID) {
+			c.turnPermission = one.ID
+		}
+		c.mu.Unlock()
+		c.publishModes()
+		if !applied {
+			c.notice("", "Codex could not switch reviewers for this turn. The previous reviewer may still handle requests until the next turn.")
+			return
+		}
+		c.note("", "Permissions updated to "+one.Label+". Requests already under review keep their original reviewer.", false)
+	}
+	if err := c.call("turn/settings/update", params, done); err != nil {
+		done(nil, nil)
+	}
+}
+
+// allowInTurnLocked applies the person's confirmation only to the turn
+// they were in. Use the one-off answer Codex offered, never a saved rule.
+// Checking and writing under mu keeps a change back from racing the reply.
+func (c *Chat) allowInTurnLocked(r request) bool {
+	if c.fullTurn == "" || c.turn != c.fullTurn || r.permissionTurn != c.fullTurn ||
+		c.thread == "" || r.thread != c.thread || !Open(c.permission) || c.stopping {
+		return false
+	}
+	result, _ := r.answer(chat.Command{Option: optionAllow})
+	return result != nil && c.writeLocked(reply{ID: r.id, Result: result}) == nil
+}
+
+// approvePending handles requests already visible when Codex confirmed the
+// switch. If the reply fails the person can still answer the prompt.
+func (c *Chat) approvePending() {
+	var settled []string
+	c.mu.Lock()
+	for _, key := range slices.Sorted(maps.Keys(c.asks)) {
+		if c.allowInTurnLocked(c.asks[key]) {
+			delete(c.asks, key)
+			settled = append(settled, key)
+		}
 	}
 	c.mu.Unlock()
-	settled := false
-	for _, p := range pending {
-		result, _ := p.req.answer(chat.Command{Option: optionAllow})
-		if result == nil {
-			c.mu.Lock()
-			c.asks[p.key] = p.req
-			c.mu.Unlock()
-			continue
-		}
-		if err := c.write(reply{ID: p.req.id, Result: result}); err != nil {
-			c.mu.Lock()
-			c.asks[p.key] = p.req
-			c.mu.Unlock()
-			continue
-		}
-		c.settle(p.key, "Allowed (Full Access)")
-		settled = true
+	for _, key := range settled {
+		c.settle(key, "Allowed (Full Access)")
 	}
-	if settled {
+	if len(settled) > 0 {
 		c.resume()
 	}
 }
@@ -374,7 +456,7 @@ func tilde(home, path string) string {
 // does not say.
 func (c *Chat) status(s commandState, thread string) error {
 	c.mu.Lock()
-	root, home, permission, threadName, forkedFrom, lims := c.root, c.Home, c.permission, c.threadName, c.forkedFrom, slices.Clone(c.lastLimits)
+	root, home, permission, threadName, forkedFrom, lims := c.root, c.Home, c.effectiveLocked(), c.threadName, c.forkedFrom, slices.Clone(c.lastLimits)
 	c.mu.Unlock()
 	allowed := permission
 	for _, one := range presets {

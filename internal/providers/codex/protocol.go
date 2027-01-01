@@ -20,7 +20,7 @@ var requests = []string{
 	"thread/backgroundTerminals/clean", "thread/backgroundTerminals/list", "thread/backgroundTerminals/terminate", "thread/compact/start",
 	"thread/fork", "thread/goal/clear", "thread/goal/get", "thread/goal/set", "thread/list", "thread/loaded/list", "thread/memoryMode/set",
 	"thread/queue/add", "thread/queue/delete", "thread/queue/list", "thread/read", "thread/resume", "thread/revert", "thread/settings/update",
-	"thread/shellCommand", "thread/start", "thread/turns/list", "thread/unarchive", "turn/interrupt", "turn/start", "turn/steer",
+	"thread/shellCommand", "thread/start", "thread/turns/list", "thread/unarchive", "turn/interrupt", "turn/settings/update", "turn/start", "turn/steer",
 }
 
 // check compares them with the protocol this version of Codex publishes, and

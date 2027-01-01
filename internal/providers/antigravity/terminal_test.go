@@ -72,7 +72,7 @@ func TestTheHiddenProgramAsksAsMuchAsTheSession(t *testing.T) {
 		{"auto", "default", "--settings " + askFirst},
 		{"default", "plan", "--mode plan"},
 		{"default", "auto", "--mode auto"},
-		{proceeding, "default", "--dangerously-skip-permissions"},
+		{proceeding, "default", "--settings " + askFirst},
 	} {
 		c := &Chat{Dir: t.TempDir(), Launch: Launch{Executable: program, Mode: one.launched}, session: "mine"}
 		c.menu.mode = one.now

@@ -230,9 +230,7 @@ func (c *Chat) takeOver(done <-chan struct{}) {
 	now, l := c.current(), &c.Launch
 	l.Conversation, l.Model, l.Effort = c.session, now.model, now.effort
 	l.AddDirs, l.Sandbox = slices.Clone(c.extraDirs), c.sandbox
-	if !Open(l.Mode) {
-		l.Mode = now.mode
-	}
+	l.Mode = now.mode
 	// Its first message was sent long ago, and a copy was made when it was asked for.
 	c.First, l.Fork = nil, false
 	c.recall = &recall{known: c.userMessages, said: v.said}
@@ -251,12 +249,9 @@ func (c *Chat) openVisit() (*screen.Term, func(), error) {
 	if now.effort != "" {
 		args = append(args, "--effort", now.effort)
 	}
-	args = append(args, c.Launch.open()...)
-	switch {
-	case Open(c.Launch.Mode):
-	case now.mode == "" || now.mode == "default":
+	if now.mode == "" || now.mode == "default" {
 		args = append(args, "--settings", askFirst)
-	default:
+	} else {
 		args = append(args, "--mode", now.mode)
 	}
 	if c.sandbox {

@@ -139,10 +139,8 @@ type Launch struct {
 	// Executable is the absolute path to agy.
 	Executable string
 	// Mode is the agent mode. It is always set, because the mode agy picks
-	// by itself approves edits and safe commands without asking. The one
-	// exception is always-proceed, which the person picks knowing that agy
-	// then asks for nothing: it starts agy with its own switch for that and
-	// leaves the mode to agy.
+	// by itself approves edits and safe commands without asking. Skip uses
+	// the default mode underneath so it can be switched off in the session.
 	Mode string
 	// Model is a model ID from "agy models", such as gemini-4-neon-high.
 	// Empty leaves the person's own default in place.
