@@ -35,6 +35,10 @@ func Start(t *testing.T) *Core {
 	if err != nil {
 		t.Skipf("%v: set RELAY_HC or install hc to run this proof", err)
 	}
+	// Cleanups run last to first. Claim the test's temporary folder before the
+	// core starts, so that it is deleted only once the core's programs, which
+	// write in it, have stopped.
+	t.TempDir()
 	// Helper sockets sit beside the core's and add a suffix, so keep this short.
 	dir, err := os.MkdirTemp("", "rly")
 	if err != nil {
