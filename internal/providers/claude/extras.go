@@ -534,10 +534,6 @@ func (c *Chat) addDir(args string) error {
 	}
 	c.mu.Lock()
 	dir := c.Dir
-	if !slices.Contains(c.extraDirs, abs) {
-		c.extraDirs = append(c.extraDirs, abs)
-	}
-	all := slices.Clone(c.extraDirs)
 	c.mu.Unlock()
 	if rel, err := filepath.Rel(dir, abs); err == nil && filepath.IsLocal(rel) && rel != "." {
 		_ = c.write(map[string]any{
@@ -545,6 +541,17 @@ func (c *Chat) addDir(args string) error {
 			"request": map[string]any{"subtype": "register_repo_root", "directory": abs, "reload_claude_md": true, "reload_skills": true},
 		})
 	}
+	return c.reach(abs)
+}
+
+// reach lets Claude Code work in one more folder from now on.
+func (c *Chat) reach(dir string) error {
+	c.mu.Lock()
+	if !slices.Contains(c.extraDirs, dir) {
+		c.extraDirs = append(c.extraDirs, dir)
+	}
+	all := slices.Clone(c.extraDirs)
+	c.mu.Unlock()
 	return c.write(map[string]any{
 		"type": "control_request", "request_id": extraRequest + "add_dir:" + rand.Text(),
 		"request": map[string]any{"subtype": "apply_flag_settings", "settings": map[string]any{

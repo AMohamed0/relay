@@ -173,7 +173,7 @@ func (b *Backend) composerRoot(ctx context.Context, workspace, session string) (
 func (c *Chats) resolveAttachments(ctx context.Context, session string, draft *chat.Draft) error {
 	for i := range draft.Attachments {
 		ref := &draft.Attachments[i]
-		if ref.Path == "" {
+		if ref.Path == "" || ref.Kind == "copy" {
 			continue
 		}
 		if !filepath.IsLocal(ref.Path) || filepath.Clean(ref.Path) == "." || strings.ContainsAny(ref.Path, "\n\r\x00") {

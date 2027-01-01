@@ -21,7 +21,34 @@ enum {
     RELAY_VOICE_FINAL   = 3,
     RELAY_VOICE_DONE    = 4,
     RELAY_VOICE_ERROR   = 5,
+    RELAY_VOICE_LEVEL   = 6,
 };
+
+// relayVoiceLevel is how loud a piece of sound is, from 0 to 8, over the 40
+// decibels below full that speech near a microphone spans.
+static int relayVoiceLevel(AVAudioPCMBuffer *buffer) {
+    if (!buffer.floatChannelData || buffer.frameLength == 0) {
+        return 0;
+    }
+    float sum = 0;
+    for (AVAudioFrameCount i = 0; i < buffer.frameLength; i++) {
+        float v = buffer.floatChannelData[0][i * buffer.stride];
+        sum += v * v;
+    }
+    float level = (20 * log10f(sqrtf(sum / buffer.frameLength) + 1e-7f) + 50) / 40 * 8;
+    return (int)MIN(8, MAX(0, level));
+}
+
+// Words of the trade that a recognizer for everyday speech would not expect.
+static NSArray<NSString *> *relayVoiceWords(void) {
+    return @[
+        @"Claude Code", @"Codex", @"Antigravity", @"Relay", @"worktree", @"rebase", @"repo", @"commit", @"pull request", @"GitHub", @"GitLab",
+        @"TypeScript", @"JavaScript", @"Golang", @"Python", @"Rust", @"Swift", @"React", @"useEffect", @"useState", @"Next.js", @"Node.js", @"npm", @"pnpm", @"Vite", @"Vitest", @"ESLint",
+        @"golangci-lint", @"Makefile", @"Dockerfile", @"Docker", @"Kubernetes", @"kubectl", @"Terraform", @"Helm", @"Postgres", @"SQLite", @"Redis", @"SQL",
+        @"JSON", @"YAML", @"CSS", @"HTML", @"regex", @"OAuth", @"JWT", @"API", @"CLI", @"SDK", @"MCP", @"URL", @"UUID", @"stdin", @"stdout", @"async", @"await", @"goroutine", @"mutex",
+        @"linter", @"refactor", @"regression test", @"localhost", @"webhook", @"frontend", @"backend", @"middleware", @"README", @"env", @"sudo", @"Bash", @"zsh",
+    ];
+}
 
 @interface RelayVoiceController : NSObject
 @property (nonatomic, strong) dispatch_queue_t queue;
@@ -159,12 +186,12 @@ enum {
                     [self failLocked:token message:@"Speech Recognition access was denied. Allow Relay in System Settings -> Privacy & Security -> Speech Recognition."];
                     return;
                 }
-                [self beginRecognitionLocked:token locale:locale preferOnDevice:YES];
+                [self beginRecognitionLocked:token locale:locale onDevice:NO];
             });
         }];
         return;
     }
-    [self beginRecognitionLocked:token locale:locale preferOnDevice:YES];
+    [self beginRecognitionLocked:token locale:locale onDevice:NO];
 }
 
 - (SFSpeechRecognizer *)recognizerForLocale:(NSString *)locale {
@@ -184,9 +211,14 @@ enum {
     return recognizer;
 }
 
-- (void)beginRecognitionLocked:(int)token locale:(NSString *)locale preferOnDevice:(BOOL)preferOnDevice {
+- (void)beginRecognitionLocked:(int)token locale:(NSString *)locale onDevice:(BOOL)onDevice {
     SFSpeechRecognizer *recognizer = [self recognizerForLocale:locale];
-    if (!recognizer || !recognizer.isAvailable) {
+    // The model on the Mac works without a network and mishears more, so it is
+    // used only when Apple's own service cannot be.
+    if (recognizer && !recognizer.isAvailable && recognizer.supportsOnDeviceRecognition) {
+        onDevice = YES;
+    }
+    if (!recognizer || (!recognizer.isAvailable && !onDevice)) {
         [self failLocked:token message:@"Speech recognition is not available right now. Check Dictation in System Settings -> Keyboard."];
         return;
     }
@@ -195,11 +227,8 @@ enum {
     request.shouldReportPartialResults = YES;
     request.taskHint = SFSpeechRecognitionTaskHintDictation;
     request.addsPunctuation = YES;
-    BOOL onDevice = NO;
-    if (preferOnDevice && recognizer.supportsOnDeviceRecognition) {
-        request.requiresOnDeviceRecognition = YES;
-        onDevice = YES;
-    }
+    request.requiresOnDeviceRecognition = onDevice;
+    request.contextualStrings = relayVoiceWords();
 
     AVAudioEngine *engine = [[AVAudioEngine alloc] init];
     @try {
@@ -212,6 +241,8 @@ enum {
         [input installTapOnBus:0 bufferSize:1024 format:format block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
             (void)when;
             [request appendAudioPCMBuffer:buffer];
+            char level[2] = {(char)('0' + relayVoiceLevel(buffer)), 0};
+            relayVoiceCallback(token, RELAY_VOICE_LEVEL, level);
         }];
         [engine prepare];
         NSError *startErr = nil;
@@ -276,9 +307,9 @@ enum {
                 relayVoiceCallback(token, RELAY_VOICE_INTERIM, text.UTF8String);
             }
             if (error) {
-                if (onDevice && !receivedAnyResult && !strongSelf.stopping) {
+                if (!onDevice && recognizer.supportsOnDeviceRecognition && !receivedAnyResult && !strongSelf.stopping) {
                     [strongSelf cleanupLocked];
-                    [strongSelf beginRecognitionLocked:token locale:locale preferOnDevice:NO];
+                    [strongSelf beginRecognitionLocked:token locale:locale onDevice:YES];
                     return;
                 }
                 if (strongSelf.stopping) {
@@ -330,6 +361,27 @@ static void relayVoiceStart(int token, const char *locale) {
     }
 }
 
+// Claude Code listens as a part of Relay, so macOS has it ask as Relay.
+static int relayVoiceMicrophone(void) {
+    @autoreleasepool {
+        if (![[NSBundle mainBundle] infoDictionary][@"NSMicrophoneUsageDescription"]) {
+            return 2;
+        }
+        AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+        if (status == AVAuthorizationStatusNotDetermined) {
+            dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+            __block BOOL allowed = NO;
+            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+                allowed = granted;
+                dispatch_semaphore_signal(answered);
+            }];
+            dispatch_semaphore_wait(answered, DISPATCH_TIME_FOREVER);
+            return allowed ? 0 : 1;
+        }
+        return status == AVAuthorizationStatusAuthorized ? 0 : 1;
+    }
+}
+
 static void relayVoiceStop(int token) {
     @autoreleasepool {
         [[RelayVoiceController shared] stopWithToken:token];
@@ -346,11 +398,24 @@ func defaultVoiceBackend() voiceBackend { return darwinVoice{} }
 
 func (darwinVoice) available() bool { return true }
 
-func (darwinVoice) start(token int, locale string, emit func(voiceUpdate)) error {
+// microphone asks for the microphone the first time, and waits for the answer.
+// It says what is wrong when Relay may not use it.
+func microphone() string {
+	switch C.relayVoiceMicrophone() {
+	case 0:
+		return ""
+	case 1:
+		return "Microphone access was denied. Allow Relay in System Settings -> Privacy & Security -> Microphone."
+	default:
+		return "Voice dictation requires running the Relay.app bundle with microphone and speech permissions."
+	}
+}
+
+func (darwinVoice) start(ask voiceAsk, emit func(voiceUpdate)) error {
 	setVoiceSink(emit)
-	loc := C.CString(locale)
+	loc := C.CString(ask.locale)
 	defer C.free(unsafe.Pointer(loc))
-	C.relayVoiceStart(C.int(token), loc)
+	C.relayVoiceStart(C.int(ask.token), loc)
 	return nil
 }
 

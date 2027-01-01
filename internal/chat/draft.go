@@ -11,7 +11,7 @@ import (
 const (
 	MaxDraftBytes   = 6 << 20
 	MaxDraftText    = 128 << 10
-	maxInputs       = 12
+	MaxInputs       = 12
 	MaxCommandBytes = 10 << 20
 )
 
@@ -23,6 +23,9 @@ type Draft struct {
 	Steer       bool         `json:"steer"`
 }
 
+// Attachment is one thing that goes with a message. A file inside the
+// workspace has its path from there, one that goes inside the message its
+// contents in Data, and a copy Relay keeps of any other file its full path.
 type Attachment struct {
 	Kind      string `json:"kind"`
 	Name      string `json:"name"`
@@ -36,7 +39,7 @@ func (d Draft) Validate() error {
 	if strings.TrimSpace(d.Text) == "" && len(d.Attachments) == 0 {
 		return errors.New("write a message or add an attachment first")
 	}
-	if len(d.Text) > MaxDraftText || len(d.Attachments) > maxInputs {
+	if len(d.Text) > MaxDraftText || len(d.Attachments) > MaxInputs {
 		return errors.New("this draft has too much text or too many attachments")
 	}
 	total := 0
@@ -48,6 +51,10 @@ func (d Draft) Validate() error {
 		case "mention":
 			if a.Path == "" || a.Data != "" || a.MediaType != "" {
 				return errors.New("choose a file or folder to mention")
+			}
+		case "copy":
+			if !filepath.IsAbs(a.Path) || filepath.Clean(a.Path) != a.Path || strings.ContainsAny(a.Path, "\r\n\x00") || a.Data != "" || a.MediaType != "" {
+				return errors.New("attach that file again")
 			}
 		case "skill", "agent":
 			if a.Path != "" || a.Data != "" || a.MediaType != "" {
@@ -103,6 +110,30 @@ func validMedia(kind, mediaType string) bool {
 		return mediaType == "application/pdf" || mediaType == "text/plain"
 	}
 	return false
+}
+
+// copyNote comes before the path of a file that Relay keeps a copy of.
+const copyNote = "Attached file: "
+
+// Copies tells the agent where the copies are of the files attached, one on
+// each line, for it to open with its own tools. It is empty without any.
+func (d Draft) Copies() string {
+	var lines []string
+	for _, a := range d.Attachments {
+		if a.Kind == "copy" {
+			lines = append(lines, copyNote+a.Path)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// CopyNamed reads one line of Copies back as the name of the file.
+func CopyNamed(line string) (string, bool) {
+	path, ok := strings.CutPrefix(line, copyNote)
+	if !ok || !filepath.IsAbs(path) {
+		return "", false
+	}
+	return filepath.Base(path), true
 }
 
 // Display describes the submitted draft without exposing attachment bytes or

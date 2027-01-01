@@ -74,7 +74,7 @@ export function providerName(s: State, id: string): string {
 function SessionRow({ s, session, child, now }: { s: State; session: Session; child: boolean; now: number }) {
   const state = stateOf(session);
   const on = s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id;
-  const branch = session.branch || s.repos[session.workspace]?.branch || "No branch";
+  const branch = session.copied ? "Private copy" : session.branch || s.repos[session.workspace]?.branch || "No branch";
   const pinned = session.pinnedMs > 0;
   const update = session.update ? `Update to ${session.update} ready` : "";
   const label = [session.title, providerName(s, session.provider), delegatedBy(s, session), states[state].name, pinned ? "Pinned" : "", update].filter(Boolean).join(" · ");

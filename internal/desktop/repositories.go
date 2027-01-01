@@ -34,6 +34,9 @@ type Repository struct {
 	// Pending are the files a session's own folder changed that main does not
 	// have yet. Two sessions with the same one here will have to be merged.
 	Pending []string `json:"pending"`
+	// Waiting are the files whose changes the project does not have, for a
+	// folder made from Relay's private copy of a project without Git.
+	Waiting []string `json:"waiting"`
 }
 
 // ChangedFile is one file that differs from the last commit.
@@ -56,7 +59,7 @@ type DiffLine struct {
 }
 
 func repository(state repo.State) Repository {
-	out := Repository{Repository: state.Repository, Branch: state.Branch, Files: make([]ChangedFile, 0, len(state.Files)), Pending: []string{}}
+	out := Repository{Repository: state.Repository, Branch: state.Branch, Files: make([]ChangedFile, 0, len(state.Files)), Pending: []string{}, Waiting: []string{}}
 	for _, file := range state.Files {
 		out.Files = append(out.Files, ChangedFile{Path: file.Path, Kind: file.Kind, Added: file.Added, Removed: file.Removed})
 	}
@@ -171,6 +174,14 @@ func (r *Repositories) SessionStatus(ctx context.Context, session string) (Repos
 		out.StartedMs = at.UnixMilli()
 	}
 	if tree, err := r.Backend.Store.SessionWorktree(ctx, session); err == nil {
+		if tree.Copy != "" && tree.Removed.IsZero() {
+			waiting, err := r.Backend.waiting(ctx, tree)
+			if err != nil {
+				return Repository{}, err
+			}
+			out.Waiting = append(out.Waiting, waiting...)
+			return out, nil
+		}
 		if out.Behind > 0 && tree.Branch == state.Branch {
 			out.PullAhead = r.pullAhead(ctx, reader, tree, state.Revision, out.Main)
 		}

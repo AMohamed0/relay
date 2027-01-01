@@ -28,6 +28,7 @@ func TestPreferencesKeepCredentialsAndConsentSeparate(t *testing.T) {
 	c := Config{
 		GitHubMode: "api", GitHubEnv: true, Provider: "openai", UseEnv: true,
 		SoundMode: DefaultSoundMode, SoundInput: DefaultSoundInput, SoundDone: DefaultSoundDone, SoundVol: DefaultSoundVol,
+		Dictation: DictationApple,
 	}
 	if err := p.Save(c); err != nil {
 		t.Fatal(err)

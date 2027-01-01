@@ -217,3 +217,15 @@ func TestAntigravityImageOnlyCaptionedAndOversizedDrafts(t *testing.T) {
 		t.Fatalf("expected upfront rejection when image input unsupported, got err=%v queue=%d", err, len(c2.queue))
 	}
 }
+
+func TestAntigravityIsToldWhereACopyIs(t *testing.T) {
+	c, told, typed := commandSession(t)
+	d := chat.Draft{Attachments: []chat.Attachment{{Kind: "copy", Name: "brief.docx", Path: "/support/attachments/s1/brief.docx"}}}
+	if err := c.SendDraft(d); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(typed.String(), `{"type":"text","text":"Attached file: /support/attachments/s1/brief.docx"}`) {
+		t.Errorf("sent %s", typed.String())
+	}
+	same(t, "shown", told.shown(), []string{"user: [brief.docx]"})
+}

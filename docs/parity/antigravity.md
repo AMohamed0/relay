@@ -55,7 +55,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-CMD-047 | `/memory [on, off, clear]` | Per-conversation memory toggle and clear. | None known over ACP. | missing | Seen only in binary strings; may be gated. |
 | AG-CMD-048 | `/remote-control [on, off]` | Exposes the session to web and mobile Remote Control. | `agy remote-control start, status, stop` (machine-wide daemon). | missing | |
 | AG-CMD-049 | `/credentials` (`/creds`) | Remote Agents secrets: list, delete. | None in `agy acp`. | impossible | Evidence: remote agents are not reachable from `agy acp` (no `--remote-agent`). |
-| AG-CMD-050 | `/voice` | Voice call or dictation: live, dictate, duplex, speed, volume. | Host speech-to-text into the box, or `audio` blocks. | partial | /voice toggles local dictation into the box; Gemini Live voice call has no ACP route. |
+| AG-CMD-050 | `/voice` | Voice call or dictation: live, dictate, duplex, speed, volume. | Host speech-to-text into the box, or `audio` blocks. | partial | /voice dictates into the box through Claude Code, or Apple; Gemini Live voice call has no ACP route. |
 | AG-CMD-051 | `/record` | Dictation into the prompt. | Host speech-to-text, or an `audio` block. | done | /record and the mic button dictate locally into the message box. |
 | AG-CMD-052 | `/codesearch` (`/cs`, `/search`) | Removed; prints a removal notice. | None. | partial | Relay answers "/codesearch is unavailable here" instead of agy's notice; Relay's `/search` finds sessions. |
 | AG-CMD-053 | `/changelog` | Release notes viewer. | `agy changelog`. | done | Runs in agy's own program, out of sight, and its screen is drawn as a panel. |
@@ -82,10 +82,10 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-005 | `@<type>:<role>` message to a sub-agent | First token `@research:Name ...`; suggests running sub-agents; confirms "Sent message to ...". | None advertised; agy may parse a leading `@name` in prompt text (unverified). | missing | |
 | AG-IN-006 | `!` bash mode | In an empty prompt `!` switches to shell mode; output shows in the conversation; Esc leaves. | No ACP method; the host runs the command and sends the output as text. | partial | Runs and shows the output; the output is not sent to agy, since its terminal does not document that it is. |
 | AG-IN-007 | `?` on empty prompt | Opens the Keyboard Shortcuts list. | Host-side. | done | |
-| AG-IN-008 | Paste or attach images | Ctrl+V, Alt+V, Cmd+V; PNG, JPEG, GIF, WebP, BMP, TIFF, SVG. | `image` block. | partial | PNG, JPEG, GIF and WebP only; BMP, TIFF and SVG are refused. |
+| AG-IN-008 | Paste or attach images | Ctrl+V, Alt+V, Cmd+V; PNG, JPEG, GIF, WebP, BMP, TIFF, SVG. | `image` block. | done | BMP, TIFF and HEIC are converted, and SVG goes as text. |
 | AG-IN-009 | Paste or attach video | MP4, MOV, WebM, AVI. | Embedded `resource` with a `video/*` blob. | done | Accepts mp4, webm, mov and mkv attachments and sends them as embedded ACP resource blocks. |
 | AG-IN-010 | Audio | Dictation gives text; audio files attach. | `audio` block. | done | |
-| AG-IN-011 | PDF and other files | Drag or attach any file. | `resource` with a blob, or `resource_link`. | partial | PDF and UTF-8 text only; other types refused; 12 items and 6 MB per message. |
+| AG-IN-011 | PDF and other files | Drag or attach any file. | `resource` with a blob, or `resource_link`. | done | Text and PDF go inside the message, and office documents as Markdown. Relay keeps a copy of any other file and names its path. Up to 12 items. |
 | AG-IN-012 | Screenshots | Paste from the clipboard. | `image` block from paste or drop. | done | |
 | AG-IN-013 | Queue while working | Default `queuedMessages: "queue"` holds a message until the turn ends; queued messages are visible. | Relay holds the message and sends it after `end_turn`. | partial | Queued messages are shown and can be taken back; not edited in place. |
 | AG-IN-014 | Send into the running turn (steer) | `queuedMessages: "send-immediately"` or Alt+M; agy reads it after its current step. | A second `session/prompt` during the turn; Relay's Steer button or Option+Return. | partial | No setting to make steering the default; key differs (see AG-KEY-012). |
@@ -95,10 +95,10 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-018 | External editor | Ctrl+G opens `$EDITOR` for the prompt. | Host-side. | missing | |
 | AG-IN-019 | Edit and resend an earlier prompt (rewind) | Esc Esc on an empty idle prompt opens a chat-only rewind picker; the chosen prompt goes back in the box. | `session/fork` at the `messageId` before the chosen prompt; put the text back in the box. | partial | Esc Esc and /rewind go on in a copy cut before the prompt and put it back in the box; refused where agy names no point (see AG-CMD-032). |
 | AG-IN-020 | Fork | `/fork [project_id]`. | `session/fork`. | partial | `/fork` copies the whole conversation into a new session with `session/fork`; not from a chosen message. |
-| AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | done | F5, `/voice`, `/record` and the mic button stream native macOS Speech Recognition into the message box. |
+| AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | done | F5, `/voice`, `/record` and the mic button dictate into the message box through Claude Code, or Apple when it can't listen or is chosen. |
 | AG-IN-022 | Voice live call | F6 start or mute, Shift+F6 mute, F7 end; duplex, speed, volume. | None. | impossible | Evidence: TUI-local Gemini Live feature with nothing in ACP. Stand-in: dictation. |
 | AG-IN-023 | Vim editor mode | `editorMode: "vim"`, `vimInsertFirst`; normal, insert, visual modes, motions, `:` search. | Host-side editor feature. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
-| AG-IN-024 | Undo, redo, yank in the prompt | Ctrl+_ undo, Ctrl+Shift+Z redo, Ctrl+Y yank, Ctrl+A and Ctrl+E line start and end. | Native text field. | partial | Cmd+Z and Ctrl+A/E work; Ctrl+_ and the kill ring do not. |
+| AG-IN-024 | Undo, redo, yank in the prompt | Ctrl+_ undo, Ctrl+Shift+Z redo, Ctrl+Y yank, Ctrl+A and Ctrl+E line start and end. | Relay's own history of the draft. | partial | Undo, redo and Ctrl+A/E work; the kill ring does not. |
 | AG-IN-025 | Quote selected text | App only (Cmd+L); not in the CLI. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-026 | `@rules:`, `@conversation:` mentions | App only; not in the CLI. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-027 | Run one prompt on another model | `/model <model> <prompt>`. | `set_model` around one prompt. | missing | |
@@ -127,7 +127,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-015 | Ctrl+R | Opens the Artifact Review panel. | Host, from artifact tool calls. | missing | |
 | AG-KEY-016 | Ctrl+G | Opens the prompt in `$EDITOR`; in a command approval, edits the command full screen before approving. | Host for the prompt. | missing | Editing a command before approval is impossible: the permission reply carries only an optionId. |
 | AG-KEY-017 | Ctrl+V, Alt+V, Cmd+V | Pastes text, image or video. | `image` and `resource` blocks. | partial | Cmd+V only; no video; images limited to PNG, JPEG, GIF, WebP. |
-| AG-KEY-018 | Ctrl+_ or Ctrl+Shift+- | Undo. | Host. | partial | Native Cmd+Z only. |
+| AG-KEY-018 | Ctrl+_ or Ctrl+Shift+- | Undo. | Host. | done | Also Cmd+Z and Ctrl+Z. |
 | AG-KEY-019 | Ctrl+Shift+Z | Redo. | Host. | partial | Native Cmd+Shift+Z only. |
 | AG-KEY-020 | Ctrl+Y | Yanks from the kill ring. | Host. | partial | Depends on the text field's own Ctrl+K and Ctrl+Y. |
 | AG-KEY-021 | Ctrl+A, Ctrl+E | Line start and end. | Native macOS editing. | done | |
@@ -138,7 +138,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-026 | Ctrl+K | Approves the waiting sub-agent request. | Reply `allow` to that request. | missing | |
 | AG-KEY-027 | Alt+S | Opens the live swarm board. | Host. | missing | |
 | AG-KEY-028 | Alt+X | Dismisses a finished swarm status row. | Host. | missing | |
-| AG-KEY-029 | F5 | Starts dictation. | Host. | done | F5 starts or stops native macOS voice dictation into the message box. |
+| AG-KEY-029 | F5 | Starts dictation. | Host. | done | F5 starts or stops voice dictation into the message box. |
 | AG-KEY-030 | F6 | Starts or mutes a live voice call. | None. | impossible | Evidence: Gemini Live is TUI-local with nothing in ACP. |
 | AG-KEY-031 | Shift+F6 | Mutes the live voice call. | None. | impossible | Evidence: Gemini Live is TUI-local with nothing in ACP. |
 | AG-KEY-032 | F7 | Ends the live voice call. | None. | impossible | Evidence: Gemini Live is TUI-local with nothing in ACP. |

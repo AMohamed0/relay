@@ -99,7 +99,8 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/providers/antigravity/usage.go":   1, // agy usage --json
 		"internal/providers/codex/usage.go":         1, // codex app-server, for its limits
 		"internal/repo/repo.go":                     1, // git, to look
-		"internal/screen/term.go":                   1, // a provider's own program in a terminal nobody sees, for a command the person picked that only it has
+		"internal/document/older.go":                1, // macOS's textutil, which turns an old document the person attached into text and loads nothing it links to
+		"internal/screen/term.go":                   1, // a provider's own program in a terminal nobody sees, for a command the person picked that only it has, or to dictate
 		"internal/session/environment.go":           1, // the login shell, for its PATH
 		"internal/session/version.go":               1, // a provider's program with --version, which only prints it
 		"internal/task/task.go":                     1, // git, to make a worktree
@@ -134,25 +135,12 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	}
 }
 
-// Relay runs Git to look, and to make a worktree and branch for a session
-// that writes. It never merges or pushes. It removes only a worktree it made:
-// with "worktree remove" and no --force once the work is in a merged pull
-// request, or with --force when the person asked to discard it; and the
-// branch only with "branch -d", which Git refuses while it holds unmerged
-// commits. A fork's folder is a copy of its source's: "stash create" only
-// writes an object of the source's changes, and "stash apply" puts them in
-// the new folder. A session's own folder starts from the latest main, so
-// "fetch" brings in main and missing linked PR commits, and moves
-// neither the checkout nor its branches. "rev-list" only counts and dates
-// commits: how far a session's folder is behind main, and how old the main
-// it started from is. The two places that run Git are
-// read for the commands they give it.
-func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
-	allowed := []string{"branch", "diff", "fetch", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-list", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
-	_, files := source(t)
+// gitCommands checks the commands given to Git through the named function of
+// each file.
+func gitCommands(t *testing.T, files map[string]*ast.File, allowed []string, where map[string]string) {
+	t.Helper()
 	var used []string
-	// calls maps each file that runs Git to the function it runs it through.
-	for name, function := range map[string]string{"internal/repo/repo.go": "run", "internal/task/task.go": "git"} {
+	for name, function := range where {
 		file, ok := files[name]
 		if !ok {
 			t.Fatalf("%s is gone. Say here where Git is run now", name)
@@ -176,7 +164,7 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 			// "worktree" or "remote" the word after it.
 			for i, arg := range call.Args {
 				word, ok := text(arg)
-				if !ok {
+				if !ok || word == "" {
 					continue
 				}
 				if (word == "worktree" || word == "remote") && i+1 < len(call.Args) {
@@ -194,6 +182,47 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 	used = slices.Compact(used)
 	if !slices.Equal(used, allowed) {
 		t.Errorf("Relay gives Git the commands %q, and the ones it may give are %q", used, allowed)
+	}
+}
+
+// Relay runs Git to look, and to make a worktree and branch for a session
+// that writes. It never merges or pushes. It removes only a worktree it made:
+// with "worktree remove" and no --force once the work is in a merged pull
+// request, or with --force when the person asked to discard it; and the
+// branch only with "branch -d", which Git refuses while it holds unmerged
+// commits. A fork's folder is a copy of its source's: "stash create" only
+// writes an object of the source's changes, and "stash apply" puts them in
+// the new folder. A session's own folder starts from the latest main, so
+// "fetch" brings in main and missing linked PR commits, and moves
+// neither the checkout nor its branches. "rev-list" only counts and dates
+// commits: how far a session's folder is behind main, and how old the main
+// it started from is.
+// A project without a Git commit is compared in from a private copy, which is
+// a repository of Relay's own under its support folder. Only copy.go writes
+// to that one, with --git-dir naming it: the project gets no repository, its
+// files are only read into the copy, and a branch goes with "branch -D" once
+// the person let its folder go.
+// The places that run Git are read for the commands they give it.
+func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
+	checkouts := []string{"branch", "diff", "fetch", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-list", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
+	copies := []string{"branch", "checkout-index", "commit-tree", "config", "diff-tree", "init", "ls-files", "ls-tree", "update-index", "update-ref", "worktree list", "write-tree"}
+	_, files := source(t)
+	gitCommands(t, files, checkouts, map[string]string{"internal/repo/repo.go": "run", "internal/task/task.go": "git"})
+	gitCommands(t, files, copies, map[string]string{"internal/task/copy.go": "git"})
+	// Git is started in one place, which only those functions reach.
+	fed := map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok {
+				if fun, ok := call.Fun.(*ast.Ident); ok && fun.Name == "gitFed" {
+					fed[name]++
+				}
+			}
+			return true
+		})
+	}
+	if !maps.Equal(fed, map[string]int{"internal/task/task.go": 1, "internal/task/copy.go": 1}) {
+		t.Errorf("gitFed is called in %v, and only git in task.go and copy.go may", fed)
 	}
 	// Nowhere else looks Git up to run it.
 	lookups := map[string]bool{}
@@ -728,6 +757,55 @@ func TestAHiddenProgramIsGivenAKeyOnlyByAClick(t *testing.T) {
 		}
 		if strings.Contains(string(data), "Chats.Press(") && filepath.Base(path) != "Panel.tsx" {
 			t.Errorf("%s clicks in a command screen. Only the panel that draws it may", filepath.Base(path))
+		}
+	}
+}
+
+// Claude Code is started hidden to dictate as well. It listens only while the
+// person has dictation on, which the window alone starts. The one key it is
+// given is Space, so what it heard can never be sent from there.
+func TestDictationPressesNothingButSpaceAndOnlyTheWindowStartsIt(t *testing.T) {
+	_, files := source(t)
+	pressed, listened := map[string]int{}, map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				sel, ok := n.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if from, ok := sel.X.(*ast.Ident); ok && from.Name == "term" && sel.Sel.Name == "Press" {
+					pressed[name]++
+					if key, ok := n.Args[0].(*ast.BasicLit); !ok || key.Value != `" "` {
+						t.Errorf("%s gives a hidden program a key that is not Space", name)
+					}
+				}
+			case *ast.CompositeLit:
+				if sel, ok := n.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Dictation" {
+					listened[name]++
+				}
+			}
+			return true
+		})
+	}
+	if want := map[string]int{"internal/providers/claude/dictate.go": 1}; !maps.Equal(pressed, want) {
+		t.Errorf("keys are given to a hidden program in %v, and %v are listed", pressed, want)
+	}
+	if want := map[string]int{"internal/desktop/voice_claude.go": 1}; !maps.Equal(listened, want) {
+		t.Errorf("Claude Code is had to listen in %v, and %v are listed", listened, want)
+	}
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Voice.Start(") && filepath.Base(path) != "Voice.tsx" {
+			t.Errorf("%s starts dictation. Only the message box's own may", filepath.Base(path))
 		}
 	}
 }

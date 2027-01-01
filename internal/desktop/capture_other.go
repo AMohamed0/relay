@@ -5,20 +5,22 @@ package desktop
 import (
 	"context"
 	"errors"
+
+	"github.com/AMohamed0/relay/internal/chat"
 )
 
 func canCaptureScreen() bool {
 	return false
 }
 
-func captureScreenRegion(_ context.Context) (CaptureResult, error) {
+func captureScreenRegion(context.Context, func(path string) (chat.Attachment, error)) (CaptureResult, error) {
 	return CaptureResult{}, errors.New("Screenshot capture is available on macOS only.")
 }
 
-func readClipboardImage(_ context.Context) (CaptureResult, error) {
-	return CaptureResult{Canceled: true}, nil
-}
+func clipboardFiles() (paths []string, cleanup string, err error) { return nil, "", nil }
 
-func convertImageToPNG(_ []byte) ([]byte, bool) {
-	return nil, false
-}
+func pictureSide(string) int { return 0 }
+
+func shrinkPicture(string, int, int, bool) (raw []byte, png bool) { return nil, false }
+
+func cloneFile(string, string) bool { return false }

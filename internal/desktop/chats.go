@@ -395,7 +395,7 @@ func (c *Chats) Unqueue(ctx context.Context, view, id string) (*chat.Draft, erro
 	// box names it from the workspace's folder, as it was picked.
 	for i := range reply.Draft.Attachments {
 		file := &reply.Draft.Attachments[i]
-		if !filepath.IsAbs(file.Path) {
+		if file.Kind == "copy" || !filepath.IsAbs(file.Path) {
 			continue
 		}
 		base, err := c.Backend.composerRoot(ctx, "", one.session)
@@ -474,6 +474,16 @@ func (c *Chats) SendDraft(ctx context.Context, view string, draft chat.Draft) er
 	if err := c.resolveAttachments(ctx, one.session, &draft); err != nil {
 		return err
 	}
+	var made []string
+	if len(draft.Attachments) > 0 {
+		session, err := c.Backend.Store.Session(ctx, one.session)
+		if err != nil {
+			return err
+		}
+		if made, err = c.Backend.keep(one.session, session.Provider, draft.Attachments); err != nil {
+			return errors.Join(err, removeAll(made))
+		}
+	}
 	_, err = one.ask(ctx, chat.Command{Op: chat.OpDraft, Draft: &draft})
 	switch {
 	case errors.Is(err, errClosed):
@@ -481,7 +491,8 @@ func (c *Chats) SendDraft(ctx context.Context, view string, draft chat.Draft) er
 	case errors.Is(err, errUnanswered):
 		return errors.New("Relay could not confirm delivery. Check the conversation before sending again.")
 	case err != nil:
-		return err
+		// It was turned down, so the copies made for it are not needed.
+		return errors.Join(err, removeAll(made))
 	}
 	c.Backend.remember(ctx, one.session, draft.Text)
 	c.touch(ctx, one.session)

@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 	"github.com/AMohamed0/relay/internal/storage"
 	"github.com/AMohamed0/relay/internal/terminal"
 )
@@ -74,13 +77,15 @@ func TestTwoModelsGetOneTaskAndTheOneKeptCarriesOn(t *testing.T) {
 	}
 	defer client.Close()
 	for i, one := range []Session{first, second} {
-		if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.TurnEnded, Provider: one.Provider, Session: "conv-" + one.ID, Digest: "d", Result: "Done."}, time.Now()); err != nil {
+		if _, err := b.backend.Store.Record(ctx, one.ID, events.Event{Kind: events.TurnEnded, Provider: one.Provider, Session: "conv-" + one.ID, Digest: "d", Result: []string{"I added Number.", "I added ParseNumber."}[i]}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		// Not yet: the review waits for both.
-		b.backend.compared(ctx, one.ID)
-		if got, _ := b.sessions.Comparisons(ctx); i == 0 && got[0].Reviewer != "" {
-			t.Fatal("the review started before both had finished")
+		// Not yet: a review waits for both.
+		if got, _ := b.sessions.Comparisons(ctx); i == 0 && got[0].Ready {
+			t.Fatal("a review was offered before both had finished")
+		}
+		if err := b.sessions.StartReview(ctx, c.ID, "codex", "gpt-6.3-astra"); i == 0 && err == nil {
+			t.Fatal("a review started before both had finished")
 		}
 		if _, err := client.Kill(ctx, one.Terminal); err != nil {
 			t.Fatal(err)
@@ -91,18 +96,58 @@ func TestTwoModelsGetOneTaskAndTheOneKeptCarriesOn(t *testing.T) {
 	})
 	b.backend.compared(ctx, first.ID)
 	open, err := b.sessions.Comparisons(ctx)
-	if err != nil || len(open) != 1 || open[0].Reviewer == "" {
-		t.Fatalf("after both finished the comparison reads %+v, %v; want a reviewer", open, err)
+	if err != nil || len(open) != 1 || !open[0].Ready || open[0].Reviewer != "" || open[0].Note != "" {
+		t.Fatalf("after both finished the comparison reads %+v, %v; want it to ask for a reviewer and start none", open, err)
 	}
+	// Neither Haiku nor Sol reviews: the first other model on the Review list is suggested.
+	if len(open[0].Reviewers) == 0 || open[0].Reviewers[0].Provider != "codex" || open[0].Reviewers[0].Model != "gpt-6.3-astra" {
+		t.Fatalf("the reviewers offered are %+v, want Codex's Astra first", open[0].Reviewers)
+	}
+	if err := b.sessions.StartReview(ctx, c.ID, "codex", "gpt-6.2-sol"); err == nil {
+		t.Fatal("a model that wrote one of the two was let to review them")
+	}
+	// Skipping is no more than that: a review can still be had.
+	if err := b.sessions.SkipReview(ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if open, _ = b.sessions.Comparisons(ctx); !open[0].Skipped || open[0].Reviewer != "" {
+		t.Errorf("after skipping, the comparison reads %+v", open[0])
+	}
+	if err := b.sessions.StartReview(ctx, c.ID, "codex", "gpt-6.3-astra"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.sessions.StartReview(ctx, c.ID, "codex", "gpt-6.3-astra"); err == nil {
+		t.Error("a second review was started")
+	}
+	open, err = b.sessions.Comparisons(ctx)
+	if err != nil || len(open) != 1 || open[0].Reviewer == "" || open[0].Skipped {
+		t.Fatalf("once asked for, the comparison reads %+v, %v; want a reviewer", open, err)
+	}
+	// A reviewer ended before it answered makes room for another.
+	if _, err := b.sessions.End(ctx, open[0].Reviewer); err != nil {
+		t.Fatal(err)
+	}
+	if open, _ = b.sessions.Comparisons(ctx); open[0].Reviewer != "" || !open[0].Ready {
+		t.Fatalf("without its reviewer the comparison reads %+v, want it to ask again", open[0])
+	}
+	if err := b.sessions.SkipReview(ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if open, _ = b.sessions.Comparisons(ctx); !open[0].Skipped {
+		t.Error("another review could not be skipped")
+	}
+	if err := b.sessions.StartReview(ctx, c.ID, "codex", "gpt-6.3-astra"); err != nil {
+		t.Fatal(err)
+	}
+	open, _ = b.sessions.Comparisons(ctx)
 	reviewer, err := b.backend.Store.Session(ctx, open[0].Reviewer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Neither Haiku nor Sol reviews: the first other model on the Review list does, reading only.
 	if reviewer.Provider != "codex" || reviewer.Model != "gpt-6.3-astra" || reviewer.Mode != "read-only" {
 		t.Errorf("the reviewer runs %s %s in %s, want Codex's Astra reading only", reviewer.Provider, reviewer.Model, reviewer.Mode)
 	}
-	for _, want := range []string{"Parse numbers", "Change A", "+func Number() {}", "Change B", "+func ParseNumber() {}", "Pick: A"} {
+	for _, want := range []string{"Parse numbers", "<message-A>\nI added Number.\n", "changes of side A", "+func Number() {}", "<message-B>\nI added ParseNumber.\n", "changes of side B", "+func ParseNumber() {}", "where they differ", "Pick: A"} {
 		if !strings.Contains(reviewer.Prompt, want) {
 			t.Errorf("the review brief lacks %q:\n%s", want, reviewer.Prompt)
 		}
@@ -144,34 +189,127 @@ func TestTwoModelsGetOneTaskAndTheOneKeptCarriesOn(t *testing.T) {
 	}
 }
 
-func TestAComparisonOfTheOnlyReviewersHasNoReview(t *testing.T) {
+func TestAComparisonOfTheSuggestedReviewersLeavesThePickToThePerson(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	b, _, _ := delegating(t, ctx)
-	home := b.workspace.Path
-	gitIn(t, home, "init", "-q", "-b", "main")
-	writeIn(t, home, "parser.go", "package parser\n")
-	gitIn(t, home, "add", ".")
-	gitIn(t, home, "commit", "-q", "-m", "start")
-	// Claude Code's default could be any Claude model, and Astra is the other reviewer.
+	if err := b.backend.Store.SetModels(ctx, models.List{Provider: "codex", Version: "1", Default: "gpt-6.3-astra", Read: time.Now(),
+		Models: []models.Model{{ID: "gpt-6.3-astra", Label: "GPT-6.3 Astra"}, {ID: "gpt-6.2-sol", Label: "GPT-6.2 Sol"}, {ID: "gpt-5", Label: "GPT-5", Older: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	// Claude Code's default could be any Claude model, and Astra is the other suggested one.
 	made, err := b.sessions.Compare(ctx, CompareRequest{
 		StartRequest: StartRequest{Workspace: b.workspace.ID, Provider: "claude", Mode: "manual", Title: "Parse numbers", Prompt: "Parse numbers"},
-		Other:        CompareSide{Provider: "codex", Model: "gpt-6.3-astra", Mode: "workspace-write"},
+		Other:        CompareSide{Provider: "codex", Mode: "workspace-write"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := made.Comparison
-	b.backend.startComparisonReview(ctx, mustComparison(t, ctx, b.backend.Store, c.ID))
-	open, _ := b.sessions.Comparisons(ctx)
-	if len(open) != 1 || open[0].Reviewer != "" || !strings.Contains(open[0].Note, "Pick the one to keep yourself") {
-		t.Fatalf("the comparison reads %+v; want no reviewer and a note saying why", open)
+	all, why := b.backend.reviewers(ctx, mustComparison(t, ctx, b.backend.Store, made.Comparison.ID))
+	if why == "" || len(all) != 1 || all[0].Name != "GPT-6.2 Sol" {
+		t.Errorf("the reviewers offered are %+v (%q); want Sol alone, and why none is suggested", all, why)
 	}
-	for _, id := range []string{c.First, c.Second} {
+	for _, id := range []string{made.First.ID, made.Second.ID} {
 		if _, err := b.sessions.End(ctx, id); err != nil {
 			t.Fatal(err)
 		}
 		gone(t, ctx, id, b.backend.Socket)
+	}
+}
+
+// A folder that is no Git repository is compared in from private copies, and
+// gets the change that is kept.
+func TestAProjectWithoutGitIsComparedFromACopy(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	b, _, _ := delegating(t, ctx)
+	home := b.workspace.Path
+	writeIn(t, home, "notes.md", "one\n")
+	writeIn(t, home, "mine.md", "mine\n")
+	writeIn(t, home, ".env", "KEY=1\n")
+	made, err := b.sessions.Compare(ctx, CompareRequest{
+		StartRequest: StartRequest{Workspace: b.workspace.ID, Provider: "claude", Model: "haiku", Mode: "manual", Title: "Tidy the notes", Prompt: "Tidy the notes"},
+		Other:        CompareSide{Provider: "codex", Model: "gpt-6.2-sol", Mode: "workspace-write"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := made.First, made.Second
+	if !first.Copied || !second.Copied || first.Worktree == second.Worktree || first.Worktree == home {
+		t.Fatalf("the two work in %+v and %+v, want a copy each", first.Worktree, second.Worktree)
+	}
+	read := func(dir, name string) string {
+		text, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			return err.Error()
+		}
+		return string(text)
+	}
+	if read(first.Worktree, ".env") != "KEY=1\n" || read(second.Worktree, "notes.md") != "one\n" {
+		t.Error("the copies lack files of the project")
+	}
+	writeIn(t, first.Worktree, "notes.md", "one, tidied\n")
+	writeIn(t, second.Worktree, "notes.md", "first\n")
+	writeIn(t, second.Worktree, "index.md", "index\n")
+	if read(home, "notes.md") != "one\n" {
+		t.Fatal("the project changed before anything was kept")
+	}
+	brief, err := b.backend.reviewBrief(ctx, mustComparison(t, ctx, b.backend.Store, made.Comparison.ID))
+	if err != nil || !strings.Contains(brief, "+one, tidied") || !strings.Contains(brief, "+first") || !strings.Contains(brief, "+index") {
+		t.Errorf("the review brief lacks a side's change (%v):\n%s", err, brief)
+	}
+	if err := b.sessions.PutChanges(ctx, second.ID); err == nil {
+		t.Error("a side was put into the project without being kept")
+	}
+
+	// An edit of the person's in the same file keeps everything as it is.
+	writeIn(t, home, "notes.md", "my own\n")
+	if err := b.sessions.Keep(ctx, made.Comparison.ID, second.ID); err == nil || !strings.Contains(err.Error(), "notes.md") {
+		t.Fatalf("keeping over an edit says %v, want it refused for notes.md", err)
+	}
+	if open, _ := b.sessions.Comparisons(ctx); len(open) != 1 || read(home, "notes.md") != "my own\n" || read(home, "index.md") == "index\n" {
+		t.Error("a refused keep settled the comparison or changed the project")
+	}
+	writeIn(t, home, "notes.md", "one\n")
+	writeIn(t, home, "mine.md", "still mine\n")
+	if err := b.sessions.Keep(ctx, made.Comparison.ID, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	if read(home, "notes.md") != "first\n" || read(home, "index.md") != "index\n" || read(home, "mine.md") != "still mine\n" {
+		t.Errorf("the project reads %q, %q and %q", read(home, "notes.md"), read(home, "index.md"), read(home, "mine.md"))
+	}
+	if _, err := os.Stat(filepath.Join(home, ".git")); !os.IsNotExist(err) {
+		t.Errorf("the project became a repository: %v", err)
+	}
+	if _, err := os.Stat(first.Worktree); !os.IsNotExist(err) {
+		t.Errorf("the copy that was not kept is still there: %v", err)
+	}
+
+	// What the kept session does next waits for the person, also in its fork.
+	repos := &Repositories{Backend: b.backend}
+	writeIn(t, second.Worktree, "later.md", "later\n")
+	state, err := repos.SessionStatus(ctx, second.ID)
+	if err != nil || !slices.Equal(state.Waiting, []string{"later.md"}) {
+		t.Errorf("%q waits (%v), want later.md", state.Waiting, err)
+	}
+	if err := b.sessions.RemoveFolder(ctx, second.ID, false); err == nil {
+		t.Error("a folder whose program runs was removed")
+	}
+	if err := b.sessions.PutChanges(ctx, second.ID); err != nil || read(home, "later.md") != "later\n" {
+		t.Errorf("putting the later change in says %v", err)
+	}
+	if state, err := repos.SessionStatus(ctx, second.ID); err != nil || len(state.Waiting) != 0 {
+		t.Errorf("%q still waits (%v)", state.Waiting, err)
+	}
+	if _, err := b.sessions.End(ctx, second.ID); err != nil {
+		t.Fatal(err)
+	}
+	gone(t, ctx, second.ID, b.backend.Socket)
+	if err := b.sessions.RemoveFolder(ctx, second.ID, false); err != nil {
+		t.Errorf("a folder with nothing left to put in stays: %v", err)
+	}
+	if left, err := os.ReadDir(filepath.Join(b.backend.Launcher.Support, "copies")); err != nil || len(left) != 0 {
+		t.Errorf("the private copy is still there: %v, %v", left, err)
 	}
 }
 

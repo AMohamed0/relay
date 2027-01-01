@@ -158,6 +158,7 @@ Fixed lists of model families by kind of work. Each family takes the newest vers
 | `internal/chat` | The conversation as the window draws it, and the host that runs a provider without its screen |
 | `internal/screen`, `internal/backstage` | A provider's own program in a terminal held in memory, its screen as a page the window can draw, and the life of one command in it |
 | `internal/providers` | Claude Code, Codex and Antigravity: how each is run without its screen, and its usage adapter |
+| `internal/document` | Word, Excel, PowerPoint and older documents as Markdown, for attaching |
 | `internal/storage` | Local SQLite store and migrations |
 | `internal/workspace`, `internal/repo` | Workspace folders and read-only Git status/diff reader |
 | `internal/task`, `internal/handoff` | Delegation, worktrees, checkpoints and handoffs |

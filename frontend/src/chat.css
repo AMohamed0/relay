@@ -29,42 +29,42 @@
 .chat .bubble{position:relative;max-width:82%;padding:8px 13px;border-radius:13px 13px 4px 13px;background:var(--soft);border:1px solid var(--card-line);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere}
 
 /* The provider's text, from its Markdown. */
-.chat .md{overflow-wrap:break-word}
-.chat .md>*{margin:0}
-.chat .md>*+*{margin-top:10px}
-.chat .md :is(h1,h2,h3,h4,h5,h6){font:650 16px/1.35 var(--sans);letter-spacing:-.01em;color:var(--text)}
-.chat .md h1{font-size:19px}.chat .md h2{font-size:17.5px}
-.chat .md>*+:is(h1,h2,h3,h4,h5,h6){margin-top:18px}
-.chat .md :is(ul,ol){padding-left:22px}
-.chat .md li+li,.chat .md li>:is(ul,ol){margin-top:3px}
-.chat .md li>p{margin:0}.chat .md li>p+p{margin-top:6px}
-.chat .md li::marker{color:var(--dim)}
-.chat .md .contains-task-list{list-style:none;padding-left:2px}
-.chat .md .task-list-item input{margin:0 8px 0 0;vertical-align:-1px;accent-color:var(--focus)}
+:is(.chat,.verdict) .md{overflow-wrap:break-word}
+:is(.chat,.verdict) .md>*{margin:0}
+:is(.chat,.verdict) .md>*+*{margin-top:10px}
+:is(.chat,.verdict) .md :is(h1,h2,h3,h4,h5,h6){font:650 16px/1.35 var(--sans);letter-spacing:-.01em;color:var(--text)}
+:is(.chat,.verdict) .md h1{font-size:19px}:is(.chat,.verdict) .md h2{font-size:17.5px}
+:is(.chat,.verdict) .md>*+:is(h1,h2,h3,h4,h5,h6){margin-top:18px}
+:is(.chat,.verdict) .md :is(ul,ol){padding-left:22px}
+:is(.chat,.verdict) .md li+li,:is(.chat,.verdict) .md li>:is(ul,ol){margin-top:3px}
+:is(.chat,.verdict) .md li>p{margin:0}:is(.chat,.verdict) .md li>p+p{margin-top:6px}
+:is(.chat,.verdict) .md li::marker{color:var(--dim)}
+:is(.chat,.verdict) .md .contains-task-list{list-style:none;padding-left:2px}
+:is(.chat,.verdict) .md .task-list-item input{margin:0 8px 0 0;vertical-align:-1px;accent-color:var(--focus)}
 /* Bold stands out by its weight. At full brightness on a dark ground it would glare. */
-.chat .md strong{font-weight:600;color:color-mix(in srgb,var(--text) 50%,var(--fg))}
-.chat .md a{color:var(--blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--blue) 45%,transparent);text-underline-offset:3px;border-radius:3px;cursor:pointer}
-.chat .md a:hover{text-decoration-color:currentColor}
-.chat .md .unopened{color:var(--red);font-size:12.5px}
-.chat .md code{display:inline;margin:0;padding:1px 5px;border:0;border-radius:5px;background:var(--soft);font:13.5px var(--code);color:var(--text)}
-.chat .md pre{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--side);overflow-x:auto;font:13px/1.6 var(--code);color:var(--text);tab-size:4}
-.chat .md .codebox{position:relative}
-.chat .md .codebox pre{margin:0;padding-right:44px}
-.chat .md li .codebox{margin:8px 0}
-.chat .md .copy{position:absolute;top:6px;right:6px;background:var(--side)}
-.chat .md .copy .icon{width:14px;height:14px}
-.chat .md .copy:enabled:hover{background:var(--soft);color:var(--text)}
-.chat .md .copy.done{color:var(--green)}
-.chat .md .copy.failed{color:var(--red)}
-.chat .md pre code{padding:0;border-radius:0;background:none;font:inherit}
-.chat .md blockquote{padding-left:12px;border-left:2px solid var(--line2);color:var(--muted)}
-.chat .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
-.chat .md .wide{overflow-x:auto}
-.chat .md table{border-collapse:collapse;font-size:13px}
-.chat .md :is(th,td){padding:6px 14px 6px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-.chat .md th{font-weight:600;color:var(--text);white-space:nowrap}
-.chat .md :is(pre,.wide)::-webkit-scrollbar{height:9px}
-.chat .md :is(pre,.wide)::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
+:is(.chat,.verdict) .md strong{font-weight:600;color:color-mix(in srgb,var(--text) 50%,var(--fg))}
+:is(.chat,.verdict) .md a{color:var(--blue);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--blue) 45%,transparent);text-underline-offset:3px;border-radius:3px;cursor:pointer}
+:is(.chat,.verdict) .md a:hover{text-decoration-color:currentColor}
+:is(.chat,.verdict) .md .unopened{color:var(--red);font-size:12.5px}
+:is(.chat,.verdict) .md code{display:inline;margin:0;padding:1px 5px;border:0;border-radius:5px;background:var(--soft);font:13.5px var(--code);color:var(--text)}
+:is(.chat,.verdict) .md pre{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--side);overflow-x:auto;font:13px/1.6 var(--code);color:var(--text);tab-size:4}
+:is(.chat,.verdict) .md .codebox{position:relative}
+:is(.chat,.verdict) .md .codebox pre{margin:0;padding-right:44px}
+:is(.chat,.verdict) .md li .codebox{margin:8px 0}
+:is(.chat,.verdict) .md .copy{position:absolute;top:6px;right:6px;background:var(--side)}
+:is(.chat,.verdict) .md .copy .icon{width:14px;height:14px}
+:is(.chat,.verdict) .md .copy:enabled:hover{background:var(--soft);color:var(--text)}
+:is(.chat,.verdict) .md .copy.done{color:var(--green)}
+:is(.chat,.verdict) .md .copy.failed{color:var(--red)}
+:is(.chat,.verdict) .md pre code{padding:0;border-radius:0;background:none;font:inherit}
+:is(.chat,.verdict) .md blockquote{padding-left:12px;border-left:2px solid var(--line2);color:var(--muted)}
+:is(.chat,.verdict) .md hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+:is(.chat,.verdict) .md .wide{overflow-x:auto}
+:is(.chat,.verdict) .md table{border-collapse:collapse;font-size:13px}
+:is(.chat,.verdict) .md :is(th,td){padding:6px 14px 6px 0;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+:is(.chat,.verdict) .md th{font-weight:600;color:var(--text);white-space:nowrap}
+:is(.chat,.verdict) .md :is(pre,.wide)::-webkit-scrollbar{height:9px}
+:is(.chat,.verdict) .md :is(pre,.wide)::-webkit-scrollbar-thumb{background:var(--line2);border-radius:9px;border:2px solid transparent;background-clip:padding-box}
 
 /* A line that opens: the provider's thinking, and an ask that was answered. */
 .chat .fold{display:inline-flex;align-items:center;justify-content:flex-start;gap:6px;max-width:100%;min-height:26px;margin-left:-7px;padding:2px 7px;border-radius:7px;font-size:13px;font-weight:400;color:var(--dim);white-space:nowrap}

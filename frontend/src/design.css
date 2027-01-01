@@ -314,6 +314,10 @@ table.rows .amber{color:var(--orange)}table.rows .red{color:var(--red)}
 .ownfolder input{margin:3px 0 0}
 .ownfolder small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .modal .ownfolder{margin:12px 0 4px}
+.start .underway{margin:0 0 14px;display:flex;align-items:center;gap:8px;color:var(--fg);font-variant-numeric:tabular-nums}
+.start .underway::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:underway 1.2s ease-in-out infinite alternate}
+@keyframes underway{to{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.start .underway::before{animation:none}}
 .seg .agent{width:14px;height:14px}
 
 /* Dialogs */
@@ -401,7 +405,7 @@ dialog::backdrop{background:#07080ea6}
 }
 @media(max-width:800px){
  .inspect{position:absolute;right:0;top:0;bottom:0;width:min(300px,90%);background:var(--base);box-shadow:-4px 0 12px #0002;z-index:6}
- .pane+.pane{border-top:1px solid var(--line);border-left:none}.panes{flex-direction:column}
+ .pane+.pane{border-top:1px solid var(--line);border-left:none}.panes{flex-direction:column}.panes>.pane{min-height:0}
  .composer .between>span:nth-of-type(2):not(.gap):not(.attach),.toolbar .separator{display:none}
  table.rows th:nth-child(5),table.rows td:nth-child(5){display:none}
 }

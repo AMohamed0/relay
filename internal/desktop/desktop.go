@@ -40,8 +40,10 @@ const (
 	VoiceUpdated = "relay:voice-updated"
 	// FocusSession asks the window to select the session a notification was for.
 	FocusSession = "relay:focus-session"
-	// FilesDropped delivers files or images dropped onto the macOS window,
-	// including macOS floating screenshot thumbnail file promises.
+	// FilesDragged says where files are held over the window, and
+	// FilesDropped where they were let go, the floating thumbnail of a
+	// screenshot among them.
+	FilesDragged = "relay:files-dragged"
 	FilesDropped = "relay:files-dropped"
 	// ProvidersChanged carries every provider whenever a tool said anew
 	// which models it offers.
@@ -52,6 +54,9 @@ const (
 	// ComparisonsChanged carries every comparison the person has not
 	// settled, whenever one starts, is reviewed or is settled.
 	ComparisonsChanged = "relay:comparisons-changed"
+	// CompareProgress says in words what a comparison that is being started
+	// waits for, since copying a large project takes a while.
+	CompareProgress = "relay:compare-progress"
 )
 
 func init() {
@@ -62,10 +67,12 @@ func init() {
 	application.RegisterEvent[[]Allowance](UsageChanged)
 	application.RegisterEvent[VoiceEvent](VoiceUpdated)
 	application.RegisterEvent[string](FocusSession)
+	application.RegisterEvent[DraggedFiles](FilesDragged)
 	application.RegisterEvent[DroppedFiles](FilesDropped)
 	application.RegisterEvent[PullUpdate](PullChanged)
 	application.RegisterEvent[[]Provider](ProvidersChanged)
 	application.RegisterEvent[[]Comparison](ComparisonsChanged)
+	application.RegisterEvent[string](CompareProgress)
 }
 
 // Backend is what the services share.
@@ -94,8 +101,11 @@ type Backend struct {
 	ShowWallpaper func(wallpaper.View) error
 	// Capture overrides interactive screenshot capture in tests.
 	Capture func(ctx context.Context) (CaptureResult, error)
-	// Clipboard overrides native clipboard image reading in tests.
-	Clipboard func(ctx context.Context) (CaptureResult, error)
+	// ChooseFiles opens the native file picker for attachments.
+	ChooseFiles func() ([]string, error)
+	// Clipboard overrides reading the files on the clipboard in tests. cleanup
+	// is a folder to remove afterwards, or empty.
+	Clipboard func() (paths []string, cleanup string, err error)
 	// PullMonitor polls task-linked GitHub PRs in Go and shares results with the inspector.
 	PullMonitor *PullMonitor
 	// SettingsChanged wakes background watchers when GitHub or Autopilot settings change.
@@ -111,6 +121,8 @@ type Backend struct {
 	// Nil means the list waits for the next regular reading.
 	ModelReaders map[string]ModelReader
 
+	// drops holds the files dropped on the window last.
+	drops drops
 	// unread marks the providers whose limits Relay last tried to read and
 	// could not, by provider ID.
 	unread sync.Map

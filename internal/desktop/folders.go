@@ -24,6 +24,9 @@ const (
 // that is not saved anywhere else.
 var errFolderChanged = errors.New("This folder has changes that are not in a merged pull request. Remove it anyway to discard them.")
 
+// errCopyChanged is the same for a folder made from a private copy.
+var errCopyChanged = errors.New("This folder has changes that are not in your project. Remove it anyway to discard them.")
+
 // SweepFolders looks at every folder Relay made that is still there. One from
 // a branch with a pull request that is not linked yet gets it linked, so it
 // is watched without the inspector being open, also after an earlier one was
@@ -45,7 +48,8 @@ func (m *PullMonitor) SweepFolders(ctx context.Context) error {
 	var errs []error
 	for _, folder := range folders {
 		owner := folder.Owner()
-		if owner == "" {
+		if owner == "" || folder.Copy != "" {
+			// A folder made from a private copy has nowhere to push to.
 			continue
 		}
 		pr, err := m.Backend.Store.LinkedPRFor(ctx, owner)
@@ -123,6 +127,15 @@ func (b *Backend) removeFolder(ctx context.Context, tree storage.Worktree, merge
 	if err != nil {
 		return false, err
 	}
+	if tree.Copy != "" {
+		c := privateCopy(reader.Git, w.Path, tree)
+		defer c.Lock()()
+		removed, err := c.Remove(ctx, tree, discard)
+		if !removed {
+			return false, err
+		}
+		return true, errors.Join(err, b.Store.WorktreeRemoved(ctx, tree.Path, time.Now()))
+	}
 	saved := []string{merged}
 	if !discard {
 		saved = append(saved, reader.Unmerged(ctx, tree.Path, ""))
@@ -173,6 +186,9 @@ func (b *Backend) removeFolderOf(ctx context.Context, tree storage.Worktree, dis
 	removed, err := b.removeFolder(ctx, tree, merged, discard)
 	if err != nil {
 		return errors.New(plain(err))
+	}
+	if !removed && tree.Copy != "" {
+		return errCopyChanged
 	}
 	if !removed {
 		return errFolderChanged

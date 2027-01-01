@@ -22,9 +22,9 @@ import (
 // change, and a new row that is not finished raises it, where a reviewer
 // sees that it was meant.
 var remaining = map[string]int{
-	"claude-code.md": 126,
-	"codex.md":       171,
-	"antigravity.md": 113,
+	"claude-code.md": 125,
+	"codex.md":       170,
+	"antigravity.md": 110,
 }
 
 // dir is where the ledgers live, from this test's folder.

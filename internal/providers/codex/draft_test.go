@@ -187,3 +187,10 @@ func TestCodexImageOnlyCaptionedUnsupportedAndSizeErrors(t *testing.T) {
 		t.Fatalf("expected size rejection, got %v", err)
 	}
 }
+
+func TestCodexIsToldWhereACopyIs(t *testing.T) {
+	input, err := draftInput(chat.Draft{Text: "Summarise", Attachments: []chat.Attachment{{Kind: "copy", Name: "brief.docx", Path: "/support/attachments/s1/brief.docx"}}}, "/workspace", nil)
+	if err != nil || len(input) != 1 || input[0]["text"] != "Summarise\n\nAttached file: /support/attachments/s1/brief.docx" {
+		t.Errorf("draftInput = %v, %v", input, err)
+	}
+}

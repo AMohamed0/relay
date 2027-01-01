@@ -3,6 +3,8 @@
 .pane .composer,.blank .composer{position:relative}
 .pane .composer:focus-within{border-color:var(--focus)}
 .composer.dropping{border-color:var(--focus);box-shadow:0 0 0 2px color-mix(in srgb,var(--focus) 28%,transparent)}
+.composer.dropping>*{opacity:.12}
+.composer.dropping::after{content:"Drop to attach";position:absolute;inset:0;z-index:6;display:grid;place-items:center;color:var(--text);font:500 14px var(--sans);pointer-events:none}
 
 /* The box grows with its text up to a limit, then scrolls inside itself. */
 .composer .field{display:block;width:100%;min-height:21px;max-height:200px;margin:0;padding:3px 0;resize:none;overflow-y:auto;background:none;border:0;outline:0;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word}
@@ -104,7 +106,21 @@ dialog .slash.modewarn{position:static;box-shadow:none}
 .composer .bgtasks small{flex:none;color:var(--dim);font-size:11.5px;margin-right:2px}
 .composer .bgtasks .taskbtn{flex:none;width:auto;height:22px;padding:0 8px;border:1px solid var(--line);border-radius:5px;background:transparent;color:var(--muted);font:inherit;font-size:11.5px;line-height:20px;cursor:pointer}
 .composer .bgtasks .taskbtn:hover:not(:disabled){background:var(--soft);color:var(--text)}
-.composer .between .voiceon{color:var(--orange)}
+
+/* Dictation: the words are drawn over the box, and its row shows the voice. */
+.composer .typed{position:relative;flex:1;min-width:0}
+.composer.talking,.composer.talking:focus-within{border-color:var(--orange)}
+.composer.talking .field{overflow:hidden}
+.composer.talking .field:not(:placeholder-shown){color:transparent;caret-color:transparent}
+.composer .spoken{position:absolute;inset:0;padding:3px 0;overflow:hidden;font:14px/1.48 var(--sans);color:var(--text);white-space:pre-wrap;overflow-wrap:break-word;pointer-events:none}
+.blank .composer .spoken{font:13px/1.5 var(--code)}
+.composer .spoken i{font-style:normal;color:var(--muted)}
+.composer .spoken u{display:inline-block;width:2px;height:1.15em;margin:0 -2px 0 0;vertical-align:-.2em;background:var(--orange);text-decoration:none}
+.composer .hearing{flex-wrap:nowrap;gap:10px;align-items:center}
+.composer .between.hearing .who{flex:none;max-width:50%;color:var(--orange)}
+.composer .hearing canvas{display:block;flex:1;min-width:0;width:0;height:24px;color:var(--orange)}
+.composer .hearing time{flex:none;color:var(--text);font-variant-numeric:tabular-nums}
+.composer .argument.heardby{font-family:var(--sans)}
 
 /* The context meter, and the panel that says what fills the context. */
 .composer .between{position:relative}

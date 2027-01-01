@@ -135,6 +135,9 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	}
 	if c.greeted || c.away() {
 		for _, a := range d.Attachments {
+			if a.Kind == "copy" {
+				continue
+			}
 			if _, err := c.attachment(a); err != nil {
 				return err
 			}
@@ -201,11 +204,17 @@ func (c *Chat) dispatch(d chat.Draft) error {
 		parts = append(parts, block{Type: "text", Text: d.Text})
 	}
 	for _, a := range d.Attachments {
+		if a.Kind == "copy" {
+			continue
+		}
 		part, err := c.attachment(a)
 		if err != nil {
 			return err
 		}
 		parts = append(parts, part)
+	}
+	if copies := d.Copies(); copies != "" {
+		parts = append(parts, block{Type: "text", Text: copies})
 	}
 	return c.prompt(d, parts)
 }
@@ -234,11 +243,7 @@ func (c *Chat) prompt(d chat.Draft, parts []block) error {
 	}
 	c.turn.pending++
 	itemID := "user:" + id
-	said := ""
-	if parts[0].Type == "text" {
-		said = parts[0].Text
-	}
-	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: after, text: said})
+	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: after, text: d.Text})
 	c.point = ""
 	c.to.Put(chat.Item{ID: itemID, Kind: chat.KindUser, Text: d.Display(), Done: true})
 	return nil

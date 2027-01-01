@@ -607,9 +607,15 @@ func copyFile(from, to, name string) error {
 // git runs one Git command in a folder and returns what it printed. The
 // arguments go to Git as they are: no shell reads them.
 func git(ctx context.Context, program, dir string, args ...string) (string, error) {
+	return gitFed(ctx, program, dir, nil, "", args...)
+}
+
+// gitFed is git with more of an environment and something to read.
+func gitFed(ctx context.Context, program, dir string, env []string, input string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, program, append([]string{"-C", dir}, args...)...)
 	// Never wait for a password or an editor.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(append(os.Environ(), "GIT_TERMINAL_PROMPT=0"), env...)
+	cmd.Stdin = strings.NewReader(input)
 	// A fetch cut short leaves ssh holding Git's output open; stop waiting for it.
 	cmd.WaitDelay = 2 * time.Second
 	var stderr bytes.Buffer

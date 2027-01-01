@@ -84,6 +84,9 @@ type Session struct {
 	// that runs in the workspace folder.
 	Worktree string `json:"worktree"`
 	Branch   string `json:"branch"`
+	// Copied means the folder was made from Relay's private copy of a
+	// project without a Git commit, so it has no branch to push.
+	Copied bool `json:"copied"`
 
 	// Version is the version of the provider's program the session runs,
 	// when known. Update is the newer version installed since, which the
@@ -263,6 +266,9 @@ func (s *Sessions) start(ctx context.Context, r StartRequest, from *startPoint) 
 type startPoint struct {
 	commit string
 	stale  bool
+	// copy is Relay's private copy of the project that has the commit, for a
+	// project without one of its own.
+	copy string
 }
 
 // ownFolder checks that a workspace can give a session a worktree, and
@@ -279,7 +285,10 @@ func (s *Sessions) ownFolder(ctx context.Context, workspace, title string, from 
 		return nil, errors.New("Git isn’t installed, so this session can’t have a folder of its own. Turn off “Work in its own folder” to use the checkout.")
 	}
 	program := reader.Git
-	if _, err := reader.Head(ctx, w.Path); err != nil {
+	checkout := w.Path
+	if from != nil && from.copy != "" {
+		checkout = from.copy
+	} else if _, err := reader.Head(ctx, w.Path); err != nil {
 		return nil, errors.New("This workspace has no Git commit yet, so a session can’t have a folder of its own. Commit once, or turn off “Work in its own folder”.")
 	}
 	return func(ctx context.Context, n storage.Session) error {
@@ -288,6 +297,9 @@ func (s *Sessions) ownFolder(ctx context.Context, workspace, title string, from 
 			return err
 		}
 		tree := storage.Worktree{Path: path, Workspace: w.ID, Branch: branchFor(title, n.ID), Writer: n.ID, Reserved: time.Now()}
+		if from != nil {
+			tree.Copy = from.copy
+		}
 		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
 			return err
 		}
@@ -298,7 +310,7 @@ func (s *Sessions) ownFolder(ctx context.Context, workspace, title string, from 
 		} else {
 			main, stale = task.MainCommit(ctx, program, w.Path)
 		}
-		if err := task.MakeWorktree(ctx, s.Backend.Store, program, w.Path, tree, main); err != nil {
+		if err := task.MakeWorktree(ctx, s.Backend.Store, program, checkout, tree, main); err != nil {
 			return errors.Join(fmt.Errorf("Relay couldn’t make this session’s folder: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
 		}
 		if stale && main != "" {
@@ -326,12 +338,20 @@ func (s *Sessions) copyFolder(ctx context.Context, from storage.Worktree, title 
 		if err != nil {
 			return err
 		}
-		tree := storage.Worktree{Path: path, Workspace: w.ID, Branch: branchFor(title, n.ID), Writer: n.ID, Reserved: time.Now()}
+		tree := storage.Worktree{Path: path, Workspace: w.ID, Branch: branchFor(title, n.ID), Writer: n.ID, Reserved: time.Now(), Copy: from.Copy}
 		if err := s.Backend.Store.CreateWorktree(ctx, tree); err != nil {
 			return err
 		}
-		if err := task.CopyWorktree(ctx, s.Backend.Store, reader.Git, w.Path, from, tree); err != nil {
+		checkout := w.Path
+		if from.Copy != "" {
+			checkout = from.Copy
+			defer privateCopy(reader.Git, w.Path, from).Lock()()
+		}
+		if err := task.CopyWorktree(ctx, s.Backend.Store, reader.Git, checkout, from, tree); err != nil {
 			return errors.Join(fmt.Errorf("Relay couldn’t copy the folder for the fork: %w", err), s.Backend.Store.ForgetWorktree(ctx, path))
+		}
+		if from.Copy != "" {
+			return privateCopy(reader.Git, w.Path, from).Fork(ctx, from, tree)
 		}
 		return nil
 	}, nil
@@ -582,7 +602,7 @@ func (s *Sessions) delegated(ctx context.Context, one *Session) error {
 		if err != nil {
 			return err
 		}
-		one.Worktree, one.Branch = tree.Path, tree.Branch
+		one.Worktree, one.Branch, one.Copied = tree.Path, tree.Branch, tree.Copy != ""
 		return nil
 	}
 	if err != nil {

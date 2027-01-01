@@ -9,7 +9,7 @@ import (
 )
 
 // Comparison is one task given to two sessions on two models, each in a
-// folder of its own made from the same commit of main, and the session that
+// folder of its own made from the same starting point, and the session that
 // reviews what both did.
 type Comparison struct {
 	ID        string
@@ -20,12 +20,13 @@ type Comparison struct {
 	Second string
 	// Task is the first message both sessions were given.
 	Task string
-	// Reviewer is the session reviewing both, once one is started.
-	// ReviewNote says why none could be, when none could.
+	// Reviewer is the session reviewing both, once the person had one
+	// started. ReviewNote is what an earlier Relay, which started it by
+	// itself, said when it could not.
 	Reviewer   string
 	ReviewNote string
-	// Claimed is when a review was claimed, so only one is ever started.
-	Claimed time.Time
+	// Skipped means the person chose to compare the two themselves.
+	Skipped bool
 	// Kept is the session the person kept. Settled is when they did.
 	Kept    string
 	Created time.Time
@@ -33,20 +34,17 @@ type Comparison struct {
 }
 
 const comparisonColumns = `id, workspace, first_session, second_session, task, reviewer, review_note,
-	review_claimed_ms, kept, created_ms, settled_ms`
+	review_skipped, kept, created_ms, settled_ms`
 
 func scanComparison(row interface{ Scan(...any) error }) (Comparison, error) {
 	var c Comparison
-	var claimed, settled sql.NullInt64
+	var settled sql.NullInt64
 	var created int64
 	if err := row.Scan(&c.ID, &c.Workspace, &c.First, &c.Second, &c.Task, &c.Reviewer, &c.ReviewNote,
-		&claimed, &c.Kept, &created, &settled); err != nil {
+		&c.Skipped, &c.Kept, &created, &settled); err != nil {
 		return Comparison{}, err
 	}
 	c.Created = time.UnixMilli(created)
-	if claimed.Valid {
-		c.Claimed = time.UnixMilli(claimed.Int64)
-	}
 	if settled.Valid {
 		c.Settled = time.UnixMilli(settled.Int64)
 	}
@@ -97,11 +95,16 @@ func (s *Store) OpenComparisons(ctx context.Context) ([]Comparison, error) {
 	return out, rows.Err()
 }
 
+// reviewStarting is how long starting a review may take. A claim older than
+// that was left by a Relay that stopped halfway, and no longer counts.
+const reviewStarting = 2 * time.Minute
+
 // ClaimComparisonReview reports whether the caller is the one to start a
-// comparison's review. Only the first claim of an open comparison wins.
+// comparison's review. An open comparison is reviewed once.
 func (s *Store) ClaimComparisonReview(ctx context.Context, id string, at time.Time) (bool, error) {
 	result, err := s.db.ExecContext(ctx, `UPDATE comparisons SET review_claimed_ms = ?
-		WHERE id = ? AND review_claimed_ms IS NULL AND settled_ms IS NULL`, at.UnixMilli(), id)
+		WHERE id = ? AND reviewer = '' AND settled_ms IS NULL AND (review_claimed_ms IS NULL OR review_claimed_ms < ?)`,
+		at.UnixMilli(), id, at.Add(-reviewStarting).UnixMilli())
 	if err != nil {
 		return false, fmt.Errorf("storage: claim comparison review: %w", err)
 	}
@@ -109,11 +112,21 @@ func (s *Store) ClaimComparisonReview(ctx context.Context, id string, at time.Ti
 	return claimed == 1, err
 }
 
-// SetComparisonReview records the session reviewing a comparison, or why
-// none could be started.
-func (s *Store) SetComparisonReview(ctx context.Context, id, reviewer, note string) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE comparisons SET reviewer = ?, review_note = ? WHERE id = ?`, reviewer, note, id); err != nil {
+// SetComparisonReview records the session reviewing a comparison. An empty
+// one gives the claim back, so that the person can try again.
+func (s *Store) SetComparisonReview(ctx context.Context, id, reviewer string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE comparisons SET reviewer = ?1, review_note = '', review_skipped = 0,
+		review_claimed_ms = CASE WHEN ?1 = '' THEN NULL ELSE review_claimed_ms END WHERE id = ?2`, reviewer, id)
+	if err != nil {
 		return fmt.Errorf("storage: comparison review: %w", err)
+	}
+	return nil
+}
+
+// SkipComparisonReview records whether the person does without a review.
+func (s *Store) SkipComparisonReview(ctx context.Context, id string, skipped bool) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE comparisons SET review_skipped = ? WHERE id = ?`, skipped, id); err != nil {
+		return fmt.Errorf("storage: skip comparison review: %w", err)
 	}
 	return nil
 }

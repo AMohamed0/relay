@@ -403,6 +403,11 @@ var migrations = []string{
 		menu TEXT NOT NULL,
 		read_ms INTEGER NOT NULL
 	);`,
+	// Relay's private copy of a project without a Git commit, for a folder
+	// that was made from it.
+	`ALTER TABLE worktrees ADD COLUMN copied_from TEXT NOT NULL DEFAULT '';`,
+	// Whether the person chose to compare the two sides themselves.
+	`ALTER TABLE comparisons ADD COLUMN review_skipped INTEGER NOT NULL DEFAULT 0;`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
