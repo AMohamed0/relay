@@ -1,10 +1,12 @@
-// One task given to two models: what each side did, the reviewer's pick,
-// and the button that keeps one. Relay keeps the one the person picks; the
-// reviewer only advises.
+// One task given to two models: what each side did, the review the person can
+// have of both, and the button that keeps one. Relay keeps the one the person
+// picks; the reviewer only advises, and starts only when they say so.
 import { useEffect, useState } from "react";
 import type { Comparison } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { providerName } from "./App";
 import type { Dialog } from "./App";
 import { Icon } from "./icons";
+import { Markdown } from "./Markdown";
 import { modelName } from "./models";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
@@ -31,22 +33,86 @@ function sideModel(s: State, id: string): string {
   return one ? modelName(s.providers, one.provider, one.model) : "";
 }
 
+// Offer asks whether a model should compare the two, and which. It starts nothing by itself.
+function Offer({ s, comparison }: { s: State; comparison: Comparison }) {
+  const offered = comparison.reviewers ?? [];
+  const key = (one: { provider: string; model: string }) => one.provider + "/" + one.model;
+  const [choice, setChoice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const suggested = comparison.note ? undefined : offered[0];
+  const reviewer = offered.find((one) => key(one) === choice) ?? suggested;
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setProblem("");
+    try {
+      await work();
+    } catch (error) {
+      setProblem(message(error));
+    }
+    setBusy(false);
+  }
+  if (offered.length === 0) return <p>Both have finished. No other model is installed to compare them, so the pick is yours.</p>;
+  return (
+    <>
+      <p>Both have finished. Have a model that wrote neither compare the two? It uses that model’s allowance.{comparison.note && " " + comparison.note}</p>
+      <div className="ask">
+        <select className="modepick" aria-label="Reviewer" value={reviewer ? key(reviewer) : ""} disabled={busy} onChange={(event) => setChoice(event.target.value)}>
+          {!suggested && <option value="" disabled>Pick a reviewer</option>}
+          {[...new Set(offered.map((one) => one.provider))].map((provider) => (
+            <optgroup key={provider} label={providerName(s, provider)}>
+              {offered.filter((one) => one.provider === provider).map((one) => (
+                <option key={key(one)} value={key(one)}>
+                  {one.name}
+                  {one === suggested && " (suggested)"}
+                </option>
+              ))}
+            </optgroup>
+          ))}
+        </select>
+        <button type="button" className="solid" disabled={busy || !reviewer} onClick={() => reviewer && void run(() => actions.startReview(comparison.id, reviewer.provider, reviewer.model))}>
+          {busy ? "Starting" : "Start review"}
+        </button>
+        <button type="button" className="line" disabled={busy} onClick={() => void run(() => actions.skipReview(comparison.id, true))}>
+          Skip review
+        </button>
+      </div>
+      {problem && (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
+  );
+}
+
 // Verdict is the reviewer's word on a comparison, across both sides.
 export function Verdict({ s, comparison }: { s: State; comparison: Comparison }) {
   const [more, setMore] = useState(false);
   const reviewer = s.sessions.find((one) => one.id === comparison.reviewer);
-  const reviewing = reviewer ? modelName(s.providers, reviewer.provider, reviewer.model) : "";
+  const reviewing = reviewer ? modelName(s.providers, reviewer.provider, reviewer.model) : "The reviewer";
   useEffect(() => setMore(false), [comparison.verdict]);
   let body;
-  if (comparison.note) {
-    body = <p>{comparison.note}</p>;
-  } else if (!reviewer) {
-    body = <p>Once both have finished, a model that wrote neither change reviews them and says which it would keep.</p>;
+  if (!comparison.reviewer && comparison.ready && !comparison.skipped) {
+    body = <Offer s={s} comparison={comparison} />;
+  } else if (!comparison.reviewer && comparison.ready) {
+    body = (
+      <p>
+        You’re comparing these yourself.{" "}
+        <button type="button" className="link" onClick={() => void actions.skipReview(comparison.id, false)}>
+          Have them reviewed
+        </button>
+      </p>
+    );
+  } else if (!comparison.reviewer) {
+    body = <p>Once both have finished, you can have a model that wrote neither compare them.</p>;
+  } else if (!comparison.verdict && !reviewer) {
+    body = <p>The review is starting.</p>;
   } else if (!comparison.verdict) {
     body = (
       <p>
-        {reviewing} is reading both changes.{" "}
-        <button type="button" className="link" onClick={() => actions.pick(reviewer)}>
+        {reviewing} is comparing both.{" "}
+        <button type="button" className="link" onClick={() => reviewer && actions.pick(reviewer)}>
           Follow the review
         </button>
       </p>
@@ -56,14 +122,18 @@ export function Verdict({ s, comparison }: { s: State; comparison: Comparison })
     body = (
       <>
         <p className="pick">{picked ? <>{reviewing} picks <b>{picked}</b></> : <>{reviewing} didn’t pick one</>}</p>
-        <p className={more ? "reasons" : "reasons clamped"}>{comparison.verdict}</p>
+        <div className={more ? "reasons" : "reasons clamped"} tabIndex={more ? 0 : undefined} role={more ? "region" : undefined} aria-label={more ? "What the reviewer says" : undefined}>
+          <Markdown text={comparison.verdict} />
+        </div>
         <div className="buttons">
           <button type="button" className="link" onClick={() => setMore(!more)}>
             {more ? "Show less" : "Read all"}
           </button>
-          <button type="button" className="link" onClick={() => actions.pick(reviewer)}>
-            Ask the reviewer
-          </button>
+          {reviewer && (
+            <button type="button" className="link" onClick={() => actions.pick(reviewer)}>
+              Ask the reviewer
+            </button>
+          )}
         </div>
       </>
     );
@@ -91,6 +161,7 @@ export function Side({ s, comparison, session, open }: { s: State; comparison: C
   const removed = changed.reduce((sum, f) => sum + f.removed, 0);
   const other = comparison.first === session.id ? comparison.second : comparison.first;
   const picked = comparison.pick === session.id;
+  const project = s.workspaces.find((w) => w.id === session.workspace)?.name ?? "your project";
   useEffect(() => {
     void actions.refreshFolder(session.id);
   }, [session.id]);
@@ -146,7 +217,9 @@ export function Side({ s, comparison, session, open }: { s: State; comparison: C
       {confirming && (
         <div className="confirm" role="group" aria-label="Keep this change">
           <p>
-            This session carries on as usual. {letter(comparison, other)}, {sideModel(s, other)}, ends and its folder is removed with its changes; Git keeps its branch if it made commits.
+            {session.copied
+              ? `Its changes go into ${project}, and this session carries on. ${letter(comparison, other)}, ${sideModel(s, other)}, ends and its copy is deleted.`
+              : `This session carries on as usual. ${letter(comparison, other)}, ${sideModel(s, other)}, ends and its folder is removed with its changes; Git keeps its branch if it made commits.`}
           </p>
           <div className="buttons">
             <button type="button" className="solid" disabled={busy} onClick={() => void keep()}>

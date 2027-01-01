@@ -54,6 +54,9 @@ const (
 	// ComparisonsChanged carries every comparison the person has not
 	// settled, whenever one starts, is reviewed or is settled.
 	ComparisonsChanged = "relay:comparisons-changed"
+	// CompareProgress says in words what a comparison that is being started
+	// waits for, since copying a large project takes a while.
+	CompareProgress = "relay:compare-progress"
 )
 
 func init() {
@@ -69,6 +72,7 @@ func init() {
 	application.RegisterEvent[PullUpdate](PullChanged)
 	application.RegisterEvent[[]Provider](ProvidersChanged)
 	application.RegisterEvent[[]Comparison](ComparisonsChanged)
+	application.RegisterEvent[string](CompareProgress)
 }
 
 // Backend is what the services share.

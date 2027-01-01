@@ -141,7 +141,7 @@ export function Facts({ s, session }: { s: State; session: Session }) {
   const files = changesOf(s, session);
   const added = files.reduce((sum, file) => sum + file.added, 0);
   const removed = files.reduce((sum, file) => sum + file.removed, 0);
-  const branch = session.branch || s.repos[session.workspace]?.branch;
+  const branch = session.copied ? "" : session.branch || s.repos[session.workspace]?.branch;
   const allowance = inCharge(s, session);
   const limit = allowance?.known ? allowance : undefined;
   const reset = limit?.limits.find((one) => one.label === limit.label && ["In charge", "Blocking"].includes(one.role))?.reset;
@@ -162,7 +162,7 @@ export function Facts({ s, session }: { s: State; session: Session }) {
           <span className="red">−{removed}</span>
         </button>
       )}
-      {(session.worktree || branch) && <PullFact key={session.id + "/" + branch} session={session} task={session.task} own={session.worktree && !session.task ? session.id : ""} />}
+      {!session.copied && (session.worktree || branch) && <PullFact key={session.id + "/" + branch} session={session} task={session.task} own={session.worktree && !session.task ? session.id : ""} />}
       {limit && (
         <button type="button" className="fact" title={limit.limit} onClick={() => actions.show("usage")}>
           <b className={limit.tone === "blocked" ? "red" : limit.tone === "low" ? "amber" : undefined}>{limit.left}</b>

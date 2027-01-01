@@ -314,6 +314,10 @@ table.rows .amber{color:var(--orange)}table.rows .red{color:var(--red)}
 .ownfolder input{margin:3px 0 0}
 .ownfolder small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px}
 .modal .ownfolder{margin:12px 0 4px}
+.start .underway{margin:0 0 14px;display:flex;align-items:center;gap:8px;color:var(--fg);font-variant-numeric:tabular-nums}
+.start .underway::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent);animation:underway 1.2s ease-in-out infinite alternate}
+@keyframes underway{to{opacity:.25}}
+@media(prefers-reduced-motion:reduce){.start .underway::before{animation:none}}
 .seg .agent{width:14px;height:14px}
 
 /* Dialogs */

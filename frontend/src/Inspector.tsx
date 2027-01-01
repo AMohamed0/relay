@@ -1,6 +1,7 @@
 // The panel beside a session: what it is working on and what it changed.
 import { useEffect, useState } from "react";
 import { Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import { comparisonOf } from "./Compare";
 import { Icon } from "./icons";
 import { actions, message } from "./state";
 import type { Session, State } from "./state";
@@ -40,6 +41,14 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
   const repo = s.repos[session.workspace];
   const folder = session.worktree ? s.folders[session.id] : undefined;
   const files = changesOf(s, session);
+  // What a session did in a private copy is put into the project when it is kept, and after that when asked.
+  const waiting = session.copied && !comparisonOf(s, session.id) ? (folder?.waiting ?? []).length : undefined;
+  const [putting, setPutting] = useState(false);
+  async function put() {
+    setPutting(true);
+    await arrange(() => actions.putChanges(session.id));
+    setPutting(false);
+  }
   useEffect(() => {
     if (session.worktree) void actions.refreshFolder(session.id);
   }, [session.id, session.worktree]);
@@ -147,8 +156,18 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
             </button>
           ))
         )}
+        {waiting !== undefined && folder && (waiting > 0 || files.length > 0) && (
+          <div className="putin">
+            <span>{waiting === 0 ? "All of it is in your project." : waiting === 1 ? "1 change isn’t in your project yet." : `${waiting} changes aren’t in your project yet.`}</span>
+            {waiting > 0 && (
+              <button type="button" className="line" disabled={putting} onClick={() => void put()}>
+                Put in project
+              </button>
+            )}
+          </div>
+        )}
       </section>
-      {(session.worktree || repo?.branch) && (
+      {!session.copied && (session.worktree || repo?.branch) && (
         <PullRequestCard key={session.id + "/" + (session.branch || repo?.branch)} workspace={session.workspace} task={session.task} own={session.worktree && !session.task ? session.id : ""} sessions={s.sessions} />
       )}
       <section className="card">
@@ -175,8 +194,12 @@ export function Inspector({ s, session, open }: { s: State; session: Session; op
           <dd title={session.spent.cost ? (session.provider === "claude" ? "API cost reported by Claude Code" : "Estimated at standard API rates. Ranges use the selected model with and without cache hits for older turns.") : "No price is available for this session’s reported usage."}>
             {session.spent.cost || "Unavailable"}
           </dd>
-          <dt>Branch</dt>
-          <dd className="code">{session.branch || repo?.branch || "None"}</dd>
+          {!session.copied && (
+            <>
+              <dt>Branch</dt>
+              <dd className="code">{session.branch || repo?.branch || "None"}</dd>
+            </>
+          )}
           <dt>Folder</dt>
           <dd className="code" title={session.worktree || s.workspaces.find((w) => w.id === session.workspace)?.path}>
             {session.worktree || s.workspaces.find((w) => w.id === session.workspace)?.path}

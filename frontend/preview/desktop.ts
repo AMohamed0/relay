@@ -3,7 +3,7 @@
 // what they reported, and usage limits.
 // It answers the same calls as the Go services and keeps everything in memory.
 import { Events } from "./runtime";
-import { RelayComparisonsChanged, RelayInboxChanged, RelaySessionChanged, RelayVoiceUpdated } from "./events";
+import { RelayCompareProgress, RelayComparisonsChanged, RelayInboxChanged, RelaySessionChanged, RelayVoiceUpdated } from "./events";
 import { conversations } from "./chats";
 import { launch } from "./modes";
 import page from "./page.html?raw";
@@ -26,7 +26,7 @@ const toolVersions: Record<string, string> = { claude: "2.1.353", codex: "0.179.
 const session = (id: string, workspace: string, provider: string, title: string, mode: string, status: string, agoMinutes: number, more: Partial<Session> = {}): Session => ({
   id, workspace, provider, title, model: "", effort: "", mode, createdMs: now - (agoMinutes + 40) * minute, ended: false, terminal: "t" + id.slice(-1), live: true,
   status, kind: "", message: "", asks: "", background: false, reason: "", exitCode: null, signal: null, changedMs: now - agoMinutes * minute, usedMs: now - agoMinutes * minute, resumable: true,
-  parent: "", task: "", worktree: "", branch: "", version: toolVersions[provider] ?? "", update: "",
+  parent: "", task: "", worktree: "", branch: "", copied: false, version: toolVersions[provider] ?? "", update: "",
   spent: { inputTokens: 0, outputTokens: 0, costUsd: 0, turns: 0, tokens: "", cost: "" }, pinnedMs: 0, archived: false, ...more,
 });
 
@@ -100,23 +100,34 @@ if (clashView) {
   ];
 }
 
-// ?compare shows one task given to two models, with the review's pick; ?compare=reviewing shows the review still reading.
+// ?compare shows one task given to two models, with the review's pick; ?compare=reviewing shows the review still reading,
+// =ready asks for one, =blocked has none to suggest, =skipped does without, =working is not that far, and =copy is a project
+// without Git, where =kept has more to put in.
 const compareView = new URLSearchParams(location.search).get("compare");
-type Comparison = { id: string; workspace: string; first: string; second: string; reviewer: string; note: string; pick: string; verdict: string; kept: string; createdMs: number };
+type Comparison = { id: string; workspace: string; first: string; second: string; reviewer: string; ready: boolean; skipped: boolean; reviewers: { provider: string; model: string; name: string }[]; note: string; pick: string; verdict: string; kept: string; createdMs: number };
 let comparisons: Comparison[] = [];
-const tree = (workspace: string, id: string, slug: string) => ({ worktree: "/Users/sam/Library/Application Support/Relay/worktrees/" + workspace + "/" + id, branch: "relay/" + slug + "-" + id.slice(0, 6) });
+const copyView = compareView === "copy" || compareView === "kept";
+const offered = [
+  { provider: "claude", model: "opus", name: "Opus 5.5" }, { provider: "claude", model: "haiku", name: "Haiku 5.5" },
+  { provider: "codex", model: "gpt-6.2-sol", name: "GPT-6.2-Sol" }, { provider: "antigravity", model: "gemini-4-neon", name: "Gemini Neon" },
+];
+const tree = (workspace: string, id: string, slug: string) => ({ copied: copyView, worktree: "/Users/sam/Library/Application Support/Relay/worktrees/" + workspace + "/" + id, branch: "relay/" + slug + "-" + id.slice(0, 6) });
 if (compareView !== null) {
+  const reviewed = compareView === "" || compareView === "reviewing";
   const spent = (input: number, output: number, tokens: string) => ({ inputTokens: input, outputTokens: output, costUsd: 0, turns: 3, tokens, cost: "" });
   sessions = [
     ...sessions,
     session("c0a1b2c3d4e5f601", "w1", "claude", "Reattach safely · Fable 5.2", "acceptEdits", "done", 6, { model: "claude-fable-5-2", ...tree("w1", "c0a1b2c3d4e5f601", "reattach-safely"), spent: spent(612_000, 18_400, "612K in · 18K out") }),
     session("c0a1b2c3d4e5f602", "w1", "codex", "Reattach safely · GPT-6.3-Astra", "workspace-write", "done", 8, { model: "gpt-6.3-astra", ...tree("w1", "c0a1b2c3d4e5f602", "reattach-safely"), spent: { ...spent(1_080_000, 22_900, "1.1M in · 23K out"), cost: "≈$1.35–$9.56" } }),
-    session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon", effort: "high", spent: { ...spent(184_000, 3_100, "184K in · 3.1K out"), costUsd: 0.1995, cost: "≈$0.20" } }),
+    ...(!reviewed ? [] : [session("c0a1b2c3d4e5f603", "w1", "antigravity", "Review: Reattach safely", "plan", compareView === "reviewing" ? "working" : "done", 1, { model: "gemini-4-neon", effort: "high", spent: { ...spent(184_000, 3_100, "184K in · 3.1K out"), costUsd: 0.1995, cost: "≈$0.20" } })]),
   ];
-  comparisons = [{
-    id: "cmp1", workspace: "w1", first: "c0a1b2c3d4e5f601", second: "c0a1b2c3d4e5f602", reviewer: "c0a1b2c3d4e5f603", note: "", kept: "", createdMs: now - 20 * minute,
-    pick: compareView === "reviewing" ? "" : "c0a1b2c3d4e5f601",
-    verdict: compareView === "reviewing" ? "" : "A takes the lock Attach already holds and adds one test for two windows attaching at once, which is what the task asked. B also reworks Detach and renames two fields the task didn't touch, so it is larger to review and riskier to merge. Both add a race test; only A's runs under the race detector in CI.",
+  if (compareView === "kept") sessions = sessions.filter((one) => one.id !== "c0a1b2c3d4e5f602");
+  else comparisons = [{
+    id: "cmp1", workspace: "w1", first: "c0a1b2c3d4e5f601", second: "c0a1b2c3d4e5f602", reviewer: reviewed ? "c0a1b2c3d4e5f603" : "",
+    ready: !reviewed && compareView !== "working", skipped: compareView === "skipped", reviewers: reviewed ? [] : offered,
+    note: compareView === "blocked" ? "The models Relay would suggest are out of allowance." : "", kept: "", createdMs: now - 20 * minute,
+    pick: compareView !== "" ? "" : "c0a1b2c3d4e5f601",
+    verdict: compareView !== "" ? "" : "A is better: it does what the task asked, is smaller to review and is safer to merge.\n\n**What each did.** A takes the lock Attach already holds and adds one test for two windows attaching at once. B does the same, and also reworks Detach and renames two fields.\n\n**Where they differ**\n\n- A changes 42 lines in 2 files, B 100 lines in 4.\n- Both add a race test. Only A's runs under the race detector in CI.\n- B's rename of `epoch` reaches the stored session, which older sessions would not read.\n\n**Did they do what was asked?** Both fix the race. B also changes things the task didn't mention. I read both changes but could not run the tests.",
   }];
 }
 const sideFiles: Record<string, { path: string; kind: string; added: number; removed: number }[]> = {
@@ -131,6 +142,7 @@ const sideFiles: Record<string, { path: string; kind: string; added: number; rem
     { path: "internal/session/attach_race_test.go", kind: "untracked", added: 20, removed: 0 },
   ],
 };
+let unplaced = compareView === "kept" ? ["internal/session/attach_test.go"] : [];
 const toldComparisons = () => void Events.Emit(RelayComparisonsChanged, comparisons);
 
 type Task = { id: string; parent: string; text: string; provider: string; writes: boolean; state: string; worker: string; createdMs: number };
@@ -253,7 +265,7 @@ export const Sessions = {
     if (!workspaces.find((w) => w.id === r.workspace)?.trusted) return Promise.reject(new Error("Trust this folder before starting a session in it."));
     const id = "a1b2c3d4e5f600" + String(sessions.length + 1).padStart(2, "0");
     const slug = r.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "session";
-    const tree = r.ownFolder ? { worktree: "/Users/sam/Library/Application Support/Relay/worktrees/" + r.workspace + "/" + id, branch: "relay/" + slug + "-" + id.slice(0, 6) } : {};
+    const tree = r.ownFolder ? { copied: !repos[r.workspace]?.repository, worktree: "/Users/sam/Library/Application Support/Relay/worktrees/" + r.workspace + "/" + id, branch: "relay/" + slug + "-" + id.slice(0, 6) } : {};
     const made = { ...session(id, r.workspace, r.provider, r.title, r.mode, "working", 0, tree), model: r.model, effort: r.effort };
     sessions = [...sessions, made];
     if (r.prompt) chats.begin(made.id, r.prompt);
@@ -286,12 +298,30 @@ export const Sessions = {
   Compare: async (r: { workspace: string; provider: string; title: string; mode: string; model: string; effort: string; prompt: string; other: { provider: string; model: string; effort: string; mode: string } }) => {
     if (r.provider === r.other.provider && r.model === r.other.model) throw new Error("Pick two different models to compare.");
     const name = (provider: string, id: string) => providers.find((p) => p.id === provider)?.models.find((m) => m.id === id)?.name ?? providers.find((p) => p.id === provider)?.defaultModel ?? provider;
+    if (!repos[r.workspace]?.repository) {
+      for (const text of ["Looking through the project", "Copying 1,284 files, 757 MB", "Starting " + name(r.provider, r.model), "Starting " + name(r.other.provider, r.other.model)]) {
+        void Events.Emit(RelayCompareProgress, text);
+        await new Promise((done) => setTimeout(done, 1500));
+      }
+    }
     const first = await Sessions.Start({ ...r, title: r.title + " · " + name(r.provider, r.model), ownFolder: true });
     const second = await Sessions.Start({ ...r.other, workspace: r.workspace, prompt: r.prompt, title: r.title + " · " + name(r.other.provider, r.other.model), ownFolder: true });
-    const made = { id: hex(), workspace: r.workspace, first: first.id, second: second.id, reviewer: "", note: "", pick: "", verdict: "", kept: "", createdMs: Date.now() };
+    const made = { id: hex(), workspace: r.workspace, first: first.id, second: second.id, reviewer: "", ready: false, skipped: false, reviewers: [], note: "", pick: "", verdict: "", kept: "", createdMs: Date.now() };
     comparisons = [made, ...comparisons];
     toldComparisons();
     return { comparison: made, first, second };
+  },
+  StartReview: async (id: string, provider: string, model: string) => {
+    const made = await Sessions.Start({ workspace: "w1", provider, model, effort: "", mode: "plan", prompt: "", title: "Review: Reattach safely", ownFolder: false });
+    comparisons = comparisons.map((one) => (one.id === id ? { ...one, reviewer: made.id, ready: false, skipped: false } : one));
+    toldComparisons();
+  },
+  SkipReview: async (id: string, skipped: boolean) => {
+    comparisons = comparisons.map((one) => (one.id === id ? { ...one, skipped } : one));
+    toldComparisons();
+  },
+  PutChanges: async (_id: string) => {
+    unplaced = [];
   },
   Keep: async (id: string, kept: string) => {
     const c = comparisons.find((one) => one.id === id);
@@ -490,7 +520,7 @@ export const Repositories = {
     ),
   // ?main=stale shows a folder that started while GitHub could not be reached.
   SessionStatus: (session: string) =>
-    sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session], pending: [] }) : later({
+    sideFiles[session] ? later({ repository: true, branch: find(session).branch, main: "main", behind: 0, stale: false, startedMs: Date.now() - 20 * minute, files: sideFiles[session], pending: [], waiting: unplaced }) : later({
       repository: true, branch: "relay/3f9c2a7d41b06e58", main: "main",
       behind: mainView === "stale" ? 0 : 3, stale: mainView === "stale", startedMs: Date.now() - 3 * 86400000,
       files: [

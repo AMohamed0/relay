@@ -93,7 +93,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const name = providerName(s, session.provider);
   const held = hold(session);
   const workspace = s.workspaces.find((w) => w.id === session.workspace);
-  const branch = session.branch || s.repos[session.workspace]?.branch;
+  const branch = session.copied ? "" : session.branch || s.repos[session.workspace]?.branch;
 
   const remote = useCommands(conversation);
   const doing = useDoing(conversation);
@@ -594,7 +594,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       {voice.on ? <Hearing voice={voice} height={row.current} /> : <div className="between" ref={(el) => { if (el) row.current = el.offsetHeight; }}>
         <span title={session.worktree || workspace?.path}>
           <Icon name={branch ? "branch" : "folder"} />
-          {branch || workspace?.path}
+          {branch || (session.copied ? "Private copy" : workspace?.path)}
         </span>
         <span>
           <Agent provider={session.provider} />

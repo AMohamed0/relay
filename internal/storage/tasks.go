@@ -108,6 +108,10 @@ type Worktree struct {
 	MadeFor string
 	// Removed is when Relay removed the folder. Zero means it is still there.
 	Removed time.Time
+	// Copy is Relay's private copy of the project the folder was made from,
+	// for a project without a Git commit. It is empty for a worktree of the
+	// project's own repository.
+	Copy string
 }
 
 // ReportKind is what a worker can say about its task.
@@ -423,8 +427,8 @@ func (s *Store) Worktree(ctx context.Context, path string) (Worktree, error) {
 	w := Worktree{Path: path}
 	var reserved int64
 	var setUp, removed sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT workspace, branch, writer, reserved_ms, base, setup_ms, made_for, removed_ms FROM worktrees WHERE path = ?`, path).
-		Scan(&w.Workspace, &w.Branch, &w.Writer, &reserved, &w.Base, &setUp, &w.MadeFor, &removed)
+	err := s.db.QueryRowContext(ctx, `SELECT workspace, branch, writer, reserved_ms, base, setup_ms, made_for, removed_ms, copied_from FROM worktrees WHERE path = ?`, path).
+		Scan(&w.Workspace, &w.Branch, &w.Writer, &reserved, &w.Base, &setUp, &w.MadeFor, &removed, &w.Copy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Worktree{}, fmt.Errorf("storage: worktree %s: %w", path, ErrNotFound)
 	}
@@ -468,8 +472,8 @@ func (s *Store) SessionWorktree(ctx context.Context, session string) (Worktree, 
 // task's worker. A path that is already reserved is refused.
 func (s *Store) CreateWorktree(ctx context.Context, w Worktree) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO worktrees (path, workspace, branch, writer, reserved_ms, made_for) VALUES (?, ?, ?, ?, ?, ?)`,
-		w.Path, w.Workspace, w.Branch, w.Writer, w.Reserved.UnixMilli(), w.Writer)
+		`INSERT INTO worktrees (path, workspace, branch, writer, reserved_ms, made_for, copied_from) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		w.Path, w.Workspace, w.Branch, w.Writer, w.Reserved.UnixMilli(), w.Writer, w.Copy)
 	if err != nil {
 		return fmt.Errorf("storage: reserve %s: %w", w.Path, errors.Join(ErrOwned, err))
 	}

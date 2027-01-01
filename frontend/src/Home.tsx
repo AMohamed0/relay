@@ -133,7 +133,7 @@ function Row({ fold, session, line, asks = false, buttons, children }: { fold: F
   const [open, setOpen] = useState(false);
   const helpers = fold.helpers.get(session.id) ?? [];
   const bad = helpers.filter(ended).length;
-  const branch = session.branch || s.repos[session.workspace]?.branch;
+  const branch = session.copied ? "Private copy" : session.branch || s.repos[session.workspace]?.branch;
   const where = [session.title, [s.workspaces.find((one) => one.id === session.workspace)?.name, branch].filter(Boolean).join(" · ")].filter(Boolean).join("\n");
   return (
     <li className={asks ? "homerow asks" : "homerow"}>

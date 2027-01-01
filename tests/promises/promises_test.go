@@ -135,25 +135,12 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 	}
 }
 
-// Relay runs Git to look, and to make a worktree and branch for a session
-// that writes. It never merges or pushes. It removes only a worktree it made:
-// with "worktree remove" and no --force once the work is in a merged pull
-// request, or with --force when the person asked to discard it; and the
-// branch only with "branch -d", which Git refuses while it holds unmerged
-// commits. A fork's folder is a copy of its source's: "stash create" only
-// writes an object of the source's changes, and "stash apply" puts them in
-// the new folder. A session's own folder starts from the latest main, so
-// "fetch" brings in main and missing linked PR commits, and moves
-// neither the checkout nor its branches. "rev-list" only counts and dates
-// commits: how far a session's folder is behind main, and how old the main
-// it started from is. The two places that run Git are
-// read for the commands they give it.
-func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
-	allowed := []string{"branch", "diff", "fetch", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-list", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
-	_, files := source(t)
+// gitCommands checks the commands given to Git through the named function of
+// each file.
+func gitCommands(t *testing.T, files map[string]*ast.File, allowed []string, where map[string]string) {
+	t.Helper()
 	var used []string
-	// calls maps each file that runs Git to the function it runs it through.
-	for name, function := range map[string]string{"internal/repo/repo.go": "run", "internal/task/task.go": "git"} {
+	for name, function := range where {
 		file, ok := files[name]
 		if !ok {
 			t.Fatalf("%s is gone. Say here where Git is run now", name)
@@ -177,7 +164,7 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 			// "worktree" or "remote" the word after it.
 			for i, arg := range call.Args {
 				word, ok := text(arg)
-				if !ok {
+				if !ok || word == "" {
 					continue
 				}
 				if (word == "worktree" || word == "remote") && i+1 < len(call.Args) {
@@ -195,6 +182,47 @@ func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
 	used = slices.Compact(used)
 	if !slices.Equal(used, allowed) {
 		t.Errorf("Relay gives Git the commands %q, and the ones it may give are %q", used, allowed)
+	}
+}
+
+// Relay runs Git to look, and to make a worktree and branch for a session
+// that writes. It never merges or pushes. It removes only a worktree it made:
+// with "worktree remove" and no --force once the work is in a merged pull
+// request, or with --force when the person asked to discard it; and the
+// branch only with "branch -d", which Git refuses while it holds unmerged
+// commits. A fork's folder is a copy of its source's: "stash create" only
+// writes an object of the source's changes, and "stash apply" puts them in
+// the new folder. A session's own folder starts from the latest main, so
+// "fetch" brings in main and missing linked PR commits, and moves
+// neither the checkout nor its branches. "rev-list" only counts and dates
+// commits: how far a session's folder is behind main, and how old the main
+// it started from is.
+// A project without a Git commit is compared in from a private copy, which is
+// a repository of Relay's own under its support folder. Only copy.go writes
+// to that one, with --git-dir naming it: the project gets no repository, its
+// files are only read into the copy, and a branch goes with "branch -D" once
+// the person let its folder go.
+// The places that run Git are read for the commands they give it.
+func TestRelayRunsGitOnlyToLookAndToMakeAWorktree(t *testing.T) {
+	checkouts := []string{"branch", "diff", "fetch", "hash-object", "ls-files", "merge-base", "remote get-url", "rev-list", "rev-parse", "stash", "symbolic-ref", "worktree add", "worktree prune", "worktree remove"}
+	copies := []string{"branch", "checkout-index", "commit-tree", "config", "diff-tree", "init", "ls-files", "ls-tree", "update-index", "update-ref", "worktree list", "write-tree"}
+	_, files := source(t)
+	gitCommands(t, files, checkouts, map[string]string{"internal/repo/repo.go": "run", "internal/task/task.go": "git"})
+	gitCommands(t, files, copies, map[string]string{"internal/task/copy.go": "git"})
+	// Git is started in one place, which only those functions reach.
+	fed := map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok {
+				if fun, ok := call.Fun.(*ast.Ident); ok && fun.Name == "gitFed" {
+					fed[name]++
+				}
+			}
+			return true
+		})
+	}
+	if !maps.Equal(fed, map[string]int{"internal/task/task.go": 1, "internal/task/copy.go": 1}) {
+		t.Errorf("gitFed is called in %v, and only git in task.go and copy.go may", fed)
 	}
 	// Nowhere else looks Git up to run it.
 	lookups := map[string]bool{}

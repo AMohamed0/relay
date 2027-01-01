@@ -181,13 +181,19 @@ table.rows td.none{color:var(--muted)}
 /* A comparison: the review spans both sides, and each pane opens on its side's
    change, with the button that keeps it. */
 .comparing{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
-.verdict{--gutter:clamp(18px,2.4vw,32px);flex:none;padding:12px var(--gutter);border-bottom:1px solid var(--line);font:13.5px/1.5 var(--sans);max-height:40vh;overflow:auto}
+.verdict{--gutter:clamp(18px,2.4vw,32px);flex:none;padding:12px var(--gutter);border-bottom:1px solid var(--line);font:13.5px/1.5 var(--sans)}
 .verdict h4{display:flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.07em;text-transform:uppercase;font-weight:650;color:var(--muted)}
 .verdict h4 .icon{width:13px;height:13px}
 .verdict p{margin:4px 0 0;max-width:110ch;color:var(--fg)}
 .verdict .pick{color:var(--text)}
-.verdict .reasons{white-space:pre-wrap}
-.verdict .reasons.clamped{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.verdict .reasons{margin-top:4px;max-width:110ch;color:var(--fg)}
+.verdict .reasons p{max-width:none}
+.verdict .reasons:not(.clamped){max-height:22vh;overflow:auto;border-radius:4px}
+.verdict .reasons:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+.verdict .reasons.clamped .md>:not(:first-child){display:none}
+.verdict .reasons.clamped .md>:first-child{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.verdict .ask{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.verdict .ask button{height:30px}
 .verdict .buttons{display:flex;gap:14px;margin-top:6px}
 .verdict button.link,.side button.link{all:unset;cursor:pointer;border-radius:4px;color:var(--accent);display:inline-flex;gap:6px;align-items:center}
 .verdict button.link:hover,.side button.link:hover{text-decoration:underline;text-underline-offset:3px}
@@ -207,4 +213,6 @@ table.rows td.none{color:var(--muted)}
 .side .confirm .buttons{margin-top:10px}
 .side .confirm button{height:30px}
 .side .problem{margin:8px 0 0}
+.putin{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--fg)}
+.putin button{flex:none;height:30px}
 .rival{display:flex;align-items:center;gap:10px;margin:-6px 0 14px 25px;font-size:13px;color:var(--muted)}

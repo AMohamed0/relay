@@ -78,9 +78,10 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   const repository = s.repos[workspace.id]?.repository ?? false;
   const readOnly = mode?.id === "plan" || mode?.id === "read-only";
   const [ownChoice, setOwnChoice] = useState<boolean | null>(null);
-  // Comparing gives the same task to a second model too. Each side needs a folder of its own.
+  // Comparing gives the same task to a second model too. Each side needs a folder of its own:
+  // a worktree where the project has a commit, and otherwise a private copy of the project.
   const [comparing, setComparing] = useState(false);
-  const compare = repository && comparing;
+  const compare = comparing;
   const ownFolder = compare || (repository && (ownChoice ?? !readOnly));
   const installed = s.providers.filter((p) => p.installed);
   const [rivalChoice, setRivalChoice] = useState<string>();
@@ -343,15 +344,15 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             </span>
           </label>
         )}
-        {repository && (
-          <label className="ownfolder">
-            <input type="checkbox" checked={comparing} disabled={busy || installed.length === 0} onChange={(event) => setComparing(event.target.checked)} />
-            <span>
-              Compare with another model
-              <small>Gives this task to a second model as well, each in a folder of its own from the same commit of main. Once both finish, a model that wrote neither reviews them, and you keep one.</small>
-            </span>
-          </label>
-        )}
+        <label className="ownfolder">
+          <input type="checkbox" checked={comparing} disabled={busy || installed.length === 0} onChange={(event) => setComparing(event.target.checked)} />
+          <span>
+            Compare with another model
+            <small>
+              Gives this task to a second model as well. {repository ? "Each works in a folder of its own from the same starting point." : "Each works in a private copy of this folder, and the changes you keep are put into it."} Once both finish, you can have a third model compare them, and you keep one.
+            </small>
+          </span>
+        </label>
         {compare && rival && (
           <div className="rival" role="group" aria-label="Second model">
             <span>Against</span>
@@ -382,6 +383,11 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
               </select>
             )}
           </div>
+        )}
+        {busy && compare && (
+          <p className="underway" role="status">
+            {s.comparing || "Starting both models"}
+          </p>
         )}
         <p>Opening a folder never attaches to an agent that is already running. This starts a new session you can leave and come back to.</p>
         {provider?.hooked && (

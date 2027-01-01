@@ -5,7 +5,7 @@
 // in this browser's storage so the window reopens as it was closed.
 import { useEffect, useSyncExternalStore } from "react";
 import { Browser, Events } from "@wailsio/runtime";
-import { RelayChatEnded, RelayChatUpdated, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
+import { RelayChatEnded, RelayChatUpdated, RelayCompareProgress, RelayComparisonsChanged, RelayInboxChanged, RelayProvidersChanged, RelayPullChanged, RelaySessionChanged, RelayUsageChanged } from "../bindings/events";
 import { Appearance, Autopilot, Chats, Handoffs, Providers, Repositories, Reviews, Sessions, Settings, Tasks, Usage, Workspaces } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 import { arrive, caughtUp, watch } from "./away";
@@ -90,6 +90,8 @@ export type State = Layout & {
   usage: Allowance[];
   // comparisons are the tasks given to two models that the person has not settled, newest first.
   comparisons: Comparison[];
+  // comparing says what a comparison that is being started waits for.
+  comparing: string;
   // recaps are what each session said last, by session ID, as Go keeps it.
   recaps: Record<string, Recap>;
   // away is the last break the person came back from, until they clear it.
@@ -142,7 +144,7 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, settled: [], vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, settled: [], vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], comparing: "", recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
@@ -354,6 +356,7 @@ export async function load() {
     Events.On(RelayUsageChanged, (event) => set({ usage: event.data }));
     // A provider's tool said anew which models it offers.
     Events.On(RelayProvidersChanged, (event) => set({ providers: event.data }));
+    Events.On(RelayCompareProgress, (event) => set({ comparing: event.data }));
     Events.On(RelayComparisonsChanged, (event) => set({ comparisons: event.data ?? [] }));
     // Files may have changed while the person was in another app.
     // Main may also have moved on, so each session's folder says again how far behind it is.
@@ -661,6 +664,7 @@ export const actions = {
     const prompt = request.prompt.trim();
     const title = prompt.length > 40 ? prompt.slice(0, 39).trimEnd() + "…" : prompt;
     const arrive = arrival();
+    set({ comparing: "" });
     const made = await Sessions.Compare({ ...request, prompt, title, conversation: "", ownFolder: true, other });
     if (!made) return;
     merge(made.first);
@@ -675,6 +679,21 @@ export const actions = {
     set({ comparisons: state.comparisons.filter((one) => one.id !== comparison) });
     const kept = state.sessions.find((one) => one.id === session);
     if (kept && arrive(kept)) place(kept.workspace, { split: false });
+  },
+  // startReview has a model the person picked compare the two sides. Nothing else starts one.
+  async startReview(comparison: string, provider: string, model: string) {
+    await Sessions.StartReview(comparison, provider, model);
+  },
+  async skipReview(comparison: string, skipped: boolean) {
+    await Sessions.SkipReview(comparison, skipped);
+  },
+  // putChanges puts what a session did in its private copy into the project.
+  async putChanges(session: string) {
+    try {
+      await Sessions.PutChanges(session);
+    } finally {
+      void actions.refreshFolder(session);
+    }
   },
   // takeUnsent hands over, once, a session's first message that could not be sent.
   takeUnsent(id: string): Unsent | undefined {
