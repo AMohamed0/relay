@@ -116,7 +116,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-108 | `/tui` | Terminal UI options. | None. | impossible | Terminal renderer setting with no route and no meaning in a window. |
 | CC-CMD-109 | `/terminal-setup` | Configures the terminal's key handling. | None. | impossible | Configures the terminal emulator itself; nothing to configure in a window. |
 | CC-CMD-110 | `/theme` | Syntax and colour theme picker. | Host theme. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. Offered as `/provider:theme`, since Relay has a `/theme` of its own. |
-| CC-CMD-111 | `/voice` | Voice dictation. | Host-local or macOS dictation. | done | Starts or stops native macOS Speech Recognition dictation into the message box via /voice or mic button. |
+| CC-CMD-111 | `/voice` | Voice dictation. | Claude Code's own dictation, in its hidden program. | done | /voice and the mic button have Claude Code listen and put its words in the message box. Apple listens when Claude Code can't, or when chosen in Settings. |
 | CC-CMD-112 | `/vim` | Removed in 2.1.92; now `/config` Editor mode. | Not applicable. | done | Not in 2.1.347; nothing to match. |
 | CC-CMD-113 | `/setup-bedrock` | Bedrock provider wizard. | Env vars at launch. | missing | |
 | CC-CMD-114 | `/setup-vertex` | Vertex provider wizard. | Env vars at launch. | missing | |
@@ -164,7 +164,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-012 | `:` emoji shortcode | `:heart:` replaced on the closing colon; `:hea` suggests. | Host-local. | missing | |
 | CC-IN-013 | `?` on empty input | Toggles the shortcut help panel. | Host-local. | done | |
 | CC-IN-014 | Paste image | Ctrl+V inserts an `[Image #N]` chip that can be referred to by position. | Image blocks before the text. | partial | Paste, drop and attach button work; chips are not positional `[Image #N]` references. |
-| CC-IN-015 | Drag and drop files | Dropping an image adds it like a paste; a typed image path also works. | Image or document blocks, or `@path`. | done | Images, PDF and plain text, up to 12 items and 6 MB. |
+| CC-IN-015 | Drag and drop files | Dropping an image adds it like a paste; a typed image path also works. | Image or document blocks, or `@path`. | done | Any file, up to 12 items. Images, PDF, text and office documents (as Markdown) go inside the message, a workspace file as `@path`, and any other as a copy whose path Claude Code is told and may read. |
 | CC-IN-016 | Paste long text | Over 800 characters or three lines collapses to `[Pasted text #1 +120 lines]`; marked as pasted. | `pasted_content` or `inline_pastes` on the user message. | partial | More than 800 characters or three lines shows as `[Pasted text #1 +N lines]`, Backspace takes it out whole and the full text is sent; it is not marked to Claude Code as pasted. |
 | CC-IN-017 | Invisible characters | Removed on Enter with a notice. | Host-local. | missing | |
 | CC-IN-018 | `\` then Enter | Newline. | Host-local. | done | |
@@ -180,7 +180,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-IN-028 | Stash | Ctrl+S stashes and restores the draft. | Host-local. | done | |
 | CC-IN-029 | External editor | Ctrl+G edits the prompt in `$EDITOR`. | Host-local. | missing | |
 | CC-IN-030 | Spell check | Optional underline. | Native text box spell check. | done | |
-| CC-IN-031 | Voice dictation | Hold or tap Space. | Host-local or macOS dictation. | done | Hold Space on an empty box, click the mic button, or run /voice for dictation into the box. |
+| CC-IN-031 | Voice dictation | Hold or tap Space. | Claude Code's own dictation, in its hidden program. | done | Hold Space on an empty box, click the mic button, or run /voice for dictation into the box. |
 | CC-IN-032 | Input length | No small fixed cap. | Not applicable. | partial | Relay refuses a message over 128 KB and keeps it in the box. |
 
 ## Keys
@@ -216,7 +216,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-027 | Right arrow | Accepts the prompt suggestion. | Host-local. | done | |
 | CC-KEY-028 | Left arrow on empty prompt | Opens the agent view. | None. | impossible | Terminal agent view with no route; Relay's sidebar lists sessions instead. |
 | CC-KEY-029 | `?` on empty prompt | Shortcut help. | Host-local. | done | |
-| CC-KEY-030 | Space hold or tap | Push to talk dictation. | Host-local. | done | Holding Space on an empty box starts native macOS voice dictation until release. |
+| CC-KEY-030 | Space hold or tap | Push to talk dictation. | Host-local. | done | Holding Space on an empty box has Claude Code listen until release. |
 | CC-KEY-031 | Ctrl+Z | Suspends the CLI. | None. | impossible | Terminal job control with no meaning in a window. |
 | CC-KEY-032 | Readline keys | Ctrl+A, E, K, U, W, Y and Alt+B, F, D, Y with a kill ring. | Native text editing. | partial | Ctrl+A, E, K, U, W and Option+arrows work; Ctrl+Y and the Alt keys use the system kill buffer, not a kill ring. |
 | CC-KEY-033 | `command:<name>` binding | Binds any key to a command. | Host-local. | missing | |

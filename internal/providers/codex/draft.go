@@ -154,6 +154,8 @@ func draftInput(d chat.Draft, root string, skills []skill) ([]part, error) {
 			}
 			mark("$" + a.Name)
 			items = append(items, part{"type": "skill", "name": a.Name, "path": known})
+		case a.Kind == "copy":
+			// It is named after the rest of the text.
 		case a.Path != "":
 			// A file or folder of the workspace goes by its path, which Codex reads itself.
 			inside, err := filepath.Rel(root, a.Path)
@@ -183,6 +185,12 @@ func draftInput(d chat.Draft, root string, skills []skill) ([]part, error) {
 		default:
 			return nil, errors.New("Codex cannot take " + a.Name + ". Attach an image, sound or plain text, or mention a file of the workspace")
 		}
+	}
+	if copies := d.Copies(); copies != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += copies
 	}
 	if elements == nil {
 		elements = []part{}

@@ -401,7 +401,7 @@ dialog::backdrop{background:#07080ea6}
 }
 @media(max-width:800px){
  .inspect{position:absolute;right:0;top:0;bottom:0;width:min(300px,90%);background:var(--base);box-shadow:-4px 0 12px #0002;z-index:6}
- .pane+.pane{border-top:1px solid var(--line);border-left:none}.panes{flex-direction:column}
+ .pane+.pane{border-top:1px solid var(--line);border-left:none}.panes{flex-direction:column}.panes>.pane{min-height:0}
  .composer .between>span:nth-of-type(2):not(.gap):not(.attach),.toolbar .separator{display:none}
  table.rows th:nth-child(5),table.rows td:nth-child(5){display:none}
 }

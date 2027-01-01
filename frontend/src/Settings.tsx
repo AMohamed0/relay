@@ -288,6 +288,21 @@ export function SettingsDialog({ close: closed }: { close: () => void }) {
             )}
           </section>
           <section>
+            <h3>Voice dictation</h3>
+            <label>
+              Who listens
+              <select value={config.dictation} onChange={(e) => setConfig({ ...config, dictation: e.target.value })}>
+                <option value="claude">Claude Code</option>
+                <option value="apple">Apple</option>
+              </select>
+            </label>
+            <small>
+              {config.dictation === "apple"
+                ? "macOS turns your speech into text, and may send the sound to Apple."
+                : "Your own Claude Code sends the sound to Anthropic and knows coding words. It uses no tokens. Relay uses Apple when Claude Code can't listen."}
+            </small>
+          </section>
+          <section>
             <h3>Notification sounds</h3>
             <small>Play a sound when a session needs input or finishes. Pick a macOS sound or import your own MP3, M4A, WAV, or AIFF clip.</small>
             <label>

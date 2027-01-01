@@ -215,3 +215,24 @@ func TestClaudeImageOnlyCaptionedUnsupportedAndSizeErrors(t *testing.T) {
 		t.Fatalf("multi-image user message = %q, want numbered images", got)
 	}
 }
+
+func TestACopyIsNamedByItsPathAndMayBeRead(t *testing.T) {
+	told, typed := &record{}, &bytes.Buffer{}
+	c := &Chat{Dir: "/workspace", to: told, stdin: typed}
+	d := chat.Draft{Text: "Summarise", Attachments: []chat.Attachment{
+		{Kind: "copy", Name: "brief.docx", Path: "/support/attachments/s1/brief.docx"},
+		{Kind: "copy", Name: "clip.mov", Path: "/support/attachments/s1/clip.mov"},
+	}}
+	if err := c.SendDraft(d); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(typed.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"additionalDirectories":["/support/attachments/s1"]`) ||
+		!strings.Contains(lines[1], `"client_composed":true`) || !strings.Contains(lines[1], `Attached file: /support/attachments/s1/brief.docx\nAttached file: /support/attachments/s1/clip.mov`) {
+		t.Fatalf("sent %s", typed.String())
+	}
+	c.read("session", []byte(lines[1]))
+	if got := told.shown(); len(got) != 1 || !strings.Contains(got[0], "Summarise\n[brief.docx]\n[clip.mov]") {
+		t.Fatalf("the conversation shows %q", got)
+	}
+}

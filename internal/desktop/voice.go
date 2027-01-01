@@ -1,18 +1,26 @@
 package desktop
 
 import (
+	"cmp"
+	"context"
 	"errors"
 	"strings"
 	"sync"
 )
 
-// VoiceEvent carries native speech-to-text state and transcripts to the window.
+// VoiceEvent carries what is heard, and who listens, to the window.
 type VoiceEvent struct {
 	Session   int    `json:"session"`
 	Listening bool   `json:"listening"`
 	Interim   string `json:"interim,omitempty"`
 	Final     string `json:"final,omitempty"`
 	Error     string `json:"error,omitempty"`
+	// By is who listens: "claude" or "apple". Note says why it is not the
+	// one the person would expect.
+	By   string `json:"by,omitempty"`
+	Note string `json:"note,omitempty"`
+	// Level is how loud the microphone is, from 0 to 8.
+	Level int `json:"level,omitempty"`
 }
 
 type voiceUpdateKind int
@@ -23,25 +31,41 @@ const (
 	voiceFinal
 	voiceDone
 	voiceError
+	// voiceLevel says only how loud the microphone is. The words stay.
+	voiceLevel
 )
 
 type voiceUpdate struct {
 	token int
 	kind  voiceUpdateKind
 	text  string
+	// words are what was heard before an error, when more than the last update.
+	words    string
+	by, note string
+	level    int
+}
+
+// voiceAsk is what a dictation is started with.
+type voiceAsk struct {
+	token  int
+	locale string
+	// folders are where a provider's program may be started to listen.
+	folders []string
 }
 
 type voiceBackend interface {
 	available() bool
-	start(token int, locale string, emit func(voiceUpdate)) error
+	start(ask voiceAsk, emit func(voiceUpdate)) error
 	stop(token int)
 }
 
-// Voice turns microphone speech into text for the active message box using
-// macOS Speech Recognition. Audio stays local to macOS's own speech engine.
+// Voice turns speech into text for the message box. The person's own Claude
+// Code listens, which sends the sound to Anthropic, or macOS does, which may
+// send it to Apple. Relay itself neither keeps nor sends any sound.
 type Voice struct {
 	Backend *Backend
 	driver  voiceBackend
+	once    sync.Once
 
 	callMu      sync.Mutex
 	mu          sync.Mutex
@@ -52,10 +76,12 @@ type Voice struct {
 }
 
 func (v *Voice) engine() voiceBackend {
-	if v.driver != nil {
-		return v.driver
-	}
-	return defaultVoiceBackend()
+	v.once.Do(func() {
+		if v.driver == nil {
+			v.driver = v.Backend.listenClaude(defaultVoiceBackend())
+		}
+	})
+	return v.driver
 }
 
 // Available reports whether native voice dictation is supported on this host.
@@ -64,13 +90,15 @@ func (v *Voice) Available() bool {
 }
 
 // Start begins dictating speech in the requested locale (or the system locale
-// when empty) and returns the session token that matching VoiceUpdated events carry.
-func (v *Voice) Start(locale string) (int, error) {
+// when empty) for the message box of a session or workspace. It returns the
+// token that matching VoiceUpdated events carry.
+func (v *Voice) Start(ctx context.Context, locale, workspace, session string) (int, error) {
 	eng := v.engine()
 	if !eng.available() {
 		return 0, errors.New("Native voice dictation is only available on macOS.")
 	}
 
+	folders := v.Backend.voiceFolders(ctx, workspace, session)
 	v.callMu.Lock()
 	defer v.callMu.Unlock()
 
@@ -100,7 +128,7 @@ func (v *Voice) Start(locale string) (int, error) {
 		v.emit(VoiceEvent{Session: prev, Listening: false, Final: flushed})
 	}
 
-	if err := eng.start(token, strings.TrimSpace(locale), v.handle); err != nil {
+	if err := eng.start(voiceAsk{token: token, locale: strings.TrimSpace(locale), folders: folders}, v.handle); err != nil {
 		v.mu.Lock()
 		if v.active == token {
 			v.active = 0
@@ -148,6 +176,11 @@ func (v *Voice) handle(update voiceUpdate) {
 		v.lastInterim = update.text
 		ev = VoiceEvent{Session: update.token, Listening: true, Interim: strings.TrimSpace(update.text)}
 		send = true
+	case voiceLevel:
+		if !v.finalized {
+			ev = VoiceEvent{Session: update.token, Listening: true, Interim: strings.TrimSpace(v.lastInterim)}
+			send = true
+		}
 	case voiceFinal:
 		v.finalized = true
 		v.lastInterim = ""
@@ -166,7 +199,7 @@ func (v *Voice) handle(update voiceUpdate) {
 	case voiceError:
 		var flushed string
 		if !v.finalized {
-			flushed = strings.TrimSpace(v.lastInterim)
+			flushed = strings.TrimSpace(cmp.Or(update.words, v.lastInterim))
 		}
 		v.active = 0
 		v.lastInterim = ""
@@ -177,6 +210,7 @@ func (v *Voice) handle(update voiceUpdate) {
 	v.mu.Unlock()
 
 	if send {
+		ev.By, ev.Note, ev.Level = update.by, update.note, update.level
 		v.emit(ev)
 	}
 }

@@ -25,8 +25,8 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Relay uses the microphone for voice dictation into the message box when you click the mic button or run /voice.</string>
+	<string>Relay uses the microphone for voice dictation into the message box when you click the mic button or run /voice. Your own Claude Code listens, or Apple if you choose it in Settings.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Relay uses macOS Speech Recognition to transcribe your spoken dictation into the message box.</string>
+	<string>Relay uses Apple's speech recognition for dictation when you choose it, or when Claude Code can't listen. The sound may be sent to Apple.</string>
 </dict>
 </plist>

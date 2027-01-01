@@ -1,8 +1,11 @@
 package main
 
 import (
+	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -655,13 +658,23 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	p.do(`document.querySelector('.pane .draftfiles button[aria-label="Remove drop-2.png"]').click()`)
 	p.do(`document.querySelector('.pane .draftfiles button[aria-label="Remove drop.png"]').click()`)
 	p.until("dropped images removed", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png" && !document.querySelector(".pane .draftfiles .imgnum")`)
+	// Code goes as itself, a Word document as Markdown, and Relay keeps a copy
+	// of a file that is no text.
+	p.do(`(() => {
+  const data = new DataTransfer();
+  data.items.add(new File(["export {}"], "App.tsx"));
+  data.items.add(new File([Uint8Array.from(atob("` + wordFile(t) + `"), (c) => c.charCodeAt(0))], "brief.docx"));
+  data.items.add(new File([new Uint8Array([80, 75, 3, 4, 0])], "site.zip"));
+  document.querySelector(".pane .composer").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+})()`)
+	p.until("code, a document and a zip attached", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png,App.tsx,brief.md,site.zip"`)
 	// On macOS, Add attachments offers Take screenshot without sending automatically.
 	p.do(`document.querySelector('.pane .composer button[aria-label="Add attachments"]').click()`)
 	p.until("Take screenshot menu item offered", `[...document.querySelectorAll(".pane .attachmenu button")].some((b) => b.textContent.includes("Take screenshot"))`)
 	p.do(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
 	p.until("attachment menu closed", `!document.querySelector(".pane .attachmenu")`)
 	p.do(`smoke.submit(` + box + `)`)
-	p.until("the message sent with both", `smoke.screen().includes("heard draft read +mention:notes.txt +image:shot.png")`)
+	p.until("the message sent with all of them", `smoke.screen().includes("heard draft read +mention:notes.txt +image:shot.png +file:App.tsx +file:brief.md +copy:site.zip")`)
 	// The provider can answer before the window hears that the message went.
 	p.until("the sent draft cleared", `document.querySelectorAll(".pane .draftfiles li").length === 0 && `+box+`.value === ""`)
 
@@ -705,8 +718,8 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	press("ArrowUp", "")
 	p.until("the shell command recalled", box+`.value === "!git status"`)
 	press("ArrowUp", "")
-	// The file it mentioned comes back with it. A pasted picture is kept for the newest message only.
-	p.until("the message before it recalled, with the file it mentioned", box+`.value.trim() === "read" && smoke.text(".pane .draftfiles li span").join() === "notes.txt"`)
+	// The file it mentioned and the copy come back with it. A pasted picture is kept for the newest message only.
+	p.until("the message before it recalled, with the files that have a path", box+`.value.trim() === "read" && smoke.text(".pane .draftfiles li span").join() === "notes.txt,site.zip"`)
 	press("ArrowDown", "")
 	press("ArrowDown", "")
 	p.until("the empty draft again", box+`.value === "" && !document.querySelector(".pane .draftfiles li")`)
@@ -2328,4 +2341,27 @@ func realSession(t *testing.T, work, provider, name, model string, limited bool)
 	p.until("no sessions left", `smoke.text(".session b").length === 0`)
 	quit()
 	t.Logf("from a bare environment, %s answered %q through Relay", name, results[0])
+}
+
+// wordFile is a small Word document in base64.
+func wordFile(t *testing.T) string {
+	t.Helper()
+	var b bytes.Buffer
+	z := zip.NewWriter(&b)
+	for _, part := range [][2]string{
+		{"_rels/.rels", `<Relationships><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`},
+		{"word/document.xml", `<document><body><p><r><t>Ship the box.</t></r></p></body></document>`},
+	} {
+		w, err := z.Create(part[0])
+		if err == nil {
+			_, err = w.Write([]byte(part[1]))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(b.Bytes())
 }

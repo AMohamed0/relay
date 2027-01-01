@@ -11,33 +11,13 @@ package app
 #include <string.h>
 
 extern void relayDropPathsCallback(int x, int y, const char *joinedPaths, const char *cleanupDir);
-extern void relayDropImageCallback(int x, int y, const void *bytes, size_t len);
-
-static NSData *relayDropConvertToPNG(NSData *data) {
-    if (!data || data.length == 0) {
-        return nil;
-    }
-    NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData:data];
-    if (!rep) {
-        NSImage *img = [[NSImage alloc] initWithData:data];
-        if (!img) {
-            return nil;
-        }
-        NSData *tiff = [img TIFFRepresentation];
-        if (!tiff) {
-            return nil;
-        }
-        rep = [NSBitmapImageRep imageRepWithData:tiff];
-    }
-    if (!rep) {
-        return nil;
-    }
-    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-}
+extern void relayDropImageCallback(int x, int y, const void *bytes, size_t len, int tiff);
+extern void relayDragCallback(int x, int y, int over);
 
 @interface RelayDropView : NSView
 @property (nonatomic, strong) NSOperationQueue *promiseQueue;
 @property (nonatomic, assign) BOOL dragAccepted;
+@property (nonatomic, assign) NSPoint told;
 @end
 
 @implementation RelayDropView
@@ -80,24 +60,46 @@ static NSData *relayDropConvertToPNG(NSData *data) {
     return NO;
 }
 
+// tell says where the files are held, so that the page can show what takes them.
+- (void)tell:(id<NSDraggingInfo>)sender {
+    NSPoint loc = [self convertPoint:[sender draggingLocation] fromView:nil];
+    if (fabs(loc.x - self.told.x) < 4 && fabs(loc.y - self.told.y) < 4) {
+        return;
+    }
+    self.told = loc;
+    relayDragCallback((int)loc.x, (int)(self.bounds.size.height - loc.y), 1);
+}
+
+- (void)forget {
+    self.dragAccepted = NO;
+    self.told = NSMakePoint(-100, -100);
+    relayDragCallback(0, 0, 0);
+}
+
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
     self.dragAccepted = [self hasSupportedContent:[sender draggingPasteboard]];
+    self.told = NSMakePoint(-100, -100);
+    if (self.dragAccepted) {
+        [self tell:sender];
+    }
     return self.dragAccepted ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
-    (void)sender;
+    if (self.dragAccepted) {
+        [self tell:sender];
+    }
     return self.dragAccepted ? NSDragOperationCopy : NSDragOperationNone;
 }
 
 - (void)draggingExited:(id<NSDraggingInfo>)sender {
     (void)sender;
-    self.dragAccepted = NO;
+    [self forget];
 }
 
 - (void)concludeDragOperation:(id<NSDraggingInfo>)sender {
     (void)sender;
-    self.dragAccepted = NO;
+    [self forget];
 }
 
 - (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender {
@@ -181,18 +183,10 @@ static NSData *relayDropConvertToPNG(NSData *data) {
     NSData *png = [pb dataForType:NSPasteboardTypePNG];
     NSData *tiff = (!png || png.length == 0) ? [pb dataForType:NSPasteboardTypeTIFF] : nil;
     if ((png && png.length > 0) || (tiff && tiff.length > 0)) {
-        NSData *pngCopy = png ? [png copy] : nil;
-        NSData *tiffCopy = tiff ? [tiff copy] : nil;
+        NSData *data = [(png.length > 0 ? png : tiff) copy];
+        int isTIFF = png.length > 0 ? 0 : 1;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            @autoreleasepool {
-                NSData *out = pngCopy;
-                if ((!out || out.length == 0) && tiffCopy && tiffCopy.length > 0) {
-                    out = relayDropConvertToPNG(tiffCopy);
-                }
-                if (out && out.length > 0) {
-                    relayDropImageCallback(x, y, out.bytes, out.length);
-                }
-            }
+            relayDropImageCallback(x, y, data.bytes, data.length, isTIFF);
         });
         return YES;
     }
@@ -233,13 +227,11 @@ import (
 	"github.com/AMohamed0/relay/internal/desktop"
 )
 
-func installNativeDrop(window *application.WebviewWindow, emit func(event string, data any)) {
-	if window == nil || emit == nil {
+func installNativeDrop(window *application.WebviewWindow, backend *desktop.Backend) {
+	if window == nil || backend == nil {
 		return
 	}
-	setDropSink(func(payload desktop.DroppedFiles) {
-		emit(desktop.FilesDropped, payload)
-	})
+	dropped.Store(backend)
 	if native := window.NativeWindow(); native != nil {
 		C.relayInstallDropView(native)
 	}

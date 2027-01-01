@@ -18,7 +18,7 @@ import { CommandPanel } from "./Panel";
 import { useModes } from "./Modes";
 import { useRewind } from "./Rewind";
 import { ContextMeter } from "./Context";
-import { useVoice } from "./Voice";
+import { Hearing, Spoken, useVoice } from "./Voice";
 import { modelChoices } from "./models";
 
 // hold says why a message cannot be sent right now, or nothing when it can. A provider that is
@@ -85,12 +85,11 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   // chord tracks Ctrl+X prefixes and killChord tracks double Ctrl+X Ctrl+K to stop all background tasks.
   const chord = useRef(0);
   const killChord = useRef(0);
-  // ptt tracks push-to-talk Space hold on an empty Claude Code box.
-  const ptt = useRef<number | null>(null);
-  const pttActive = useRef(false);
   const caret = useRef<number | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLFormElement>(null);
+  // row is how tall the row under the box is when nobody talks.
+  const row = useRef(0);
   const name = providerName(s, session.provider);
   const held = hold(session);
   const workspace = s.workspaces.find((w) => w.id === session.workspace);
@@ -109,34 +108,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   textRef.current = text;
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
-  const voice = useVoice({
-    disabled: !!held || busy || !view,
-    append: (spoken) => {
-      const current = textRef.current;
-      const sep = current && !/\s$/.test(current) ? " " : "";
-      const next = current + sep + spoken;
-      textRef.current = next;
-      setText(next);
-    },
-    problem: setProblem,
-  });
-  function clearPTT() {
-    if (ptt.current !== null) {
-      window.clearTimeout(ptt.current);
-      ptt.current = null;
-    }
-    if (pttActive.current) {
-      pttActive.current = false;
-      voice.stop();
-    }
-  }
-  useEffect(() => () => {
-    if (ptt.current !== null) {
-      window.clearTimeout(ptt.current);
-      ptt.current = null;
-    }
-    pttActive.current = false;
-  }, []);
+  const voice = useVoice({ disabled: !!held || busy || !view, session: session.id, field, read: draft.read, write: draft.write, problem: setProblem });
   const provider = s.providers.find((p) => p.id === session.provider);
   const controls = remote.map((cmd) => {
     if (cmd.choices?.length || cmd.name !== "model") return cmd;
@@ -324,7 +296,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   // the running turn or queued behind it, as its terminal does with Enter
   // and Tab: a message Codex cannot steer in is queued.
   async function send(how: "send" | "steer" | "queue" = "send") {
-    if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading) return;
+    if ((!text.trim() && !attachments.length) || busy || held || !view || draft.loading || voice.on) return;
     if (slash.submit()) return;
     // Long pastes held as placeholders go whole.
     const typed = draft.current;
@@ -359,6 +331,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   }
 
   function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (voice.key(event)) return;
     if (rewind.key(event) || slash.key(event) || draft.key(event) || mode.key(event)) return;
     if (shell && event.key === "Escape" && text.trim() === "!") {
       // Esc on an empty shell line leaves shell mode, as in the terminals.
@@ -485,18 +458,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       voice.toggle();
       return done();
     }
-    if (provider === "claude" && event.key === " " && bare && (pttActive.current || (ptt.current !== null && event.repeat))) {
-      return done();
-    }
-    if (provider === "claude" && event.key === " " && bare && !text && !attachments.length && !event.repeat && !voice.listening) {
-      // Hold Space on an empty box for push-to-talk dictation.
-      ptt.current = window.setTimeout(() => {
-        ptt.current = null;
-        pttActive.current = true;
-        if ((field.current?.value ?? "").trim() === "") setText("");
-        voice.start();
-      }, 450);
-    }
+    // Hold Space in a box without text to talk, and let go to finish.
+    if (provider === "claude" && voice.press(event, !text)) return;
     if (provider === "codex" && event.key === "F2" && bare) {
       // F2 opens Codex's warnings.
       void Chats.Slash(view, "warnings", "").catch((error) => setProblem(message(error)));
@@ -556,7 +519,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   return (
     <form
       ref={composerRef}
-      className={draft.dropping ? "composer dropping" : "composer"}
+      className={"composer" + (draft.dropping ? " dropping" : "") + (voice.on ? " talking" : "")}
       {...draft.dragProps}
       onSubmit={(event) => {
         event.preventDefault();
@@ -604,8 +567,10 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           </ul>
         </div>
       )}
+      <div className="typed">
       <textarea
         ref={field}
+        readOnly={voice.on}
         className={shell ? "field shell" : "field"}
         name="message"
         rows={1}
@@ -613,19 +578,20 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         spellCheck
         {...slash.input}
         {...draft.input}
-        onBlur={() => { slash.input.onBlur(); draft.blur(); mode.blur(); clearPTT(); }}
+        onBlur={() => { slash.input.onBlur(); draft.blur(); mode.blur(); voice.release(); }}
         aria-label={`Message ${name} in ${session.title}`}
         placeholder={held || around?.suggestion || around?.placeholder || `Message ${name}`}
         disabled={!!held}
         value={text}
         onKeyDown={onKeyDown}
         onKeyUp={(event) => {
-          if (event.key !== " ") return;
-          clearPTT();
+          if (event.key === " ") voice.release();
         }}
       />
+      <Spoken voice={voice} text={text} />
+      </div>
       {draft.chips}
-      <div className="between">
+      {voice.on ? <Hearing voice={voice} height={row.current} /> : <div className="between" ref={(el) => { if (el) row.current = el.offsetHeight; }}>
         <span title={session.worktree || workspace?.path}>
           <Icon name={branch ? "branch" : "folder"} />
           {branch || workspace?.path}
@@ -640,8 +606,8 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
         {around?.items?.map((item) => <span className="around" key={item}>{item}</span>)}
         <div className="right">
         {hint && <span className="around hint">{hint}</span>}
-        {shell ? <span className="shellmode">Shell mode</span> : voice.listening ? <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span> : around?.meter && <ContextMeter meter={around.meter} context={around.context} />}
-        <button type="button" className={voice.listening ? "mini voiceon" : "mini"} title={voice.listening ? "Stop voice dictation" : "Voice dictation (/voice)"} aria-label={voice.listening ? "Stop voice dictation" : "Voice dictation"} aria-pressed={voice.listening} disabled={!!held || busy || !view} onClick={voice.toggle}>
+        {shell ? <span className="shellmode">Shell mode</span> : around?.meter && <ContextMeter meter={around.meter} context={around.context} />}
+        <button type="button" className="mini" title="Voice dictation (/voice)" aria-label="Voice dictation" disabled={!!held || busy || !view} onClick={voice.start}>
           <Icon name="mic" />
         </button>
         {draft.picker}
@@ -660,7 +626,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
           <Icon name="up" width={2.2} />
         </button>
         </div>
-      </div>
+      </div>}
       {slash.hint && <small className="argument">{slash.hint}</small>}
       {goalTick.box}
       {problem && (

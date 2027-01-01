@@ -2,9 +2,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, RefObject } from "react";
 import { Events } from "@wailsio/runtime";
 import { Chats, Providers } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
-import type { DroppedFiles } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
+import type { Attached, DraggedFiles, DroppedFiles, MessageBox } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { Attachment, Draft } from "../bindings/github.com/AMohamed0/relay/internal/chat";
-import { RelayFilesDropped } from "../bindings/events";
+import { RelayFilesDragged, RelayFilesDropped } from "../bindings/events";
 import { Icon } from "./icons";
 import { message } from "./state";
 
@@ -23,7 +23,7 @@ function placeholder(provider: string, text: string, n: number, same: number): s
   return "";
 }
 const noSkills: string[] = [];
-const maxMedia = 6 * 1024 * 1024;
+const maxFiles = 12;
 const maxHistory = 10;
 
 function saved(key: string) {
@@ -33,39 +33,6 @@ function saved(key: string) {
   drafts.set(key, entry);
   if (drafts.size > 20) drafts.delete(drafts.keys().next().value!);
   return entry;
-}
-
-const types: Record<string, string> = {
-  "image/png": "image", "image/jpeg": "image", "image/gif": "image", "image/webp": "image",
-  "image/bmp": "image", "image/tiff": "image", "image/svg+xml": "image",
-  "application/pdf": "file", "text/plain": "file",
-  "audio/wav": "audio", "audio/x-wav": "audio", "audio/mpeg": "audio", "audio/mp4": "audio", "audio/ogg": "audio", "audio/webm": "audio",
-  "video/mp4": "video", "video/webm": "video", "video/quicktime": "video", "video/x-matroska": "video",
-};
-
-const extMedia: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp",
-  bmp: "image/bmp", tif: "image/tiff", tiff: "image/tiff", svg: "image/svg+xml",
-  pdf: "application/pdf", txt: "text/plain", md: "text/plain", log: "text/plain", csv: "text/plain",
-  wav: "audio/wav", mp3: "audio/mpeg", m4a: "audio/mp4", ogg: "audio/ogg",
-  mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska",
-};
-
-function inferMediaType(file: File): string {
-  if (file.type && types[file.type]) return file.type;
-  const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  return extMedia[ext] ?? file.type;
-}
-
-function defaultFileName(mediaType: string): string {
-  const ext = mediaType === "image/png" ? "png"
-    : mediaType === "image/jpeg" ? "jpg"
-    : mediaType === "image/gif" ? "gif"
-    : mediaType === "image/webp" ? "webp"
-    : mediaType === "application/pdf" ? "pdf"
-    : mediaType === "text/plain" ? "txt"
-    : "bin";
-  return (mediaType.startsWith("image/") ? "pasted-image." : "attachment.") + ext;
 }
 
 function decodedBytes(data?: string): number {
@@ -81,41 +48,6 @@ function encoded(blob: Blob, name: string) {
     reader.onerror = () => reject(new Error("Could not read " + name + "."));
     reader.readAsDataURL(blob);
   });
-}
-
-// Convert macOS TIFF/BMP clipboard images into PNG when the browser can render them.
-async function normalizeImage(file: File, mediaType: string, accepts: string[]): Promise<{ blob: Blob; mediaType: string; name: string }> {
-  const baseName = file.name.trim() || defaultFileName(mediaType);
-  if ((mediaType === "image/tiff" || mediaType === "image/bmp") && !accepts.includes(mediaType)) {
-    try {
-      const url = URL.createObjectURL(file);
-      try {
-        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const el = new Image();
-          el.onload = () => resolve(el);
-          el.onerror = () => reject(new Error("decode failed"));
-          el.src = url;
-        });
-        const canvas = document.createElement("canvas");
-        canvas.width = img.naturalWidth || img.width;
-        canvas.height = img.naturalHeight || img.height;
-        const ctx = canvas.getContext("2d");
-        if (ctx && canvas.width > 0 && canvas.height > 0) {
-          ctx.drawImage(img, 0, 0);
-          const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
-          if (png) {
-            const pngName = baseName.replace(/\.(tiff?|bmp)$/i, "") + ".png";
-            return { blob: png, mediaType: "image/png", name: pngName };
-          }
-        }
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    } catch {
-      // Fall through so the unsupported-type message reports the original file.
-    }
-  }
-  return { blob: file, mediaType, name: baseName };
 }
 
 function uniqueAttachmentName(name: string, used: Set<string>): string {
@@ -191,14 +123,6 @@ function older(event: KeyboardEvent<HTMLTextAreaElement>): number {
 function edge(box: HTMLTextAreaElement, step: number): boolean {
   if (box.selectionStart !== box.selectionEnd) return false;
   return step > 0 ? !box.value.slice(0, box.selectionStart).includes("\n") : !box.value.slice(box.selectionEnd).includes("\n");
-}
-
-export function acceptedTypes(provider: string): string[] {
-  return Object.entries(types).filter(([mime]) =>
-    provider === "codex" ? mime !== "application/pdf" && !mime.startsWith("video/") && !["image/bmp", "image/tiff", "image/svg+xml"].includes(mime)
-    : provider === "claude" ? !mime.startsWith("audio/") && !mime.startsWith("video/") && !["image/bmp", "image/tiff", "image/svg+xml"].includes(mime)
-    : true,
-  ).map(([mime]) => mime);
 }
 
 export function useDraft({ id, field, container, workspace, session = "", provider, disabled, problem, skills = noSkills, agents = noSkills }: {
@@ -277,7 +201,6 @@ export function useDraft({ id, field, container, workspace, session = "", provid
 
   const past: Content[] = [...stored.history, ...recalled.filter((text) => !stored.history.some((own) => own.text === text)).map((text) => ({ text, attachments: [] }))];
   const found = search ? past.filter((one) => one.text.toLowerCase().includes(search.query.toLowerCase())).slice(0, 50) : [];
-  const filePicker = useRef<HTMLInputElement>(null);
   const menuId = useId();
   const { text, attachments } = current;
 
@@ -290,6 +213,13 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     setHistoryAt(-1);
     const end = field.current?.selectionStart ?? text.length;
     updateToken(text, end);
+  }
+  function read(): string {
+    return stored.current.text;
+  }
+  // write changes only the text, as dictation does: it opens no menu.
+  function write(text: string) {
+    store({ ...stored.current, text });
   }
   function updateToken(text: string, end: number) {
     const left = text.slice(0, end);
@@ -330,8 +260,8 @@ export function useDraft({ id, field, container, workspace, session = "", provid
   }, [selected]);
 
   function addReference({ name, kind }: { name: string; kind: string }) {
-    if (!token || attachments.length >= 12) {
-      problem("A message can include up to 12 attachments.");
+    if (!token || attachments.length >= maxFiles) {
+      problem("A message takes up to " + maxFiles + " attachments.");
       return;
     }
     const item = { kind, name, ...(kind === "mention" ? { path: name } : {}) };
@@ -344,152 +274,110 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     requestAnimationFrame(() => field.current?.setSelectionRange(position, position));
   }
 
-  const accepts = acceptedTypes(provider);
-  const acceptsRef = useRef(accepts);
-  acceptsRef.current = accepts;
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
 
-  function appendAttachments(originId: string, additions: Attachment[], rejectProblem?: string): boolean {
+  function appendAttachments(originId: string, additions: Attachment[], why = "") {
     const target = saved(originId);
-    const isActive = mountedId.current === originId;
-    if (rejectProblem && !additions.length) {
-      if (isActive) problem(rejectProblem);
-      return false;
-    }
-    const allowed = acceptsRef.current;
-    const unsupported = additions.find((att) => !att.mediaType || !allowed.includes(att.mediaType));
-    if (unsupported) {
-      if (isActive) problem((unsupported.name || "That file") + " is not supported by this provider.");
-      return false;
-    }
     const existing = target.current.attachments;
-    const totalBytes = existing.reduce((n, a) => n + decodedBytes(a.data), 0)
-      + additions.reduce((n, a) => n + decodedBytes(a.data), 0);
-    if (existing.length + additions.length > 12 || totalBytes > maxMedia) {
-      if (isActive) problem("Use up to 12 attachments and 6 MB per message.");
-      return false;
-    }
+    const taken = additions.slice(0, Math.max(0, maxFiles - existing.length));
     const usedNames = new Set(existing.map((a) => a.name));
-    const named = additions.map((att) => ({ ...att, name: uniqueAttachmentName(att.name, usedNames) }));
+    const named = taken.map((att) => (att.kind === "mention" ? att : { ...att, name: uniqueAttachmentName(att.name, usedNames) }))
+      .filter((att) => att.kind !== "mention" || !usedNames.has(att.name));
     const next = { ...target.current, attachments: [...existing, ...named] };
-    target.current = next;
-    if (isActive) {
-      update(next);
-      problem(rejectProblem ?? "");
-      field.current?.focus();
-    }
-    return true;
+    if (named.length) target.current = next;
+    if (mountedId.current !== originId) return;
+    if (named.length) update(next);
+    problem(why || (taken.length < additions.length ? "A message takes up to " + maxFiles + " attachments." : ""));
+    field.current?.focus();
   }
 
-  // Listen for native macOS file & floating screenshot thumbnail drops.
-  useEffect(() => {
-    const cancel = Events.On(RelayFilesDropped, (event) => {
-      if (disabledRef.current) return;
-      const payload = event.data as DroppedFiles | undefined;
-      if (!payload) return;
-      const zone = (container?.current?.closest(".pane, .blank") as HTMLElement | null) ?? container?.current ?? (field.current?.closest(".pane, .blank, .composer") as HTMLElement | null);
-      if (zone && (payload.x > 0 || payload.y > 0)) {
-        const rect = zone.getBoundingClientRect();
-        if (payload.x < rect.left || payload.x > rect.right || payload.y < rect.top || payload.y > rect.bottom) {
-          return;
+  // take attaches what ask comes back with to the draft it was asked for, even
+  // when another is on the screen by then. One is asked at a time, so that
+  // each knows how much room is left.
+  const line = useRef<Promise<void>>(Promise.resolve());
+  const waiting = useRef(0);
+  const place = useRef({ workspace, session });
+  place.current = { workspace, session };
+  function take(ask: (box: MessageBox) => Promise<Attached | null>) {
+    const originId = id;
+    const from = place.current;
+    waiting.current++;
+    load(true);
+    line.current = line.current.then(async () => {
+      try {
+        const held = saved(originId).current.attachments;
+        const got = await ask({ ...from, count: held.length, bytes: held.reduce((n, a) => n + decodedBytes(a.data), 0) });
+        if (got && (got.attachments?.length || got.problem)) appendAttachments(originId, got.attachments ?? [], got.problem);
+      } catch (error) {
+        if (mountedId.current === originId) problem(message(error));
+      } finally {
+        waiting.current--;
+        if (!waiting.current && mountedId.current === originId) {
+          load(false);
+          field.current?.focus();
         }
       }
-      const list = (payload.attachments ?? []).filter((a) => a && a.data);
-      if (!list.length && !payload.problem) return;
-      appendAttachments(id, list, payload.problem);
     });
-    return () => { cancel(); };
-  }, [id, container, field]);
+  }
+  const taking = useRef(take);
+  taking.current = take;
 
-  async function addFiles(incoming: File[]) {
-    if (!incoming.length || disabled || loading) return;
-    const originId = id;
-    load(true);
-    try {
-      const normalized = await Promise.all(incoming.map((file) => normalizeImage(file, inferMediaType(file), acceptsRef.current)));
-      const unsupported = normalized.find((item) => !item.mediaType || !acceptsRef.current.includes(item.mediaType));
-      if (unsupported) {
-        if (mountedId.current === originId) problem(unsupported.name + " is not supported by this provider.");
-        return;
-      }
-      const existing = saved(originId).current.attachments;
-      if (existing.length + normalized.length > 12 || existing.reduce((n, a) => n + decodedBytes(a.data), 0) + normalized.reduce((n, f) => n + f.blob.size, 0) > maxMedia) {
-        if (mountedId.current === originId) problem("Use up to 12 attachments and 6 MB per message.");
-        return;
-      }
-      const additions = await Promise.all(normalized.map(async (item): Promise<Attachment> => ({
-        name: item.name,
-        kind: types[item.mediaType],
-        mediaType: item.mediaType,
-        data: await encoded(item.blob, item.name),
-      })));
-      appendAttachments(originId, additions);
-    } catch (error) {
-      if (mountedId.current === originId) problem(message(error));
-    } finally {
-      if (mountedId.current === originId) {
-        load(false);
-        field.current?.focus();
-      }
-    }
+  // Files are dragged over the window and dropped on it outside the page's
+  // view, so the window says where they are.
+  useEffect(() => {
+    const under = (at: { x: number; y: number }) => {
+      const zone = (container?.current ?? field.current)?.closest(".pane, .blank") ?? container?.current;
+      if (!zone) return false;
+      const rect = zone.getBoundingClientRect();
+      return at.x >= rect.left && at.x <= rect.right && at.y >= rect.top && at.y <= rect.bottom;
+    };
+    const dragged = Events.On(RelayFilesDragged, (event) => {
+      const at = event.data as DraggedFiles | undefined;
+      setDropping(!!at?.over && !disabledRef.current && under(at));
+    });
+    const dropped = Events.On(RelayFilesDropped, (event) => {
+      const at = event.data as DroppedFiles | undefined;
+      setDropping(false);
+      if (!at || !under(at)) return;
+      if (disabledRef.current) problem("This session can't take files right now.");
+      else taking.current((box) => Chats.TakeDrop(box, at.drop));
+    });
+    return () => { dragged(); dropped(); };
+  }, [container, field]);
+
+  // addFiles attaches files of which the page holds only the contents.
+  function addFiles(incoming: File[]) {
+    for (const file of incoming) take(async (box) => Chats.AttachBytes(box, file.name, await encoded(file, file.name)));
   }
 
-  async function captureScreenshot() {
-    if (disabled || loading) return;
+  function captureScreenshot() {
     setAttachOpen(false);
-    const originId = id;
-    load(true);
-    try {
-      const result = await Chats.CaptureScreenshot();
-      if (result.canceled || !result.attachment) {
-        return;
-      }
-      // Attach strictly to the originating draft; never attach to a different
-      // session if the person switched chats during capture, and never send.
-      if (mountedId.current !== originId) {
-        return;
-      }
-      appendAttachments(originId, [result.attachment]);
-    } catch (error) {
-      if (mountedId.current === originId) problem(message(error));
-    } finally {
-      if (mountedId.current === originId) {
-        load(false);
-        field.current?.focus();
-      }
-    }
+    take(async (box) => {
+      const result = await Chats.CaptureScreenshot(box);
+      return result.attachment ? { attachments: [result.attachment] } : null;
+    });
   }
 
   function paste(event: ClipboardEvent) {
     if (disabled) return;
     const files = extractTransferFiles(event.clipboardData);
     const pasted = event.clipboardData.getData("text/plain");
-    if (files.length) {
-      const suppressText = isFilenameEcho(pasted, files);
-      if (suppressText) {
-        event.preventDefault();
-        void addFiles(files);
-        return;
-      }
-      // Image plus real text: attach the image and allow the text to paste normally.
-      void addFiles(files);
-    } else if (!pasted) {
-      // WKWebView can omit macOS NSPasteboard TIFF/image data from clipboardData.
-      event.preventDefault();
-      const originId = id;
-      load(true);
-      void Chats.ClipboardImage().then((result) => {
-        if (!result.canceled && result.attachment && mountedId.current === originId) {
-          appendAttachments(originId, [result.attachment]);
-        }
-      }, (error) => {
-        if (mountedId.current === originId) problem(message(error));
-      }).finally(() => {
-        if (mountedId.current === originId) load(false);
+    if (files.length || !pasted) {
+      // The window reads the clipboard itself, as it knows where a file is and
+      // gets pictures the page is not given. Text next to a picture is pasted too.
+      const only = isFilenameEcho(pasted, files);
+      const trusted = event.nativeEvent.isTrusted;
+      if (only) event.preventDefault();
+      take(async (box) => {
+        // Only a paste the person made reads the clipboard.
+        const got: Attached = trusted ? await Chats.PasteFiles(box) : {};
+        if (!got.attachments?.length && !got.problem) addFiles(files);
+        return got;
       });
-      return;
+      if (only) return;
     }
+    if (field.current?.readOnly) return event.preventDefault();
     // A long paste is held in the box as the provider's terminal shows it,
     // and sent whole.
     const pastes = (stored.pastes ??= new Map());
@@ -531,7 +419,7 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     if (disabled || !hasDraggedFiles(event.dataTransfer)) return;
     event.preventDefault();
     event.stopPropagation();
-    void addFiles(extractTransferFiles(event.dataTransfer));
+    addFiles(extractTransferFiles(event.dataTransfer));
   }
 
   function key(event: KeyboardEvent<HTMLTextAreaElement>) {
@@ -674,7 +562,7 @@ export function useDraft({ id, field, container, workspace, session = "", provid
           <li key={file.name + i} className={preview ? "img" : undefined}>
             {preview ? <img className="thumb" src={preview} alt={badge ? `Image ${ordinal}: ${file.name}` : file.name} /> : <Icon name="file" />}
             {badge && <em className="imgnum" aria-label={`Image ${ordinal}`}>{badge}</em>}
-            <span title={file.name}>{file.name}</span>
+            <span title={file.kind === "copy" ? file.name + ": the agent opens a copy of it" : file.name}>{file.name}</span>
             <button type="button" aria-label={"Remove " + file.name} disabled={disabled}
               onClick={() => store({ ...stored.current, attachments: attachments.filter((_, index) => i !== index) })}><Icon name="x" /></button>
           </li>
@@ -684,24 +572,19 @@ export function useDraft({ id, field, container, workspace, session = "", provid
   );
   const picker = (
     <span className="attach" ref={attachRef}>
-      <input ref={filePicker} type="file" tabIndex={-1} hidden multiple accept={accepts.join(",")} onChange={(event) => {
-        const files = Array.from(event.target.files ?? []);
-        event.target.value = "";
-        void addFiles(files);
-      }} />
       <button type="button" className="mini" title="Add attachments" aria-label="Add attachments"
         aria-haspopup={canCapture ? "menu" : undefined} aria-expanded={canCapture ? attachOpen : undefined}
         disabled={disabled || loading}
         onClick={() => {
           if (canCapture) setAttachOpen((open) => !open);
-          else filePicker.current?.click();
+          else take(Chats.ChooseFiles);
         }}><Icon name="attach" /></button>
       {canCapture && attachOpen && !disabled && (
         <div className="attachmenu" role="menu" aria-label="Add attachments">
-          <button type="button" role="menuitem" onClick={() => { setAttachOpen(false); filePicker.current?.click(); }}>
+          <button type="button" role="menuitem" onClick={() => { setAttachOpen(false); take(Chats.ChooseFiles); }}>
             <Icon name="file" />Choose files…
           </button>
-          <button type="button" role="menuitem" onClick={() => void captureScreenshot()}>
+          <button type="button" role="menuitem" onClick={() => captureScreenshot()}>
             <Icon name="camera" />Take screenshot
           </button>
         </div>
@@ -715,5 +598,5 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     ...(refMenu && !seeking ? { "aria-expanded": true, "aria-controls": menuId, "aria-activedescendant": selected } : {}),
   };
   const dragProps = { onDragOver: dragOver, onDragLeave: dragLeave, onDrop: drop };
-  return { current, setText, store, sent, loading, dropping, key, menu, chips, picker, input, blur: () => setToken(undefined), drop, dragProps, whole };
+  return { current, setText, read, write, store, sent, loading, dropping, key, menu, chips, picker, input, blur: () => setToken(undefined), drop, dragProps, whole };
 }

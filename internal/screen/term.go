@@ -269,6 +269,21 @@ func (r Row) Text() string {
 	return strings.TrimRight(b.String(), " ")
 }
 
+// Faint reports whether all that is written from a column on is drawn faint.
+func (r Row) Faint(from int) bool {
+	faint := false
+	for _, c := range r.cells[min(from, len(r.cells)):] {
+		if strings.Trim(c.text, " \u00a0") == "" {
+			continue
+		}
+		if !c.Dim {
+			return false
+		}
+		faint = true
+	}
+	return faint
+}
+
 // Text is the whole frame, without the empty lines that end it.
 func (f Frame) Text() string {
 	lines := make([]string, len(f.Rows))

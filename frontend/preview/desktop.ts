@@ -3,7 +3,7 @@
 // what they reported, and usage limits.
 // It answers the same calls as the Go services and keeps everything in memory.
 import { Events } from "./runtime";
-import { RelayComparisonsChanged, RelayInboxChanged, RelaySessionChanged } from "./events";
+import { RelayComparisonsChanged, RelayInboxChanged, RelaySessionChanged, RelayVoiceUpdated } from "./events";
 import { conversations } from "./chats";
 import { launch } from "./modes";
 import page from "./page.html?raw";
@@ -712,7 +712,7 @@ export const Crashes = {
 
 let preferences = {
   autoTitle: false, smartSummary: false, provider: "claude", useEnv: false, githubMode: "gh", githubEnv: false,
-  soundMode: "background-or-inactive", soundInput: "macos:Funk", soundDone: "macos:Glass", soundVol: 75,
+  soundMode: "background-or-inactive", soundInput: "macos:Funk", soundDone: "macos:Glass", soundVol: 75, dictation: "claude",
 };
 // keys says which credentials are saved in Keychain. The preview keeps them in memory.
 const keys: Record<string, boolean> = { anthropic: false, openai: true, gemini: false, github: true };
@@ -752,12 +752,35 @@ export const Reviews = {
   async Browser(_session: string, _address: string) {},
 };
 
+// Voice says one sentence, as loud as a person says it. ?voice=apple has Apple listen.
+const spoken = "Ask Codex to rebase the worktree, then run the linter and fix the hook in Composer.tsx. Also check the token regex.";
+let dictation = 0;
+let speaking = 0;
+let heardSoFar = "";
 export const Voice = {
-  async Available() { return false; },
-  async Start(_locale: string) {
-    throw new Error("Native voice dictation is only available in Relay.app on macOS.");
+  async Available() { return true; },
+  async Start(_locale: string, _workspace: string, _session: string) {
+    clearInterval(speaking);
+    const session = ++dictation;
+    const apple = new URLSearchParams(location.search).get("voice") === "apple";
+    const who = apple ? { by: "apple", note: "Claude Code's voice needs a claude.ai sign-in." } : { by: "claude" };
+    const words = spoken.split(" ");
+    let beat = 0;
+    heardSoFar = "";
+    speaking = window.setInterval(() => {
+      if (beat++ < 8) return;
+      const at = beat - 8;
+      heardSoFar = words.slice(0, Math.floor(at / 6)).join(" ");
+      const level = at > words.length * 6 ? 0 : Math.round(4 + 4 * Math.sin(at * 1.9) * Math.sin(at * 0.43));
+      void Events.Emit(RelayVoiceUpdated, { session, listening: true, interim: heardSoFar, level, ...who });
+    }, 50);
+    return session;
   },
-  async Stop() {},
+  async Stop() {
+    clearInterval(speaking);
+    const session = dictation;
+    window.setTimeout(() => void Events.Emit(RelayVoiceUpdated, { session, listening: false, final: heardSoFar }), 500);
+  },
 };
 
 export { Appearance } from "./appearance";

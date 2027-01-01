@@ -49,3 +49,10 @@ internal/terminal TestStalledViewerCannotHoldUpASession
 # This one reads what a session's own host shows. A host lets in only the app,
 # which it can tell apart only on a Mac. The Mac run covers it.
 internal/desktop TestARestartKeepsTheModeAndModelThePersonChangedTo
+
+# macOS makes large pictures smaller and reads photos from a phone.
+internal/desktop TestLargePicturesAreMadeSmaller
+internal/desktop TestAPhonePhotoBecomesJPEG
+
+# macOS converts old Word, RTF and OpenOffice documents.
+internal/document TestOlderDocuments

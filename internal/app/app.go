@@ -195,6 +195,9 @@ func run(o Options) error {
 	if err := store.ReleaseGoalClaims(ctx, time.Now()); err != nil {
 		log.Printf("settling unfinished goal checks: %v", err)
 	}
+	if err := backend.SweepCopies(ctx); err != nil {
+		log.Printf("removing old copies of attached files: %v", err)
+	}
 	pullMonitor := desktop.NewPullMonitor(backend)
 	backend.PullMonitor = pullMonitor
 	services, sessions, workspaces := backend.Services()
@@ -324,6 +327,12 @@ func run(o Options) error {
 			AddFilter("Audio Files", "*.mp3;*.m4a;*.wav;*.aiff;*.aif;*.caf").
 			PromptForSingleSelection()
 	}
+	backend.ChooseFiles = func() ([]string, error) {
+		return app.Dialog.OpenFile().
+			SetTitle("Attach files").
+			CanChooseFiles(true).CanChooseDirectories(true).
+			PromptForMultipleSelection()
+	}
 	backend.ChooseWallpaper = func() (string, error) {
 		return app.Dialog.OpenFile().
 			SetTitle("Choose a wallpaper").
@@ -368,7 +377,7 @@ func run(o Options) error {
 			window.SetSize(defaultWidth, defaultHeight)
 			window.Center()
 		}
-		installNativeDrop(window, backend.Emit)
+		installNativeDrop(window, backend)
 		setUpWebView(window)
 		wallpaper.Install(window.NativeWindow())
 	})

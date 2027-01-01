@@ -32,7 +32,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	dir := c.Dir
 	c.mu.Unlock()
 	var blocks []map[string]any
-	var mentions []string
+	var mentions, copies []string
 	for _, a := range d.Attachments {
 		switch a.Kind {
 		case "agent":
@@ -54,6 +54,10 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]string{
 				"type": "base64", "media_type": a.MediaType, "data": a.Data,
 			}})
+		case "copy":
+			if !slices.Contains(copies, filepath.Dir(a.Path)) {
+				copies = append(copies, filepath.Dir(a.Path))
+			}
 		case "file", "mention":
 			if a.Path != "" {
 				rel, err := filepath.Rel(dir, a.Path)
@@ -86,6 +90,16 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	if d.Text != "" {
 		blocks = append(blocks, map[string]any{"type": "text", "text": d.Text})
 	}
+	if len(copies) > 0 {
+		// The person attached these, so Claude Code may read them as it reads
+		// the workspace.
+		for _, copied := range copies {
+			if err := c.reach(copied); err != nil {
+				return err
+			}
+		}
+		blocks = append(blocks, map[string]any{"type": "text", "text": d.Copies()})
+	}
 	if len(mentions) > 0 {
 		blocks = append(blocks, map[string]any{"type": "text", "text": strings.Join(mentions, "\n")})
 	}
@@ -109,6 +123,17 @@ func displayBlock(b content, imageIndex, imageTotal int) string {
 	case "text":
 		if !said(b.Text) {
 			return ""
+		}
+		if _, ok := chat.CopyNamed(b.Text); ok {
+			var names []string
+			for line := range strings.SplitSeq(b.Text, "\n") {
+				name, ok := chat.CopyNamed(line)
+				if !ok {
+					return b.Text
+				}
+				names = append(names, "["+name+"]")
+			}
+			return strings.Join(names, "\n")
 		}
 		if strings.HasPrefix(b.Text, `@"/`) || strings.HasPrefix(b.Text, "@agent-") {
 			var refs []string

@@ -4,7 +4,10 @@ package desktop
 
 import "C"
 
-import "sync"
+import (
+	"strconv"
+	"sync"
+)
 
 var (
 	voiceSinkMu sync.RWMutex
@@ -26,11 +29,12 @@ func relayVoiceCallback(token C.int, kind C.int, text *C.char) {
 	voiceSinkMu.RLock()
 	fn := voiceSink
 	voiceSinkMu.RUnlock()
-	if fn != nil {
-		fn(voiceUpdate{
-			token: int(token),
-			kind:  voiceUpdateKind(kind),
-			text:  msg,
-		})
+	if fn == nil {
+		return
 	}
+	update := voiceUpdate{token: int(token), kind: voiceUpdateKind(kind), text: msg}
+	if update.kind == voiceLevel {
+		update.level, _ = strconv.Atoi(msg)
+	}
+	fn(update)
 }

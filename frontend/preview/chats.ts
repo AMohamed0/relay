@@ -337,6 +337,17 @@ function long(count: number): Item[] {
   return items.slice(0, count);
 }
 
+// attached is a file as Relay hands it to the message box: pictures with what
+// is in them, text as text, and a copy of any other.
+const pictures: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+function attached(name: string, data: string) {
+  const ext = name.split(".").pop()!.toLowerCase();
+  if (pictures[ext]) return { kind: "image", name, mediaType: pictures[ext], data };
+  if (/^(docx|xlsx|pptx)$/.test(ext)) return { kind: "file", name: name.slice(0, -ext.length) + "md", mediaType: "text/plain", data };
+  if (/^(zip|mov|mp4|heic)$/.test(ext)) return { kind: "copy", name, path: "/Users/sam/Library/Application Support/Relay/attachments/drafts/a/" + name };
+  return { kind: "file", name, mediaType: ext === "pdf" ? "application/pdf" : "text/plain", data };
+}
+
 export function conversations(host: Host) {
   const talks = opening();
   const views = new Map<string, string>();
@@ -628,7 +639,19 @@ export function conversations(host: Host) {
     },
     CanCapture: async () => false,
     CaptureScreenshot: async () => ({ canceled: true }),
-    ClipboardImage: async () => ({ canceled: true }),
+    PasteFiles: async () => ({}),
+    TakeDrop: async () => ({}),
+    AttachBytes: async (_box: unknown, name: string, data: string) => ({ attachments: [attached(name, data)] }),
+    // The page's own file dialog takes the place of the system's.
+    ChooseFiles: () => new Promise<{ attachments?: ReturnType<typeof attached>[] }>((resolve) => {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.oncancel = () => resolve({});
+      input.onchange = async () => resolve({ attachments: await Promise.all([...(input.files ?? [])].map(async (file) =>
+        attached(file.name, btoa(Array.from(new Uint8Array(await file.arrayBuffer()), (b) => String.fromCharCode(b)).join(""))))) });
+      input.click();
+    }),
   };
 
   return {

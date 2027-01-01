@@ -99,7 +99,8 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/providers/antigravity/usage.go":   1, // agy usage --json
 		"internal/providers/codex/usage.go":         1, // codex app-server, for its limits
 		"internal/repo/repo.go":                     1, // git, to look
-		"internal/screen/term.go":                   1, // a provider's own program in a terminal nobody sees, for a command the person picked that only it has
+		"internal/document/older.go":                1, // macOS's textutil, which turns an old document the person attached into text and loads nothing it links to
+		"internal/screen/term.go":                   1, // a provider's own program in a terminal nobody sees, for a command the person picked that only it has, or to dictate
 		"internal/session/environment.go":           1, // the login shell, for its PATH
 		"internal/session/version.go":               1, // a provider's program with --version, which only prints it
 		"internal/task/task.go":                     1, // git, to make a worktree
@@ -728,6 +729,55 @@ func TestAHiddenProgramIsGivenAKeyOnlyByAClick(t *testing.T) {
 		}
 		if strings.Contains(string(data), "Chats.Press(") && filepath.Base(path) != "Panel.tsx" {
 			t.Errorf("%s clicks in a command screen. Only the panel that draws it may", filepath.Base(path))
+		}
+	}
+}
+
+// Claude Code is started hidden to dictate as well. It listens only while the
+// person has dictation on, which the window alone starts. The one key it is
+// given is Space, so what it heard can never be sent from there.
+func TestDictationPressesNothingButSpaceAndOnlyTheWindowStartsIt(t *testing.T) {
+	_, files := source(t)
+	pressed, listened := map[string]int{}, map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				sel, ok := n.Fun.(*ast.SelectorExpr)
+				if !ok {
+					return true
+				}
+				if from, ok := sel.X.(*ast.Ident); ok && from.Name == "term" && sel.Sel.Name == "Press" {
+					pressed[name]++
+					if key, ok := n.Args[0].(*ast.BasicLit); !ok || key.Value != `" "` {
+						t.Errorf("%s gives a hidden program a key that is not Space", name)
+					}
+				}
+			case *ast.CompositeLit:
+				if sel, ok := n.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Dictation" {
+					listened[name]++
+				}
+			}
+			return true
+		})
+	}
+	if want := map[string]int{"internal/providers/claude/dictate.go": 1}; !maps.Equal(pressed, want) {
+		t.Errorf("keys are given to a hidden program in %v, and %v are listed", pressed, want)
+	}
+	if want := map[string]int{"internal/desktop/voice_claude.go": 1}; !maps.Equal(listened, want) {
+		t.Errorf("Claude Code is had to listen in %v, and %v are listed", listened, want)
+	}
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Voice.Start(") && filepath.Base(path) != "Voice.tsx" {
+			t.Errorf("%s starts dictation. Only the message box's own may", filepath.Base(path))
 		}
 	}
 }

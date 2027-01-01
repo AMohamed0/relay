@@ -8,8 +8,8 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import { accept, accepted, Warning } from "./Modes";
 import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
-import { acceptedTypes, useDraft } from "./Draft";
-import { useVoice } from "./Voice";
+import { useDraft } from "./Draft";
+import { Hearing, Spoken, useVoice } from "./Voice";
 import { useGoalTick } from "./Goal";
 import type { FirstCommand } from "./state";
 import { Agent, Icon } from "./icons";
@@ -20,8 +20,8 @@ import { EffortOptions, ModelOptions, effortFor, effortsOf, modelChoices } from 
 export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; open: (dialog: Dialog) => void }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
-  const ptt = useRef<number | null>(null);
-  const pttActive = useRef(false);
+  // row is how tall the row under the box is when nobody talks.
+  const row = useRef(0);
   const [skills, setSkills] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
@@ -112,39 +112,10 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
 
   const draft = useDraft({ id: "workspace:" + workspace.id, field, container: composerRef, workspace: workspace.id, provider: tool ?? "", disabled: !workspace.trusted || !provider || busy, problem: setProblem, skills });
   const { text: prompt, attachments } = draft.current;
-  const promptRef = useRef(prompt);
-  promptRef.current = prompt;
-  const voice = useVoice({
-    disabled: !workspace.trusted || !provider || busy,
-    append: (spoken) => {
-      const current = promptRef.current;
-      const sep = current && !/\s$/.test(current) ? " " : "";
-      const next = current + sep + spoken;
-      promptRef.current = next;
-      draft.setText(next);
-    },
-    problem: setProblem,
-  });
-  function clearPTT() {
-    if (ptt.current !== null) {
-      window.clearTimeout(ptt.current);
-      ptt.current = null;
-    }
-    if (pttActive.current) {
-      pttActive.current = false;
-      voice.stop();
-    }
-  }
-  useEffect(() => () => {
-    if (ptt.current !== null) {
-      window.clearTimeout(ptt.current);
-      ptt.current = null;
-    }
-    pttActive.current = false;
-  }, []);
+  const voice = useVoice({ disabled: !workspace.trusted || !provider || busy, workspace: workspace.id, field, read: draft.read, write: draft.write, problem: setProblem });
 
   async function start(text: string, command?: FirstCommand) {
-    if (!provider || !mode || (!text.trim() && !attachments.length) || busy || draft.loading) return;
+    if (!provider || !mode || (!text.trim() && !attachments.length) || busy || draft.loading || voice.on) return;
     if (!workspace.trusted) throw new Error("Trust this folder before starting a session.");
     if (compare) {
       if (command) throw new Error("A comparison starts with a message, not a command. Turn off Compare to start with /" + command.name + ".");
@@ -166,9 +137,6 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
       }
       return;
     }
-    const allowed = acceptedTypes(provider.id);
-    const bad = attachments.find((a) => a.mediaType && !allowed.includes(a.mediaType));
-    if (bad) throw new Error(bad.name + " is not supported by " + provider.name + ".");
     setBusy(true);
     setProblem("");
     try {
@@ -279,12 +247,14 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
             </div>
           </div>
         )}
-        <div ref={composerRef} className={draft.dropping ? "composer dropping" : "composer"} {...draft.dragProps}>
+        <div ref={composerRef} className={"composer" + (draft.dropping ? " dropping" : "") + (voice.on ? " talking" : "")} {...draft.dragProps}>
           <div className="prompt">
             <b>❯</b>
+            <div className="typed">
             <textarea ref={field} {...slash.input} {...draft.input}
-              onBlur={() => { slash.input.onBlur(); draft.blur(); clearPTT(); }}
+              onBlur={() => { slash.input.onBlur(); draft.blur(); voice.release(); }}
               onKeyDown={(event) => {
+                if (voice.key(event)) return;
                 if (slash.key(event) || draft.key(event)) return;
                 const bare = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
                 if (provider?.id === "claude" && event.altKey && !event.metaKey && !event.ctrlKey && event.code === "KeyP" && slash.openPicker("model")) {
@@ -301,36 +271,26 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                   voice.toggle();
                   return;
                 }
-                if (provider?.id === "claude" && event.key === " " && bare && (pttActive.current || (ptt.current !== null && event.repeat))) {
-                  event.preventDefault();
-                  return;
-                }
-                if (provider?.id === "claude" && event.key === " " && bare && !prompt && !attachments.length && !event.repeat && !voice.listening) {
-                  ptt.current = window.setTimeout(() => {
-                    ptt.current = null;
-                    pttActive.current = true;
-                    if ((field.current?.value ?? "").trim() === "") draft.setText("");
-                    voice.start();
-                  }, 450);
-                }
+                if (provider?.id === "claude" && voice.press(event, !prompt)) return;
                 if (event.key === "Enter" && !event.shiftKey && !event.altKey) {
                   event.preventDefault();
                   event.currentTarget.form?.requestSubmit();
                 }
               }}
               onKeyUp={(event) => {
-                if (event.key !== " ") return;
-                clearPTT();
+                if (event.key === " ") voice.release();
               }}
               id="firstMessage" className="field" name="message" rows={1}
-              autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} disabled={!provider || busy} />
+              autoComplete="off" autoFocus aria-label={ask} placeholder={ask} value={prompt} readOnly={voice.on} disabled={!provider || busy} />
+            <Spoken voice={voice} text={prompt} />
+            </div>
           </div>
           {warning && provider ? (
             <Warning mode={warning} onCancel={() => { setWarning(undefined); field.current?.focus(); }}
               onAccept={() => { accept(provider.id, warning); setOnce({ provider: provider.id, mode: warning.id }); setWarning(undefined); field.current?.focus(); }} />
           ) : (slash.picking && slash.menu) || draft.menu || slash.menu}
           {draft.chips}
-          <div className="between">
+          {voice.on ? <Hearing voice={voice} height={row.current} /> : <div className="between" ref={(el) => { if (el) row.current = el.offsetHeight; }}>
             {provider && mode && (
               <>
                 <span>
@@ -357,8 +317,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
               </>
             )}
             <div className="right">
-              {voice.listening && <span className="around voiceon" role="status">{voice.interim ? "Listening: " + voice.interim : "Listening…"}</span>}
-              <button type="button" className={voice.listening ? "mini voiceon" : "mini"} title={voice.listening ? "Stop voice dictation" : "Voice dictation (/voice)"} aria-label={voice.listening ? "Stop voice dictation" : "Voice dictation"} aria-pressed={voice.listening} disabled={!provider || busy || !workspace.trusted} onClick={voice.toggle}>
+              <button type="button" className="mini" title="Voice dictation (/voice)" aria-label="Voice dictation" disabled={!provider || busy || !workspace.trusted} onClick={voice.start}>
                 <Icon name="mic" />
               </button>
               {draft.picker}
@@ -366,7 +325,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
                 <Icon name="up" width={2.2} />
               </button>
             </div>
-          </div>
+          </div>}
           {slash.hint && <small className="argument">{slash.hint}</small>}
           {goalTick.box}
           {problem && (

@@ -25,7 +25,15 @@ type Config struct {
 	SoundInput   string `json:"soundInput"`
 	SoundDone    string `json:"soundDone"`
 	SoundVol     int    `json:"soundVol"`
+	// Dictation is who listens when the person dictates.
+	Dictation string `json:"dictation"`
 }
+
+// Who can listen. Claude Code sends the sound to Anthropic.
+const (
+	DictationClaude = "claude"
+	DictationApple  = "apple"
+)
 
 // Default sound preferences chosen for Relay alerts.
 const (
@@ -70,6 +78,9 @@ func (c Config) withDefaults() Config {
 	if c.SoundVol == 0 {
 		c.SoundVol = DefaultSoundVol
 	}
+	if c.Dictation == "" {
+		c.Dictation = DictationClaude
+	}
 	return c
 }
 
@@ -95,6 +106,9 @@ func (c Config) valid() bool {
 		return false
 	}
 	if c.SoundVol < 0 || c.SoundVol > 100 {
+		return false
+	}
+	if c.Dictation != "" && c.Dictation != DictationClaude && c.Dictation != DictationApple {
 		return false
 	}
 	return envKeys[c.Provider] != "" || c.Provider == "claude" || c.Provider == "codex"
@@ -133,7 +147,7 @@ func (p *Preferences) Current() Config {
 func (p *Preferences) Save(c Config) error {
 	c = c.withDefaults()
 	if !c.valid() {
-		return errors.New("unknown provider, GitHub mode, or sound setting")
+		return errors.New("unknown provider, GitHub mode, dictation, or sound setting")
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
