@@ -98,7 +98,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-IN-021 | Voice dictation | F5, `/voice dictate` or `/record`; live transcript into the prompt. | Host speech-to-text into the box, or an `audio` block. | done | F5, `/voice`, `/record` and the mic button dictate into the message box through Claude Code, or Apple when it can't listen or is chosen. |
 | AG-IN-022 | Voice live call | F6 start or mute, Shift+F6 mute, F7 end; duplex, speed, volume. | None. | impossible | Evidence: TUI-local Gemini Live feature with nothing in ACP. Stand-in: dictation. |
 | AG-IN-023 | Vim editor mode | `editorMode: "vim"`, `vimInsertFirst`; normal, insert, visual modes, motions, `:` search. | Host-side editor feature. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
-| AG-IN-024 | Undo, redo, yank in the prompt | Ctrl+_ undo, Ctrl+Shift+Z redo, Ctrl+Y yank, Ctrl+A and Ctrl+E line start and end. | Native text field. | partial | Cmd+Z and Ctrl+A/E work; Ctrl+_ and the kill ring do not. |
+| AG-IN-024 | Undo, redo, yank in the prompt | Ctrl+_ undo, Ctrl+Shift+Z redo, Ctrl+Y yank, Ctrl+A and Ctrl+E line start and end. | Relay's own history of the draft. | partial | Undo, redo and Ctrl+A/E work; the kill ring does not. |
 | AG-IN-025 | Quote selected text | App only (Cmd+L); not in the CLI. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-026 | `@rules:`, `@conversation:` mentions | App only; not in the CLI. | None. | done | Not a CLI feature; nothing to match. |
 | AG-IN-027 | Run one prompt on another model | `/model <model> <prompt>`. | `set_model` around one prompt. | missing | |
@@ -127,7 +127,7 @@ Taken from Antigravity CLI (agy) 1.5.31, with recordings from 1.5.30, on 2026-12
 | AG-KEY-015 | Ctrl+R | Opens the Artifact Review panel. | Host, from artifact tool calls. | missing | |
 | AG-KEY-016 | Ctrl+G | Opens the prompt in `$EDITOR`; in a command approval, edits the command full screen before approving. | Host for the prompt. | missing | Editing a command before approval is impossible: the permission reply carries only an optionId. |
 | AG-KEY-017 | Ctrl+V, Alt+V, Cmd+V | Pastes text, image or video. | `image` and `resource` blocks. | partial | Cmd+V only; no video; images limited to PNG, JPEG, GIF, WebP. |
-| AG-KEY-018 | Ctrl+_ or Ctrl+Shift+- | Undo. | Host. | partial | Native Cmd+Z only. |
+| AG-KEY-018 | Ctrl+_ or Ctrl+Shift+- | Undo. | Host. | done | Also Cmd+Z and Ctrl+Z. |
 | AG-KEY-019 | Ctrl+Shift+Z | Redo. | Host. | partial | Native Cmd+Shift+Z only. |
 | AG-KEY-020 | Ctrl+Y | Yanks from the kill ring. | Host. | partial | Depends on the text field's own Ctrl+K and Ctrl+Y. |
 | AG-KEY-021 | Ctrl+A, Ctrl+E | Line start and end. | Native macOS editing. | done | |

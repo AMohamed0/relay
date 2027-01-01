@@ -211,7 +211,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-022 | Option+P | Model picker without clearing the prompt. | `set_model`. | done | The picker preserves the prompt and attachments. |
 | CC-KEY-023 | Option+T | Toggles extended thinking. | `set_max_thinking_tokens`. | partial | Switches between disabled and the session’s default budget. Always-thinking models report that constraint. |
 | CC-KEY-024 | Option+O | Toggles fast mode. | `/fast`. | done | Uses the session-only Fast setting where available. |
-| CC-KEY-025 | Ctrl+_, Ctrl+Shift+- | Undo an input edit. | Native undo. | partial | Cmd+Z works; Ctrl+_ does not. |
+| CC-KEY-025 | Ctrl+_, Ctrl+Shift+- | Undo an input edit. | Relay's own history of the draft. | done | Also Cmd+Z and Ctrl+Z. |
 | CC-KEY-026 | Tab | Accepts a suggestion; on a permission prompt opens a comment field. | Host-local. | partial | Tab accepts in menus; no comment on approval. |
 | CC-KEY-027 | Right arrow | Accepts the prompt suggestion. | Host-local. | done | |
 | CC-KEY-028 | Left arrow on empty prompt | Opens the agent view. | None. | impossible | Terminal agent view with no route; Relay's sidebar lists sessions instead. |

@@ -741,6 +741,18 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
   ` + box + `.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
 })()`)
 	p.until("the paste held as a placeholder", box+`.value === "[Pasted text #1 +3 lines]"`)
+	// Undo takes the paste back out, by its key and from the menu bar.
+	undo := func(again bool) {
+		p.do(fmt.Sprintf(box+`.dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, shiftKey: %t, bubbles: true, cancelable: true }))`, again))
+	}
+	undo(false)
+	p.until("the paste undone", box+`.value === ""`)
+	undo(true)
+	p.until("the paste back again", box+`.value === "[Pasted text #1 +3 lines]"`)
+	p.do(box + `.focus(); ` + box + `.setSelectionRange(99, 99); document.execCommand("insertText", false, " too")`)
+	p.until("words typed after it", box+`.value === "[Pasted text #1 +3 lines] too"`)
+	p.do(`document.execCommand("undo")`)
+	p.until("only the words undone", box+`.value === "[Pasted text #1 +3 lines]"`)
 	p.do(`smoke.submit(` + box + `)`)
 	p.until("the paste sent whole", `[...document.querySelectorAll(".pane .chat .item.user")].some((item) => item.innerText.includes("fourth pasted line"))`)
 

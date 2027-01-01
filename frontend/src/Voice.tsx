@@ -34,7 +34,7 @@ export function useVoice({ disabled, workspace = "", session = "", field, read, 
   field: RefObject<HTMLTextAreaElement | null>;
   // read and write are the text of the draft in the box.
   read: () => string;
-  write: (text: string) => void;
+  write: (text: string, kind?: string) => void;
   problem: (text: string) => void;
 }) {
   const [phase, show] = useState<Phase>("");
@@ -72,7 +72,7 @@ export function useVoice({ disabled, workspace = "", session = "", field, read, 
     const tail = words && one.after && !/^[\s.,;:!?)]/.test(one.after) ? " " : "";
     const from = one.before.length + gap.length;
     one.wrote = words ? one.before + gap + words + tail + one.after : one.was;
-    now.current.write(one.wrote);
+    now.current.write(one.wrote, "spoken " + one.token); // One dictation is one step for Undo.
     setSpan({ from, to: from + words.length });
     return words ? from + words.length : one.at[1];
   }
@@ -161,7 +161,7 @@ export function useVoice({ disabled, workspace = "", session = "", field, read, 
   function cancel() {
     const one = run.current;
     if (!one) return;
-    if (one.wrote !== one.was) now.current.write(one.was);
+    if (one.wrote !== one.was) now.current.write(one.was, "spoken " + one.token);
     leave(one.at[0], one.at[1]);
     void Voice.Stop().catch(() => undefined);
   }

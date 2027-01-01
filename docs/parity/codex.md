@@ -101,7 +101,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-017 | Prompt predictions | Not used by the 0.177.4 TUI. | `thread/prediction/request` exists. | done | Not in this CLI version; nothing to match. |
 | CX-IN-018 | Voice | `/voice`, F8 and F9; live voice strip. | `thread/realtime/*`. | partial | /voice, F8 and mic button dictate into the box; realtime voice strip remains open. |
 | CX-IN-019 | Audio attachments | Not a TUI feature; protocol allows audio input. | `localAudio` or `audio`. Relay accepts audio files and sends them. | partial | Relay offers what the CLI does not. |
-| CX-IN-020 | Undo and redo | Alt+Z (Cmd+Z, F7) undo, Shift for redo; kill buffer survives submit. | Native text field undo. | partial | Cmd+Z only; no Alt+Z or F7; kill buffer not kept. |
+| CX-IN-020 | Undo and redo | Alt+Z (Cmd+Z, F7) undo, Shift for redo; kill buffer survives submit. | Relay's own history of the draft. | partial | Cmd+Z and Ctrl+Z; no Alt+Z or F7; kill buffer not kept. |
 | CX-IN-021 | Vim mode | `/vim` gives normal, insert, operator, text-object and search modes. | Relay does this itself. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
 | CX-IN-022 | Quick dials | Numbered saved prompts through `/presets` and a leader key. | Config plus local recall. | missing | |
 | CX-IN-023 | Side conversation | `/side` or Ctrl+/ opens an ephemeral side chat. | `thread/fork` side presentation. | done | /side, /btw and Ctrl+/ open an ephemeral side conversation card. |
@@ -147,7 +147,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-031 | `?` on empty box | Toggles the shortcut overlay. | Relay does this itself. | done | |
 | CX-KEY-032 | Ctrl+R | History search back. | Relay does this itself. | done | |
 | CX-KEY-033 | Ctrl+S | History search forward. | Relay does this itself. | done | |
-| CX-KEY-034 | Alt+Z (Cmd+Z, F7) | Undo. | Native undo. | partial | Cmd+Z only. |
+| CX-KEY-034 | Alt+Z (Cmd+Z, F7) | Undo. | Relay's own history of the draft. | partial | Cmd+Z and Ctrl+Z. |
 | CX-KEY-035 | Shift+Alt+Z (Shift+Cmd+Z, Shift+F7) | Redo. | Native redo. | partial | Cmd+Shift+Z only. |
 | CX-KEY-036 | Shift+Enter, Alt+Enter, Ctrl+J, Ctrl+M | Insert newline. | Text field. | partial | Shift+Enter, Alt+Enter and Ctrl+J; not Ctrl+M. |
 | CX-KEY-037 | Left or Ctrl+B | Cursor left. | Native. | partial | Ctrl+B depends on the native field. |

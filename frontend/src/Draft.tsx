@@ -10,8 +10,32 @@ import { message } from "./state";
 
 type Content = Pick<Draft, "text" | "attachments">;
 const empty: Content = { text: "", attachments: [] };
-// pastes are the long pastes a draft holds as placeholders, by placeholder.
-const drafts = new Map<string, { current: Content; history: Content[]; stash?: Content; stashPastes?: Map<string, string>; pastes?: Map<string, string> }>();
+// Pastes are the long pastes a draft holds as placeholders, by placeholder. A
+// map is never changed once a draft has it, so a step back finds it as it was.
+type Pastes = ReadonlyMap<string, string>;
+type Step = Content & { pastes?: Pastes };
+// back and forth are what Undo and Redo bring back. kind and at say what the
+// last change was and when, for the ones that belong in one step.
+type Entry = { current: Content; history: Content[]; stash?: Content; stashPastes?: Pastes; pastes?: Pastes; back: Step[]; forth: Step[]; kind: string; at: number };
+const drafts = new Map<string, Entry>();
+const maxSteps = 100;
+
+// remember keeps a draft as it is before it changes to next. Typing on without
+// a pause is one step, and so are all the changes of one kind named by the caller.
+function remember(entry: Entry, next: Content, kind: string) {
+  const was = entry.current;
+  const grown = next.text.length - was.text.length;
+  if (next.text === was.text && next.attachments === was.attachments) return;
+  const typed = !kind && next.attachments === was.attachments && Math.abs(grown) === 1;
+  const now = Date.now();
+  if (typed) kind = grown > 0 ? "typed" : "erased";
+  if (!kind || kind !== entry.kind || (typed && now - entry.at > 1000)) {
+    entry.back = [...entry.back, { ...was, pastes: entry.pastes }].slice(-maxSteps);
+  }
+  entry.forth = [];
+  entry.kind = kind;
+  entry.at = now;
+}
 
 // placeholder says how a provider's terminal shows a long paste in the box,
 // or nothing when the paste is short enough to show whole. n counts the
@@ -28,7 +52,7 @@ const maxHistory = 10;
 
 function saved(key: string) {
   let entry = drafts.get(key);
-  if (!entry) entry = { current: empty, history: [] };
+  if (!entry) entry = { current: empty, history: [], back: [], forth: [], kind: "", at: 0 };
   drafts.delete(key);
   drafts.set(key, entry);
   if (drafts.size > 20) drafts.delete(drafts.keys().next().value!);
@@ -204,12 +228,14 @@ export function useDraft({ id, field, container, workspace, session = "", provid
   const menuId = useId();
   const { text, attachments } = current;
 
-  function store(next: Content) {
+  function store(next: Content, pastes = stored.pastes, kind = "") {
+    remember(stored, next, kind);
+    stored.pastes = pastes;
     stored.current = next;
     update(next);
   }
-  function setText(text: string) {
-    store({ ...stored.current, text });
+  function setText(text: string, pastes = stored.pastes) {
+    store({ ...stored.current, text }, pastes);
     setHistoryAt(-1);
     const end = field.current?.selectionStart ?? text.length;
     updateToken(text, end);
@@ -217,10 +243,53 @@ export function useDraft({ id, field, container, workspace, session = "", provid
   function read(): string {
     return stored.current.text;
   }
-  // write changes only the text, as dictation does: it opens no menu.
-  function write(text: string) {
-    store({ ...stored.current, text });
+  // write changes only the text, as dictation does: it opens no menu. All that
+  // is written as one kind is undone together.
+  function write(text: string, kind = "") {
+    store({ ...stored.current, text }, stored.pastes, kind);
   }
+
+  // undo goes back to before the last change of the text or the attachments.
+  // The browser's own Undo knows only what was typed, and not what Relay put
+  // in the box: long pastes, files and dictated words.
+  function undo(again: boolean) {
+    const from = again ? stored.forth : stored.back;
+    const was = stored.current;
+    let next = from.pop();
+    while (next && next.text === was.text && next.attachments === was.attachments) next = from.pop();
+    if (!next) return;
+    (again ? stored.back : stored.forth).push({ ...was, pastes: stored.pastes });
+    const { pastes, ...content } = next;
+    stored.pastes = pastes;
+    stored.kind = "";
+    stored.current = content;
+    update(content);
+    setHistoryAt(-1);
+    setToken(undefined);
+    if (content.text === was.text) return;
+    // The caret goes to the end of what changed.
+    const [a, b] = [was.text, content.text];
+    const most = Math.min(a.length, b.length);
+    let start = 0;
+    while (start < most && a[start] === b[start]) start++;
+    let end = 0;
+    while (end < most - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+    const at = b.length - end;
+    requestAnimationFrame(() => field.current?.setSelectionRange(at, at));
+  }
+  const undoing = useRef(undo);
+  undoing.current = undo;
+  // Undo and Redo picked from the menu bar come as a change about to be made.
+  useEffect(() => {
+    const before = (event: InputEvent) => {
+      const box = field.current;
+      if (!box || event.target !== box || !event.inputType.startsWith("history")) return;
+      event.preventDefault();
+      if (!box.readOnly) undoing.current(event.inputType === "historyRedo");
+    };
+    document.addEventListener("beforeinput", before);
+    return () => document.removeEventListener("beforeinput", before);
+  }, [field]);
   function updateToken(text: string, end: number) {
     const left = text.slice(0, end);
     const word = /(?:^|\s)([@$])([^\s@$]*)$/.exec(left);
@@ -285,7 +354,10 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     const named = taken.map((att) => (att.kind === "mention" ? att : { ...att, name: uniqueAttachmentName(att.name, usedNames) }))
       .filter((att) => att.kind !== "mention" || !usedNames.has(att.name));
     const next = { ...target.current, attachments: [...existing, ...named] };
-    if (named.length) target.current = next;
+    if (named.length) {
+      remember(target, next, "");
+      target.current = next;
+    }
     if (mountedId.current !== originId) return;
     if (named.length) update(next);
     problem(why || (taken.length < additions.length ? "A message takes up to " + maxFiles + " attachments." : ""));
@@ -380,15 +452,14 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     if (field.current?.readOnly) return event.preventDefault();
     // A long paste is held in the box as the provider's terminal shows it,
     // and sent whole.
-    const pastes = (stored.pastes ??= new Map());
+    const pastes = stored.pastes ?? new Map<string, string>();
     const same = [...pastes.values()].filter((one) => one.length === pasted.length).length + 1;
     const shown = !pasted ? "" : placeholder(provider, pasted.replace(/\r\n?/g, "\n"), pastes.size + 1, same);
     if (!shown || !field.current) return;
     event.preventDefault();
-    pastes.set(shown, pasted.replace(/\r\n?/g, "\n"));
     const box = field.current;
     const at = box.selectionStart + shown.length;
-    setText(text.slice(0, box.selectionStart) + shown + text.slice(box.selectionEnd));
+    setText(text.slice(0, box.selectionStart) + shown + text.slice(box.selectionEnd), new Map(pastes).set(shown, pasted.replace(/\r\n?/g, "\n")));
     requestAnimationFrame(() => box.setSelectionRange(at, at));
   }
 
@@ -424,16 +495,22 @@ export function useDraft({ id, field, container, workspace, session = "", provid
 
   function key(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return true;
-    // Backspace takes a long paste out whole, as in the terminals.
     const box = event.currentTarget;
+    // Cmd+Z, and Ctrl+Z and the terminals' Ctrl+_ as well. Shift+Z is Redo.
+    const z = event.key.toLowerCase() === "z" && event.metaKey !== event.ctrlKey;
+    if (!event.altKey && (z || (event.ctrlKey && !event.metaKey && event.key === "_"))) {
+      event.preventDefault();
+      if (!box.readOnly) undo(z && event.shiftKey);
+      return true;
+    }
+    // Backspace takes a long paste out whole, as in the terminals.
     if (event.key === "Backspace" && box.selectionStart === box.selectionEnd && stored.pastes?.size) {
       const before = text.slice(0, box.selectionStart);
       const held = [...stored.pastes.keys()].find((shown) => before.endsWith(shown));
       if (held) {
         event.preventDefault();
         const at = box.selectionStart - held.length;
-        stored.pastes.delete(held);
-        setText(before.slice(0, at) + text.slice(box.selectionStart));
+        setText(before.slice(0, at) + text.slice(box.selectionStart), new Map([...stored.pastes].filter(([shown]) => shown !== held)));
         requestAnimationFrame(() => box.setSelectionRange(at, at));
         return true;
       }
@@ -448,14 +525,10 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     } else if (provider === "claude" && event.ctrlKey && event.key === "s") {
       if (text || attachments.length) {
         stored.stash = current;
-        stored.stashPastes = stored.pastes ? new Map(stored.pastes) : undefined;
-        stored.pastes = undefined;
-        store(empty);
+        stored.stashPastes = stored.pastes;
+        store(empty, new Map());
       } else if (stored.stash) {
-        if (stored.stashPastes?.size) {
-          stored.pastes = new Map(stored.stashPastes);
-        }
-        store(stored.stash);
+        store(stored.stash, stored.stashPastes?.size ? stored.stashPastes : stored.pastes);
         stored.stash = undefined;
         stored.stashPastes = undefined;
       }
@@ -485,6 +558,8 @@ export function useDraft({ id, field, container, workspace, session = "", provid
     // a separate large binary buffer for each history entry.
     stored.history = stored.history.map((draft, i) => i === 0 ? draft : { ...draft, attachments: draft.attachments.filter((a) => !a.data) });
     if (clear && stored.current === was) store(empty);
+    stored.back = [];
+    stored.forth = [];
     setHistoryAt(-1);
     setToken(undefined);
   }
