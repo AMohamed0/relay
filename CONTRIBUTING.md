@@ -31,13 +31,13 @@ You need what the [README](README.md#requirements) lists, and the build tools un
 | **Dependency review** | Fails if the pull request adds a dependency with a known vulnerability |
 | **Static analysis** | On Linux: `make check`, tidy module files, golangci-lint, govulncheck and `npm audit` (skipped when a pull request changes only docs and `.github`, other than `checks.yml` and the setup action) |
 | **Tests** | On Linux: `make test-ci`, with the race detector, shuffled order and real sessions in a real Herdr Core (those pull requests run only the privacy check on published files) |
-| **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. On a pull request each step runs only when files it depends on changed; releases always run both |
+| **Mac build and window tests** | On a Mac: `make window-ci`, then `make app` and its signature. Runs on releases and manual runs, not on pull requests, so run both on your own Mac before you open one that changes the app |
 
 A test that skips fails the run unless `tests/ci` lists it. The only ones listed need a provider signed in to an account, and those you run yourself (see the proofs below).
 
 `tests/promises` reads the source and fails if Relay gains a flag that removes a provider's checks, a Git command other than the ones it uses to look and to make a worktree, a new place that starts a program, a network call, or published data that is not a stand-in. Each has a list in that file. Adding to a list is how a change says it meant to.
 
-The owner's own pull request merges itself once the gate is green, as the last step of CI, and its branch is deleted. So does a Dependabot update to Go or npm packages that changes no major version and no package's maintainers. Either must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`, a major update, or one to GitHub Actions. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Linux does most of the work on a pull request because GitHub has few Macs to give out, and a job can wait a long time for one.
+The owner's own pull request merges itself once the gate is green, as the last step of CI, and its branch is deleted. So does a Dependabot update to Go or npm packages that changes no major version and no package's maintainers. Either must be up to date with `main`. A draft waits, and so does any pull request that changes `.github`, a major update, or one to GitHub Actions. The Linux checks run on `main` every night to catch newly published vulnerabilities and upstream tool changes; releases also run the full suite on a Mac. Pull requests run only on Linux, because GitHub has few Macs to give out and a job that gets none fails after 15 minutes.
 
 ## Rules a change must keep
 
