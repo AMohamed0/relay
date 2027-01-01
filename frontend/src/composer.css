@@ -22,9 +22,9 @@
 .draftfiles button:hover{background:var(--soft);color:var(--text)}
 .composer .between .attach{position:relative;flex:none;overflow:visible}
 .attachmenu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;min-width:168px;padding:4px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:2px}
-.blank .attachmenu{top:calc(100% + 6px);bottom:auto}
+.blank .attachmenu{top:calc(100% + 15px);bottom:auto}
 body.light .attachmenu{box-shadow:0 10px 24px rgba(32,32,30,.12)}
-.attachmenu button{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 9px;border:0;border-radius:7px;background:transparent;color:var(--fg);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap}
+.attachmenu button{display:flex;align-items:center;justify-content:flex-start;gap:8px;width:100%;height:30px;padding:0 9px;border:0;border-radius:7px;background:transparent;color:var(--fg);font:inherit;font-size:12.5px;text-align:left;cursor:pointer;white-space:nowrap}
 .attachmenu button:hover:not(:disabled),.attachmenu button:focus-visible{background:var(--soft);color:var(--text);outline:0}
 .composer .between .steer{padding-inline:8px;height:26px;font-size:11px}
 .composer .references li .icon{flex:none}

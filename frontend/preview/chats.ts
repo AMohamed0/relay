@@ -637,7 +637,7 @@ export function conversations(host: Host) {
     Close: async (view: string) => {
       views.delete(view);
     },
-    CanCapture: async () => false,
+    CanCapture: async () => true,
     CaptureScreenshot: async () => ({ canceled: true }),
     PasteFiles: async () => ({}),
     TakeDrop: async () => ({}),
