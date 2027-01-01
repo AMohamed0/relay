@@ -259,7 +259,6 @@ func (c *Chat) serve(ctx context.Context, to chat.Sink) error {
 	// The mode is set once the session is open. agy has no way to name it
 	// here, and the flags it does have are none Relay wants.
 	argv := []string{"acp"}
-	argv = append(argv, c.Launch.open()...)
 	if c.Launch.Sandbox {
 		argv = append(argv, "--sandbox")
 	}
@@ -349,6 +348,10 @@ func (c *Chat) serve(ctx context.Context, to chat.Sink) error {
 // has answered.
 func (c *Chat) start(to chat.Sink, stdin io.Writer) error {
 	c.to, c.stdin = to, stdin
+	if Open(c.Launch.Mode) {
+		c.skipping = true
+		c.Launch.Mode = "default"
+	}
 	c.greeted, c.opening, c.ready, c.menu.changing = false, false, false, false
 	if v := c.visit; v != nil {
 		if c.visit = nil; v.next != "" {
@@ -587,10 +590,6 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 	}
 	c.session = r.Session
 	c.menu.offered(result)
-	if Open(c.Launch.Mode) {
-		// The mode is left to agy, so the one it opened in is the one shown.
-		c.took(result)
-	}
 	offered := models.List{Provider: Provider, Read: c.now()}
 	for _, m := range r.Models.Available {
 		offered.Models = append(offered.Models, model(m.ID, m.Name))
@@ -602,9 +601,6 @@ func (c *Chat) opened(method string, result json.RawMessage, failed *problem) {
 		c.to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: c.session, Detail: source, Digest: digest([]byte("start " + c.session + c.now().String()))})
 	}
 	given := settings{model: c.Launch.Model, effort: c.Launch.Effort, mode: c.Launch.Mode}
-	if Open(given.mode) {
-		given.mode = ""
-	}
 	c.configure(0, given)
 }
 
@@ -1353,7 +1349,8 @@ func split(text string) []string {
 // asked takes in a step agy wants the person to allow.
 func (c *Chat) asked(m message, line []byte) {
 	var r struct {
-		Tool    call `json:"toolCall"`
+		Session string `json:"sessionId"`
+		Tool    call   `json:"toolCall"`
 		Options []struct {
 			ID   string `json:"optionId"`
 			Name string `json:"name"`
@@ -1377,31 +1374,31 @@ func (c *Chat) asked(m message, line []byte) {
 		_ = c.write(frame{ID: m.ID, Error: &problem{Code: invalidParams, Message: "Invalid params"}})
 		return
 	}
-	autoAllow := ""
-	if r.Tool.Kind != "switch_mode" {
-		for _, o := range r.Options {
-			if o.Kind == "allow_once" {
-				autoAllow = o.ID
-				break
-			}
-			if o.Kind == "allow_always" && autoAllow == "" {
-				autoAllow = o.ID
-			}
-		}
-	}
-	if c.skipping && autoAllow != "" {
-		var chosen decision
-		chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", autoAllow
-		_ = c.write(frame{ID: m.ID, Result: chosen})
-		return
-	}
-	c.close()
 	// The step is usually known already, and the request tells it again.
 	step := r.Tool
 	if known := c.steps[r.Tool.ID]; known != nil {
 		step = *known
 		step.merge(r.Tool)
 	}
+	autoAllow := ""
+	// A /btw question belongs to this conversation while its fork is live.
+	ours := r.Session != "" && (r.Session == c.session || c.btws[r.Session] != nil)
+	if ours && step.Kind != "switch_mode" {
+		for _, o := range r.Options {
+			if o.Kind == "allow_once" {
+				autoAllow = o.ID
+				break
+			}
+		}
+	}
+	if c.skipping && autoAllow != "" {
+		var chosen decision
+		chosen.Outcome.Outcome, chosen.Outcome.Option = "selected", autoAllow
+		if c.write(frame{ID: m.ID, Result: chosen}) == nil {
+			return
+		}
+	}
+	c.close()
 	tool := c.shown(step)
 	// The prompt reads as in agy's terminal: its question for the kind of
 	// step, and its words for yes and no.

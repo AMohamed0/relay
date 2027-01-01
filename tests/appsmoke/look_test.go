@@ -88,6 +88,10 @@ func TestThemesAndWallpapersInTheWindow(t *testing.T) {
 	// reopen quits Relay and opens it again on a layout saved earlier.
 	reopen := func(layout string) {
 		t.Helper()
+		// Every state update saves the live layout. Leave the app page before
+		// writing the next one so an update during shutdown cannot replace it.
+		p.run(`location.replace("/__smoke/blank")`, time.Second)
+		p.until("the app page unloaded", `document.title === "Blank" && location.pathname === "/__smoke/blank"`)
 		p.do(fmt.Sprintf(`localStorage.setItem("relay.layout.v1", %q)`, layout))
 		quit()
 		p, quit = launch(t, ctx, program, env, false)
@@ -182,8 +186,10 @@ label.querySelector("input").click();`, name, name))
 		{"a picture with both", own("00000000000000bb", 0, 255), "[0,0,0]", "[255,255,255]"},
 		{"a black picture", own("00000000000000cc", 0, 20), "[0,0,0]", "[20,20,20]"},
 	} {
+		var picture string
 		if at := strings.Index(one.layout, `"file":"`); at >= 0 {
-			file, err := os.Create(filepath.Join(folder, one.layout[at+8:at+28]))
+			picture = one.layout[at+8 : at+28]
+			file, err := os.Create(filepath.Join(folder, picture))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -193,6 +199,11 @@ label.querySelector("input").click();`, name, name))
 			file.Close()
 		}
 		reopen(one.layout)
+		if picture != "" {
+			if got := saved(".own?.file"); got != fmt.Sprintf("%q", picture) {
+				t.Fatalf("the window opened %s, want %s for %s", got, picture, one.name)
+			}
+		}
 		themes := []string{"Midnight", "Graphite", "Paper", "Harbour", "Clay"}
 		if one.dark != "null" {
 			themes = append(themes, "From wallpaper")

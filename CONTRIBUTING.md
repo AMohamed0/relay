@@ -41,7 +41,7 @@ The owner's own pull request merges itself once the gate is green, as the last s
 
 ## Rules a change must keep
 
-Relay never answers a provider's own prompt, never starts a provider in a mode that removes its checks, and never merges, pushes or deletes by itself. The README's "What Relay will not do" is the list. A change that touches `internal/providers/`, `internal/session/`, `internal/task/`, `internal/repo/` or `cmd/relay/` should say how it keeps them.
+Relay passes on the person's permission choices. Keep automatic answers within the selected mode and session. Only an explicit Full Access confirmation during a Codex turn covers further sandbox requests in that turn. Preserve provider safety checks and never turn a one-time grant into a saved rule. Relay never chooses a mode that removes checks or merges, pushes or deletes by itself. The README's "What Relay will not do" is the list. A change that touches `internal/providers/`, `internal/session/`, `internal/task/`, `internal/repo/` or `cmd/relay/` should say how it keeps them.
 
 ## Proofs with the real providers
 

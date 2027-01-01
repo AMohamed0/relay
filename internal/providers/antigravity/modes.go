@@ -12,33 +12,15 @@ import (
 	"github.com/AMohamed0/relay/internal/models"
 )
 
-// proceeding is what Relay calls a session started with agy's own switch
-// that approves every tool by itself: agy's name for that permission
-// setting. Relay starts a session with it only when the person picked it
-// for that session, and never by itself.
+// Use the same reversible permission choice at launch and during a chat.
+// The CLI's process-wide skip flag cannot be revoked while agy runs.
 const proceeding = "always-proceed"
 
-// Open reports whether a launch mode makes agy approve everything by itself.
 func Open(mode string) bool { return mode == proceeding }
 
-// open is agy's switch for a session the person started in that mode, knowing
-// agy then approves every tool by itself.
-func (l Launch) open() []string {
-	if !Open(l.Mode) {
-		return nil
-	}
-	return []string{"--dangerously-skip-permissions"}
-}
-
-// Again is the launch mode that starts a session in the mode shown for it. A
-// session switched to Skip permissions while it runs comes back asking: only
-// agy's own switch could start it skipping, and that one cannot be turned off
-// again while the session runs. A mode this Relay does not know asks too.
+// Again restores the underlying provider mode. Skip is session-only.
 func Again(shown chat.Modes) string {
-	switch {
-	case shown.Flag != "":
-		return proceeding
-	case slices.Contains(modes, shown.Current):
+	if slices.Contains(modes, shown.Current) {
 		return shown.Current
 	}
 	return "default"
@@ -56,18 +38,14 @@ var hints = map[string]string{
 }
 
 // LaunchModes are the modes a session can be started in, mildest first, in
-// agy's own words, and last the switch that makes it approve everything.
+// agy's own words, and last the session-only Skip setting.
 func LaunchModes() []chat.Mode {
 	return []chat.Mode{
 		{ID: "default", Label: "Default", Description: "Ask before edits and commands, per your permission settings."},
 		{ID: "accept-edits", Label: "Accept edits", Description: "Approve file edits in the workspace without asking."},
 		{ID: "auto", Label: "Auto", Description: "Approve edits and safe commands; ask before irreversible actions."},
 		{ID: "plan", Label: "Plan", Description: "Plan carefully before executing a task."},
-		{ID: proceeding, Label: "Skip permissions", Description: "Auto-approve all tool permission requests", Open: true, Confirm: &chat.Confirm{
-			Title:  "Skip permissions?",
-			Body:   "This starts Antigravity with --dangerously-skip-permissions, which approves all tool calls, including file writes and command execution. Prefer scoped permission rules unless you fully trust the prompt and environment.",
-			Accept: "Start without permission checks", Cancel: "Cancel",
-		}},
+		liveSkipMode,
 	}
 }
 
@@ -97,16 +75,15 @@ func (m *menu) offered(raw json.RawMessage) {
 	}
 }
 
-// liveSkipMode is the Skip permissions option offered inside a running session
-// that was not started with --dangerously-skip-permissions.
+// liveSkipMode applies only to one-time tool decisions in this session.
 var liveSkipMode = chat.Mode{
 	ID:          proceeding,
 	Label:       "Skip permissions",
-	Description: "Auto-approve all tool permission requests",
+	Description: "Allow one-time tool requests in this session",
 	Open:        true,
 	Confirm: &chat.Confirm{
 		Title:  "Skip permissions?",
-		Body:   "This auto-approves all tool permission requests in this session, including file writes and command execution. Prefer scoped permission rules unless you fully trust the prompt and environment.",
+		Body:   "This allows pending and future one-time tool requests, including file writes and commands. You can switch back at any time. Prefer scoped permission rules unless you fully trust the prompt and environment.",
 		Accept: "Skip permission checks", Cancel: "Cancel",
 	},
 }
@@ -123,13 +100,9 @@ func (c *Chat) publishModes() {
 			out.Cycle = append(out.Cycle, id)
 		}
 	}
-	if Open(c.Launch.Mode) {
-		out.Flag = "always-proceed (turbo)"
-	} else {
-		out.Options = append(out.Options, liveSkipMode)
-		if c.skipping {
-			out.Current = proceeding
-		}
+	out.Options = append(out.Options, liveSkipMode)
+	if c.skipping {
+		out.Current = proceeding
 	}
 	chat.PublishModes(c.to, out)
 	c.publishAround()
@@ -172,9 +145,10 @@ func (c *Chat) setMode(id string) error {
 		return errGone
 	case !c.ready:
 		return errors.New("wait for Antigravity to finish opening this session")
-	case c.menu.changing:
-		return errChanging
-	case id == proceeding && !Open(c.Launch.Mode):
+	case id == proceeding:
+		if c.menu.changing {
+			return errChanging
+		}
 		if !c.skipping {
 			c.skipping = true
 			c.approvePending()
@@ -184,35 +158,29 @@ func (c *Chat) setMode(id string) error {
 	case !slices.ContainsFunc(c.menu.modes, func(m chat.Mode) bool { return m.ID == id }):
 		return errors.New("Antigravity offers no mode named " + id + " here")
 	}
-	wasSkipping := c.skipping
-	if !Open(c.Launch.Mode) {
+	// Leaving Skip is immediate. A refused provider change must never
+	// restore a permission the person has just withdrawn.
+	if c.skipping {
 		c.skipping = false
+		c.publishModes()
+	}
+	if c.menu.changing {
+		return errChanging
 	}
 	if id == c.menu.mode {
-		if wasSkipping {
-			c.publishModes()
-		}
 		return nil
 	}
 	err := c.call("session/set_config_option", option{c.session, "mode", id}, func(result json.RawMessage, failed *problem, _ []byte) {
 		c.menu.changing = false
 		if failed != nil {
-			if wasSkipping && !Open(c.Launch.Mode) {
-				c.skipping = true
-				c.publishModes()
-			}
 			c.notice("Antigravity could not change the mode. "+failed.Message, true)
 			return
 		}
-		before := c.menu.mode
 		c.took(result)
-		if wasSkipping && c.menu.mode == before {
-			c.publishModes()
+		if c.menu.mode != id {
+			c.notice("Antigravity did not confirm the selected mode. Check the current mode before continuing.", true)
 		}
 	})
-	if err != nil && wasSkipping && !Open(c.Launch.Mode) {
-		c.skipping = true
-	}
 	c.menu.changing = err == nil
 	return err
 }
@@ -238,7 +206,7 @@ func (c *Chat) keep() {
 		return
 	}
 	kept := chat.Settings{Mode: c.Launch.Mode, Model: c.Launch.Model, Effort: c.Launch.Effort}
-	if !Open(c.Launch.Mode) {
+	if c.menu.mode != "" {
 		kept.Mode = Again(chat.Modes{Current: c.menu.mode})
 	}
 	if len(c.menu.models) > 0 && c.menu.model != "" {
@@ -261,8 +229,8 @@ func (c *Chat) publishAround() {
 	for i, waiting := range c.queue {
 		around.Queue = append(around.Queue, chat.Queued{ID: "q" + strconv.Itoa(i), Text: chat.Brief(waiting.Display())})
 	}
-	if c.skipping && !Open(c.Launch.Mode) {
-		around.Placeholder = "Skip permissions: all tool calls auto-approved (shift+tab to cycle)"
+	if c.skipping {
+		around.Placeholder = "Skip permissions: one-time tool requests allowed (shift+tab to cycle)"
 	} else {
 		for _, m := range c.menu.modes {
 			if m.ID == c.menu.mode {

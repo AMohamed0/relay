@@ -279,13 +279,13 @@ func (c *Chat) renderStatusValue(item string) string {
 		}
 		return "Ready"
 	case "permissions":
-		if c.permission != "" {
-			return c.permission
+		if c.effectiveLocked() != "" {
+			return c.effectiveLocked()
 		}
 	case "approval-mode", "approval":
-		if c.permission != "" {
+		if c.effectiveLocked() != "" {
 			for _, p := range presets {
-				if p.ID == c.permission {
+				if p.ID == c.effectiveLocked() {
 					return p.Label
 				}
 			}
