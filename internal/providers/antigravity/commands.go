@@ -240,6 +240,9 @@ func (c *Chat) slash(name, args string, change events.GoalChange) error {
 				settings = append(settings, c.menu.effort+" thinking")
 			}
 			mode := cmp.Or(c.menu.mode, c.Launch.Mode)
+			if c.skipping {
+				mode = liveSkipMode.Label
+			}
 			c.notice(strings.Join(append(settings, mode+" mode"), " · "), false)
 		} else if u := c.menu.context; u.Size > 0 {
 			c.notice(fmt.Sprintf("Using %d of %d context tokens.", u.Used, u.Size), false)

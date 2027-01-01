@@ -111,6 +111,7 @@ type Chat struct {
 	// mode is the permission mode Claude Code last said it is in, and picked
 	// the one the person asked for that it has not changed to yet.
 	mode, picked string
+	modeID       string // latest set_permission_mode request
 	// kept is what the session is to be started with again. skips means the
 	// person picked the mode that skips checks for this session: one Claude
 	// Code entered in any other way is not kept.
@@ -165,7 +166,8 @@ type request struct {
 	main   bool
 	labels map[string]string
 	// held says the request needs the person whatever the permission mode.
-	held bool
+	held      bool
+	localEdit bool
 	// rules are what Claude Code offered to remember, already limited to
 	// this session.
 	rules []json.RawMessage
@@ -376,6 +378,10 @@ func (c *Chat) write(v any) error {
 func (c *Chat) send(line []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.sendLocked(line)
+}
+
+func (c *Chat) sendLocked(line []byte) error {
 	if c.stdin == nil {
 		if c.turn != nil && c.turn.begun {
 			// It is given to Claude Code when the command is over.
@@ -571,7 +577,7 @@ func (c *Chat) Answer(a chat.Command) error {
 			var to offered
 			if json.Unmarshal(offer, &to) == nil && to.Type == "setMode" {
 				c.mu.Lock()
-				c.picked, c.skips = to.Mode, c.skips || Open(to.Mode)
+				c.modeID, c.picked, c.skips = "", to.Mode, c.skips || Open(to.Mode)
 				c.mu.Unlock()
 			}
 			break
@@ -697,7 +703,9 @@ func (c *Chat) read(conversation string, line []byte) {
 					c.mu.Unlock()
 					c.woken()
 				}
-				c.moded(said.Mode)
+				if m.Parent == "" {
+					c.moded(said.Mode)
+				}
 				if said.Status != nil && *said.Status == "compacting" {
 					c.compacting("compacting", line)
 				}
@@ -1010,6 +1018,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 		Description string            `json:"description"`
 		Why         string            `json:"decision_reason"`
 		NoRule      bool              `json:"suppress_always_allow_rule"`
+		BlockedPath string            `json:"blocked_path"`
 		DefaultNo   bool              `json:"default_to_no"`
 		Because     string            `json:"decision_reason_type"`
 		Safety      *bool             `json:"classifier_approvable"`
@@ -1032,6 +1041,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 	var input struct {
 		Command   string `json:"command"`
 		File      string `json:"file_path"`
+		Notebook  string `json:"notebook_path"`
 		Plan      string `json:"plan"`
 		Questions []struct {
 			Question string `json:"question"`
@@ -1095,6 +1105,14 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 			offers = nil
 		}
 		ask.Options, waiting.rules = answers(offers)
+		if r.BlockedPath == "" && len(waiting.rules) > 0 {
+			switch r.Tool {
+			case "Edit", "Write":
+				waiting.localEdit = workspaceEdit(c.Dir, input.File)
+			case "NotebookEdit":
+				waiting.localEdit = workspaceEdit(c.Dir, input.Notebook)
+			}
+		}
 		if r.DefaultNo {
 			ask.Options[len(ask.Options)-1].Default = true
 		}
@@ -1108,7 +1126,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 	waiting.kind = state.Kind
 	// The person's own ask rules and hooks, and Claude Code's safety checks,
 	// ask in every mode, and so do a question and a plan.
-	waiting.held = r.Tool == "AskUserQuestion" || r.Tool == "ExitPlanMode" || r.Person || r.Safety != nil ||
+	waiting.held = !waiting.main || r.DefaultNo || strings.HasPrefix(r.Tool, "mcp__") || r.Tool == "AskUserQuestion" || r.Tool == "ExitPlanMode" || r.Person || r.Safety != nil ||
 		slices.Contains([]string{"rule", "hook", "safetyCheck", "classifier"}, r.Because)
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask}
 	c.mu.Lock()
