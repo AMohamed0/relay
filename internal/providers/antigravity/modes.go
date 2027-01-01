@@ -21,6 +21,15 @@ const proceeding = "always-proceed"
 // Open reports whether a launch mode makes agy approve everything by itself.
 func Open(mode string) bool { return mode == proceeding }
 
+// open is agy's switch for a session the person started in that mode, knowing
+// agy then approves every tool by itself.
+func (l Launch) open() []string {
+	if !Open(l.Mode) {
+		return nil
+	}
+	return []string{"--dangerously-skip-permissions"}
+}
+
 // Again is the launch mode that starts a session in the mode shown for it. A
 // session switched to Skip permissions while it runs comes back asking: only
 // agy's own switch could start it skipping, and that one cannot be turned off
@@ -157,6 +166,8 @@ func (c *Chat) approvePending() {
 // setMode asks agy for a mode. The caller holds the lock.
 func (c *Chat) setMode(id string) error {
 	switch {
+	case c.away():
+		return errAway
 	case c.stdin == nil:
 		return errGone
 	case !c.ready:
@@ -232,7 +243,7 @@ func (c *Chat) keep() {
 	}
 	if len(c.menu.models) > 0 && c.menu.model != "" {
 		kept.Model, kept.Effort = c.menu.model, ""
-		if slices.Contains(efforts, c.menu.effort) {
+		if models.IsLevel(c.menu.effort) {
 			kept.Effort = c.menu.effort
 		}
 	}

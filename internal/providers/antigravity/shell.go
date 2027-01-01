@@ -9,16 +9,22 @@ import "github.com/AMohamed0/relay/internal/chat"
 func (c *Chat) Shell(command string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.away() {
+		return errAway
+	}
 	if c.stdin == nil || c.running == nil {
 		return errGone
 	}
 	ctx, done := c.shells.Begin(c.running)
-	dir := c.Dir
+	dir, to := c.Dir, c.to
+	if c.recall != nil {
+		to = c.recall.Sink
+	}
 	if c.ready {
 		c.resume()
 	}
 	go func() {
-		chat.ShellStep(ctx, c.to, dir, c.Env, command)
+		chat.ShellStep(ctx, to, dir, c.Env, command)
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		done()

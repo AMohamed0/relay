@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Provider is the name Relay stores for Claude Code.
@@ -27,6 +29,10 @@ type Launch struct {
 	Executable string
 	// Settings is the absolute path to a settings file made by ChatSettings.
 	Settings string
+	// Inline is the settings themselves, as JSON. It takes the place of the file.
+	Inline string
+	// NoServers starts Claude Code without any MCP server.
+	NoServers bool
 	// Mode is the permission mode. It is always passed, because the person's
 	// own default may be a mode that asks for nothing.
 	Mode string
@@ -76,35 +82,51 @@ var denied = strings.Join([]string{
 	"Bash(git -C * push)", "Bash(git -C * push *)",
 }, ",")
 
-// efforts are the thinking levels Claude Code accepts.
+// efforts are the thinking levels offered until Claude Code has said which
+// ones its models have.
 var efforts = []string{"low", "medium", "high", "xhigh", "max"}
 
-// Efforts returns the thinking levels Relay passes to Claude Code.
+// Efforts returns the thinking levels offered until Claude Code has said more.
 func Efforts() []string { return slices.Clone(efforts) }
 
 // ChatArgv is the command line that starts Claude Code without its screen.
 // Permission requests come to Relay over standard input and output, and the
 // permission mode still decides what needs one.
 func (l Launch) ChatArgv() ([]string, error) {
+	mode := l.Mode
+	if l.Unattended {
+		mode = "auto"
+	}
+	argv := []string{"--print", "--verbose",
+		"--input-format", "stream-json", "--output-format", "stream-json",
+		"--include-partial-messages", "--replay-user-messages",
+		// The lines its terminal shows for hooks, subagent text, and the prompt it suggests next.
+		"--include-hook-events", "--prompt-suggestions", "--forward-subagent-text",
+		"--permission-prompt-tool", "stdio", allowSkippingFlag}
+	var limits []string
+	if l.Unattended {
+		limits = append(limits, "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", denied)
+	}
+	return l.argv(mode, argv, limits)
+}
+
+// TerminalArgv is the command line that starts Claude Code with its screen.
+func (l Launch) TerminalArgv() ([]string, error) { return l.argv(l.Mode, nil, nil) }
+
+// argv is the command line for both ways to start it: what sets them apart
+// comes first, and limits after the permission mode they are for.
+func (l Launch) argv(mode string, first, limits []string) ([]string, error) {
 	if !filepath.IsAbs(l.Executable) || !filepath.IsAbs(l.Settings) {
 		return nil, errors.New("claude: launch needs absolute executable and settings paths")
 	}
 	if !slices.Contains(modes, l.Mode) && !Open(l.Mode) {
 		return nil, errors.New("claude: launch needs a permission mode Relay supports")
 	}
-	mode := l.Mode
-	if l.Unattended {
-		mode = "auto"
-	}
-	argv := []string{l.Executable, "--print", "--verbose",
-		"--input-format", "stream-json", "--output-format", "stream-json",
-		"--include-partial-messages", "--replay-user-messages",
-		// The lines its terminal shows for hooks, subagent text, and the prompt it suggests next.
-		"--include-hook-events", "--prompt-suggestions", "--forward-subagent-text",
-		"--permission-prompt-tool", "stdio", allowSkippingFlag,
-		"--settings", l.Settings, "--permission-mode", mode}
-	if l.Unattended {
-		argv = append(argv, "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", denied)
+	argv := append([]string{l.Executable}, first...)
+	argv = append(argv, "--settings", cmp.Or(l.Inline, l.Settings), "--permission-mode", mode)
+	argv = append(argv, limits...)
+	if l.NoServers {
+		argv = append(argv, "--strict-mcp-config", "--mcp-config", `{"mcpServers":{}}`)
 	}
 	for _, dir := range l.AddDirs {
 		if !filepath.IsAbs(dir) {
@@ -137,7 +159,7 @@ func (l Launch) ChatArgv() ([]string, error) {
 		argv = append(argv, "--model", l.Model)
 	}
 	if l.Effort != "" {
-		if !slices.Contains(efforts, l.Effort) {
+		if !models.IsLevel(l.Effort) {
 			return nil, errors.New("claude: launch needs a thinking level Claude Code accepts")
 		}
 		argv = append(argv, "--effort", l.Effort)

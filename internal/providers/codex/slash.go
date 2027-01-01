@@ -139,6 +139,7 @@ func (c *Chat) settingsUpdated(raw json.RawMessage) {
 	}
 	s := p.ThreadSettings
 	c.mu.Lock()
+	c.settled = slices.Clone(whole.ThreadSettings)
 	// Codex tells every setting whichever changed. One that did not stays as
 	// the session was started, so the person's own default is not pinned.
 	if s.Model != c.commands.model {
@@ -262,6 +263,9 @@ func (c *Chat) publishCommands() {
 		// Marked as skills, they are what $ offers in the message box, as in Codex's terminal.
 		commands = append(commands, chat.SlashCommand{Name: sk.Name, Category: "skill", Description: firstText(sk.Interface.ShortDescription, sk.ShortDescription, sk.Description, "Run this skill"), Argument: "[task]"})
 	}
+	if c.stage != nil {
+		commands = c.stage.Merged(commands)
+	}
 	chat.Publish(c.to, commands)
 }
 
@@ -275,6 +279,10 @@ func (c *Chat) Slash(name, args string) error {
 		return errors.New("wait for Codex to finish opening this thread")
 	}
 	args = strings.TrimSpace(args)
+	if c.hidden(name, args) {
+		c.stage.Run(strings.TrimSpace("/" + name + " " + args))
+		return nil
+	}
 	if args != "" && slices.Contains([]string{"default", "compact", "status", "context", "pwd", "cwd", "stop", "clean", "apps", "hooks", "init", "warnings", "recap", "logout"}, name) {
 		return fmt.Errorf("/%s takes no arguments", name)
 	}

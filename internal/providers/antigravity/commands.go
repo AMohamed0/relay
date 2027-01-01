@@ -173,6 +173,17 @@ func (c *Chat) publish() {
 			list = append(list, cmd)
 		}
 	}
+	now := facts{version: c.known().version}
+	for _, cmd := range list {
+		now.own = append(now.own, cmd.Name)
+	}
+	for _, cmd := range c.menu.commands {
+		now.advertised = append(now.advertised, cmd.Name)
+	}
+	c.facts.Store(&now)
+	if c.stage != nil {
+		list = c.stage.Merged(list)
+	}
 	chat.Publish(c.to, list)
 	c.publishAround()
 	c.keep()
@@ -200,15 +211,24 @@ func (c *Chat) GoalCommand(args string, change events.GoalChange) error {
 }
 
 func (c *Chat) slash(name, args string, change events.GoalChange) error {
+	args = strings.TrimSpace(args)
+	c.mu.Lock()
+	open := c.session != "" && c.stdin != nil || c.away()
+	c.mu.Unlock()
+	if open && c.staged(name, args) {
+		return nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.away() {
+		return errAway
+	}
 	if c.stdin == nil {
 		return errGone
 	}
 	if !c.ready {
 		return errors.New("wait for Antigravity to finish starting")
 	}
-	args = strings.TrimSpace(args)
 	switch name {
 	case "status", "context":
 		if args != "" {

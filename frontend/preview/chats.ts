@@ -5,6 +5,8 @@ import { Events } from "./runtime";
 import { RelayChatEnded, RelayChatUpdated } from "./events";
 import { running } from "./modes";
 import type { Modes } from "./modes";
+import { screens } from "./panels";
+import type { Panel, Press } from "./panels";
 
 type Option = { id: string; label: string; hint?: string; style?: string; default?: boolean };
 type Question = { id: string; header: string; text: string; options: Option[]; many: boolean };
@@ -14,7 +16,7 @@ type CardAction = { label: string; command: string; args?: string; warn?: boolea
 type Item = { id: string; kind: string; text: string; done: boolean; warn?: boolean; parent?: string; tool?: Tool; ask?: Ask; tasks?: { text: string; state: string }[]; card?: { title: string; lead?: string; body?: string; actions?: CardAction[]; sections: { title?: string; rows: { label: string; value?: string; note?: string; warn?: boolean; taskId?: string; taskOutput?: boolean; actions?: CardAction[] }[] }[] }; atMs: number; tookMs?: number };
 type Doing = { status: string; kind: string; message: string; sinceMs: number };
 type SlashCommand = { name: string; description: string; argument: string; current?: string; choices?: { id: string; label: string }[] };
-type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: Modes; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing };
+type Update = { modes?: Modes; snapshot?: { commands?: SlashCommand[]; modes?: Modes; items: Item[]; state: Doing }; item?: Item; append?: { id: string; text?: string; output?: string }; state?: Doing; panel?: Panel };
 
 // What each provider offers in a session, as its host tells the window: its own commands and
 // skills, and pickers for what can be changed while it runs.
@@ -40,6 +42,11 @@ const offered: Record<string, SlashCommand[]> = {
     { name: "effort", description: "Set reasoning effort", argument: "", current: "medium", choices: pick("low", "medium", "high", "xhigh") },
     { name: "plan", description: "Switch to plan mode", argument: "[task]" },
     { name: "status", description: "Show the thread's model, effort and sandbox", argument: "" },
+    { name: "persistent", description: "enable persistent mode", argument: "" },
+    { name: "permissions", description: "choose what Codex is allowed to do", argument: "" },
+    { name: "config", description: "configure Codex preferences", argument: "" },
+    { name: "theme", description: "choose a syntax highlighting theme", argument: "" },
+    { name: "hooks", description: "view and manage lifecycle hooks", argument: "" },
     { name: "goal", description: "Show or update the task goal", argument: "[objective, edit, pause, resume or clear]" },
     { name: "review", description: "Review uncommitted changes or give instructions", argument: "[instructions]" },
     { name: "test-plan", description: "Write a test plan for the change in hand", argument: "[task]" },
@@ -48,6 +55,7 @@ const offered: Record<string, SlashCommand[]> = {
     { name: "model", description: "Switch the model for this session", argument: "", current: "gemini-4-neon", choices: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }, { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen" }] },
     { name: "effort", description: "Change the thinking level", argument: "", current: "high", choices: pick("low", "medium", "high", "xhigh") },
     { name: "status", description: "Show the model, thinking level and mode", argument: "" },
+    { name: "rename", description: "Rename this conversation", argument: "" },
     { name: "goal", description: "Run until the specified goal is completely finished.", argument: "goal" },
     { name: "compact", description: "Compact the conversation now", argument: "" },
   ],
@@ -456,7 +464,25 @@ export function conversations(host: Host) {
     return moded.get(session)!;
   };
 
+  // The command screen each view has open.
+  const panels = new Map<string, Panel>();
+  const panel = (view: string, next: Panel) => {
+    if (next.command) panels.set(view, next);
+    else panels.delete(view);
+    void Events.Emit(RelayChatUpdated, { view, updates: [{ panel: structuredClone(next) }], problem: "" });
+  };
+
   const service = {
+    Warm: async (_view: string) => {},
+    Press: async (view: string, press: Press) => {
+      const open = panels.get(view);
+      if (!open) throw new Error("that screen has changed: look at it again");
+      if (press.kind === "close" || !open.page) return panel(view, { command: "" });
+      const next = screens[open.command.slice(1)].press(open.page, press);
+      if (next.page) return panel(view, { command: open.command, page: next.page });
+      panel(view, { command: "" });
+      if (next.said) put(views.get(view)!, { ...note(next.said), warn: false });
+    },
     Unqueue: async (_view: string, _id: string) => null,
     SteerQueued: async (_view: string) => {},
     // Going back: the message and everything after it leave the conversation.
@@ -517,6 +543,17 @@ export function conversations(host: Host) {
       const command = (offered[host.provider(session)] ?? []).find((one) => one.name === name);
       if (!command) throw new Error("/" + name + " is unavailable in this session");
       const line = ("/" + name + " " + args).trim();
+      if (screens[name]) {
+        panel(view, { command: line, waiting: true });
+        // The demo keeps the waiting line up when it is asked to.
+        if (!params.has("waiting")) setTimeout(() => panels.has(view) && panel(view, { command: line, page: screens[name].first }), 120);
+        return;
+      }
+      if (name === "persistent") {
+        const on = command.description.startsWith("enable");
+        command.description = (on ? "disable" : "enable") + " persistent mode";
+        return put(session, { ...note("Persistent mode is " + (on ? "on" : "off") + "."), warn: false });
+      }
       if (name === "tasks") {
         if (args) return put(session, { ...note(args.startsWith("stop ") ? "Claude Code stopped the task." : "Server ready on port 4173."), warn: false });
         return put(session, { id: fresh("card"), kind: "card", text: "", done: true, atMs: Date.now(), card: {

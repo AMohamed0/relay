@@ -53,6 +53,14 @@ func (c *Chat) cli(args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// reloadPlugins has Claude Code take in plugins and skills that changed.
+func (c *Chat) reloadPlugins() error {
+	return c.write(map[string]any{
+		"type": "control_request", "request_id": extraRequest + "reload_plugins:" + rand.Text(),
+		"request": map[string]any{"subtype": "reload_plugins"},
+	})
+}
+
 // runPlugin handles /plugin [list|install|uninstall|enable|disable|reload|marketplace ...].
 func (c *Chat) runPlugin(args string) error {
 	fields := strings.Fields(args)
@@ -67,10 +75,7 @@ func (c *Chat) runPlugin(args string) error {
 	sub := fields[0]
 	switch sub {
 	case "reload":
-		return c.write(map[string]any{
-			"type": "control_request", "request_id": extraRequest + "reload_plugins:" + rand.Text(),
-			"request": map[string]any{"subtype": "reload_plugins"},
-		})
+		return c.reloadPlugins()
 	case "install", "i", "uninstall", "remove", "enable", "disable", "details":
 		if len(fields) != 2 || !pluginRef.MatchString(fields[1]) {
 			return fmt.Errorf("use /plugin %s <plugin>", sub)
@@ -97,10 +102,7 @@ func (c *Chat) runPlugin(args string) error {
 			msg = fmt.Sprintf("Plugin %s: %sd.", fields[1], verb)
 		}
 		c.to.Put(chat.Item{ID: "notice:plugin:" + rand.Text(), Kind: chat.KindNotice, Text: chat.Clip(msg), Done: true})
-		_ = c.write(map[string]any{
-			"type": "control_request", "request_id": extraRequest + "reload_plugins:" + rand.Text(),
-			"request": map[string]any{"subtype": "reload_plugins"},
-		})
+		_ = c.reloadPlugins()
 		return nil
 	case "marketplace":
 		action := "list"

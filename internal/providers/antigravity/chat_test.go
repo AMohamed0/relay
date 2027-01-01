@@ -262,7 +262,7 @@ func TestALaunchRelayDoesNotSupportIsRefusedBeforeAgyIsStarted(t *testing.T) {
 	for _, launch := range []Launch{
 		{Executable: "/opt/homebrew/bin/agy", Mode: "turbo"},
 		{Executable: "/opt/homebrew/bin/agy", Mode: ""},
-		{Executable: "/opt/homebrew/bin/agy", Mode: "auto", Effort: "none"},
+		{Executable: "/opt/homebrew/bin/agy", Mode: "auto", Effort: "--help"},
 		{Executable: "/opt/homebrew/bin/agy", Mode: "auto", Conversation: "--help"},
 		{Executable: "agy", Mode: "auto"},
 	} {

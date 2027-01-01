@@ -7,6 +7,7 @@ import { message } from "./state";
 import { Icon } from "./icons";
 import { Markdown } from "./Markdown";
 import { AskCard } from "./ChatAsk";
+import { Lines } from "./Panel";
 import { Finding, Viewing, useItem, useUnder } from "./conversation";
 import type { Conversation, Item, Tool } from "./conversation";
 import type { Action as CardAction } from "../bindings/github.com/AMohamed0/relay/internal/chat/models";
@@ -284,6 +285,7 @@ export const Entry = memo(function Entry({ conversation, id }: { conversation: C
           <h4>{card.title}</h4>
           {card.lead && <p className="lead">{card.lead}</p>}
           {card.body && <div className="cardbody"><Markdown text={card.body} /></div>}
+          {!!card.lines?.length && <Lines lines={card.lines} />}
           {!!card.actions?.length && <CardActions actions={card.actions} />}
           {card.sections.map((section, i) => (
             <dl key={i + (section.title ?? "")}>

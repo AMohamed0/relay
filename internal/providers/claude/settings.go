@@ -31,6 +31,21 @@ func (s settings) label(model string) string {
 	return model
 }
 
+// levels are the choices of /effort while a model runs.
+func (s settings) levels(model string) []chat.Choice {
+	if exact, ok := s.resolved[model]; ok && exact != "" {
+		model = exact
+	}
+	names := Efforts()
+	if m, ok := models.Find(s.models.Models, model); ok && m.Levels != nil {
+		names = m.Levels
+	}
+	if len(names) == 0 {
+		return choices("auto")
+	}
+	return choices(append(slices.Clone(names), "auto", "ultracode on", "ultracode off")...)
+}
+
 func (c *Chat) requestSettings() error {
 	return c.write(map[string]any{
 		"type": "control_request", "request_id": "relay-settings",

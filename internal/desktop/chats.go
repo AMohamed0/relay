@@ -311,6 +311,26 @@ func (c *Chats) Slash(ctx context.Context, view, name, args string) error {
 	return nil
 }
 
+// Warm gets a session's provider ready for one of its own commands, as the
+// person has begun to type one. A session that cannot run any is left alone.
+func (c *Chats) Warm(ctx context.Context, view string) error {
+	if one, err := c.writable(ctx, view); err == nil {
+		return one.send(chat.Command{Op: chat.OpWarm})
+	}
+	return nil
+}
+
+// Press passes on what the person clicked in the command screen that is
+// open. The host turns it down when the screen has changed since.
+func (c *Chats) Press(ctx context.Context, view string, press chat.Press) error {
+	one, err := c.writable(ctx, view)
+	if err != nil {
+		return err
+	}
+	_, err = one.ask(ctx, chat.Command{Op: chat.OpPress, Press: &press})
+	return err
+}
+
 // SetGoal is Slash for a goal the person wants another model to check, once,
 // when the session says it is met.
 func (c *Chats) SetGoal(ctx context.Context, view, goal string) error {
