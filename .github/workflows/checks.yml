@@ -340,8 +340,11 @@ jobs:
     name: Mac build and window tests
     # One Mac runner per run. Pull requests build and verify the signed app;
     # releases and manual runs also drive the real window and full Mac tests.
+    # Those run on Apple silicon, as the app does. A pull request builds the
+    # same app on an Intel Mac, since GitHub is often out of the others and
+    # cancels a job that waits for one.
     if: inputs.mac_build != false || inputs.mac_window != false
-    runs-on: macos-26
+    runs-on: ${{ (inputs.mac_window != false || github.event_name == 'workflow_dispatch') && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - name: Checkout
@@ -378,6 +381,9 @@ jobs:
         if: inputs.mac_build != false
         env:
           PREBUILT_FRONTEND: ${{ inputs.mac_window != false }}
+          # An Intel Mac builds the app that is released too, not one of its own.
+          GOARCH: arm64
+          CGO_ENABLED: "1"
         run: |
           if [ "$PREBUILT_FRONTEND" = "true" ]; then
             make app-only
@@ -389,5 +395,7 @@ jobs:
             exit 1
           fi
           codesign --verify --deep --strict bin/Relay.app
-          test -x bin/Relay.app/Contents/MacOS/Relay
-          test -x bin/Relay.app/Contents/Helpers/relay
+          for program in MacOS/Relay Helpers/relay; do
+            test -x "bin/Relay.app/Contents/$program"
+            test "$(lipo -archs "bin/Relay.app/Contents/$program")" = arm64
+          done
