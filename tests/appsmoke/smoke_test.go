@@ -543,6 +543,9 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 		if got != `["Choose files…","Take screenshot"]` {
 			t.Fatalf("%s clickable attachment actions: %s", scope, got)
 		}
+		if edges := p.read(`new Set([...document.querySelectorAll('` + menu + ` button svg')].map(icon => Math.round(icon.getBoundingClientRect().left))).size`); edges != "1" {
+			t.Errorf("%s attachment icons start at %s different places, want them in one column", scope, edges)
+		}
 		p.do(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
 		p.until("attachment menu closed", `!document.querySelector('`+menu+`')`)
 	}
