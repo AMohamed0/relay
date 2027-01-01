@@ -22,8 +22,8 @@ func TestModelListKeepsCodexsOwnNamesAndOrder(t *testing.T) {
 	if m := list.Models[0]; m.ID != "gpt-6.3-astra" || m.Label != "GPT-6.3-Astra" || m.Older {
 		t.Errorf("first = %+v", m)
 	}
-	if a, b := list.Models[0].Levels, list.Models[1].Levels; !slices.Equal(a, []string{"low", "high"}) || b != nil {
-		t.Errorf("levels = %q and %q; want the ones Relay starts Codex at, and none said", a, b)
+	if a, b := list.Models[0].Levels, list.Models[1].Levels; !slices.Equal(a, []string{"minimal", "low", "high"}) || b != nil {
+		t.Errorf("levels = %q and %q; want all Codex lists, and none said", a, b)
 	}
 	if !list.Models[1].Older || list.Models[2].Older {
 		t.Errorf("only an earlier Astra is older: %+v", list.Models)

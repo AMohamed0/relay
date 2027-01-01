@@ -1,0 +1,47 @@
+/* A provider's command screen over the message box. It is the command menu's
+   card, grown to hold a title, tabs, a list and keys. */
+.slash.command{display:flex;flex-direction:column;max-height:min(520px,62vh);padding:0;overflow:hidden;outline:0}
+.slash.command header{display:flex;align-items:center;gap:10px;padding:9px 8px 7px 14px;min-width:0}
+.slash.command h3{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px;font-weight:600;color:var(--text)}
+.slash.command header code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px var(--code);color:var(--dim)}
+.slash.command .noresults{padding:2px 14px 14px}
+.slash.command .tabs{display:flex;gap:2px;padding:0 10px;overflow-x:auto;border-bottom:1px solid var(--line);flex:none;scrollbar-width:none}
+.slash.command .tabs button{padding:6px 8px 8px;border-radius:7px 7px 0 0;font-size:12.5px;color:var(--muted);box-shadow:none}
+.slash.command .tabs button[aria-selected=true]{color:var(--text);background:none;box-shadow:inset 0 -2px 0 var(--focus)}
+.slash.command ul{flex:1 1 auto;min-height:0;max-height:none;padding:4px 6px}
+.slash.command li{align-items:flex-start;gap:10px;min-height:0;padding:7px 9px}
+.slash.command li.group{padding:9px 9px 3px;font-size:12px;font-weight:600;color:var(--muted);cursor:default}
+.slash.command li .what{flex:1;display:flex;flex-wrap:wrap;gap:1px 12px;align-items:baseline;white-space:normal;overflow:visible}
+.slash.command li .what b{max-width:100%;font:500 13px/1.45 var(--sans);white-space:normal}
+.slash.command li .what span{flex:1 1 240px;min-width:0;white-space:normal;overflow:visible;font-size:12.5px;line-height:1.45;color:var(--muted)}
+.slash.command li.on .what span{color:var(--fg)}
+.slash.command li small{line-height:19px}
+.slash.command .box{flex:none;width:15px;height:15px;margin-top:2px;border:1px solid var(--line2);border-radius:4px;display:flex;align-items:center;justify-content:center}
+.slash.command .box.on{background:var(--solid);border-color:var(--solid);color:var(--on)}
+.slash.command .box .icon{width:11px;height:11px;stroke-width:3}
+.slash.command .more{align-self:flex-start;margin:0 8px 4px;padding:4px 8px;font-size:12px;color:var(--muted);flex:none}
+.slash.command .write{display:flex;flex-direction:column;gap:5px;padding:4px 14px 8px;font-size:12.5px;color:var(--muted);flex:none}
+.slash.command .write input{width:100%;height:30px;padding:0 10px;border:1px solid var(--line2);border-radius:8px;background:var(--base);color:var(--text);font-size:13px}
+.slash.command .write input:focus{border-color:var(--focus);outline:0;box-shadow:0 0 0 1px var(--focus)}
+.slash.command>.lines{flex:0 1 auto;min-height:0;padding:4px 14px 10px;overflow:auto}
+.slash.command .problem{margin:0 14px 8px}
+.slash.command footer{display:flex;flex-wrap:wrap;gap:4px;align-items:center;padding:6px 8px;border-top:1px solid var(--line);flex:none}
+.slash.command footer button{height:28px;padding:0 9px;font-size:12.5px;color:var(--fg)}
+.slash.command footer .back{margin-left:auto}
+.slash.command footer .solid{color:var(--on)}
+.slash.command kbd{font:11px var(--code);color:var(--dim)}
+.slash.command .solid kbd{color:inherit;opacity:.7}
+
+/* Text a provider's program laid out itself, in its own columns. */
+.lines{font:12px/1.55 var(--code);color:var(--fg);white-space:pre}
+.lines.prose{font:12.5px/1.5 var(--sans);white-space:pre-line;overflow-wrap:anywhere}
+.lines.prose>div{min-width:0}
+.lines>div{min-width:max-content;border-radius:4px}
+.lines .at{background:var(--soft);color:var(--text)}
+.lines .strong{font-weight:600;color:var(--text)}
+.lines .dim{color:var(--muted)}
+.lines .red{color:var(--red)}
+.lines .green{color:var(--green)}
+.lines .yellow{color:var(--orange)}
+.lines .blue{color:var(--blue)}
+.callout.report>.lines{overflow-x:auto;padding:2px 0 4px}

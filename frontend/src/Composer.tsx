@@ -14,6 +14,7 @@ import { useAround, useCommands, useDoing } from "./conversation";
 import type { Conversation } from "./conversation";
 import { combined, generalCommands, useSlash } from "./Slash";
 import type { Action } from "./Slash";
+import { CommandPanel } from "./Panel";
 import { useModes } from "./Modes";
 import { useRewind } from "./Rewind";
 import { ContextMeter } from "./Context";
@@ -190,6 +191,13 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const slash = useSlash({
     field, provider: name, commands: combined(local, controls, run), text, setText, whole: draft.whole, problem: setProblem, disabled: !!held || busy || !view,
   });
+
+  // The first slash of a command gets the provider's own program ready, so
+  // that a command only it has opens at once.
+  const typing = text.startsWith("/");
+  useEffect(() => {
+    if (typing && view && !held) void Chats.Warm(view);
+  }, [typing, view, held]);
 
   // A provider can announce commands after initialisation. Wait for the
   // requested name, and leave an unavailable command editable when a provider
@@ -556,6 +564,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       }}
     >
       {rewind.menu || mode.menu || (slash.picking && slash.menu) || draft.menu || slash.menu || (keys && <Shortcuts provider={session.provider} />)}
+      <CommandPanel conversation={conversation} view={view} provider={name} field={field} />
       {!!around?.tasks?.length && (
         <div className="bgtasks" role="group" aria-label="Background tasks">
           <p>{around.tasks.length} background {around.tasks.length === 1 ? "task" : "tasks"}</p>

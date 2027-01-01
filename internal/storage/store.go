@@ -397,6 +397,12 @@ var migrations = []string{
  UPDATE autopilot_work SET settled = 0 WHERE settled = 1 AND gate_kind = 'goal'
  AND EXISTS (SELECT 1 FROM goal_checks g WHERE g.session = autopilot_work.gate_session
    AND g.task = autopilot_work.task AND g.state = 'checking');`,
+	// The commands each provider's own program lists, for the version read last.
+	`CREATE TABLE provider_menus (
+		provider TEXT PRIMARY KEY,
+		menu TEXT NOT NULL,
+		read_ms INTEGER NOT NULL
+	);`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the

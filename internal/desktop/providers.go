@@ -71,12 +71,14 @@ var catalogue = []struct {
 
 // modelsOf lists the models a provider's tool last said it offers, with the
 // name of the one it starts by default. A tool not asked yet offers none.
-// efforts are the levels of a model the tool named none for.
-func (b *Backend) modelsOf(ctx context.Context, provider string, efforts []string) ([]ModelOption, string) {
+// The levels are those the default model has, or those that suit any model
+// where the tool does not say which it starts. efforts stand in for a model
+// the tool named no levels for.
+func (b *Backend) modelsOf(ctx context.Context, provider string, efforts []string) ([]ModelOption, string, []string) {
 	out := []ModelOption{}
 	list, found, err := b.Store.Models(ctx, provider)
 	if err != nil || !found {
-		return out, ""
+		return out, "", efforts
 	}
 	listed := list.Models
 	if provider == antigravity.Provider {
@@ -89,11 +91,26 @@ func (b *Backend) modelsOf(ctx context.Context, provider string, efforts []strin
 		}
 		out = append(out, ModelOption{ID: m.ID, Name: m.Label, Exact: m.Exact, Older: m.Older, Efforts: levels})
 	}
-	defaultName := ""
 	if m, ok := models.Find(list.Models, list.Default); ok {
-		defaultName = m.Label
+		if m.Levels != nil {
+			efforts = m.Levels
+		}
+		return out, m.Label, efforts
 	}
-	return out, defaultName
+	var shared []string
+	for _, m := range out {
+		switch {
+		case len(m.Efforts) == 0:
+		case shared == nil:
+			shared = slices.Clone(m.Efforts)
+		default:
+			shared = slices.DeleteFunc(shared, func(level string) bool { return !slices.Contains(m.Efforts, level) })
+		}
+	}
+	if shared != nil {
+		efforts = shared
+	}
+	return out, "", efforts
 }
 
 // List returns every provider and whether it is installed.
@@ -101,13 +118,7 @@ func (p *Providers) List(ctx context.Context) []Provider {
 	out := make([]Provider, 0, len(catalogue))
 	for _, entry := range catalogue {
 		one := entry.Provider
-		one.Models, one.DefaultModel = p.Backend.modelsOf(ctx, one.ID, one.Efforts)
-		if one.ID == antigravity.Provider {
-			// Which model agy starts by itself is not known here, so only what suits any is offered.
-			one.Efforts = slices.DeleteFunc(antigravity.Efforts(), func(level string) bool {
-				return slices.ContainsFunc(one.Models, func(m ModelOption) bool { return len(m.Efforts) > 0 && !slices.Contains(m.Efforts, level) })
-			})
-		}
+		one.Models, one.DefaultModel, one.Efforts = p.Backend.modelsOf(ctx, one.ID, one.Efforts)
 		_, err := p.Backend.Launcher.Executable(entry.program)
 		one.Installed = err == nil
 		if one.ID == antigravity.Provider {

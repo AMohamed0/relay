@@ -3,6 +3,7 @@ package claude
 import (
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -120,5 +121,26 @@ func TestThinkingIsAlwaysOnOnlyWhereClaudeCodeSaysSo(t *testing.T) {
 	}
 	if got := s.label("fable"); got != "Fable 5.2" {
 		t.Errorf("label(fable) = %q, want Fable 5.2", got)
+	}
+}
+
+// A level that comes with a later version is offered without a change here.
+func TestLevelsAreTheOnesClaudeCodeListsForEachModel(t *testing.T) {
+	list := modelList([]commandModel{
+		{Value: "default", ResolvedModel: "claude-new-6", SupportedEffortLevels: []string{"low", "hyper"}},
+		{Value: "new", ResolvedModel: "claude-new-6", SupportedEffortLevels: []string{"low", "hyper", "--help"}},
+		{Value: "plain", ResolvedModel: "claude-plain-6"},
+	}, "9.0.0", time.Now())
+	s := settings{models: list, resolved: map[string]string{"default": "claude-new-6", "plain": "claude-plain-6"}}
+	for model, want := range map[string][]chat.Choice{
+		"default": choices("low", "hyper", "auto", "ultracode on", "ultracode off"),
+		"plain":   choices("auto"),
+	} {
+		if got := s.levels(model); !slices.Equal(got, want) {
+			t.Errorf("levels(%s) = %+v", model, got)
+		}
+	}
+	if got := modelList([]commandModel{{Value: "old", ResolvedModel: "claude-old-5"}}, "2.0.0", time.Now()).Models[0].Levels; got != nil {
+		t.Errorf("a version that lists no levels gave %q, want what is offered until it does", got)
 	}
 }

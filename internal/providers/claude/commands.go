@@ -12,6 +12,7 @@ import (
 
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Claude Code 2.1.347 sends its commands, models and output styles in the
@@ -71,6 +72,8 @@ type commandModel struct {
 	// Overflow marks a version Claude Code lists apart from its current ones.
 	Overflow            bool
 	SupportsThinkingOff *bool
+	// SupportedEffortLevels are the thinking levels it can run at.
+	SupportedEffortLevels []string
 }
 
 // Claude Code parses @agent- references as tokens, trimming punctuation at
@@ -137,17 +140,17 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 		return
 	}
 	if c.pickers == nil {
+		c.mu.Lock()
 		c.settings.mode = cmp.Or(info.Mode, c.Launch.Mode)
 		c.settings.version = info.Version
 		c.settings.style = info.Style
 		c.settings.resolved = map[string]string{}
-		c.mu.Lock()
 		c.sandbox = info.SandboxEnabled
 		c.fastOn = info.FastState == "on"
 		c.remoteAvailable = info.RemoteAvailable
 		c.mu.Unlock()
 		c.pickers = map[string][]chat.Choice{
-			"effort":       choices(append(Efforts(), "auto", "ultracode on", "ultracode off")...),
+			"effort":       choices(Efforts()...),
 			"output-style": choices(info.Styles...),
 			"sandbox":      choices("on", "off"),
 		}
@@ -227,12 +230,26 @@ func (c *Chat) updateCommands(raw json.RawMessage) {
 	c.skills = skills
 	c.mu.Unlock()
 	c.publishCommands(commands)
+	if c.beside != nil {
+		c.beside.Learn()
+	}
 }
 
+// publishCommands keeps the commands Relay can carry out, and offers them
+// with the ones only Claude Code's own program has.
 func (c *Chat) publishCommands(commands []chat.SlashCommand) {
 	c.mu.Lock()
+	levels := c.settings.levels(cmp.Or(c.settings.model, c.Launch.Model, "default"))
+	for i, one := range commands {
+		if one.Name == "effort" && one.Choices != nil {
+			commands[i].Choices = levels
+		}
+	}
 	c.commands = commands
 	c.mu.Unlock()
+	if c.beside != nil {
+		commands = c.beside.Merged(commands)
+	}
 	chat.Publish(c.to, commands)
 }
 
@@ -277,6 +294,9 @@ func (c *Chat) slash(name, args string) error {
 	known := slices.ContainsFunc(c.commands, func(cmd chat.SlashCommand) bool { return cmd.Name == name })
 	skills := c.skills
 	c.mu.Unlock()
+	if c.staged(name, args) {
+		return nil
+	}
 	// The commands Relay carries out itself are always on offer.
 	if handled, err := c.extra(name, args); handled {
 		return err
@@ -327,7 +347,7 @@ func (c *Chat) localCommand(id string, run localCommand) {
 			commands[i].Current = run.Args
 		}
 	}
-	c.publishCommands(commands)
+	defer func() { c.publishCommands(commands) }()
 	if run.Command == "model" || run.Command == "effort" {
 		c.mu.Lock()
 		switch run.Command {
@@ -342,7 +362,7 @@ func (c *Chat) localCommand(id string, run localCommand) {
 			c.settings.effort = run.Args
 			if run.Args == "auto" {
 				c.kept.Effort = ""
-			} else if slices.Contains(efforts, run.Args) {
+			} else if run.Args != "ultracode on" && run.Args != "ultracode off" && models.IsLevel(run.Args) {
 				c.kept.Effort = run.Args
 			}
 		}
@@ -370,11 +390,16 @@ func commandText(text string) string {
 	return commandLine(name, args)
 }
 
-// In history Claude stores local replies as system notes, not assistant turns.
-func (c *Chat) localOutput(id string, line []byte) {
+// In history Claude stores local commands and their replies as system notes,
+// not as messages and turns. It reports whether the line held a reply.
+func (c *Chat) localOutput(id string, line []byte) bool {
 	var item struct{ Content string }
 	if json.Unmarshal(line, &item) != nil {
-		return
+		return false
+	}
+	if command := commandText(item.Content); command != item.Content {
+		c.to.Put(chat.Item{ID: "user:" + id, Kind: chat.KindUser, Text: strings.TrimSpace(command), Done: true})
+		return false
 	}
 	for _, stream := range []string{"stdout", "stderr"} {
 		tag := "local-command-" + stream
@@ -382,7 +407,9 @@ func (c *Chat) localOutput(id string, line []byte) {
 			text = strings.TrimSuffix(text, "</"+tag+">")
 			if text != "" {
 				c.to.Put(chat.Item{ID: id + ":0", Kind: chat.KindText, Text: text, Done: true})
+				return true
 			}
 		}
 	}
+	return false
 }

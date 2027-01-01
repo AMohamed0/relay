@@ -9,30 +9,30 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-001 | Command popup rules | Popup opens when the first token starts with `/`; case-insensitive exact-or-prefix match on names and aliases (`clean`, `pet`, `remote`, `cwd`); built-ins in fixed order; `debug-*` and `/apps` typed only; tier commands follow `/model`; `/goooal` resolves to `/goal`; commands not allowed during a turn are queued. | Relay does this itself: one menu of Codex and Relay commands, prefix match on the full name. | partial | Relay and skill commands are mixed in; no CLI order, no queueing of busy commands, unknown names are refused instead of left in the draft. |
 | CX-CMD-002 | `/model` | "choose what model and reasoning effort to use": model list, then an effort list for the chosen model. | `model/list`, then `thread/settings/update {model, effort}`. Relay has a `/model` picker and a separate `/effort` picker. | partial | No two-step popup, no descriptions, no default-effort mark; launch effort limited to low to xhigh. |
 | CX-CMD-003 | Service tier commands (`/fast`) | One bare command per tier of the current model, toggles the tier with an info message. | `thread/settings/update {serviceTier}`. Relay offers `/fast` with an on, off picker. | partial | CLI form is a bare toggle, not an on, off choice. |
-| CX-CMD-004 | `/presets` | "run or save reusable prompts and slash commands": quick-dial menu of numbered saved inputs with save, edit, delete and a leader key. | Config `quick_dials` via `config/value/write`; recall submits the text. | missing | |
-| CX-CMD-005 | `/daybreak` | "turn Daybreak on or off", errors when the account is not eligible. | Preference saved locally; eligibility from `model/list`; program sent on `turn/start`. | missing | |
-| CX-CMD-006 | `/ide` | "include current selection, open files, and other context from your IDE". | No app-server route: local IPC to the editor extension. Relay could add its own context with `turn/start`. | missing | |
+| CX-CMD-004 | `/presets` | "run or save reusable prompts and slash commands": quick-dial menu of numbered saved inputs with save, edit, delete and a leader key. | Config `quick_dials` via `config/value/write`; recall submits the text. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
+| CX-CMD-005 | `/daybreak` | "turn Daybreak on or off", errors when the account is not eligible. | Preference saved locally; eligibility from `model/list`; program sent on `turn/start`. | partial | Offered, and runs the same way as Codex's other screens, but not tried here: it changes the account's setting. |
+| CX-CMD-006 | `/ide` | "include current selection, open files, and other context from your IDE". | No app-server route: local IPC to the editor extension. Relay could add its own context with `turn/start`. | partial | Offered, and runs the same way as Codex's other screens, but not tried here: it needs an editor with the extension. |
 | CX-CMD-007 | `/permissions` | "choose what Codex is allowed to do": popup "Update Model Permissions" with Ask for approval, Approve for me, Full Access, Read Only and custom profiles. | `permissionProfile/list`, then `thread/settings/update {permissions, approvalPolicy, approvalsReviewer}`. | partial | The four presets work, with the "Enable full access?" confirmation; custom profiles from config are not listed. |
-| CX-CMD-008 | `/keymap` | "remap TUI shortcuts", with a debug view. | Relay does this itself: saved key settings. | missing | |
-| CX-CMD-009 | `/vim` | "toggle Vim mode for the composer". | Relay does this itself in the message box. | missing | |
+| CX-CMD-008 | `/keymap` | "remap TUI shortcuts", with a debug view. | Relay does this itself: saved key settings. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
+| CX-CMD-009 | `/vim` | "toggle Vim mode for the composer". | Relay does this itself in the message box. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
 | CX-CMD-010 | `/setup-default-sandbox` | "set up elevated agent sandbox" (Windows only). | `windowsSandbox/*`. | done | Not offered on a macOS release build; nothing to match. |
-| CX-CMD-011 | `/experimental` | "toggle experimental features": checkbox list of beta features. | `experimentalFeature/list`, `experimentalFeature/enablement/set`. | missing | |
+| CX-CMD-011 | `/experimental` | "toggle experimental features": checkbox list of beta features. | `experimentalFeature/list`, `experimentalFeature/enablement/set`. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
 | CX-CMD-012 | `/approve` | "approve one retry of a recent auto-review denial": popup of recent denials. | `thread/approveGuardianDeniedAction`; denials from `item/autoApprovalReview/completed`. | done | Tracks auto-review denials from item/autoApprovalReview/completed and approves retry via thread/approveGuardianDeniedAction. |
 | CX-CMD-013 | `/memories` | "configure memory use and generation": memories settings view. | `memory/status`, `memory/reset`, `thread/memoryMode/set`. | done | Interactive /memories card via memory/status with Enable, Disable (thread/memoryMode/set) and Reset (memory/reset). |
-| CX-CMD-014 | `/skills` | "use skills to improve how Codex performs specific tasks": list and enable or disable skills. | `skills/list`, `skills/config/write`. Relay `/skills` lists names and runs one. | partial | No enable or disable menu. |
-| CX-CMD-015 | `/import` | "import setup, this project, and recent chats from Claude Code": migration wizard. | `externalAgentConfig/detect`, `externalAgentConfig/import`. | missing | |
-| CX-CMD-016 | `/hooks` | "view and manage lifecycle hooks": hooks browser with enable and disable. | `hooks/list`, changes with `config/batchWrite`. Relay prints a text list. | partial | No browser, no enable or disable. |
-| CX-CMD-017 | `/review` | "review my current changes and find issues": "Select a review preset" with base branch (searchable), uncommitted changes, a commit (last 100), custom instructions. | `review/start {threadId, target}`; branch and commit lists from local git. Relay takes `--base` and `--commit` text flags. | partial | No preset popup and no branch or commit pickers. |
-| CX-CMD-018 | `/rename` | "rename the current thread". | `thread/name/set`. Relay `/rename` renames the Relay session. | partial | Codex thread name is not set or read. |
+| CX-CMD-014 | `/skills` | "use skills to improve how Codex performs specific tasks": list and enable or disable skills. | `skills/list`, `skills/config/write`. Relay `/skills` lists names and runs one. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
+| CX-CMD-015 | `/import` | "import setup, this project, and recent chats from Claude Code": migration wizard. | `externalAgentConfig/detect`, `externalAgentConfig/import`. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
+| CX-CMD-016 | `/hooks` | "view and manage lifecycle hooks": hooks browser with enable and disable. | `hooks/list`, changes with `config/batchWrite`. Relay prints a text list. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
+| CX-CMD-017 | `/review` | "review my current changes and find issues": "Select a review preset" with base branch (searchable), uncommitted changes, a commit (last 100), custom instructions. | `review/start {threadId, target}`; branch and commit lists from local git. Relay takes `--base` and `--commit` text flags. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. With instructions, `--base` or `--commit` Relay starts the review itself. |
+| CX-CMD-018 | `/rename` | "rename the current thread". | `thread/name/set`. Relay `/rename` renames the Relay session. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. Offered as `/provider:rename`, since Relay's `/rename` names the Relay session. |
 | CX-CMD-019 | `/new` | "start a new chat during a conversation". | `thread/start` in the same app-server. Relay starts a new Relay session and process. | partial | New process instead of a new thread; no name argument. |
 | CX-CMD-020 | `/archive` | "archive this session" with a confirmation. | `thread/archive`, `thread/unarchive`. | done | Confirmation card before thread/archive, plus /archive unarchive via thread/unarchive. |
 | CX-CMD-021 | `/delete` | "permanently delete this session" with a confirmation. | `thread/delete`. | done | Confirmation card before thread/delete. |
 | CX-CMD-022 | `/resume` | "resume a saved chat": full-screen picker with search, preview and pages. | `thread/list`, `thread/read`, `thread/resume`. Relay `/resume` opens its own session search. | partial | Lists the threads Codex keeps for the folder, with search, and carries one on in a new session; no preview or paging, and a thread open in another program is refused by Codex. |
 | CX-CMD-023 | `/fork` | "fork the current chat". | `thread/fork {threadId}`. | partial | `/fork` starts a new session on the copy `thread/fork` makes; no name argument. |
 | CX-CMD-024 | `/worktree` | "start or continue a conversation in a new worktree" (gated). | Local git, then `thread/start {cwd}`. Relay has its own worktree feature. | missing | |
-| CX-CMD-025 | `/app` | "continue this session in the Desktop app". | No app-server route: opens a `codex://` link. | missing | |
+| CX-CMD-025 | `/app` | "continue this session in the Desktop app". | No app-server route: opens a `codex://` link. | partial | Offered, and runs the same way as Codex's other screens, but not tried here: it opens the desktop app. |
 | CX-CMD-026 | `/init` | "create an AGENTS.md file with instructions for Codex": submits a canned prompt. | `turn/start` with the CLI's init prompt text. | done | |
-| CX-CMD-027 | `/config` | "configure Codex preferences": config panel, works while disconnected. | `config/read`, `config/value/write`, `config/batchWrite`. Relay `/settings` opens Relay settings. | missing | |
+| CX-CMD-027 | `/config` | "configure Codex preferences": config panel, works while disconnected. | `config/read`, `config/value/write`, `config/batchWrite`. Relay `/settings` opens Relay settings. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
 | CX-CMD-028 | `/compact` | "summarize conversation to prevent hitting the context limit", with a "Compacting" indicator. | `thread/compact/start`; Relay shows a note when it finishes. | partial | No "Compacting" indicator while it runs. |
 | CX-CMD-029 | `/recap` | "summarize the current conversation now": loading row, then a recap cell. | Ephemeral `thread/start` plus `turn/start` with the recap prompt. | done | Runs an ephemeral forked recap turn and renders the Recap card. |
 | CX-CMD-030 | `/plan` | "switch to Plan mode"; with text sends the task in plan mode. | `thread/settings/update {collaborationMode}`. Relay offers `/plan`, `/plan task` and `/default`. | done | |
@@ -47,24 +47,24 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-CMD-039 | `/tui` | "choose the TUI mode for the next launch". | No route: terminal-only. | impossible | Picks the terminal renderer only (research 7); Relay has no terminal screen to choose. |
 | CX-CMD-040 | `/diff` | "show git diff (including untracked files)" in a full-screen pager. | Local git; `turn/diff/updated`. Relay `/diff` shows changed files in the inspector. | partial | No full diff pager with untracked files. |
 | CX-CMD-041 | `/mention` | "mention a file": inserts `@` and opens the file popup. | Relay does this itself. | missing | |
-| CX-CMD-042 | `/status` | "show current session configuration and token usage": status card and a limits refresh. | `thread/read`, `account/read`, `account/rateLimits/read`, `config/read`. Relay prints one note line. | partial | A `Session status` card with the rows below; no tabs, no copy key, and no limits rows. |
-| CX-CMD-043 | `/daemon` | "Manage the local background server". | Local daemon control. | missing | Relay owns its app-server child; nothing to manage yet. |
-| CX-CMD-044 | `/rc` (`/remote`) | "manage remote control for the local background server", pairing code. | `remoteControl/*`. | missing | |
+| CX-CMD-042 | `/status` | "show current session configuration and token usage": status card and a limits refresh. | `thread/read`, `account/read`, `account/rateLimits/read`, `config/read`. Relay prints one note line. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
+| CX-CMD-043 | `/daemon` | "Manage the local background server". | Local daemon control. | partial | Offered, and runs the same way as Codex's other screens, but not tried here: it changes the person's own background server. |
+| CX-CMD-044 | `/rc` (`/remote`) | "manage remote control for the local background server", pairing code. | `remoteControl/*`. | partial | Offered, and runs the same way as Codex's other screens, but not tried here: it lets other devices in. |
 | CX-CMD-045 | `/warnings` | "view retained warnings and diagnostic details". | Keep `warning`, `configWarning`, `deprecationNotice`, `guardianWarning`. | partial | A card lists the warnings Codex sent in this session; no details view per warning. |
 | CX-CMD-046 | `/cd` | "change the current working directory" (bare goes to `~`). | `thread/settings/update {cwd}` or a fork. | done | Validates directory and updates thread cwd via thread/settings/update. |
 | CX-CMD-047 | `/pwd` (`/cwd`) | "show the current working directory". | Relay shows the thread's cwd. | done | |
-| CX-CMD-048 | `/usage` | "view account usage or use a usage limit reset": usage menu, daily, weekly, cumulative. | `account/usage/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`. Relay `/usage` opens its own limits view. | partial | No Codex usage menu, analytics or reset. |
+| CX-CMD-048 | `/usage` | "view account usage or use a usage limit reset": usage menu, daily, weekly, cumulative. | `account/usage/read`, `account/rateLimits/read`, `account/rateLimitResetCredit/consume`. Relay `/usage` opens its own limits view. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
 | CX-CMD-049 | `/debug-config` | "show config layers and requirement sources for debugging". | `config/read {includeLayers}`, `configRequirements/read`. | missing | |
 | CX-CMD-050 | `/title` | "configure which items appear in the terminal title". | Relay does this itself for the window title. | done | Interactive /title configuration card updating Around.Title. |
 | CX-CMD-051 | `/statusline` | "configure which items appear in the status line": multi-select picker. | Relay does this itself; saved like `tui.status_line`. | done | Interactive /statusline configuration card updating Around.Items. |
-| CX-CMD-052 | `/theme` | "choose a syntax highlighting theme". | Relay does this itself. Relay `/theme` opens its own themes and wallpapers in Settings. | partial | No syntax theme picker. |
-| CX-CMD-053 | `/pets` (`/pet`) | "choose or hide the terminal pet". | Relay does this itself. | missing | |
+| CX-CMD-052 | `/theme` | "choose a syntax highlighting theme". | Relay does this itself. Relay `/theme` opens its own themes and wallpapers in Settings. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. Offered as `/provider:theme`. The list with its preview is shown as Codex lays it out. |
+| CX-CMD-053 | `/pets` (`/pet`) | "choose or hide the terminal pet". | Relay does this itself. | partial | Offered. Codex answers that its terminal cannot show pets, as the hidden one draws no pictures. |
 | CX-CMD-054 | `/mcp` | "list MCP tools; /mcp verbose or /mcp login <name>". | `mcpServerStatus/list`, `mcpServer/oauth/login`. Relay lists servers and tools. | done | Interactive /mcp card with Login (mcpServer/oauth/login) and Reload MCP (config/mcpServer/reload). |
 | CX-CMD-055 | `/apps` | "manage apps", typed only. | `app/list`, `app/installed`, `app/read`. Relay lists installed apps. | partial | Relay shows it in the menu; list of installed apps only. |
 | CX-CMD-056 | `/plugins` | "browse plugins": list or cloud plugin popup. | `plugin/list`, `installed`, `install`, `uninstall`, `marketplace/*`. Relay lists installed plugins. | done | Interactive /plugins card with Browse (plugin/list), Install and Uninstall. |
 | CX-CMD-057 | `/logout` | "log out of Codex". | `account/logout`. | done | Calls account/logout and reports sign-out. |
 | CX-CMD-058 | `/quit` (`/exit`) | "exit Codex". | Close stdin. Relay opens its end-session review. | partial | Asks through Relay's review instead of quitting. |
-| CX-CMD-059 | `/feedback` | "send logs to maintainers or save a ZIP": category and note. | `feedback/upload`, `feedback/save`. | missing | |
+| CX-CMD-059 | `/feedback` | "send logs to maintainers or save a ZIP": category and note. | `feedback/upload`, `feedback/save`. | done | Runs in Codex's own program, out of sight, and its screen is drawn as a panel. |
 | CX-CMD-060 | `/rollout` | "print the rollout file path" (debug builds only). | `thread.path`. | done | Not offered on a macOS release build; nothing to match. |
 | CX-CMD-061 | `/ps` | "list background terminals". | `thread/backgroundTerminals/list`. | done | |
 | CX-CMD-062 | `/stop` (`/clean`) | "stop all background terminals". | `thread/backgroundTerminals/clean`. | done | |
@@ -102,7 +102,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-IN-018 | Voice | `/voice`, F8 and F9; live voice strip. | `thread/realtime/*`. | partial | /voice, F8 and mic button dictate locally into the box; realtime voice strip remains open. |
 | CX-IN-019 | Audio attachments | Not a TUI feature; protocol allows audio input. | `localAudio` or `audio`. Relay accepts audio files and sends them. | partial | Relay offers what the CLI does not. |
 | CX-IN-020 | Undo and redo | Alt+Z (Cmd+Z, F7) undo, Shift for redo; kill buffer survives submit. | Native text field undo. | partial | Cmd+Z only; no Alt+Z or F7; kill buffer not kept. |
-| CX-IN-021 | Vim mode | `/vim` gives normal, insert, operator, text-object and search modes. | Relay does this itself. | missing | |
+| CX-IN-021 | Vim mode | `/vim` gives normal, insert, operator, text-object and search modes. | Relay does this itself. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
 | CX-IN-022 | Quick dials | Numbered saved prompts through `/presets` and a leader key. | Config plus local recall. | missing | |
 | CX-IN-023 | Side conversation | `/side` or Ctrl+/ opens an ephemeral side chat. | `thread/fork` side presentation. | done | /side, /btw and Ctrl+/ open an ephemeral side conversation card. |
 | CX-IN-024 | IDE context | `/ide` attaches editor selection and open files. | Local IPC. | missing | |
@@ -165,7 +165,7 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-KEY-049 | Ctrl+U, Cmd+Backspace | Kill to line start. | Native Cmd+Backspace. | partial | Ctrl+U not bound. |
 | CX-KEY-050 | Ctrl+K | Kill to line end. | Native macOS text system. | partial | Kill buffer not kept across sends. |
 | CX-KEY-051 | Ctrl+Y | Yank. | Native macOS text system. | partial | Kill buffer not kept across sends. |
-| CX-KEY-052 | Vim keys | Normal, operator, text object and search keys when `/vim` is on. | Relay does this itself. | missing | |
+| CX-KEY-052 | Vim keys | Normal, operator, text object and search keys when `/vim` is on. | Relay does this itself. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
 | CX-KEY-053 | Popup and list keys | Up, Down, Ctrl+P, Ctrl+N, j, k, Left, Right, PgUp, PgDn, Home, End, Enter, Esc, number keys pick rows. | Relay menus. | partial | Up, Down, Tab, Enter, Esc only. |
 | CX-KEY-054 | Pager keys | Up, Down, j, k, PgUp, PgDn, Space, half page, Home, End, q to close, F3 or `/` find, `m` mark. | No route. | impossible | Terminal pager keys (research 7); Relay scrolls natively and has a find bar. |
 | CX-KEY-055 | Esc or Left in backtrack | Previous prompt. | `thread/revert`. | missing | |
@@ -358,10 +358,10 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-SES-004 | Side conversation | `/side`, `/btw`, Ctrl+/. | `thread/fork` side presentation. | done | /side, /btw and Ctrl+/ via ephemeral thread/fork. |
 | CX-SES-005 | Archive | `/archive` with confirmation; unarchive prompt on resume. | `thread/archive`, `thread/unarchive`. | done | /archive confirmation and unarchive. |
 | CX-SES-006 | Delete | `/delete` with confirmation. | `thread/delete`. | done | /delete confirmation. |
-| CX-SES-007 | Rename | `/rename [name]`, agents view `r`. | `thread/name/set`. Relay renames its own session. | partial | Codex thread name untouched. |
+| CX-SES-007 | Rename | `/rename [name]`, agents view `r`. | `thread/name/set`. Relay renames its own session. | done | `/provider:rename`, see CX-CMD-018. |
 | CX-SES-008 | Undo and revert | Esc Esc reverts history, not files; old `/undo` removed. | `thread/revert`. Relay has its own checkpoints. | partial | History is reverted with `thread/revert`; files are untouched, as in Codex. |
 | CX-SES-009 | Compact | `/compact` and automatic compaction. | `thread/compact/start`. | done | |
-| CX-SES-010 | Review | `/review` presets with branch and commit pickers. | `review/start`. Relay takes text flags. | partial | No presets or pickers. |
+| CX-SES-010 | Review | `/review` presets with branch and commit pickers. | `review/start`. Relay takes text flags. | done | See CX-CMD-017. |
 | CX-SES-011 | Goals | `/goal` menu with `Goal:`, `Status:`, `Time used:`, `Tokens used:`, `Token budget:`; `Resume paused goal?`. | `thread/goal/*`. Relay has text commands. | done | Interactive /goal card with budget/time fields and footer Goal indicator. |
 | CX-SES-012 | Model and effort | "Select Model and Effort", all efforts including Max, Ultra, Persistent; scope choice "Changes apply only to this session."; Alt+, and Alt+. | `model/list`, `thread/settings/update`; `config/value/write` for a default. | partial | Pickers only; no scope choice; launch efforts limited to low to xhigh. |
 | CX-SES-013 | Service tier | `/fast`. | `thread/settings/update {serviceTier}`. | done | |
@@ -371,15 +371,15 @@ Taken from codex-cli 0.177.4 (source tag rust-v0.177.4) on 2026-12-16. Statuses 
 | CX-SES-017 | MCP management | `/mcp`, `/mcp verbose`, `/mcp login`; startup status. | `mcpServerStatus/list`, `mcpServer/oauth/login`, `config/mcpServer/reload`. Relay lists. | done | Interactive /mcp card with OAuth login and reload. |
 | CX-SES-018 | Apps | `/apps`, `$app` mentions, app link views. | `app/list`, `app/read`. Relay lists installed apps. | partial | No mentions or views. |
 | CX-SES-019 | Plugins | `/plugins` list or cloud browser with install and marketplaces. | `plugin/*`, `marketplace/*`. Relay lists installed plugins. | done | Interactive /plugins card with browse, install and uninstall. |
-| CX-SES-020 | Skills config | `/skills` enable and disable. | `skills/list`, `skills/config/write`. Relay lists and runs. | partial | No enable or disable. |
+| CX-SES-020 | Skills config | `/skills` enable and disable. | `skills/list`, `skills/config/write`. Relay lists and runs. | done | See CX-CMD-014. |
 | CX-SES-021 | Memory | `/memories` settings; memory mode per thread. | `memory/*`, `thread/memoryMode/set`. | done | Interactive /memories card and thread memory mode toggle. |
-| CX-SES-022 | Hooks | `/hooks` browser; startup hooks review. | `hooks/list`, config writes. Relay lists. | partial | No browser, toggles or review. |
-| CX-SES-023 | Experimental features | `/experimental`. | `experimentalFeature/*`. | missing | |
-| CX-SES-024 | Account | Login, logout, usage, resets. | `account/*`. Relay reads limits. | partial | No login, logout, usage menu or resets. |
-| CX-SES-025 | Feedback | `/feedback` with category, note and logs. | `feedback/upload`, `feedback/save`. | missing | |
-| CX-SES-026 | Import from Claude Code | `/import`. | `externalAgentConfig/*`. | missing | |
+| CX-SES-022 | Hooks | `/hooks` browser; startup hooks review. | `hooks/list`, config writes. Relay lists. | partial | `/hooks` is Codex's browser with its toggles. The review at the start is only asked when a command first opens Codex's program. |
+| CX-SES-023 | Experimental features | `/experimental`. | `experimentalFeature/*`. | done | See CX-CMD-011. |
+| CX-SES-024 | Account | Login, logout, usage, resets. | `account/*`. Relay reads limits. | done | `/login`, `/logout` and Codex's own `/usage`. |
+| CX-SES-025 | Feedback | `/feedback` with category, note and logs. | `feedback/upload`, `feedback/save`. | done | See CX-CMD-059. |
+| CX-SES-026 | Import from Claude Code | `/import`. | `externalAgentConfig/*`. | done | See CX-CMD-015. |
 | CX-SES-027 | Cloud tasks | Local and cloud tasks (beta, off). | `environment/*`. | missing | Off by default in the CLI. |
-| CX-SES-028 | Remote control | `/rc` pairing and clients. | `remoteControl/*`. | missing | |
+| CX-SES-028 | Remote control | `/rc` pairing and clients. | `remoteControl/*`. | partial | See CX-CMD-044. |
 | CX-SES-029 | Background terminals | `/ps`, `/stop`; footer count. | `thread/backgroundTerminals/*`. Relay lists and cleans. | done | Interactive /ps card, single-terminal terminate, and live footer strip. |
 | CX-SES-030 | Working directory | `/cd`, `/pwd`. | `thread/settings/update {cwd}`. Relay has `/pwd`. | done | /cd and /pwd. |
 | CX-SES-031 | Thread attachments | Worktree tools attach files to threads. | `thread/attachment/*`. | missing | |

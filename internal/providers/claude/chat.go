@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -19,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/AMohamed0/relay/internal/backstage"
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/usage"
@@ -42,6 +44,28 @@ type Chat struct {
 	Home string
 	// Now is the clock. Nil means time.Now.
 	Now func() time.Time
+	// Terminal lets the session run Claude Code's own program, hidden, for
+	// the commands only it has. Without it nobody is there to answer one.
+	Terminal bool
+	// Menu is what that program was last known to list.
+	Menu chat.Menu
+
+	// beside runs the commands about the person's settings, and turns those
+	// about the conversation, one at a time: turn is the one that waits for
+	// the conversation, or has it.
+	beside, turns *backstage.Stage
+	turn          *turn
+	// part lets the running Claude Code go.
+	part func()
+	// going is true from when a turn begins until its result.
+	going bool
+	// aside is the command that was last run beside the conversation, and
+	// reload means the person chose something in it that Claude Code only
+	// takes in when it is told to.
+	aside  string
+	reload bool
+	// allows are the rules the person said yes to for this session only.
+	allows []string
 
 	to chat.Sink
 
@@ -185,9 +209,41 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 			launch.SessionID, conversation = id, id
 		}
 	}
+	c.prepare(conversation)
+	if c.beside != nil {
+		defer c.beside.Close()
+		defer c.turns.Close()
+	}
+	source := "startup"
+	if launch.Resume != "" {
+		source = "resume"
+	}
+	started := func() {
+		to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: conversation, Detail: source, Digest: digest([]byte("start " + conversation + c.now().String()))})
+	}
+	for {
+		began, err := c.serve(ctx, launch, conversation, started)
+		if began && c.yielded() && ctx.Err() == nil {
+			c.takeOver(ctx.Done(), conversation)
+			if ctx.Err() == nil {
+				launch, started = c.again(conversation), func() {}
+				continue
+			}
+		}
+		if began {
+			to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
+		}
+		return err
+	}
+}
+
+// serve runs Claude Code without its screen until it has gone. It reports
+// whether it was up at all.
+func (c *Chat) serve(ctx context.Context, launch Launch, conversation string, started func()) (bool, error) {
+	to := c.to
 	argv, err := launch.ChatArgv()
 	if err != nil {
-		return err
+		return false, err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	// Claude Code keeps the files as they were at each message, so that the
@@ -202,17 +258,32 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	cmd.WaitDelay = 5 * time.Second
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
-		return fmt.Errorf("claude: %w", err)
+		return false, fmt.Errorf("claude: %w", err)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return fmt.Errorf("claude: %w", err)
+		return false, fmt.Errorf("claude: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("claude: %w", err)
+		return false, fmt.Errorf("claude: %w", err)
 	}
 	c.mu.Lock()
-	c.stdin = stdin
+	c.stdin, c.going = stdin, false
+	c.part = func() {
+		// With nothing more to come it goes by itself.
+		_ = stdin.Close()
+		time.AfterFunc(goTime, func() { _ = cmd.Process.Kill() })
+	}
+	back := c.turn != nil
+	// What was sent while a command had the conversation comes next.
+	var held [][]byte
+	if c.turn != nil {
+		if next := c.turn.next; next != "" {
+			go c.takeTurn(next)
+		}
+		held, c.turn = c.turn.held, nil
+	}
+	fast, still, boxed := c.fastOn, c.thinkingOff, c.sandbox
 	c.mu.Unlock()
 	// Ask the running program for its commands before the first turn. This
 	// control request does not send a prompt or start a second Claude process.
@@ -228,14 +299,12 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	}); err != nil {
 		stdin.Close()
 		_ = cmd.Wait()
-		return fmt.Errorf("claude: initialize: %w", err)
+		return false, fmt.Errorf("claude: initialize: %w", err)
 	}
 	// Initialize lists model choices, but only get_settings reports what
 	// the CLI actually selected, including the person's own defaults.
 	_ = c.requestSettings()
-	source := "startup"
 	if launch.Resume != "" {
-		source = "resume"
 		// What the conversation used before is asked now, so that it is not
 		// taken for part of the next turn.
 		c.mu.Lock()
@@ -244,12 +313,31 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 		c.askUsage()
 		c.askContext()
 	}
-	to.Report(events.Event{Kind: events.SessionStarted, Provider: Provider, Session: conversation, Detail: source, Digest: digest([]byte("start " + conversation + c.now().String()))})
+	started()
+	for name, on := range map[string]bool{"fast": fast, "sandbox": boxed} {
+		if on && c.pickers != nil {
+			_ = c.changeControl(name, "on")
+		}
+	}
+	if still {
+		_ = c.changeControl("thinking", "off")
+	}
+	for _, line := range held {
+		_ = c.send(line)
+	}
 	// It reads its first message as soon as it runs, so it is at rest now.
 	c.mu.Lock()
-	c.resting = true
+	c.resting = !slices.ContainsFunc(held, func(line []byte) bool { return bytes.Contains(line, []byte(`"type":"user"`)) })
+	resting := c.resting
 	c.mu.Unlock()
-	to.State(chat.State{Status: chat.StatusIdle})
+	switch {
+	case !resting:
+		to.State(chat.State{Status: chat.StatusWorking})
+	case back:
+		to.State(chat.State{Status: chat.StatusDone})
+	default:
+		to.State(chat.State{Status: chat.StatusIdle})
+	}
 	c.moded(named(launch.Mode))
 
 	lines := bufio.NewReader(stdout)
@@ -266,13 +354,14 @@ func (c *Chat) Run(ctx context.Context, to chat.Sink) error {
 	c.mu.Lock()
 	c.stdin = nil
 	c.mu.Unlock()
-	c.shells.End()
-	to.Report(events.Event{Kind: events.SessionEnded, Provider: Provider, Session: conversation, Detail: "exit", Digest: digest([]byte("end " + conversation + c.now().String()))})
 	if ctx.Err() != nil {
 		// It was asked to stop, so how it left is no failure.
 		gone = nil
 	}
-	return gone
+	if !c.yielded() {
+		c.shells.End()
+	}
+	return true, gone
 }
 
 // write sends Claude Code one line.
@@ -281,12 +370,21 @@ func (c *Chat) write(v any) error {
 	if err != nil {
 		return err
 	}
+	return c.send(line)
+}
+
+func (c *Chat) send(line []byte) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stdin == nil {
+		if c.turn != nil && c.turn.begun {
+			// It is given to Claude Code when the command is over.
+			c.turn.held = append(c.turn.held, line)
+			return nil
+		}
 		return errors.New("Claude Code is not running")
 	}
-	_, err = c.stdin.Write(append(line, '\n'))
+	_, err := c.stdin.Write(append(line, '\n'))
 	return err
 }
 
@@ -375,6 +473,9 @@ func (c *Chat) say(body any, plain bool) error {
 // Interrupt stops the turn Claude Code is in, and any command of the
 // person's own. At rest such a command is all there is to stop.
 func (c *Chat) Interrupt() error {
+	if c.yielded() {
+		return c.turns.Press(chat.Press{Kind: chat.PressClose})
+	}
 	c.mu.Lock()
 	resting := c.resting
 	c.mu.Unlock()
@@ -465,6 +566,7 @@ func (c *Chat) Answer(a chat.Command) error {
 		offer, found := asked.remembered(a.Option)
 		if found {
 			response = map[string]any{"behavior": "allow", "updatedInput": asked.input, "updatedPermissions": []json.RawMessage{offer}}
+			c.allowed(offer)
 			said = asked.labels[a.Option]
 			var to offered
 			if json.Unmarshal(offer, &to) == nil && to.Type == "setMode" {
@@ -590,6 +692,9 @@ func (c *Chat) read(conversation string, line []byte) {
 					c.setAgents(said.Agents)
 				}
 				if m.Subtype == "init" && m.Parent == "" {
+					c.mu.Lock()
+					c.going = true
+					c.mu.Unlock()
 					c.woken()
 				}
 				c.moded(said.Mode)
@@ -696,6 +801,14 @@ func (c *Chat) user(conversation string, m message, line []byte, live bool) {
 		}
 		text = strings.Join(parts, "\n")
 	}
+	// Claude Code files a stop as something the person said. In a running
+	// turn the end of the turn tells of it.
+	if strings.HasPrefix(text, "[Request interrupted by user") {
+		if !live {
+			c.to.Put(chat.Item{ID: "notice:" + m.UUID, Kind: chat.KindNotice, Text: "Stopped.", Done: true, Parent: m.Parent})
+		}
+		return
+	}
 	c.mu.Lock()
 	if c.userText == nil {
 		c.userText = map[string]string{}
@@ -727,9 +840,15 @@ func said(text string) bool {
 func (c *Chat) assistant(conversation string, m message, line []byte, live bool) {
 	var body struct {
 		ID      string    `json:"id"`
+		Model   string    `json:"model"`
 		Content []content `json:"content"`
 	}
 	if json.Unmarshal(m.Message, &body) != nil {
+		return
+	}
+	// Claude Code files this after a turn that was stopped, to keep the two
+	// sides in step, and shows it nowhere.
+	if body.Model == "<synthetic>" && len(body.Content) == 1 && body.Content[0].Text == "No response requested." {
 		return
 	}
 	c.mu.Lock()
@@ -1004,7 +1123,7 @@ func (c *Chat) asked(conversation string, m message, line []byte) {
 func (c *Chat) ended(conversation string, m message, line []byte) {
 	c.mu.Lock()
 	stopped := c.stopping
-	c.stopping, c.turnName = false, ""
+	c.stopping, c.turnName, c.going = false, "", false
 	c.mu.Unlock()
 	c.askContext()
 	c.mu.Lock()
@@ -1290,19 +1409,20 @@ func limits(raw json.RawMessage, read time.Time) []usage.Reading {
 // on, from the file Claude Code keeps of it. Claude Code calls that file's
 // form its own, so a line that cannot be read is skipped, and a file that
 // cannot be found shows nothing.
-func (c *Chat) history(conversation string) {
-	if !events.SafeID(conversation) || c.Home == "" {
-		return
-	}
-	found, _ := filepath.Glob(filepath.Join(c.Home, ".claude", "projects", "*", conversation+".jsonl"))
-	if len(found) == 0 {
-		return
-	}
-	file, err := os.Open(found[0])
+func (c *Chat) history(conversation string) { c.replay(conversation, 0) }
+
+// replay shows what a conversation's file holds from a place in it on. It
+// reports whether that was anything.
+func (c *Chat) replay(conversation string, from int64) bool {
+	file, err := os.Open(c.transcript(conversation))
 	if err != nil {
-		return
+		return false
 	}
 	defer file.Close()
+	if _, err := file.Seek(from, io.SeekStart); err != nil {
+		return false
+	}
+	shown := false
 	lines := bufio.NewReader(file)
 	for {
 		line, err := lines.ReadBytes('\n')
@@ -1313,10 +1433,11 @@ func (c *Chat) history(conversation string) {
 				case "user":
 					c.user(conversation, m, line, false)
 				case "assistant":
+					shown = true
 					c.assistant(conversation, m, line, false)
 				case "system":
 					if m.Subtype == "local_command" && !m.Sidechain && !m.Meta {
-						c.localOutput(m.UUID, line)
+						shown = c.localOutput(m.UUID, line) || shown
 					}
 				}
 			}
@@ -1336,6 +1457,7 @@ func (c *Chat) history(conversation string) {
 		item.Tool, item.Done = &tool, true
 		c.to.Put(item)
 	}
+	return shown
 }
 
 func digest(line []byte) string {

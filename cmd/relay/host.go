@@ -121,6 +121,22 @@ func host(ctx context.Context, args []string) error {
 			return text
 		}
 	}
+	// A command of the provider's own program is for a person to answer. A
+	// worker has nobody, and neither has a session that runs by itself.
+	if !isWorker && !unattended {
+		menu, err := store.Menu(ctx, provider)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "relay host:", err)
+		}
+		switch one := driver.(type) {
+		case *codex.Chat:
+			one.Terminal, one.Menu = filepath.Join(chats, session+".cli"), menu
+		case *claude.Chat:
+			one.Terminal, one.Menu = true, menu
+		case *antigravity.Chat:
+			one.Terminal, one.Menu = true, menu
+		}
+	}
 	told := os.Getenv("RELAY_NOTIFY")
 	one := &chat.Host{
 		Driver:   driver,
@@ -177,6 +193,11 @@ func host(ctx context.Context, args []string) error {
 				return
 			}
 			notify.Send(told, notify.Models)
+		},
+		Learnt: func(menu chat.Menu) {
+			if err := store.SetMenu(context.WithoutCancel(ctx), menu); err != nil {
+				fmt.Fprintln(os.Stderr, "relay host:", err)
+			}
 		},
 		Limits: func(readings []usage.Reading) {
 			// A provider speaks for its own limits only, and only while its

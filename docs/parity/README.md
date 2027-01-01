@@ -8,12 +8,15 @@ Relay runs Claude Code, Codex and Antigravity without their terminal screens and
 
 All three were taken on 16 December 2026. Each file has the same seven sections: Commands, Input, Keys, Around the box, Dialogs, Conversation and Sessions.
 
+The commands that only a terminal has were gone through again on 31 December 2026, with Claude Code 2.1.358, codex-cli 0.180.0 and agy 1.6.5, when they began to run in the provider's own program ([how](../how-it-works.md#a-providers-own-commands)). A command that a later version adds that way needs no row here to work.
+
 ## Statuses
 
 - `done`: Relay behaves like the CLI, with the same keys, options and wording where they matter.
 - `partial`: some of it works. The note says what is missing or different.
 - `missing`: not built yet.
 - `impossible`: the provider gives no way to do it without its terminal. The note gives the evidence and any stand-in Relay can offer.
+- `declined`: the owner decided Relay does not need it. The note says so, and since when.
 
 Something the owner has decided Relay will do is never `impossible`, even when it is not built yet.
 

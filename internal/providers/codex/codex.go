@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/AMohamed0/relay/internal/events"
+	"github.com/AMohamed0/relay/internal/models"
 )
 
 // Provider is the name Relay stores for Codex.
@@ -32,7 +33,7 @@ type Launch struct {
 	Model string
 	// Resume is the ID of an earlier session to carry on with.
 	Resume string
-	// Effort is the reasoning effort: low, medium, high or xhigh. Empty
+	// Effort is the reasoning effort, by the name Codex gives it. Empty
 	// leaves the person's own default in place.
 	Effort string
 	// Fork carries the thread named by Resume on as a copy, and leaves the
@@ -51,21 +52,15 @@ type Launch struct {
 	Unattended bool
 }
 
-// efforts are the reasoning efforts Relay passes to Codex.
+// efforts are the reasoning efforts offered until Codex has said which ones
+// its models have.
 var efforts = []string{"low", "medium", "high", "xhigh"}
 
-// Efforts returns the reasoning efforts Relay passes to Codex.
+// Efforts returns the reasoning efforts offered until Codex has said more.
 func Efforts() []string { return slices.Clone(efforts) }
 
-// further are the efforts Codex offers in a running thread for some models.
-// Relay offers none of them for a new session, and takes one only so that a
-// session the person changed to it can be started again at it.
-var further = []string{"minimal", "max", "ultra"}
-
 // startable reports whether a session can be started at an effort.
-func startable(effort string) bool {
-	return effort == "" || slices.Contains(efforts, effort) || slices.Contains(further, effort)
-}
+func startable(effort string) bool { return effort == "" || models.IsLevel(effort) }
 
 // Check reports what Relay will not start Codex with, or nil.
 func (l Launch) Check() error {

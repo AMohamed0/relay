@@ -41,10 +41,15 @@ func TestLaunchRefusesASessionThatReadsAsAnOption(t *testing.T) {
 }
 
 func TestLaunchCanSetTheReasoningEffort(t *testing.T) {
-	if err := (Launch{Executable: "/opt/homebrew/bin/codex", Sandbox: "read-only", Effort: "medium"}).Check(); err != nil {
-		t.Errorf("a medium effort: %v", err)
+	// Which efforts there are is Codex's to say, so a new one is taken too.
+	for _, effort := range []string{"", "medium", "persistent", "some-later-one"} {
+		if err := (Launch{Executable: "/opt/homebrew/bin/codex", Sandbox: "read-only", Effort: effort}).Check(); err != nil {
+			t.Errorf("effort %q: %v", effort, err)
+		}
 	}
-	if err := (Launch{Executable: "/opt/homebrew/bin/codex", Sandbox: "read-only", Effort: "none"}).Check(); err == nil {
-		t.Error("an effort Relay does not support was accepted")
+	for _, effort := range []string{"--config", "a b", "High", "x\ny"} {
+		if err := (Launch{Executable: "/opt/homebrew/bin/codex", Sandbox: "read-only", Effort: effort}).Check(); err == nil {
+			t.Errorf("%q was taken for an effort", effort)
+		}
 	}
 }

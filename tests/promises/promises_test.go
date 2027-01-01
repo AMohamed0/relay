@@ -10,6 +10,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,10 +94,12 @@ func TestRelayStartsProgramsOnlyWhereListed(t *testing.T) {
 		"internal/providers/antigravity/chat.go":    1, // agy acp: Antigravity without its screen, in a mode Relay offers, asking through Relay
 		"internal/providers/antigravity/parity.go":  1, // agy mcp, plugin, agent, login and /credits subcommands with a timeout, only when the person runs them
 		"internal/providers/codex/chat.go":          1, // codex app-server: Codex without its screen, in a sandbox Relay offers, asking through Relay
+		"internal/providers/codex/protocol.go":      1, // codex app-server generate-json-schema, which only writes its protocol to a temporary folder, once for each version
 		"internal/providers/antigravity/earlier.go": 1, // agy acp, asked only for the list of earlier conversations
 		"internal/providers/antigravity/usage.go":   1, // agy usage --json
 		"internal/providers/codex/usage.go":         1, // codex app-server, for its limits
 		"internal/repo/repo.go":                     1, // git, to look
+		"internal/screen/term.go":                   1, // a provider's own program in a terminal nobody sees, for a command the person picked that only it has
 		"internal/session/environment.go":           1, // the login shell, for its PATH
 		"internal/session/version.go":               1, // a provider's program with --version, which only prints it
 		"internal/task/task.go":                     1, // git, to make a worktree
@@ -268,17 +271,16 @@ func TestOnlyThePersonPutsASessionInAModeThatSkipsAProvidersChecks(t *testing.T)
 	}
 
 	// Each word that names a way around a provider's checks, and the files
-	// that may hold it: where that provider's own mode for it is defined
-	// and, for agy, where its switch is passed. Anywhere else, the word
-	// would be a second road to the same mode. Git's --force is for one
+	// that may hold it: where that provider's own mode for it is defined.
+	// Anywhere else, the word would be a second road to the same mode. Git's --force is for one
 	// thing only: removing a worktree whose changes the person chose to
 	// discard.
 	skipping := map[string][]string{
 		"bypasspermissions":  {"internal/providers/claude/modes.go"},
 		"bypass-permissions": nil,
 		"danger-full-access": {"internal/providers/codex/modes.go"},
-		"dangerously":        {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go", "internal/providers/claude/modes.go"},
-		"skip-permissions":   {"internal/providers/antigravity/chat.go", "internal/providers/antigravity/modes.go", "internal/providers/claude/modes.go"},
+		"dangerously":        {"internal/providers/antigravity/modes.go", "internal/providers/claude/modes.go"},
+		"skip-permissions":   {"internal/providers/antigravity/modes.go", "internal/providers/claude/modes.go"},
 		"always-proceed":     {"internal/providers/antigravity/modes.go"},
 		"yolo":               nil,
 		"--no-verify":        nil,
@@ -673,6 +675,63 @@ func TestAShellCommandRunsOnlyWhenThePersonTypesIt(t *testing.T) {
 	}
 }
 
+// A provider's program that runs hidden is given a key for one reason only:
+// the person clicked something. A click leaves the window by one road,
+// Chats.Press, and only the stage hands it to the desk that presses keys. A
+// delegated worker or an unattended session gets no hidden program at all.
+func TestAHiddenProgramIsGivenAKeyOnlyByAClick(t *testing.T) {
+	_, files := source(t)
+	pressed, built, staged := map[string]int{}, map[string]int{}, map[string]int{}
+	for name, file := range files {
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch n := node.(type) {
+			case *ast.CallExpr:
+				if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+					if from, ok := sel.X.(*ast.SelectorExpr); ok && from.Sel.Name == "desk" && slices.Contains([]string{"Pick", "Turn", "Key", "Write", "Run"}, sel.Sel.Name) {
+						pressed[name]++
+					}
+				}
+			case *ast.CompositeLit:
+				if sel, ok := n.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Stage" {
+					if from, ok := sel.X.(*ast.Ident); ok && from.Name == "backstage" {
+						staged[name]++
+					}
+				}
+			case *ast.SelectorExpr:
+				if from, ok := n.X.(*ast.Ident); ok && from.Name == "chat" && n.Sel.Name == "OpPress" {
+					built[name]++
+				}
+			}
+			return true
+		})
+	}
+	for _, check := range []struct {
+		what         string
+		found, known map[string]int
+	}{
+		{"presses keys in a hidden program", pressed, map[string]int{"internal/backstage/backstage.go": 5}},
+		{"builds a click on a command screen", built, map[string]int{"internal/desktop/chats.go": 1}},
+		{"runs a provider's program hidden", staged, map[string]int{"internal/providers/codex/terminal.go": 1, "internal/providers/claude/terminal.go": 2, "internal/providers/antigravity/terminal.go": 1}},
+	} {
+		if !maps.Equal(check.found, check.known) {
+			t.Errorf("%s: found in %v, and %v are listed", check.what, check.found, check.known)
+		}
+	}
+	window, err := filepath.Glob(filepath.Join(root, "frontend", "src", "*.ts*"))
+	if err != nil || len(window) < 10 {
+		t.Fatalf("the window's source: %d files, %v", len(window), err)
+	}
+	for _, path := range window {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "Chats.Press(") && filepath.Base(path) != "Panel.tsx" {
+			t.Errorf("%s clicks in a command screen. Only the panel that draws it may", filepath.Base(path))
+		}
+	}
+}
+
 // Only Post can use HTTP. It checks a closed list of destinations, refuses
 // redirects, and limits both time and response size. A page a session made
 // is read from, and answered at, this Mac's own address alone. The frontend
@@ -704,6 +763,8 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 		"internal/notify/notify.go", "internal/terminal/client.go", "internal/terminal/events.go",
 		// A session's host and the window talk over the session's own socket.
 		"internal/chat/host.go", "internal/chat/run.go", "internal/chat/peer_darwin.go", "internal/chat/peer_other.go", "internal/desktop/chats.go",
+		// Codex's own program, started hidden, joins its conversation over a socket of the session's own.
+		"internal/providers/codex/gateway.go", "internal/providers/codex/terminal.go",
 	}
 	_, files := source(t)
 	for name, file := range files {
@@ -712,6 +773,7 @@ func TestRelayMakesNoNetworkCallsExceptListedServices(t *testing.T) {
 			switch {
 			case path == "net" && slices.Contains(sockets, name):
 			case path == "net/http" && name == client && spec.Name == nil:
+			case path == "net/http" && name == "internal/providers/codex/gateway.go" && spec.Name == nil: // It answers on that Unix socket and asks for nothing.
 			case strings.HasPrefix(path, "net") && name == reviews && spec.Name == nil: // This Mac only, which TestPagesAreReadFromThisMacAlone holds it to.
 			case path == "net/url" && name == report && spec.Name == nil: // Escape the scrubbed issue fields locally.
 			case path == "net/url" && name == "internal/providers/antigravity/draft.go" && spec.Name == nil: // Spell a workspace file's path as a file: link for agy. Nothing is fetched.

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 	"time"
 
@@ -110,8 +109,7 @@ func modelList(listed []modelOption, version string, read time.Time) models.List
 		}
 		var levels []string
 		for _, e := range m.SupportedReasoningEfforts {
-			// Codex may list a level Relay does not start it at.
-			if slices.Contains(efforts, e.ReasoningEffort) {
+			if models.IsLevel(e.ReasoningEffort) {
 				levels = append(levels, e.ReasoningEffort)
 			}
 		}

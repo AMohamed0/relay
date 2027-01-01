@@ -22,9 +22,9 @@ import (
 // change, and a new row that is not finished raises it, where a reviewer
 // sees that it was meant.
 var remaining = map[string]int{
-	"claude-code.md": 155,
-	"codex.md":       194,
-	"antigravity.md": 125,
+	"claude-code.md": 126,
+	"codex.md":       171,
+	"antigravity.md": 113,
 }
 
 // dir is where the ledgers live, from this test's folder.
@@ -49,7 +49,7 @@ var sections = []struct{ heading, code string }{
 	{"Sessions", "SES"},
 }
 
-var statuses = []string{"done", "partial", "missing", "impossible"}
+var statuses = []string{"done", "partial", "missing", "impossible", "declined"}
 
 const header = "| ID | Item | What the CLI does | How Relay does it | Status | Note |"
 
@@ -246,10 +246,11 @@ func TestEveryLedgerRowIsWellFormed(t *testing.T) {
 				}
 				// A partial row must say what is left, or nobody can
 				// finish it. An impossible row must say why, or it is
-				// only a row nobody wanted to do.
-				if (r.status == "partial" || r.status == "impossible") && r.note == "" {
+				// only a row nobody wanted to do. A declined row must say
+				// who did not want it.
+				if (r.status == "partial" || r.status == "impossible" || r.status == "declined") && r.note == "" {
 					t.Errorf("%s is %s with an empty note. Say %s", where, r.status, map[string]string{
-						"partial": "what is missing", "impossible": "what shows there is no route",
+						"partial": "what is missing", "impossible": "what shows there is no route", "declined": "who decided it and when",
 					}[r.status])
 				}
 			}
@@ -272,7 +273,7 @@ func TestUnfinishedRowsMatchTheRecordedCount(t *testing.T) {
 					open = append(open, r.id)
 				}
 			}
-			t.Logf("%s: %d done, %d partial, %d missing, %d impossible", name, count["done"], count["partial"], count["missing"], count["impossible"])
+			t.Logf("%s: %d done, %d partial, %d missing, %d impossible, %d declined", name, count["done"], count["partial"], count["missing"], count["impossible"], count["declined"])
 			recorded, ok := remaining[name]
 			if !ok {
 				t.Fatalf("%s has no count in remaining", name)

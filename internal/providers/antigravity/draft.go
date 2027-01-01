@@ -121,7 +121,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stdin == nil {
+	if c.stdin == nil && !c.away() {
 		return errGone
 	}
 	if c.menu.changing {
@@ -133,7 +133,7 @@ func (c *Chat) SendDraft(d chat.Draft) error {
 	if c.ready && (c.turn == nil || d.Steer) {
 		return c.dispatch(d)
 	}
-	if c.greeted {
+	if c.greeted || c.away() {
 		for _, a := range d.Attachments {
 			if _, err := c.attachment(a); err != nil {
 				return err
@@ -234,7 +234,11 @@ func (c *Chat) prompt(d chat.Draft, parts []block) error {
 	}
 	c.turn.pending++
 	itemID := "user:" + id
-	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: after})
+	said := ""
+	if parts[0].Type == "text" {
+		said = parts[0].Text
+	}
+	c.userMessages = append(c.userMessages, userMessage{itemID: itemID, after: after, text: said})
 	c.point = ""
 	c.to.Put(chat.Item{ID: itemID, Kind: chat.KindUser, Text: d.Display(), Done: true})
 	return nil

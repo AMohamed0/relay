@@ -731,12 +731,10 @@ func TestWhatRelayCannotAnswerIsRefusedAtOnce(t *testing.T) {
 	c.read([]byte(`{"method":"item/tool/call","id":20,"params":{` + here + `,"callId":"call_1","tool":"lookup","arguments":{}}}`))
 	c.read([]byte(`{"method":"account/chatgptAuthTokens/refresh","id":21,"params":{"reason":"unauthorized","previousAccountId":null}}`))
 	c.read([]byte(`{"method":"attestation/generate","id":22,"params":null}`))
-	c.read([]byte(`{"method":"something/new","id":"x-1","params":{}}`))
 	same(t, "the refusals", sent(wrote), []string{
 		`{"id":20,"error":{"code":-32601,"message":"Relay does not answer item/tool/call"}}`,
 		`{"id":21,"error":{"code":-32601,"message":"Relay does not answer account/chatgptAuthTokens/refresh"}}`,
 		`{"id":22,"error":{"code":-32601,"message":"Relay does not answer attestation/generate"}}`,
-		`{"id":"x-1","error":{"code":-32601,"message":"Relay does not answer something/new"}}`,
 	})
 	if len(rec.Snapshot().Items) != 0 || len(rec.status()) != 0 {
 		t.Errorf("a refusal showed %q and states %q, want nothing", rec.outline(), rec.status())
@@ -745,6 +743,12 @@ func TestWhatRelayCannotAnswerIsRefusedAtOnce(t *testing.T) {
 	c.read([]byte(`{"method":"mcpServer/elicitation/request","id":23,"params":{"threadId":"` + threadEdit + `","turnId":null,"serverName":"docs","mode":"form"}}`))
 	same(t, "the refusal", sent(wrote), []string{`{"id":23,"error":{"code":-32601,"message":"Relay does not answer mcpServer/elicitation/request"}}`})
 	same(t, "the conversation", rec.outline(), []string{"notice: The MCP server docs asked for something Relay cannot show yet, so it was turned down."})
+	// Codex may ask more in a later version. That it did is told.
+	c.read([]byte(`{"method":"something/new","id":"x-1","params":{}}`))
+	same(t, "the refusal", sent(wrote), []string{`{"id":"x-1","error":{"code":-32601,"message":"Relay does not answer something/new"}}`})
+	if all := rec.outline(); all[len(all)-1] != "notice: Codex asked for something this version of Relay cannot show, and was told no: Something new." {
+		t.Errorf("an unknown request was told as %q", all[len(all)-1])
+	}
 }
 
 // The steps below were not in a recording. They are the schema's forms.

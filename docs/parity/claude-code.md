@@ -6,14 +6,14 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 
 | ID | Item | What the CLI does | How Relay does it | Status | Note |
 |---|---|---|---|---|---|
-| CC-CMD-001 | `/advisor` | Sets the advisor model (`fable`, `opus`, `sonnet`, `off` or an id); with no argument opens a picker. | Message `/advisor <model or off>`; current value in `get_settings.applied.advisor`. | partial | Passed through as text; no picker and no current value shown. |
+| CC-CMD-001 | `/advisor` | Sets the advisor model (`fable`, `opus`, `sonnet`, `off` or an id); with no argument opens a picker. | Message `/advisor <model or off>`; current value in `get_settings.applied.advisor`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-002 | `/agents` | Prints a reminder; agents live in `.claude/agents/`. | Message; agent list from `initialize.agents`. | done | Lists advertised and .claude/agents/ subagents in a card. |
-| CC-CMD-003 | `/auto-mode-setup` | Wizard with a review dialog for auto mode rules. | Message; wizard flags `--wizard ... --propose`, `--apply-file`. | partial | Passed through as text; no wizard or review dialog. |
-| CC-CMD-004 | `/autocompact` | Sets the auto-compact threshold (`auto` or tokens); dialog with no argument. | Message `/autocompact auto` or `/autocompact 500k`. | partial | Passed through; no dialog when typed bare. |
+| CC-CMD-003 | `/auto-mode-setup` | Wizard with a review dialog for auto mode rules. | Message; wizard flags `--wizard ... --propose`, `--apply-file`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-004 | `/autocompact` | Sets the auto-compact threshold (`auto` or tokens); dialog with no argument. | Message `/autocompact auto` or `/autocompact 500k`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-005 | `/clear` (`/reset`, `/new`) | Clears the screen and starts a new conversation in the same session. | Message `/clear`, then `conversation_reset`; or a fresh process. | partial | Relay hides it and starts a new Relay session instead; old one kept. |
 | CC-CMD-006 | `/color` | Colours the prompt bar (`red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, `cyan`, `default`). | Message `/color x`; the host draws the colour. | partial | Passed through; the colour is never drawn. |
 | CC-CMD-007 | `/compact` | Summarizes the conversation with a "Compacting" spinner, then a boundary line. | Message `/compact [instructions]`; watch `system/status` and `system/compact_boundary`. | partial | Runs, but no compacting indicator or boundary marker. |
-| CC-CMD-008 | `/config` (`/settings`) | Full settings panel with tabs (Status, Config, Usage). | `/config key=value`; `get_settings`, `apply_flag_settings`, `update_settings`. | partial | Passed through as text; permission keys refused; no settings panel. |
+| CC-CMD-008 | `/config` (`/settings`) | Full settings panel with tabs (Status, Config, Usage). | `/config key=value`; `get_settings`, `apply_flag_settings`, `update_settings`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. Relay's own `/settings` stays Relay's; Claude's is `/config`. With `key=value` it is passed on as text. |
 | CC-CMD-009 | `/context` | Coloured context grid with a breakdown. | Message `/context` or `get_context_usage` (`gridRows`). | partial | A card with the model, the share used and each category from `get_context_usage`; no coloured grid. |
 | CC-CMD-010 | `/design-consent` | Records design consent; prints text. | Message `/design-consent`. | done | |
 | CC-CMD-011 | `/design-revoke` | Revokes design consent; prints text. | Message `/design-revoke`. | done | |
@@ -23,7 +23,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-015 | `/focus` | Focus view that collapses turns (needs fullscreen). | Message; `system/init.view_mode`. | missing | Hidden by Relay; no collapsed view. |
 | CC-CMD-016 | `/goal` | Sets or clears a goal with a goal indicator. | Message `/goal ...`; active goal message on stdout. | done | Passed through; active goal indicator shown around the box. |
 | CC-CMD-017 | `/heapdump` | Writes heap files; hidden from the menu until typed in full. | Message. | partial | Relay lists it in the menu; the CLI hides it until typed. |
-| CC-CMD-018 | `/import` | Picker to import from `codex`, `gemini` or `cursor` (`--dry-run`, `--yes`). | Message; in print mode lists findings and the confirming command. | partial | Passed through; no picker. |
+| CC-CMD-018 | `/import` | Picker to import from `codex`, `gemini` or `cursor` (`--dry-run`, `--yes`). | Message; in print mode lists findings and the confirming command. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-019 | `/init` | Runs the prompt that writes CLAUDE.md. | Message `/init`. | done | |
 | CC-CMD-020 | `/insights` | Writes an HTML report. | Message. | done | |
 | CC-CMD-021 | `/list-agents` (`/peers`) | Text list of peers. | Message. | done | |
@@ -64,49 +64,49 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-056 | `/update-config` | Bundled skill: edits settings. | Message. | done | |
 | CC-CMD-057 | `/verify` | Bundled skill: verifies a change. | Message. | done | |
 | CC-CMD-058 | `/workflow-authoring` | Bundled skill: workflow script help. | Message. | done | |
-| CC-CMD-059 | `/access` | Read-only list of verification programs. | None known. | missing | |
+| CC-CMD-059 | `/access` | Read-only list of verification programs. | None known. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-060 | `/add-dir` | Adds a working directory with path completion; Tab accepts, then confirm. | `register_repo_root`, `apply_flag_settings {permissions:{additionalDirectories}}`, or `--add-dir` at launch. | done | Validates and adds directories via apply_flag_settings and register_repo_root, and lists added directories when called bare. |
 | CC-CMD-061 | `/artifacts` | Lists artifacts. | None known. | missing | |
 | CC-CMD-062 | `/artifact-capabilities` | Artifact capability reference. | None known. | missing | |
 | CC-CMD-063 | `/artifact-diagramming` | Artifact diagram reference. | None known. | missing | |
-| CC-CMD-064 | `/autofix-pr` | Cloud session that watches the PR. | None known in print mode. | missing | |
+| CC-CMD-064 | `/autofix-pr` | Cloud session that watches the PR. | None known in print mode. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it starts a cloud session. |
 | CC-CMD-065 | `/background` (`/bg`) | Detaches the session as a background agent. | Not for a host that owns the process; `claude --bg`. | missing | Relay sessions already outlive the window. |
 | CC-CMD-066 | `/branch` | Branches the conversation and switches into it. | Restart with `--resume <id> --fork-session`. | partial | `/branch` and `/fork` start a new session on a copy made with `--fork-session` and show it; the first session is kept beside it and not switched away from. |
 | CC-CMD-067 | `/btw` | Side question overlay with no tools, kept out of history. | `side_question {question, history}`. | partial | The question and its answer from `side_question` are shown as a card, asked with the earlier side answers; no overlay keys (copy, fork, clear, scroll). |
-| CC-CMD-068 | `/bug` (`/share`) | Feedback dialog with consent. | `submit_feedback`. | missing | |
-| CC-CMD-069 | `/feedback` | Feedback dialog with consent. | `submit_feedback`. | missing | |
+| CC-CMD-068 | `/bug` (`/share`) | Feedback dialog with consent. | `submit_feedback`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-069 | `/feedback` | Feedback dialog with consent. | `submit_feedback`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-070 | `/cd` | Moves the session to another directory with path completion. | `set_cwd {path}` (asks for trust on a new folder), or restart with `--resume`. | done | Changes working directory via set_cwd, surfacing needs_trust without bypassing trust. |
-| CC-CMD-071 | `/changelog` (`/release-notes`) | Browses release notes. | Host fetches the changelog page. | missing | |
+| CC-CMD-071 | `/changelog` (`/release-notes`) | Browses release notes. | Host fetches the changelog page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-072 | `/chrome` (`/claude-in-chrome`) | Chrome settings and tasks. | Launch flag `--chrome`. | done | Reports --chrome launch state and flag support. |
 | CC-CMD-073 | `/copy` | Copies the Nth-latest reply; picker for code blocks; `w` writes to a file. | Host-local from the transcript. | partial | Relay `/copy` copies the last reply only; no N, no block picker, no write. |
-| CC-CMD-074 | `/desktop` (`/app`) | Continues in Claude Desktop. | `claude --desktop --resume <id>`. | missing | |
+| CC-CMD-074 | `/desktop` (`/app`) | Continues in Claude Desktop. | `claude --desktop --resume <id>`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. Claude Desktop opens on the conversation. |
 | CC-CMD-075 | `/design-login` | Design sign-in in the browser. | None known. | missing | |
 | CC-CMD-076 | `/diff` | Diff panel with per-turn views and an `ask` button for a file. | Host-local: `git diff` plus each turn's `structuredPatch`. | partial | Relay `/diff` shows changed files in the inspector; no per-turn view or "ask about this file". |
 | CC-CMD-077 | `/exit` (`/quit`) | Exits. | Host ends the process. | partial | Relay uses `/end`; `/exit` and `/quit` are offered for Codex only. |
 | CC-CMD-078 | `/export` | Plain-text export with a copy or save dialog. | `export_conversation` gives `{text, default_filename}`. | partial | Saves the export from `export_conversation` to a file in the session folder, never over an existing one; no copy-to-clipboard choice. |
 | CC-CMD-079 | `/fork` | Copies the conversation into a background session. | Second process with `--resume <id> --fork-session`. | partial | The copy opens as a session of its own, not in the background. |
-| CC-CMD-080 | `/help` | Help dialog and command list. | Host-local. | partial | `/help` only reopens the command menu. |
-| CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | partial | A card lists each hook under its event from `get_hooks_listing`; not a browser. |
+| CC-CMD-080 | `/help` | Help dialog and command list. | Host-local. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-081 | `/hooks` | Read-only hook browser. | `get_hooks_listing`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-082 | `/ide` | IDE connection status. | Launch flag `--ide`. | done | Reports desktop host and --ide launch state. |
-| CC-CMD-083 | `/install-github-app` | Account setup wizard. | None; open the web page. | missing | |
-| CC-CMD-084 | `/install-slack-app` | Account setup wizard. | None; open the web page. | missing | |
-| CC-CMD-085 | `/web-setup` | Account setup wizard. | None; open the web page. | missing | |
-| CC-CMD-086 | `/remote-env` | Remote environment setup. | None; open the web page. | missing | |
-| CC-CMD-087 | `/mobile` | Mobile app setup. | None; open the web page. | missing | |
-| CC-CMD-088 | `/passes` | Guest passes. | None; open the web page. | missing | |
-| CC-CMD-089 | `/stickers` | Sticker offer. | None; open the web page. | missing | |
-| CC-CMD-090 | `/radio` | Radio feature. | None; open the web page. | missing | |
-| CC-CMD-091 | `/powerup` | Powerup flow. | None; open the web page. | missing | |
-| CC-CMD-092 | `/upgrade` | Plan upgrade. | None; open the web page. | missing | |
-| CC-CMD-093 | `/privacy-settings` | Privacy settings. | None; open the web page. | missing | |
-| CC-CMD-094 | `/keybindings` | Opens `~/.claude/keybindings.json`. | Host opens the file. | missing | The file drives only the terminal UI. |
+| CC-CMD-083 | `/install-github-app` | Account setup wizard. | None; open the web page. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it changes a GitHub account. |
+| CC-CMD-084 | `/install-slack-app` | Account setup wizard. | None; open the web page. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it changes a Slack workspace. |
+| CC-CMD-085 | `/web-setup` | Account setup wizard. | None; open the web page. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it links an account. |
+| CC-CMD-086 | `/remote-env` | Remote environment setup. | None; open the web page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-087 | `/mobile` | Mobile app setup. | None; open the web page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-088 | `/passes` | Guest passes. | None; open the web page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-089 | `/stickers` | Sticker offer. | None; open the web page. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it opens a shop. |
+| CC-CMD-090 | `/radio` | Radio feature. | None; open the web page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. It opens the browser. |
+| CC-CMD-091 | `/powerup` | Powerup flow. | None; open the web page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-092 | `/upgrade` | Plan upgrade. | None; open the web page. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it opens a purchase. |
+| CC-CMD-093 | `/privacy-settings` | Privacy settings. | None; open the web page. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
+| CC-CMD-094 | `/keybindings` | Opens `~/.claude/keybindings.json`. | Host opens the file. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. The file opens in the Mac's text editor. |
 | CC-CMD-095 | `/login` | Browser sign-in with code entry. | `claude_authenticate`, `claude_oauth_callback`, `claude_oauth_wait_for_completion`; or `claude auth login`. | done | Starts claude_authenticate, shows sign-in link, accepts /login <code> via claude_oauth_callback, and reports /login status. |
 | CC-CMD-096 | `/logout` | Signs out. | `claude auth logout`. | done | Runs claude auth logout and reports the result. |
-| CC-CMD-097 | `/memory` | Edits CLAUDE.md files, toggles auto memory, views entries. | `get_context_usage.memoryFiles`, `system/init.memory_paths`; host opens files; `autoMemoryEnabled` setting. | partial | Lists the memory files Claude Code reads with their size; they cannot be opened or edited from it, and auto memory cannot be turned off. |
-| CC-CMD-098 | `/permissions` (`/allowed-tools`) | Rule manager with Allow, Ask, Deny, Workspace and Auto mode tabs. | Read `list_permission_rules`; write settings files, `apply_flag_settings {permissions}` or `updatedPermissions`. | partial | A card lists the allow, ask and deny rules with where each is kept; rules cannot be added, edited or removed, and there are no tabs. |
+| CC-CMD-097 | `/memory` | Edits CLAUDE.md files, toggles auto memory, views entries. | `get_context_usage.memoryFiles`, `system/init.memory_paths`; host opens files; `autoMemoryEnabled` setting. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. Files open in the Mac's text editor. |
+| CC-CMD-098 | `/permissions` (`/allowed-tools`) | Rule manager with Allow, Ask, Deny, Workspace and Auto mode tabs. | Read `list_permission_rules`; write settings files, `apply_flag_settings {permissions}` or `updatedPermissions`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-099 | `/plan` | Enters plan mode, optionally starting the task. | `set_permission_mode {mode:"plan"}`, then send the description. | done | |
 | CC-CMD-100 | `/plugin` | Plugin manager with Discover, Installed, Marketplaces and Built-in tabs. | `claude plugin ...` subcommands, then `reload_plugins`. | done | Interactive card from claude plugin list --json with Enable, Disable, Uninstall, Install, Marketplaces, and reload_plugins. |
-| CC-CMD-101 | `/rate-limit-options` | Menu when a limit is hit. | None; host reads `rate_limit_event` and `result` errors. | missing | The automatic wait for the reset is impossible in print mode (CC-TXT-010). |
+| CC-CMD-101 | `/rate-limit-options` | Menu when a limit is hit. | None; host reads `rate_limit_event` and `result` errors. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-102 | `/remote-control` (`/rc`) | Makes the session reachable from claude.ai. | `remote_control` control (fields to check). | done | Toggles remote_control, displays session URL card, and shows a footer indicator. |
 | CC-CMD-103 | `/restart` (`/update`) | Restarts to apply an update. | Host restarts the process with `--resume`. | partial | No `/restart` command; Relay restarts sessions only on its own. |
 | CC-CMD-104 | `/resume` (`/continue`) | Full-screen session picker with search, preview, rename and scope keys. | List transcripts or SDK `listSessions()`; start with `--resume <id>`. | partial | Lists Claude Code own conversations for the folder, with search, and carries one on in a new session; no preview, rename, pull-request search, or all-projects, worktree and branch scopes. |
@@ -115,23 +115,23 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-CMD-107 | `/scroll-speed` | Sets terminal scroll speed. | None. | impossible | Terminal renderer setting with no route; the window scrolls natively. |
 | CC-CMD-108 | `/tui` | Terminal UI options. | None. | impossible | Terminal renderer setting with no route and no meaning in a window. |
 | CC-CMD-109 | `/terminal-setup` | Configures the terminal's key handling. | None. | impossible | Configures the terminal emulator itself; nothing to configure in a window. |
-| CC-CMD-110 | `/theme` | Syntax and colour theme picker. | Host theme. | partial | Relay `/theme` opens its own themes and wallpapers in Settings; no syntax theme picker. |
+| CC-CMD-110 | `/theme` | Syntax and colour theme picker. | Host theme. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. Offered as `/provider:theme`, since Relay has a `/theme` of its own. |
 | CC-CMD-111 | `/voice` | Voice dictation. | Host-local or macOS dictation. | done | Starts or stops native macOS Speech Recognition dictation into the message box via /voice or mic button. |
 | CC-CMD-112 | `/vim` | Removed in 2.1.92; now `/config` Editor mode. | Not applicable. | done | Not in 2.1.347; nothing to match. |
 | CC-CMD-113 | `/setup-bedrock` | Bedrock provider wizard. | Env vars at launch. | missing | |
 | CC-CMD-114 | `/setup-vertex` | Vertex provider wizard. | Env vars at launch. | missing | |
-| CC-CMD-115 | `/ship` | PR watch skill. | Not in the print-mode command list (why: to check). | missing | |
+| CC-CMD-115 | `/ship` | PR watch skill. | Not in the print-mode command list (why: to check). | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it acts on a pull request. |
 | CC-CMD-116 | `/ship:review` | PR review skill. | Not in the print-mode command list. | missing | |
-| CC-CMD-117 | `/steward` | PR watch skill. | Not in the print-mode command list. | missing | |
-| CC-CMD-118 | `/skills` | Skill list with token counts; `t` sorts, Space cycles visibility. | `reload_skills`, `get_context_usage.skills`; visibility is `skillOverrides`. | partial | Relay `/skills` prints names as one notice; no tokens, sort or visibility. |
+| CC-CMD-117 | `/steward` | PR watch skill. | Not in the print-mode command list. | partial | Offered, and runs the same way as Claude Code's other screens, but not tried here: it acts on a pull request. |
+| CC-CMD-118 | `/skills` | Skill list with token counts; `t` sorts, Space cycles visibility. | `reload_skills`, `get_context_usage.skills`; visibility is `skillOverrides`. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-119 | `/slides` | Artifact skill. | Only in sessions with artifacts. | missing | |
 | CC-CMD-120 | `/whiteboard` | Artifact skill. | Only in sessions with artifacts. | missing | |
 | CC-CMD-121 | `/motion` | Artifact skill. | Only in sessions with artifacts. | missing | |
 | CC-CMD-122 | `/status` | Settings panel on the Status tab (version, session, cwd, login, model, MCP, setting sources). | `get_status` (ready-made sections and rows). | partial | A card with the sections and rows Claude Code gives for its Status tab; no Config and Usage tabs. |
 | CC-CMD-123 | `/statusline` | Configures the status line through a subagent. | Host draws its own footer. | done | Interactive card and /statusline `<item>` on\|off\|reset to configure footer items. |
 | CC-CMD-124 | `/stop` | Stops a background session. | `stop_task`. | partial | Relay `/stop` interrupts the turn, which is a different action. |
-| CC-CMD-125 | `/subtask` | Starts a subtask. | Task messages. | missing | |
-| CC-CMD-126 | `/workflows` | Workflow view. | Task messages. | missing | |
+| CC-CMD-125 | `/subtask` | Starts a subtask. | Task messages. | done | Runs in Claude Code's own program, and what came of it is part of the conversation. |
+| CC-CMD-126 | `/workflows` | Workflow view. | Task messages. | done | Runs in Claude Code's own program, out of sight, and its screen is drawn as a panel. |
 | CC-CMD-127 | `/tags` | Tag view for background sessions. | Task messages. | missing | |
 | CC-CMD-128 | `/tasks` (`/bashes`) | Background shells and subagents; open one, see output tail, stop it. | `background_tasks_changed`, `task_*`, `get_task_output`, `stop_task`. | done | Live background tasks card and footer strip with View output, Stop task, and Stop all. |
 | CC-CMD-129 | `/teleport` (`/tp`) | Pulls a cloud session. | `claude --teleport`. | done | Supports --teleport launch flag and /teleport guidance card. |
@@ -235,7 +235,7 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-KEY-046 | Attachment keys | Left and Right move, Backspace or Delete remove, Down or Esc exit. | Host-local. | partial | Remove button by mouse only. |
 | CC-KEY-047 | Plugin dialog keys | Space toggle, `i` install, `f` favourite. | Host-local. | missing | |
 | CC-KEY-048 | Settings panel keys | `/` search, Enter or Space change, `r` retry, `f` fix usage, Esc close. | Host-local. | missing | |
-| CC-KEY-049 | Vim mode | `editorMode: "vim"`: insert, normal and visual modes with motions, operators and text objects. | Host-local editor feature. | missing | |
+| CC-KEY-049 | Vim mode | `editorMode: "vim"`: insert, normal and visual modes with motions, operators and text objects. | Host-local editor feature. | declined | Relay does not need Vim keys, decided on 31 December 2026. |
 | CC-KEY-050 | Keybindings file | `~/.claude/keybindings.json` rebinds keys per context, hot-reloaded, with chords. | Host reads the same file. | missing | |
 
 ## Around the box
@@ -307,14 +307,14 @@ Taken from Claude Code 2.1.347 (Agent SDK types 0.3.347) on 2026-12-16. Statuses
 | CC-SES-010 | Rename | `/rename`, `-n`. | `rename_session`, `--name`. | partial | Relay title only. |
 | CC-SES-011 | Add directory | `/add-dir`, `--add-dir`. | `register_repo_root`, `additionalDirectories`. | done | /add-dir and --add-dir launch flag. |
 | CC-SES-012 | Change directory | `/cd`. | `set_cwd {path}` with a trust step. | done | /cd via set_cwd with trust check. |
-| CC-SES-013 | Memory files | `/memory`, CLAUDE.md, auto memory. | Files on disk; `get_context_usage.memoryFiles`. | missing | |
+| CC-SES-013 | Memory files | `/memory`, CLAUDE.md, auto memory. | Files on disk; `get_context_usage.memoryFiles`. | done | `/memory`, see CC-CMD-097. |
 | CC-SES-014 | Output styles | `/output-style`. | Message; `update_settings`. | done | |
 | CC-SES-015 | Model switch mid-session | `/model`, Option+P. | `/model x` or `set_model`. | done | The Option+P key is CC-KEY-022. |
 | CC-SES-016 | Effort switch mid-session | `/effort`. | Message or `apply_flag_settings`. | done | |
 | CC-SES-017 | Fast mode | `/fast`, Option+O. | `apply_flag_settings` updates `fastMode`. | done | Changes apply to the live session. |
 | CC-SES-018 | Thinking on or off | Option+T. | `set_max_thinking_tokens`. | partial | Switches between disabled and the session’s default budget. Always-thinking models report that constraint. |
 | CC-SES-019 | Permission mode switch | Shift+Tab, `/plan`. | `set_permission_mode`. | partial | Shift+Tab and the mode list change the mode, bypass permissions included in a session started with it; `/plan` is still passed through as text. |
-| CC-SES-020 | Hooks | Settings `hooks`, `/hooks`. | Hooks run headless; `get_hooks_listing`. | partial | Hooks run; no view. |
+| CC-SES-020 | Hooks | Settings `hooks`, `/hooks`. | Hooks run headless; `get_hooks_listing`. | done | Hooks run, and `/hooks` shows them, see CC-CMD-081. |
 | CC-SES-021 | MCP server management | `/mcp`, `claude mcp`. | `mcp_status`, `mcp_reconnect`, `mcp_toggle`, `mcp_authenticate`. | done | Interactive /mcp card with reconnect, toggle, and OAuth authentication. |
 | CC-SES-022 | Plugins and marketplaces | `/plugin`, `claude plugin`. | Subcommands plus `reload_plugins`. | done | Interactive /plugin manager with claude plugin subcommands and reload_plugins. |
 | CC-SES-023 | IDE integration | `/ide`, `--ide`. | Not relevant to a desktop host. | done | Supports --ide launch flag and /ide status card. |

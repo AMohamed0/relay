@@ -23,7 +23,7 @@ import (
 // userMessage is one of the person's messages. after is agy's ID for its own
 // message just before it, empty when something else came before.
 type userMessage struct {
-	itemID, after string
+	itemID, after, text string
 }
 
 type authMethod struct {
