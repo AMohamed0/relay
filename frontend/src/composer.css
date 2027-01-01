@@ -20,7 +20,7 @@
 .draftfiles li>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .draftfiles button{display:flex;align-items:center;justify-content:center;width:23px;height:23px;padding:0;color:var(--muted);border:0;border-radius:5px;background:transparent;flex:none}
 .draftfiles button:hover{background:var(--soft);color:var(--text)}
-.composer .attach{position:relative;flex:none}
+.composer .between .attach{position:relative;flex:none;overflow:visible}
 .attachmenu{position:absolute;right:0;bottom:calc(100% + 6px);z-index:5;min-width:168px;padding:4px;border-radius:10px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 10px 28px rgba(0,0,0,.3);display:flex;flex-direction:column;gap:2px}
 .blank .attachmenu{top:calc(100% + 6px);bottom:auto}
 body.light .attachmenu{box-shadow:0 10px 24px rgba(32,32,30,.12)}

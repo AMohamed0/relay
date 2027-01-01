@@ -86,6 +86,12 @@ type Chat struct {
 	// with, and reviews whether Codex can review approvals itself.
 	permission string
 	reviews    bool
+	// A permission change applies to future turns in Codex. fullTurn is the
+	// running turn the person also included when confirming Full Access.
+	turnPermission  string // sandbox and reviewer captured by the live turn
+	fullTurn        string
+	modeChange      int
+	reviewerPending bool
 	// kept is what the session is to be started with again. picked means the
 	// person picked full access for this session: a thread that got it in any
 	// other way is not kept in it.
@@ -174,6 +180,8 @@ type request struct {
 	method string
 	// thread is the thread that waits for the answer.
 	thread string
+	// permissionTurn is set only for sandbox requests covered by Full Access.
+	permissionTurn string
 	// wire is the decision each answer stands for, as Codex listed it, and
 	// labels how each answer reads.
 	wire   map[string]json.RawMessage
@@ -302,12 +310,16 @@ func (c *Chat) stop() {
 
 // write sends Codex one line.
 func (c *Chat) write(v any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.writeLocked(v)
+}
+
+func (c *Chat) writeLocked(v any) error {
 	line, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.stdin == nil {
 		return errors.New("Codex is not running")
 	}
@@ -631,32 +643,62 @@ func (c *Chat) enter(turn string) {
 		return
 	}
 	c.mu.Lock()
+	if c.turn != turn {
+		c.turnPermission = firstText(c.permission, c.Launch.Sandbox)
+		c.fullTurn, c.reviewerPending, c.stopping = "", false, false
+	}
 	c.turn, c.done = turn, false
 	if c.over == nil {
 		c.over = make(chan struct{})
 	}
 	c.mu.Unlock()
-	c.publishAround()
+	c.publishModes()
 }
 
 // Interrupt stops the turn Codex is in. With no turn there is nothing to stop.
 func (c *Chat) Interrupt() error {
 	c.mu.Lock()
 	thread, turn := c.thread, c.turn
-	if turn != "" {
-		c.stopping = true
-	}
 	c.mu.Unlock()
-	if turn == "" {
+	return c.interruptTurn(thread, turn, "")
+}
+
+// A delayed settings reply must never stop a replacement turn. A refused
+// interrupt leaves the current sandbox in force and the stop button usable.
+func (c *Chat) interruptTurn(thread, turn, nextMode string) error {
+	c.mu.Lock()
+	if turn == "" || c.thread != thread || c.turn != turn || c.stopping {
+		c.mu.Unlock()
 		return nil
 	}
-	return c.call("turn/interrupt", map[string]string{"threadId": thread, "turnId": turn}, func(_ json.RawMessage, no *refusal) {
+	c.stopping = true
+	c.mu.Unlock()
+	failed := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.thread != thread || c.turn != turn {
+			return false
+		}
+		c.stopping = false
+		return true
+	}
+	err := c.call("turn/interrupt", map[string]string{"threadId": thread, "turnId": turn}, func(_ json.RawMessage, no *refusal) {
 		if no != nil {
-			c.mu.Lock()
-			c.stopping = false
-			c.mu.Unlock()
+			if failed() {
+				text := "Codex could not stop this turn. "
+				if nextMode != "" {
+					text += "The new sandbox applies on the next turn. "
+				}
+				c.notice("", text+no.Message)
+			}
+		} else if nextMode != "" {
+			c.note("", "Switching to "+nextMode+". Send a message to continue in the new sandbox.", false)
 		}
 	})
+	if err != nil {
+		failed()
+	}
+	return err
 }
 
 // Answer gives Codex the person's answer to something it asked.
@@ -1517,6 +1559,7 @@ func (c *Chat) ended(t turn, line []byte) {
 	c.mu.Lock()
 	session, stopped, said, problem := c.thread, c.stopping, c.said, c.problem
 	c.stopping, c.said, c.problem, c.turn, c.done = false, "", "", "", true
+	c.fullTurn, c.turnPermission = "", ""
 	if c.over != nil {
 		close(c.over)
 		c.over = nil
@@ -1530,7 +1573,7 @@ func (c *Chat) ended(t turn, line []byte) {
 	})
 	model := c.commands.model
 	c.mu.Unlock()
-	c.publishAround()
+	c.publishModes()
 	c.leave(session)
 	used, before := c.turnSpent(t.ID)
 	spent := func(e events.Event) events.Event {
@@ -1687,12 +1730,14 @@ func (c *Chat) refuse(m message) {
 // approval takes in a step Codex will not take without the person's word.
 func (c *Chat) approval(m message, line []byte) {
 	var p struct {
-		Thread  string          `json:"threadId"`
-		Turn    string          `json:"turnId"`
-		Item    string          `json:"itemId"`
-		Reason  string          `json:"reason"`
-		Command json.RawMessage `json:"command"`
-		Network *struct {
+		Kind      string          `json:"kind"`
+		GrantRoot *string         `json:"grantRoot"`
+		Thread    string          `json:"threadId"`
+		Turn      string          `json:"turnId"`
+		Item      string          `json:"itemId"`
+		Reason    string          `json:"reason"`
+		Command   json.RawMessage `json:"command"`
+		Network   *struct {
 			Host     string `json:"host"`
 			Protocol string `json:"protocol"`
 		} `json:"networkApprovalContext"`
@@ -1722,6 +1767,9 @@ func (c *Chat) approval(m message, line []byte) {
 	tool := "Bash"
 	switch m.Method {
 	case "item/commandExecution/requestApproval", "execCommandApproval":
+		if p.Kind == "" || p.Kind == "command" {
+			waiting.permissionTurn = p.Turn
+		}
 		kind := "command"
 		ask.Title, ask.Detail, ask.Prompt = "Asks before running", command(p.Command), "Would you like to run the following command?"
 		if ask.Detail == "" && p.Network != nil {
@@ -1734,6 +1782,9 @@ func (c *Chat) approval(m message, line []byte) {
 			ask.Options, waiting.wire = older, nil
 		}
 	case "item/fileChange/requestApproval", "applyPatchApproval":
+		if p.GrantRoot == nil {
+			waiting.permissionTurn = p.Turn
+		}
 		tool, ask.Title, ask.Prompt = "apply_patch", "Asks before changing", "Would you like to make the following edits?"
 		ask.Options, waiting.wire = choices("file", false, nil)
 		if m.Method == "applyPatchApproval" {
@@ -1754,6 +1805,14 @@ func (c *Chat) approval(m message, line []byte) {
 			ask.Detail = strings.Join(files, "\n")
 		}
 	case "item/permissions/requestApproval":
+		var permissions map[string]json.RawMessage
+		if json.Unmarshal(p.Permissions, &permissions) == nil && len(permissions) > 0 {
+			delete(permissions, "network")
+			delete(permissions, "fileSystem")
+			if len(permissions) == 0 {
+				waiting.permissionTurn = p.Turn
+			}
+		}
 		tool, ask.Title, ask.Detail = "request_permissions", "Asks before using more access", access(p.Permissions, root)
 		ask.Prompt, ask.Options, ask.Reason = "Would you like to grant these permissions?", granting, ""
 		waiting.permissions = p.Permissions
@@ -1815,6 +1874,10 @@ func (c *Chat) put(m message, waiting request, ask chat.Ask, thread, turn, tool,
 	item := chat.Item{ID: id, Kind: chat.KindAsk, Ask: &ask, Parent: parent}
 	waiting.thread = thread
 	c.mu.Lock()
+	if c.allowInTurnLocked(waiting) {
+		c.mu.Unlock()
+		return
+	}
 	session := c.thread
 	c.asks[id], c.shown[id] = waiting, item
 	c.mu.Unlock()

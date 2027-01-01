@@ -198,7 +198,7 @@ func firstText(values ...string) string {
 
 func (c *Chat) publishCommands() {
 	c.mu.Lock()
-	s, permission, reviews := c.commands, c.permission, c.reviews
+	s, permission, reviews := c.commands, c.effectiveLocked(), c.reviews
 	c.mu.Unlock()
 	if !s.skillsReady {
 		return

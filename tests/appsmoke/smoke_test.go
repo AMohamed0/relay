@@ -527,6 +527,26 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
 	}
 	p.do(`smoke.trust()`)
 	p.until("the folder trusted", `!smoke.button("Trust this folder")`)
+	// A menu clipped by the paperclip's wrapper still exists in the DOM.
+	// Check that a click at the centre of each action actually reaches it.
+	checkAttachments := func(scope string) {
+		t.Helper()
+		picker := scope + ` .composer button[aria-label="Add attachments"][aria-haspopup="menu"]:enabled`
+		menu := scope + " .attachmenu"
+		p.until("paperclip ready", `document.querySelector('`+picker+`')`)
+		p.do(`document.querySelector('` + picker + `').click()`)
+		p.until("attachment menu open", `document.querySelector('`+menu+`')`)
+		got := p.read(`[...document.querySelectorAll('` + menu + ` button')].filter(b => {
+			const r = b.getBoundingClientRect();
+			return !b.disabled && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+		}).map(b => b.textContent.trim())`)
+		if got != `["Choose files…","Take screenshot"]` {
+			t.Fatalf("%s clickable attachment actions: %s", scope, got)
+		}
+		p.do(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
+		p.until("attachment menu closed", `!document.querySelector('`+menu+`')`)
+	}
+	checkAttachments(".blank")
 	p.do(`const field = smoke.field("What should Claude Code work on?"); field.focus();
 		smoke.fill("What should Claude Code work on?", "keep this draft");
 		field.dispatchEvent(new KeyboardEvent("keydown", {key:"π", code:"KeyP", altKey:true, bubbles:true}));`)
@@ -668,11 +688,7 @@ func TestTheWindowFromFirstLaunchToAFinishedSession(t *testing.T) {
   document.querySelector(".pane .composer").dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
 })()`)
 	p.until("code, a document and a zip attached", `smoke.text(".pane .draftfiles li span").join() === "notes.txt,shot.png,App.tsx,brief.md,site.zip"`)
-	// On macOS, Add attachments offers Take screenshot without sending automatically.
-	p.do(`document.querySelector('.pane .composer button[aria-label="Add attachments"]').click()`)
-	p.until("Take screenshot menu item offered", `[...document.querySelectorAll(".pane .attachmenu button")].some((b) => b.textContent.includes("Take screenshot"))`)
-	p.do(`window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`)
-	p.until("attachment menu closed", `!document.querySelector(".pane .attachmenu")`)
+	checkAttachments(".pane")
 	p.do(`smoke.submit(` + box + `)`)
 	p.until("the message sent with all of them", `smoke.screen().includes("heard draft read +mention:notes.txt +image:shot.png +file:App.tsx +file:brief.md +copy:site.zip")`)
 	// The provider can answer before the window hears that the message went.

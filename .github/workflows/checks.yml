@@ -1,8 +1,8 @@
 name: Checks
 
-# The checks themselves. Pull requests run the fast Linux suite and the signed
-# Mac app build through CI. Releases (and manual runs) run the full Linux and
-# Mac suite, including real-window tests, before anything is tagged or shipped.
+# The checks themselves. Pull requests run the fast Linux suite through CI.
+# Releases (and manual runs) run the full Linux and Mac suite, including
+# real-window tests, before anything is tagged or shipped.
 on:
   workflow_call:
     inputs:
@@ -338,8 +338,8 @@ jobs:
 
   mac:
     name: Mac build and window tests
-    # One Mac runner per run. Pull requests build and verify the signed app;
-    # releases and manual runs also drive the real window and full Mac tests.
+    # One Mac runner per run. Releases drive the real window and build the
+    # signed app, and manual runs also run every test. Pull requests skip it.
     if: inputs.mac_build != false || inputs.mac_window != false
     runs-on: macos-26
     timeout-minutes: 45

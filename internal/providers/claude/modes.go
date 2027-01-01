@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -76,7 +78,7 @@ func Again(shown chat.Modes) string {
 // Code's terminal offers it. Bypass permissions is always offered in the list
 // (with its confirmation warning) so a running session can enter it, and is
 // part of the Shift+Tab cycle only when started in or currently in it.
-// Don't ask is no part of the cycle, and is listed only while it is the mode.
+// Don't ask can be selected directly but is not part of the cycle.
 func (c *Chat) modes(current string) chat.Modes {
 	out := chat.Modes{Current: current, Key: "(shift+tab to cycle)"}
 	for _, m := range described {
@@ -88,9 +90,7 @@ func (c *Chat) modes(current string) chat.Modes {
 			}
 			continue
 		case "dontAsk":
-			if current == m.ID {
-				out.Options = append(out.Options, m)
-			}
+			out.Options = append(out.Options, m)
 			continue
 		}
 		out.Options = append(out.Options, m)
@@ -104,34 +104,91 @@ func (c *Chat) modes(current string) chat.Modes {
 // is what the window shows.
 func (c *Chat) SetMode(id string) error {
 	c.mu.Lock()
-	offered := slices.ContainsFunc(c.modes(c.mode).Options, func(m chat.Mode) bool { return m.ID == id })
-	if offered {
-		c.picked, c.skips = id, c.skips || Open(id)
-	}
-	c.mu.Unlock()
-	if !offered {
+	defer c.mu.Unlock()
+	if !slices.ContainsFunc(c.modes(c.mode).Options, func(m chat.Mode) bool { return m.ID == id }) {
 		return errors.New("Claude Code has no permission mode named " + id)
 	}
-	return c.write(map[string]any{
-		"type": "control_request", "request_id": modeRequest + rand.Text(),
+	requestID := modeRequest + rand.Text()
+	line, err := json.Marshal(map[string]any{
+		"type": "control_request", "request_id": requestID,
 		"request": map[string]string{"subtype": "set_permission_mode", "mode": id},
+	})
+	if err != nil {
+		return err
+	}
+	if err := c.sendLocked(line); err != nil {
+		return err
+	}
+	c.modeID, c.picked = requestID, id
+	return nil
+}
+
+// Leave outside paths and symlinks for the person. The target of a new
+// Write need not exist yet.
+func workspaceEdit(dir, file string) bool {
+	if filepath.IsAbs(file) {
+		rel, err := filepath.Rel(dir, file)
+		if err != nil {
+			return false
+		}
+		file = rel
+	}
+	if !filepath.IsLocal(file) {
+		return false
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return false
+	}
+	defer root.Close()
+	info, err := root.Lstat(file)
+	return errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode().IsRegular())
+}
+
+// A pending edit is covered only when Claude offered that exact session
+// choice for it. Auto mode leaves classification to Claude Code.
+func (r request) coveredBy(mode string) bool {
+	if r.held {
+		return false
+	}
+	if Open(mode) || mode == "dontAsk" {
+		return true
+	}
+	if mode != "acceptEdits" || !r.localEdit {
+		return false
+	}
+	return slices.ContainsFunc(r.rules, func(raw json.RawMessage) bool {
+		var o offered
+		return json.Unmarshal(raw, &o) == nil && o.Type == "setMode" && o.Mode == mode && o.Where == "session"
 	})
 }
 
-// moded takes in the permission mode Claude Code says it is in, which it
-// repeats at the start of every turn. As in its terminal, a change to
-// bypassPermissions that the person made says yes to what waits. Nothing else
-// does: what Claude Code asks in that mode, it asks because of a rule of the
-// person's or a safety check, and only they answer it.
 func (c *Chat) moded(mode string) {
-	if mode == "" {
+	c.confirmMode("", mode)
+}
+
+// Match replies by request ID. Native status messages also report changes,
+// including modes selected by accepting a plan.
+func (c *Chat) confirmMode(id, mode string) {
+	c.mu.Lock()
+	if id != "" && id != c.modeID {
+		c.mu.Unlock()
 		return
 	}
-	c.mu.Lock()
+	if id != "" {
+		c.modeID = ""
+	}
+	if mode == "" {
+		c.mu.Unlock()
+		return
+	}
 	changed := c.mode != mode
-	bypassed := changed && mode == skipping && c.picked == skipping
-	if mode == c.picked {
+	picked := c.picked == mode
+	if picked || id != "" {
 		c.picked = ""
+	}
+	if picked {
+		c.skips = Open(mode)
 	}
 	c.mode = mode
 	modes := c.modes(mode)
@@ -140,44 +197,44 @@ func (c *Chat) moded(mode string) {
 		c.kept.Mode = again
 	}
 	kept := c.kept
-	var pending []struct {
-		key string
-		req request
-	}
-	if bypassed {
+	var settled []string
+	if picked && changed && !c.stopping && !c.Launch.Unattended {
 		for _, key := range slices.Sorted(maps.Keys(c.asks)) {
 			req := c.asks[key]
-			if req.held {
+			if !req.coveredBy(mode) {
 				continue
 			}
-			pending = append(pending, struct {
-				key string
-				req request
-			}{key: key, req: req})
-			delete(c.asks, key)
+			answer := map[string]any{"behavior": "allow", "updatedInput": req.input}
+			if mode == "dontAsk" {
+				answer = map[string]any{"behavior": "deny", "message": "Don't ask mode denies requests that need approval."}
+			}
+			line, err := json.Marshal(map[string]any{"type": "control_response", "response": map[string]any{
+				"subtype": "success", "request_id": req.id,
+				"response": answer,
+			}})
+			if err == nil && c.sendLocked(line) == nil {
+				delete(c.asks, key)
+				settled = append(settled, key)
+			}
 		}
 	}
 	c.mu.Unlock()
 	if changed {
 		chat.PublishModes(c.to, modes)
+	}
+	if changed || picked {
 		chat.PublishSettings(c.to, kept)
 	}
-	settled := false
-	for _, p := range pending {
-		err := c.write(map[string]any{"type": "control_response", "response": map[string]any{
-			"subtype": "success", "request_id": p.req.id,
-			"response": map[string]any{"behavior": "allow", "updatedInput": p.req.input},
-		}})
-		if err != nil {
-			c.mu.Lock()
-			c.asks[p.key] = p.req
-			c.mu.Unlock()
-			continue
+	if len(settled) > 0 {
+		label := "Allowed (Accept edits)"
+		if Open(mode) {
+			label = "Allowed (Bypass permissions)"
+		} else if mode == "dontAsk" {
+			label = "Denied (Don't ask)"
 		}
-		c.settle(p.key, "Allowed (Bypass permissions)")
-		settled = true
-	}
-	if settled {
+		for _, key := range settled {
+			c.settle(key, label)
+		}
 		c.resume()
 	}
 }
@@ -187,7 +244,11 @@ func (c *Chat) moded(mode string) {
 func (c *Chat) modeAnswer(id string, ok bool, raw json.RawMessage, problem string) {
 	if !ok {
 		c.mu.Lock()
-		c.picked = ""
+		if id != c.modeID {
+			c.mu.Unlock()
+			return
+		}
+		c.picked, c.modeID = "", ""
 		c.mu.Unlock()
 		text := "Claude Code did not change the permission mode."
 		if problem = strings.TrimSpace(problem); problem != "" {
@@ -197,7 +258,6 @@ func (c *Chat) modeAnswer(id string, ok bool, raw json.RawMessage, problem strin
 		return
 	}
 	var answer struct{ Mode string }
-	if json.Unmarshal(raw, &answer) == nil {
-		c.moded(answer.Mode)
-	}
+	_ = json.Unmarshal(raw, &answer)
+	c.confirmMode(id, answer.Mode)
 }

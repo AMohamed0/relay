@@ -410,16 +410,17 @@ func TestInitSendsCodexsOwnPrompt(t *testing.T) {
 	}
 }
 
-// Switching a running Codex session to Full Access auto-approves any waiting
-// permission ask while leaving user questions alone.
-func TestFullAccessAutoApprovesPendingPermissionAsk(t *testing.T) {
-	c, _, wrote := midway(threadEdit)
-	c.read([]byte(`{"method":"item/commandExecution/requestApproval","id":30,"params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"c1","command":"rm -rf tmp"}}`))
-	if len(c.asks) != 1 {
-		t.Fatalf("expected 1 pending ask, got %d", len(c.asks))
+// Codex 0.180 changes the thread settings for subsequent turns. The turn
+// already running can ask again after the person chose Full Access.
+func TestFullAccessDuringATurn(t *testing.T) {
+	c, rec, wrote := midway(threadEdit)
+	rec.Driver = c
+	c.read([]byte(`{"method":"turn/started","params":{"threadId":"` + threadEdit + `","turn":{"id":"t"}}}`))
+	c.read([]byte(`{"method":"item/commandExecution/requestApproval","id":30,"params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"c1","command":"curl https://example.org"}}`))
+	if rec.item("ask:30").Ask == nil {
+		t.Fatal("missing initial prompt")
 	}
-	wrote.Reset()
-	if err := c.SetMode(fullAccess); err != nil {
+	if err := rec.Do(chat.Command{Op: chat.OpMode, Name: fullAccess}); err != nil {
 		t.Fatal(err)
 	}
 	var call struct{ ID int }
@@ -428,8 +429,99 @@ func TestFullAccessAutoApprovesPendingPermissionAsk(t *testing.T) {
 	}
 	wrote.Reset()
 	c.read([]byte(`{"id":` + strconv.Itoa(call.ID) + `,"result":{}}`))
-	if len(c.asks) != 0 || !strings.Contains(wrote.String(), `"id":30`) || !strings.Contains(wrote.String(), `"decision":"accept"`) {
-		t.Fatalf("pending ask was not auto-approved on Full Access: asks=%d wrote=%q", len(c.asks), wrote.String())
+	same(t, "pending command", sent(wrote), []string{`{"id":30,"result":{"decision":"accept"}}`})
+	if !rec.item("ask:30").Done {
+		t.Fatal("pending prompt still open")
+	}
+	before := len(rec.reports)
+	c.read([]byte(`{"method":"item/commandExecution/requestApproval","id":31,"params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"c2","command":"cp clip.mp4 ~/Downloads/","availableDecisions":["accept","acceptForSession","cancel"]}}`))
+	same(t, "later command", sent(wrote), []string{`{"id":31,"result":{"decision":"accept"}}`})
+	if rec.item("ask:31").Ask != nil || len(rec.reports) != before || len(c.asks) != 0 {
+		t.Errorf("the second command prompted again: %v", rec.outline())
+	}
+	c.read([]byte(`{"method":"item/fileChange/requestApproval","id":32,"params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"edit"}}`))
+	c.read([]byte(`{"method":"item/permissions/requestApproval","id":33,"params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"net","permissions":{"network":{"enabled":true}}}}`))
+	same(t, "one edit and the requested turn permissions", sent(wrote), []string{
+		`{"id":32,"result":{"decision":"accept"}}`,
+		`{"id":33,"result":{"permissions":{"network":{"enabled":true}},"scope":"turn"}}`,
+	})
+}
+
+// A thread setting on its own cannot answer a request. Only a confirmed
+// choice for this turn, still in effect, can do so.
+func TestFullAccessLeavesOtherRequestsForThePerson(t *testing.T) {
+	const ok = `{"id":1,"result":{}}`
+	const command = "item/commandExecution/requestApproval"
+	for _, tc := range []struct {
+		name, method, extra string
+	}{
+		{"no one-off decision", command, `,"availableDecisions":["acceptForSession","cancel"]`},
+		{"terminal input", command, `,"kind":"writeStdin"`},
+		{"session grant", "item/fileChange/requestApproval", `,"grantRoot":"/tmp"`},
+		{"unknown permission", "item/permissions/requestApproval", `,"permissions":{"other":true}`},
+		{"question", "item/tool/requestUserInput", `,"questions":[{"id":"q","question":"Which file?"}]`},
+		{"MCP", "mcpServer/elicitation/request", `,"serverName":"tickets","mode":"url","message":"Sign in","url":"https://example.org","elicitationId":"e"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec, wrote := midway(threadEdit)
+			c.enter("t")
+			if err := c.SetMode(fullAccess); err != nil {
+				t.Fatal(err)
+			}
+			wrote.Reset()
+			c.read([]byte(ok))
+			c.read([]byte(`{"id":40,"method":"` + tc.method + `","params":{"threadId":"` + threadEdit + `","turnId":"t","itemId":"step"` + tc.extra + `}}`))
+			if wrote.Len() != 0 || rec.item("ask:40").Ask == nil || len(c.asks) != 1 {
+				t.Fatalf("expected a prompt, wrote %q, shown %v", wrote.String(), rec.outline())
+			}
+		})
+	}
+}
+
+func TestFullAccessRequiresTheCurrentConfirmedTurn(t *testing.T) {
+	const ok = `{"id":1,"result":{}}`
+	for _, name := range []string{"before confirmation", "refused", "reported only", "superseded", "switched back", "next turn", "helper", "write failed"} {
+		t.Run(name, func(t *testing.T) {
+			c, rec, wrote := midway(threadEdit)
+			thread, turn := threadEdit, "t"
+			c.enter(turn)
+			switchMode := func(mode string) {
+				t.Helper()
+				if err := c.SetMode(mode); err != nil {
+					t.Fatal(err)
+				}
+				wrote.Reset()
+			}
+			switchMode(fullAccess)
+			switch name {
+			case "before confirmation":
+			case "refused":
+				c.read([]byte(`{"id":1,"error":{"code":-1,"message":"refused"}}`))
+			case "reported only":
+				c.allowed(json.RawMessage(`{"sandboxPolicy":{"type":"dangerFullAccess"}}`))
+			case "superseded":
+				switchMode("read-only")
+				c.read([]byte(ok))
+			case "switched back":
+				c.read([]byte(ok))
+				switchMode("workspace-write")
+			case "next turn":
+				c.read([]byte(ok))
+				c.read([]byte(`{"method":"turn/completed","params":{"threadId":"` + thread + `","turn":{"id":"t","status":"completed"}}}`))
+				turn = "next"
+				c.enter(turn)
+			case "helper":
+				c.read([]byte(ok))
+				thread = threadHelper
+			case "write failed":
+				c.read([]byte(ok))
+				c.stdin = nil
+			}
+			c.read([]byte(`{"id":40,"method":"item/commandExecution/requestApproval","params":{"threadId":"` + thread + `","turnId":"` + turn + `","itemId":"step","command":"pwd"}}`))
+			if wrote.Len() != 0 || rec.item("ask:40").Ask == nil || len(c.asks) != 1 {
+				t.Fatalf("expected a prompt, wrote %q, shown %v", wrote.String(), rec.outline())
+			}
+		})
 	}
 }
 
@@ -480,5 +572,116 @@ func TestASessionIsKeptAsCodexConfirmsIt(t *testing.T) {
 	says(c, "gpt-6-luna", "medium", "dangerFullAccess", "user")
 	if kept.Mode != fullAccess {
 		t.Errorf("the full access the person picked is kept as %q", kept.Mode)
+	}
+}
+
+// The thread setting alone only affects future turns. Exercise every
+// direction through the same host operation as the permission menu.
+func TestLiveModeTransitions(t *testing.T) {
+	for _, from := range presets {
+		for _, to := range presets {
+			t.Run(from.ID+" to "+to.ID, func(t *testing.T) {
+				c, rec, out := midway(threadEdit)
+				rec.Driver = c
+				c.permission, c.reviews = from.ID, true
+				c.publishModes()
+				c.enter("current")
+				stop := !Open(to.ID) && from.sandbox != to.sandbox
+				for _, m := range rec.Snapshot().Modes.Options {
+					if m.ID == to.ID && (m.Confirm != nil) != (stop || Open(to.ID)) {
+						t.Errorf("wrong confirmation for live switch: %+v", m)
+					}
+				}
+				if err := rec.Do(chat.Command{Op: chat.OpMode, Name: to.ID}); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(out.String(), `"method":"thread/settings/update"`) {
+					t.Fatal(out.String())
+				}
+				out.Reset()
+				c.read([]byte(`{"id":1,"result":{}}`))
+				switch {
+				case stop:
+					if !c.stopping || !strings.Contains(out.String(), `"method":"turn/interrupt"`) || !strings.Contains(out.String(), `"turnId":"current"`) {
+						t.Errorf("old sandbox left running: %s", out)
+					}
+					c.read([]byte(`{"method":"turn/completed","params":{"threadId":"` + threadEdit + `","turn":{"id":"current","status":"interrupted"}}}`))
+				case from.reviewer != to.reviewer:
+					if !strings.Contains(out.String(), `"method":"turn/settings/update"`) || !strings.Contains(out.String(), `"approvalsReviewer":"`+to.reviewer+`"`) {
+						t.Fatalf("reviewer unchanged: %s", out)
+					}
+					c.read([]byte(`{"id":2,"result":{"status":"applied"}}`))
+				default:
+					if out.Len() != 0 {
+						t.Error(out.String())
+					}
+				}
+				if rec.Snapshot().Modes.Current != to.ID {
+					t.Errorf("mode did not change to %s", to.ID)
+				}
+			})
+		}
+	}
+}
+
+func TestLiveModeSwitchFailure(t *testing.T) {
+	for _, target := range []string{"auto-review", "read-only"} {
+		t.Run(target, func(t *testing.T) {
+			c, rec, _ := midway(threadEdit)
+			c.permission, c.reviews = "workspace-write", true
+			c.enter("t")
+			if err := c.SetMode(target); err != nil {
+				t.Fatal(err)
+			}
+			c.read([]byte(`{"id":1,"result":{}}`))
+			if target == "auto-review" {
+				c.read([]byte(`{"id":2,"result":{"status":"targetUnavailable"}}`))
+			} else {
+				c.read([]byte(`{"id":2,"error":{"code":-1,"message":"refused"}}`))
+			}
+			if m := rec.Snapshot().Modes; c.stopping || m.Current != "workspace-write" || !strings.HasPrefix(m.AtLabel, "Next turn") {
+				t.Fatalf("misreported active permissions: %+v", m)
+			}
+			c.read([]byte(`{"method":"turn/completed","params":{"threadId":"` + threadEdit + `","turn":{"id":"t","status":"completed"}}}`))
+			if rec.Snapshot().Modes.Current != target {
+				t.Error("wrong permissions after completion")
+			}
+		})
+	}
+}
+
+func TestLiveModeDoesNotStopAnotherTurn(t *testing.T) {
+	c, _, out := midway(threadEdit)
+	c.permission = fullAccess
+	c.enter("first")
+	if err := c.SetMode("read-only"); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"method":"turn/completed","params":{"threadId":"` + threadEdit + `","turn":{"id":"first","status":"completed"}}}`))
+	c.enter("second")
+	out.Reset()
+	c.read([]byte(`{"id":1,"result":{}}`))
+	if c.stopping || out.Len() != 0 || c.turnPermission != fullAccess {
+		t.Fatalf("late switch targeted another turn: %s", out)
+	}
+}
+
+func TestLiveReviewerSwitchBack(t *testing.T) {
+	c, rec, out := midway(threadEdit)
+	c.permission, c.reviews = "workspace-write", true
+	c.enter("t")
+	if err := c.SetMode("auto-review"); err != nil {
+		t.Fatal(err)
+	}
+	c.read([]byte(`{"id":1,"result":{}}`))
+	if err := c.SetMode("workspace-write"); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	c.read([]byte(`{"id":3,"result":{}}`))
+	c.read([]byte(`{"id":4,"result":{"status":"applied"}}`))
+	c.read([]byte(`{"id":2,"result":{"status":"applied"}}`))
+	if !strings.Contains(out.String(), `"approvalsReviewer":"user"`) || rec.Snapshot().Modes.Current != "workspace-write" {
+		t.Fatalf("late reviewer change won: %s", out)
 	}
 }
