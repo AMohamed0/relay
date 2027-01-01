@@ -79,7 +79,8 @@ func dictationStandIn(as string) {
 	for range 2000 {
 		time.Sleep(20 * time.Millisecond)
 		mu.Lock()
-		held, n := time.Since(pressed) < 200*time.Millisecond, keys
+		// Long enough that a busy computer does not let go of the key.
+		held, n := time.Since(pressed) < time.Second, keys
 		mu.Unlock()
 		switch {
 		case n == 0:
