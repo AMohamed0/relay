@@ -28,7 +28,14 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
   // finishes it in a window that is not being drawn.
   const glide = useRef(0);
   const done = useRef(0);
-  const [away, setAway] = useState(false);
+  const scrollFrame = useRef(0);
+  const awayRef = useRef(false);
+  const [away, setAwayState] = useState(false);
+  const setAway = useCallback((next: boolean) => {
+    if (awayRef.current === next) return;
+    awayRef.current = next;
+    setAwayState(next);
+  }, []);
 
   // stop ends Jump to latest where it is, when the person scrolls or looks for something themselves.
   const stop = useCallback(() => {
@@ -112,7 +119,9 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
       held.current = null;
       // Writing scrollTop during native scrolling can interrupt momentum. Jump to latest heads for the end as it moves.
       if (!glide.current && left > 0) {
-        box.scrollTop = box.scrollHeight;
+        const bottom = Math.max(0, box.scrollHeight - box.clientHeight);
+        box.scrollTop = bottom;
+        last.current = bottom;
         left = 0;
       }
     } else if (now?.item.isConnected) {
@@ -122,32 +131,41 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
         box.scrollTop += moved;
         // At either end the conversation cannot move that far. Where the item is now is where it stays.
         now.top = now.item.getBoundingClientRect().top - edge;
-        left = box.scrollHeight - box.scrollTop - box.clientHeight;
+        const top = box.scrollTop;
+        last.current = top;
+        left = box.scrollHeight - top - box.clientHeight;
       }
     } else {
       choose(false);
     }
-    // What was moved here is not the person's doing.
-    last.current = box.scrollTop;
     setAway(!pinned.current && left > FAR);
-  }, [scroller, notice, choose]);
+  }, [scroller, notice, choose, setAway]);
 
   useEffect(() => {
     const box = scroller.current;
     const inner = column.current;
     if (!box || !inner) return;
     lastHeight.current = box.clientHeight;
+    const checkAnchor = () => {
+      scrollFrame.current = 0;
+      if (pinned.current) return;
+      // An item that has left the screen cannot keep the place. Another one takes over.
+      const { top: edge, bottom: end } = box.getBoundingClientRect();
+      const place = held.current?.item.getBoundingClientRect();
+      if (!place || place.bottom <= edge || place.top >= end) choose(up.current);
+    };
     const onScroll = () => {
       const left = notice();
       setAway(!pinned.current && left > FAR);
       if (pinned.current) {
         held.current = null;
+        if (scrollFrame.current) {
+          cancelAnimationFrame(scrollFrame.current);
+          scrollFrame.current = 0;
+        }
         return;
       }
-      // An item that has left the screen cannot keep the place. Another one takes over.
-      const { top: edge, bottom: end } = box.getBoundingClientRect();
-      const place = held.current?.item.getBoundingClientRect();
-      if (!place || place.bottom <= edge || place.top >= end) choose(up.current);
+      if (!scrollFrame.current) scrollFrame.current = requestAnimationFrame(checkAnchor);
       clearTimeout(calm.current);
       calm.current = window.setTimeout(() => choose(false), CALM);
     };
@@ -166,6 +184,8 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
     box.addEventListener("keydown", stop);
     return () => {
       clearTimeout(calm.current);
+      if (scrollFrame.current) cancelAnimationFrame(scrollFrame.current);
+      scrollFrame.current = 0;
       stop();
       observer.disconnect();
       box.removeEventListener("scroll", onScroll);
@@ -173,7 +193,7 @@ export function useStick(scroller: RefObject<HTMLDivElement | null>, column: Ref
       box.removeEventListener("pointerdown", stop);
       box.removeEventListener("keydown", stop);
     };
-  }, [scroller, column, settle, choose, notice, stop]);
+  }, [scroller, column, settle, choose, notice, stop, setAway]);
 
   // latest goes to the end of the conversation and follows it again. It moves there, quickly at
   // first and slowing into place, from at most a screen and a half away; with Reduce Motion it is

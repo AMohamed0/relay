@@ -26,21 +26,14 @@ type Recap struct {
 // Recaps returns what each session that is in the list said last. A session
 // that has not finished a turn with a message is left out.
 func (s *Sessions) Recaps(ctx context.Context) ([]Recap, error) {
-	stored, err := s.Backend.Store.Sessions(ctx)
+	results, err := s.Backend.Store.ActiveLastResults(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := []Recap{}
-	for _, n := range stored {
-		if !n.Ended.IsZero() || !n.Archived.IsZero() {
-			continue
-		}
-		said, at, err := s.Backend.Store.LastResult(ctx, n.ID)
-		if err != nil {
-			return nil, err
-		}
-		if said = gist(said); said != "" {
-			out = append(out, Recap{Session: n.ID, Said: said, SaidMs: at.UnixMilli()})
+	out := make([]Recap, 0, len(results))
+	for _, r := range results {
+		if said := gist(r.Result); said != "" {
+			out = append(out, Recap{Session: r.Session, Said: said, SaidMs: r.At.UnixMilli()})
 		}
 	}
 	return out, nil

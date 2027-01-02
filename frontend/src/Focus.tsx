@@ -15,6 +15,8 @@ import { delegatedBy, nested } from "./Delegations";
 import { home, pages } from "./pages";
 import type { Page } from "./pages";
 import type { Dialog } from "./App";
+import { anchorFor } from "./SessionMenu";
+import type { ContextMenuTarget } from "./SessionMenu";
 import "./focus.css";
 
 // Name is what an icon stands for, shown beside it while it is pointed at or reached by keyboard.
@@ -22,7 +24,27 @@ type Name = { title: string; more: string; top: number };
 
 type Tell = (name: Name | null) => void;
 
-function Spot({ title, more = "", on = false, tell, onClick, children }: { title: string; more?: string; on?: boolean; tell: Tell; onClick: () => void; children: ReactNode }) {
+function Spot({
+  title,
+  more = "",
+  on = false,
+  menuOpen = false,
+  tell,
+  onClick,
+  onContextMenu,
+  onKeyDown,
+  children,
+}: {
+  title: string;
+  more?: string;
+  on?: boolean;
+  menuOpen?: boolean;
+  tell: Tell;
+  onClick: () => void;
+  onContextMenu?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  onKeyDown?: (event: React.KeyboardEvent<HTMLButtonElement>) => void;
+  children: ReactNode;
+}) {
   const show = (at: HTMLElement) => {
     const box = at.getBoundingClientRect();
     tell({ title, more, top: box.top + box.height / 2 });
@@ -30,7 +52,7 @@ function Spot({ title, more = "", on = false, tell, onClick, children }: { title
   return (
     <button
       type="button"
-      className={on ? "spot on" : "spot"}
+      className={"spot" + (on ? " on" : "") + (menuOpen ? " menu-open" : "")}
       aria-label={[title, more].filter(Boolean).join(" · ")}
       aria-current={on || undefined}
       onMouseEnter={(event) => show(event.currentTarget)}
@@ -41,6 +63,8 @@ function Spot({ title, more = "", on = false, tell, onClick, children }: { title
         tell(null);
         onClick();
       }}
+      onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
     >
       {children}
     </button>
@@ -73,8 +97,9 @@ function listed(s: State, workspace: string): Session[] {
   return s.closed.includes(workspace) ? rows.filter(needsYou) : rows;
 }
 
-export function Strip({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
+export function Strip({ s, open, menu, onMenu }: { s: State; open: (dialog: Dialog) => void; menu: ContextMenuTarget | null; onMenu: (target: ContextMenuTarget) => void }) {
   const [name, setName] = useState<Name | null>(null);
+  const menuSessionId = menu?.kind === "session" ? menu.session.id : "";
   const groups = s.workspaces.map((workspace) => ({ workspace, sessions: listed(s, workspace.id) })).filter((one) => one.sessions.length > 0);
   return (
     <aside className="strip" aria-label="Sessions">
@@ -93,7 +118,29 @@ export function Strip({ s, open }: { s: State; open: (dialog: Dialog) => void })
               const more = state === "worker" && from ? [from, workspace.name] : [states[state].name, workspace.name, from];
               const on = s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id;
               return (
-                <Spot key={session.id} title={session.title} more={more.filter(Boolean).join(" · ")} on={on} tell={setName} onClick={() => actions.pick(session)}>
+                <Spot
+                  key={session.id}
+                  title={session.title}
+                  more={more.filter(Boolean).join(" · ")}
+                  on={on}
+                  menuOpen={menuSessionId === session.id}
+                  tell={setName}
+                  onClick={() => actions.pick(session)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setName(null);
+                    onMenu({ kind: "session", session, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      event.preventDefault();
+                      setName(null);
+                      const at = anchorFor(event.currentTarget);
+                      onMenu({ kind: "session", session, x: at.x, y: at.y, keyboard: true, trigger: event.currentTarget });
+                    }
+                  }}
+                >
                   <Agent provider={session.provider} />
                   <StatusMark state={state} />
                 </Spot>

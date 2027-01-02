@@ -268,24 +268,35 @@ function Wave({ level }: { level: RefObject<number> }) {
   useEffect(() => {
     const el = canvas.current;
     if (!el) return;
+    const ctx = el.getContext("2d");
+    if (!ctx) return;
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
     const past: number[] = [];
+    let width = 0;
+    let height = 0;
+    let color = getComputedStyle(el).color;
     let beat = 0;
-    const draw = () => {
-      past.push(level.current);
-      if (past.length > 400) past.shift();
-      // Without motion the bars stand still and fill with the loudness.
-      if (calm.matches && beat++ % 5) return;
-      const { width, height } = el.getBoundingClientRect();
-      const ctx = el.getContext("2d");
-      if (!ctx || !width) return;
+    let lastSample = 0;
+    let raf = 0;
+
+    const resize = () => {
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      width = rect.width;
+      height = rect.height;
       const scale = window.devicePixelRatio || 1;
       el.width = Math.round(width * scale);
       el.height = Math.round(height * scale);
-      ctx.scale(scale, scale);
-      ctx.fillStyle = getComputedStyle(el).color;
+      ctx.setTransform(scale, 0, 0, scale, 0, 0);
+      color = getComputedStyle(el).color;
+    };
+
+    const paint = () => {
+      if (!width || !height) return;
+      ctx.clearRect(0, 0, width, height);
+      ctx.fillStyle = color;
       const bars = Math.floor((width + barStep - barWidth) / barStep);
-      const loud = Math.max(...past.slice(-5));
+      const loud = Math.max(0, ...past.slice(-5));
       for (let i = 0; i < bars; i++) {
         const one = calm.matches ? (i < (loud / 8) * bars ? 4 : 0) : (past[past.length - bars + i] ?? 0);
         const tall = Math.max(barWidth, (one / 8) * height);
@@ -295,9 +306,28 @@ function Wave({ level }: { level: RefObject<number> }) {
         ctx.fill();
       }
     };
-    draw();
-    const timer = window.setInterval(draw, barEvery);
-    return () => window.clearInterval(timer);
+
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      if (now - lastSample < barEvery) return;
+      lastSample = now;
+      past.push(level.current);
+      if (past.length > 400) past.shift();
+      // Without motion the bars stand still and fill with the loudness.
+      if (calm.matches && beat++ % 5) return;
+      paint();
+    };
+
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(el);
+    past.push(level.current);
+    paint();
+    raf = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(raf);
+      observer.disconnect();
+    };
   }, [level]);
   return <canvas ref={canvas} aria-hidden="true" />;
 }

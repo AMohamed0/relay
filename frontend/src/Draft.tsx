@@ -59,6 +59,17 @@ function saved(key: string) {
   return entry;
 }
 
+// recordSentDraft commits a sent draft to recall history and clears the stored
+// box even if the originating form has already unmounted.
+export function recordSentDraft(id: string, content: Content, was: Content = content) {
+  const stored = saved(id);
+  stored.pastes = undefined;
+  stored.history = [content, ...stored.history].slice(0, maxHistory).map((draft, i) => (i === 0 ? draft : { ...draft, attachments: draft.attachments.filter((a) => !a.data) }));
+  if (stored.current === was) stored.current = empty;
+  stored.back = [];
+  stored.forth = [];
+}
+
 function decodedBytes(data?: string): number {
   if (!data) return 0;
   const pad = data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0;

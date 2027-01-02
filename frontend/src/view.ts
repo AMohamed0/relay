@@ -27,10 +27,15 @@ export function useView(session: Session, conversation: Conversation, onView: (v
     const earlyEnded = new Set<string>();
     const take = (event: ChatEvent) => {
       if (event.updates?.length) conversation.apply(event.updates);
-      if (event.problem) setRefusal((now) => ({ text: event.problem, count: now.count + 1 }));
+      if (event.problem) {
+        conversation.clearPending();
+        setRefusal((now) => ({ text: event.problem, count: now.count + 1 }));
+      }
     };
     const again = () => {
-      if (!closed) retry = window.setTimeout(() => setRound((n) => n + 1), 1000);
+      if (closed) return;
+      const delay = Math.min(1000, 150 * Math.pow(2, Math.min(round, 3)));
+      retry = window.setTimeout(() => setRound((n) => n + 1), delay);
     };
     const offUpdate = Events.On(RelayChatUpdated, (event) => {
       if (!open) early.push(event.data);
@@ -63,7 +68,7 @@ export function useView(session: Session, conversation: Conversation, onView: (v
         setTrouble("");
         onView(id);
       },
-      // The core refused, most likely because the program just ended. Ask again in a moment, not in a tight loop.
+      // The core refused, most likely because the program just ended. Ask again with progressive backoff.
       (error) => {
         if (closed) return;
         setTrouble(message(error));

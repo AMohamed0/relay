@@ -529,34 +529,34 @@ func (s *Store) WorktreeTask(ctx context.Context, path string) (string, error) {
 // oldest first, for a task or for a session started with a folder of its own.
 func (s *Store) Folders(ctx context.Context) ([]FolderWork, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT w.path, COALESCE((SELECT t.id FROM tasks t WHERE t.worktree = w.path LIMIT 1), '')
+		`SELECT w.path, w.workspace, w.branch, w.writer, w.reserved_ms, w.base, w.setup_ms, w.made_for, w.removed_ms, w.copied_from,
+		        COALESCE((SELECT t.id FROM tasks t WHERE t.worktree = w.path LIMIT 1), '')
 		 FROM worktrees w
-		 WHERE w.removed_ms IS NULL AND (w.made_for != '' OR w.path IN (SELECT worktree FROM tasks))
+		 WHERE w.removed_ms IS NULL AND (w.made_for != '' OR EXISTS (SELECT 1 FROM tasks t WHERE t.worktree = w.path))
 		 ORDER BY w.reserved_ms, w.path`)
 	if err != nil {
 		return nil, fmt.Errorf("storage: folders: %w", err)
 	}
-	type row struct{ path, task string }
-	var found []row
+	defer rows.Close()
+	out := []FolderWork{}
 	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.path, &r.task); err != nil {
-			rows.Close()
+		var f FolderWork
+		var reserved int64
+		var setUp, removed sql.NullInt64
+		if err := rows.Scan(&f.Path, &f.Workspace, &f.Branch, &f.Writer, &reserved, &f.Base, &setUp, &f.MadeFor, &removed, &f.Copy, &f.Task); err != nil {
 			return nil, fmt.Errorf("storage: folders: %w", err)
 		}
-		found = append(found, r)
+		f.Reserved = time.UnixMilli(reserved)
+		if setUp.Valid {
+			f.SetUp = time.UnixMilli(setUp.Int64)
+		}
+		if removed.Valid {
+			f.Removed = time.UnixMilli(removed.Int64)
+		}
+		out = append(out, f)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("storage: folders: %w", err)
-	}
-	out := make([]FolderWork, 0, len(found))
-	for _, r := range found {
-		tree, err := s.Worktree(ctx, r.path)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, FolderWork{Worktree: tree, Task: r.task})
 	}
 	return out, nil
 }

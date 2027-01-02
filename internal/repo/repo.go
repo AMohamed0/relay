@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -108,48 +109,109 @@ func (r Reader) StatusSince(ctx context.Context, dir, since string) (State, erro
 		}
 		return State{}, err
 	}
-	state := State{Repository: true, Files: []File{}}
-	// The branch has a name even before its first commit. A detached HEAD has none.
-	if branch, err := r.run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
-		state.Branch = strings.TrimSpace(string(branch))
-	}
-	base, revision, err := r.base(ctx, dir)
-	if err != nil {
-		return State{}, err
-	}
-	state.Revision = revision
+	var (
+		branch         string
+		base, revision string
+		baseErr        error
+		others         []byte
+		othersErr      error
+		diffFiles      []File
+		diffErr        error
+		wg             sync.WaitGroup
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		// The branch has a name even before its first commit. A detached HEAD has none.
+		if out, err := r.run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+			branch = strings.TrimSpace(string(out))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		base, revision, baseErr = r.base(ctx, dir)
+	}()
+	go func() {
+		defer wg.Done()
+		// Files Git does not track yet are in no comparison. Ignored files stay out.
+		others, othersErr = r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	}()
 	if since != "" {
-		base = since
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			diffFiles, _, diffErr = r.diffSummary(ctx, dir, since)
+		}()
 	}
-	// Kinds and line counts come from the same comparison, so a rename is a
-	// rename in both. Paths are relative to dir, as a diff of one is asked
-	// for, and a change outside dir is left out.
-	names, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--name-status", "-z", "-M", base)
+	wg.Wait()
+	if baseErr != nil {
+		return State{}, baseErr
+	}
+	if othersErr != nil {
+		return State{}, othersErr
+	}
+	if since == "" {
+		diffFiles, _, diffErr = r.diffSummary(ctx, dir, base)
+	}
+	if diffErr != nil {
+		return State{}, diffErr
+	}
+	state := State{Repository: true, Branch: branch, Revision: revision, Files: diffFiles}
+	if state.Files == nil {
+		state.Files = []File{}
+	}
+	for _, path := range split(others) {
+		state.Files = append(state.Files, File{Path: path, Kind: "untracked", Added: countLines(filepath.Join(dir, path))})
+	}
+	return state, nil
+}
+
+// diffSummary reads both file statuses and line counts against base in one git
+// diff invocation using --raw --numstat -z -M. It returns the structured File
+// entries plus the list of touched paths equivalent to --no-renames --name-only
+// (both old and new paths for renames).
+func (r Reader) diffSummary(ctx context.Context, dir, base string) ([]File, []string, error) {
+	out, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--raw", "--numstat", "-z", "-M", base)
 	if err != nil {
-		return State{}, err
+		return nil, nil, err
 	}
+	if len(out) == 0 {
+		return []File{}, nil, nil
+	}
+	fields := strings.Split(string(out), "\x00")
+	files := []File{}
+	var noRenames []string
 	byPath := map[string]int{}
-	fields := strings.Split(string(names), "\x00")
-	for i := 0; i+1 < len(fields); i += 2 {
-		letter, path := fields[i], fields[i+1]
-		kind := map[byte]string{'A': "added", 'D': "deleted", 'R': "renamed", 'C': "added"}[letter[0]]
+	i := 0
+	for i < len(fields) && strings.HasPrefix(fields[i], ":") {
+		header := fields[i]
+		space := strings.LastIndexByte(header, ' ')
+		if space < 0 || space+1 >= len(header) || i+1 >= len(fields) {
+			break
+		}
+		letter := header[space+1]
+		kind := map[byte]string{'A': "added", 'D': "deleted", 'R': "renamed", 'C': "added"}[letter]
 		if kind == "" {
 			kind = "modified"
 		}
-		if (letter[0] == 'R' || letter[0] == 'C') && i+2 < len(fields) {
-			// A rename or copy lists the old path, then the new one.
-			path = fields[i+2]
-			i++
+		path := fields[i+1]
+		if (letter == 'R' || letter == 'C') && i+2 < len(fields) {
+			oldPath, newPath := fields[i+1], fields[i+2]
+			path = newPath
+			if letter == 'R' {
+				noRenames = append(noRenames, oldPath, newPath)
+			} else {
+				noRenames = append(noRenames, newPath)
+			}
+			i += 3
+		} else {
+			noRenames = append(noRenames, path)
+			i += 2
 		}
-		byPath[path] = len(state.Files)
-		state.Files = append(state.Files, File{Path: path, Kind: kind})
+		byPath[path] = len(files)
+		files = append(files, File{Path: path, Kind: kind})
 	}
-	counts, err := r.run(ctx, dir, "diff", "--no-ext-diff", "--no-textconv", "--relative", "--numstat", "-z", "-M", base)
-	if err != nil {
-		return State{}, err
-	}
-	fields = strings.Split(string(counts), "\x00")
-	for i := 0; i < len(fields); i++ {
+	for ; i < len(fields); i++ {
 		parts := strings.SplitN(fields[i], "\t", 3)
 		if len(parts) != 3 {
 			continue
@@ -161,21 +223,200 @@ func (r Reader) StatusSince(ctx context.Context, dir, since string) (State, erro
 		}
 		if at, ok := byPath[path]; ok {
 			// A binary file's counts are dashes, which leave these at zero.
-			state.Files[at].Added, _ = strconv.Atoi(parts[0])
-			state.Files[at].Removed, _ = strconv.Atoi(parts[1])
+			files[at].Added, _ = strconv.Atoi(parts[0])
+			files[at].Removed, _ = strconv.Atoi(parts[1])
 		}
 	}
-	// Files Git does not track yet are in no comparison. Ignored files stay out.
-	others, err := r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return State{}, err
+	return files, noRenames, nil
+}
+
+// SessionInspection bundles the Git facts shown for a session's own worktree,
+// gathered concurrently while sharing repeated lookups (main branch, untracked
+// files, and tracked diff paths).
+type SessionInspection struct {
+	State     State
+	Pending   []string
+	Behind    int
+	Main      string
+	BehindOK  bool
+	Started   time.Time
+	StartedOK bool
+}
+
+// InspectSession reads StatusSince, Pending, Behind and CommitTime for dir in
+// two concurrent waves, avoiding duplicate git spawns.
+func (r Reader) InspectSession(ctx context.Context, dir, since string) (SessionInspection, error) {
+	if since != "" && !Commit(since) {
+		return SessionInspection{}, errors.New("repo: a starting point must be a full commit ID")
 	}
-	for _, path := range strings.Split(string(others), "\x00") {
-		if path != "" {
-			state.Files = append(state.Files, File{Path: path, Kind: "untracked", Added: countLines(filepath.Join(dir, path))})
+	var (
+		inside         []byte
+		insideErr      error
+		branch         string
+		base, revision string
+		baseErr        error
+		mainBranch     string
+		others         []byte
+		othersErr      error
+		diffFiles      []File
+		diffPaths      []string
+		diffErr        error
+		started        time.Time
+		startedErr     error
+		wg             sync.WaitGroup
+	)
+	wg.Add(5)
+	go func() {
+		defer wg.Done()
+		inside, insideErr = r.run(ctx, dir, "rev-parse", "--is-inside-work-tree")
+	}()
+	go func() {
+		defer wg.Done()
+		if out, err := r.run(ctx, dir, "symbolic-ref", "--short", "-q", "HEAD"); err == nil {
+			branch = strings.TrimSpace(string(out))
 		}
+	}()
+	go func() {
+		defer wg.Done()
+		base, revision, baseErr = r.base(ctx, dir)
+	}()
+	go func() {
+		defer wg.Done()
+		mainBranch = r.MainBranch(ctx, dir)
+	}()
+	go func() {
+		defer wg.Done()
+		others, othersErr = r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	}()
+	if since != "" {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			diffFiles, diffPaths, diffErr = r.diffSummary(ctx, dir, since)
+		}()
+		go func() {
+			defer wg.Done()
+			started, startedErr = r.CommitTime(ctx, dir, since)
+		}()
 	}
-	return state, nil
+	wg.Wait()
+
+	if insideErr != nil || strings.TrimSpace(string(inside)) != "true" {
+		var exit *exec.ExitError
+		if insideErr == nil || errors.As(insideErr, &exit) {
+			return SessionInspection{}, nil
+		}
+		return SessionInspection{}, insideErr
+	}
+	if baseErr != nil {
+		return SessionInspection{}, baseErr
+	}
+	if othersErr != nil {
+		return SessionInspection{}, othersErr
+	}
+
+	diffBase := base
+	if since != "" {
+		diffBase = since
+	}
+	untrackedPaths := split(others)
+	untrackedFiles := make([]File, len(untrackedPaths))
+
+	var (
+		behind          int
+		behindOK        bool
+		apart           []string
+		apartErr        error
+		startChanged    []string
+		startChangedErr error
+		usedStartDiff   bool
+		wg2             sync.WaitGroup
+	)
+	if len(untrackedPaths) > 0 {
+		wg2.Add(1)
+		go func() {
+			defer wg2.Done()
+			for i, path := range untrackedPaths {
+				untrackedFiles[i] = File{Path: path, Kind: "untracked", Added: countLines(filepath.Join(dir, path))}
+			}
+		}()
+	}
+	if since == "" {
+		wg2.Add(1)
+		go func() {
+			defer wg2.Done()
+			diffFiles, diffPaths, diffErr = r.diffSummary(ctx, dir, diffBase)
+		}()
+	}
+	if mainBranch != "" {
+		wg2.Add(3)
+		go func() {
+			defer wg2.Done()
+			behind, behindOK = r.behindBranch(ctx, dir, mainBranch)
+		}()
+		go func() {
+			defer wg2.Done()
+			apart, apartErr = r.differing(ctx, dir, "refs/remotes/origin/"+mainBranch)
+		}()
+		go func() {
+			defer wg2.Done()
+			start := r.unmergedBranch(ctx, dir, since, mainBranch)
+			if start == "" {
+				start = base
+			}
+			if start != diffBase {
+				usedStartDiff = true
+				startChanged, startChangedErr = r.differing(ctx, dir, start)
+			}
+		}()
+	}
+	wg2.Wait()
+
+	if diffErr != nil {
+		return SessionInspection{}, diffErr
+	}
+	files := diffFiles
+	if files == nil {
+		files = []File{}
+	}
+	files = append(files, untrackedFiles...)
+
+	out := SessionInspection{
+		State:     State{Repository: true, Branch: branch, Revision: revision, Files: files},
+		Behind:    behind,
+		Main:      mainBranch,
+		BehindOK:  behindOK,
+		Started:   started,
+		StartedOK: since != "" && startedErr == nil,
+	}
+
+	var changed []string
+	var pendingOK bool
+	if usedStartDiff {
+		if startChangedErr == nil {
+			changed = startChanged
+			pendingOK = true
+		}
+	} else {
+		changed = append([]string(nil), diffPaths...)
+		pendingOK = true
+	}
+	if pendingOK {
+		if mainBranch != "" && apartErr == nil {
+			inApart := make(map[string]struct{}, len(apart))
+			for _, p := range apart {
+				inApart[p] = struct{}{}
+			}
+			changed = slices.DeleteFunc(changed, func(path string) bool {
+				_, ok := inApart[path]
+				return !ok
+			})
+		}
+		changed = append(changed, untrackedPaths...)
+		slices.Sort(changed)
+		out.Pending = slices.Compact(changed)
+	}
+	return out, nil
 }
 
 // Commit reports whether s is a full commit ID, SHA-1 or SHA-256. Only such
@@ -229,19 +470,24 @@ func (r Reader) Behind(ctx context.Context, dir string) (count int, branch strin
 	if branch == "" {
 		return 0, "", false
 	}
+	count, ok = r.behindBranch(ctx, dir, branch)
+	return count, branch, ok
+}
+
+func (r Reader) behindBranch(ctx context.Context, dir, branch string) (int, bool) {
 	out, err := r.run(ctx, dir, "rev-list", "--count", "HEAD..refs/remotes/origin/"+branch)
 	if err != nil {
-		return 0, branch, false
+		return 0, false
 	}
-	count, err = strconv.Atoi(strings.TrimSpace(string(out)))
+	count, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	// A squash merge creates a different commit for the exact same files.
 	// Compare the committed trees, never edits in the working directory.
 	if count > 0 {
 		if _, diffErr := r.run(ctx, dir, "diff", "--quiet", "--no-ext-diff", "--ignore-submodules=none", "HEAD", "refs/remotes/origin/"+branch, "--"); diffErr == nil {
-			return 0, branch, true
+			return 0, true
 		}
 	}
-	return count, branch, err == nil
+	return count, err == nil
 }
 
 // IncludesMain checks the same tracking ref as Behind, at a PR's tip.
@@ -292,6 +538,10 @@ func (r Reader) Unmerged(ctx context.Context, dir, since string) string {
 	if branch == "" {
 		return since
 	}
+	return r.unmergedBranch(ctx, dir, since, branch)
+}
+
+func (r Reader) unmergedBranch(ctx context.Context, dir, since, branch string) string {
 	out, err := r.run(ctx, dir, "merge-base", "HEAD", "refs/remotes/origin/"+branch)
 	shared := strings.TrimSpace(string(out))
 	if err != nil || !Commit(shared) {
@@ -308,26 +558,57 @@ func (r Reader) Unmerged(ctx context.Context, dir, since string) string {
 // is the same there by now, as after a squash merge. A renamed file counts
 // under both names, since either can be in the way of someone else's change.
 func (r Reader) Pending(ctx context.Context, dir, since string) ([]string, error) {
-	start := r.Unmerged(ctx, dir, since)
+	branch := r.MainBranch(ctx, dir)
+	start := since
+	if branch != "" {
+		start = r.unmergedBranch(ctx, dir, since, branch)
+	}
 	if start == "" {
 		var err error
 		if start, _, err = r.base(ctx, dir); err != nil {
 			return nil, err
 		}
 	}
-	changed, err := r.differing(ctx, dir, start)
-	if err != nil {
-		return nil, err
+	var (
+		changed, apart []string
+		changedErr     error
+		apartErr       error
+		others         []byte
+		othersErr      error
+		wg             sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		changed, changedErr = r.differing(ctx, dir, start)
+	}()
+	go func() {
+		defer wg.Done()
+		others, othersErr = r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
+	}()
+	if branch != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			apart, apartErr = r.differing(ctx, dir, "refs/remotes/origin/"+branch)
+		}()
 	}
-	if branch := r.MainBranch(ctx, dir); branch != "" {
-		// Without an origin there is no main to compare with.
-		if apart, err := r.differing(ctx, dir, "refs/remotes/origin/"+branch); err == nil {
-			changed = slices.DeleteFunc(changed, func(path string) bool { return !slices.Contains(apart, path) })
+	wg.Wait()
+	if changedErr != nil {
+		return nil, changedErr
+	}
+	if othersErr != nil {
+		return nil, othersErr
+	}
+	if branch != "" && apartErr == nil {
+		inApart := make(map[string]struct{}, len(apart))
+		for _, p := range apart {
+			inApart[p] = struct{}{}
 		}
-	}
-	others, err := r.run(ctx, dir, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return nil, err
+		changed = slices.DeleteFunc(changed, func(path string) bool {
+			_, ok := inApart[path]
+			return !ok
+		})
 	}
 	changed = append(changed, split(others)...)
 	slices.Sort(changed)

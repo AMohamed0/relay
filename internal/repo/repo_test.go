@@ -449,3 +449,64 @@ func TestPendingLeavesOutWhatMainHas(t *testing.T) {
 	git(t, dir, "merge", "-q", "--no-edit", "origin/main")
 	expect("after main was merged in", "new.go", "old.go", "own.go", "untracked.go")
 }
+
+func TestInspectSessionMatchesIndividualReads(t *testing.T) {
+	t.Parallel()
+	ctx, r := context.Background(), reader(t)
+	origin, dir := t.TempDir(), t.TempDir()
+	git(t, origin, "init", "-q", "-b", "main")
+	for _, name := range []string{"own.go", "theirs.go", "old.go"} {
+		write(t, origin, name, "package a\n\nfunc Keep() {}\n")
+	}
+	git(t, origin, "add", ".")
+	git(t, origin, "commit", "-q", "-m", "start")
+	git(t, dir, "clone", "-q", origin, ".")
+	since, err := r.Head(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, dir, "switch", "-q", "-c", "work")
+	write(t, dir, "own.go", "package a\n\nfunc Changed() {}\n")
+	git(t, dir, "commit", "-q", "-am", "work")
+	git(t, dir, "mv", "old.go", "new.go")
+	write(t, dir, "untracked.go", "package a\n")
+
+	// Advance origin/main so Behind > 0 as well.
+	write(t, origin, "theirs.go", "package a\n\nfunc Theirs() {}\n")
+	git(t, origin, "commit", "-q", "-am", "main moves")
+	git(t, dir, "fetch", "-q", "origin")
+
+	verify := func(label string) {
+		t.Helper()
+		got, err := r.InspectSession(ctx, dir, since)
+		if err != nil {
+			t.Fatalf("%s: InspectSession: %v", label, err)
+		}
+		wantState, err := r.StatusSince(ctx, dir, since)
+		if err != nil {
+			t.Fatalf("%s: StatusSince: %v", label, err)
+		}
+		wantPending, err := r.Pending(ctx, dir, since)
+		if err != nil {
+			t.Fatalf("%s: Pending: %v", label, err)
+		}
+		wantBehind, wantMain, wantBehindOK := r.Behind(ctx, dir)
+		wantStarted, startedErr := r.CommitTime(ctx, dir, since)
+		if got.State.Repository != wantState.Repository || got.State.Branch != wantState.Branch || got.State.Revision != wantState.Revision || !slices.Equal(got.State.Files, wantState.Files) {
+			t.Errorf("%s: State = %+v, want %+v", label, got.State, wantState)
+		}
+		if !slices.Equal(got.Pending, wantPending) {
+			t.Errorf("%s: Pending = %q, want %q", label, got.Pending, wantPending)
+		}
+		if got.Behind != wantBehind || got.Main != wantMain || got.BehindOK != wantBehindOK {
+			t.Errorf("%s: Behind = (%d, %q, %v), want (%d, %q, %v)", label, got.Behind, got.Main, got.BehindOK, wantBehind, wantMain, wantBehindOK)
+		}
+		if got.StartedOK != (startedErr == nil) || !got.Started.Equal(wantStarted) {
+			t.Errorf("%s: Started = (%v, %v), want (%v, %v)", label, got.Started, got.StartedOK, wantStarted, startedErr == nil)
+		}
+	}
+	verify("before merge")
+	git(t, dir, "commit", "-q", "-m", "rename")
+	git(t, dir, "merge", "-q", "--no-edit", "origin/main")
+	verify("after merge")
+}

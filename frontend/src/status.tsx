@@ -1,6 +1,6 @@
 // How a session's state is named and drawn. Every state has its own shape,
 // so colour is never the only cue.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import type { Session } from "./state";
@@ -64,11 +64,26 @@ export function needsYou(session: Session): boolean {
   return state === "approval" || state === "waiting";
 }
 
+const freshShapes = new Set<Look["shape"]>(["waiting", "approval", "done"]);
+
 export function StatusMark({ state, word = false }: { state: StateKey; word?: boolean }) {
   const look = states[state];
+  const prev = useRef(look.shape);
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    const was = prev.current;
+    prev.current = look.shape;
+    if (was === look.shape || !freshShapes.has(look.shape)) {
+      setFresh(false);
+      return;
+    }
+    setFresh(true);
+    const timer = window.setTimeout(() => setFresh(false), 1400);
+    return () => clearTimeout(timer);
+  }, [look.shape]);
   return (
     <span className={"mark " + look.shape}>
-      <i aria-hidden="true" className={"state " + look.shape}>
+      <i aria-hidden="true" className={"state " + look.shape + (fresh ? " fresh" : "")}>
         {look.glyph && <Icon name={look.glyph} className="symbol" width={2.4} />}
       </i>
       {word && look.word && <em>{look.word}</em>}
@@ -85,12 +100,69 @@ export function since(ms: number, now: number): string {
   return Math.floor(seconds / 86400) + "d";
 }
 
-// useNow re-renders its caller as time passes, so ages stay true.
+// One shared clock per cadence keeps timers off the main thread when the window is hidden.
+type ClockBucket = {
+  now: number;
+  timer: number;
+  listeners: Set<() => void>;
+};
+const clocks = new Map<number, ClockBucket>();
+let visibilityHooked = false;
+
+function tickBucket(bucket: ClockBucket) {
+  bucket.now = Date.now();
+  for (const listener of bucket.listeners) listener();
+}
+
+function startBucket(everyMs: number, bucket: ClockBucket) {
+  if (bucket.timer || document.hidden || bucket.listeners.size === 0) return;
+  bucket.timer = window.setInterval(() => tickBucket(bucket), everyMs);
+}
+
+function stopBucket(bucket: ClockBucket) {
+  if (!bucket.timer) return;
+  window.clearInterval(bucket.timer);
+  bucket.timer = 0;
+}
+
+function hookVisibility() {
+  if (visibilityHooked) return;
+  visibilityHooked = true;
+  document.addEventListener("visibilitychange", () => {
+    for (const [everyMs, bucket] of clocks) {
+      if (document.hidden) {
+        stopBucket(bucket);
+      } else if (bucket.listeners.size > 0) {
+        tickBucket(bucket);
+        startBucket(everyMs, bucket);
+      }
+    }
+  });
+}
+
+function getBucket(everyMs: number): ClockBucket {
+  let bucket = clocks.get(everyMs);
+  if (!bucket) {
+    bucket = { now: Date.now(), timer: 0, listeners: new Set() };
+    clocks.set(everyMs, bucket);
+  }
+  return bucket;
+}
+
+// useNow re-renders its caller as time passes, sharing one visibility-aware timer per cadence.
 export function useNow(everyMs = 15000): number {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), everyMs);
-    return () => clearInterval(timer);
-  }, [everyMs]);
-  return now;
+  const bucket = getBucket(everyMs);
+  return useSyncExternalStore(
+    (listener) => {
+      hookVisibility();
+      if (bucket.listeners.size === 0) bucket.now = Date.now();
+      bucket.listeners.add(listener);
+      startBucket(everyMs, bucket);
+      return () => {
+        bucket.listeners.delete(listener);
+        if (bucket.listeners.size === 0) stopBucket(bucket);
+      };
+    },
+    () => bucket.now,
+  );
 }

@@ -36,8 +36,11 @@ static CGColorRef relayColor(uint32_t rgb) {
 @property (nonatomic, assign) BOOL moving;
 @property (nonatomic, strong) CALayer *picture;
 @property (nonatomic, strong) CALayer *sky;
+@property (nonatomic, strong) CALayer *ridgeStage;
 @property (nonatomic, strong) CAShapeLayer *sun;
 @property (nonatomic, strong) NSMutableArray<CAShapeLayer *> *ridges;
+@property (nonatomic, strong) NSMutableArray<CAReplicatorLayer *> *ridgeReplicators;
+@property (nonatomic, weak) NSWindow *observedWindow;
 @property (nonatomic, strong) AVQueuePlayer *player;
 @property (nonatomic, strong) AVPlayerLooper *looper;
 @property (nonatomic, assign) NSUInteger turn;
@@ -78,7 +81,13 @@ static CGColorRef relayColor(uint32_t rgb) {
 
 - (void)viewDidMoveToWindow {
     [super viewDidMoveToWindow];
+    if (self.observedWindow) {
+        [NSNotificationCenter.defaultCenter removeObserver:self
+            name:NSWindowDidChangeOcclusionStateNotification object:self.observedWindow];
+        self.observedWindow = nil;
+    }
     if (self.window) {
+        self.observedWindow = self.window;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settle)
             name:NSWindowDidChangeOcclusionStateNotification object:self.window];
     }
@@ -104,8 +113,10 @@ static CGColorRef relayColor(uint32_t rgb) {
     self.player = nil;
     self.picture = nil;
     self.sky = nil;
+    self.ridgeStage = nil;
     self.sun = nil;
     self.ridges = nil;
+    self.ridgeReplicators = nil;
     self.frameIndex = 0;
     self.moving = NO;
     for (CALayer *layer in [self.layer.sublayers copy]) {
@@ -138,20 +149,85 @@ static CGColorRef relayColor(uint32_t rgb) {
     [self settle];
 }
 
+// wave is a sine that fits a whole number of times in the loop, as close to
+// the wanted length as that allows.
+static CGFloat relayWave(CGFloat x, CGFloat length, CGFloat phase) {
+    CGFloat turns = MAX(1, round(relayRidgeLoop / (2 * M_PI * length)));
+    return sin(2 * M_PI * turns * x / relayRidgeLoop + phase);
+}
+
 - (void)buildRidges {
     self.sky = [CALayer layer];
     self.sky.geometryFlipped = YES;
+    self.sky.masksToBounds = YES;
     [self.layer addSublayer:self.sky];
     self.sun = [CAShapeLayer layer];
     [self.sky addSublayer:self.sun];
-    self.ridges = [NSMutableArray array];
+
+    // All six ridge paths and their 120Hz slide animations live in canonical
+    // 900pt-high space inside ridgeStage. Window resizes only update the GPU
+    // scale transform on ridgeStage and the replicator instanceCount, avoiding
+    // rebuilding ~6,600 path vertices per resize frame.
+    self.ridgeStage = [CALayer layer];
+    self.ridgeStage.anchorPoint = CGPointZero;
+    self.ridgeStage.position = CGPointZero;
+    [self.sky addSublayer:self.ridgeStage];
+
+    self.ridges = [NSMutableArray arrayWithCapacity:relayRidges];
+    self.ridgeReplicators = [NSMutableArray arrayWithCapacity:relayRidges];
+    self.epoch = CACurrentMediaTime();
+
+    CGFloat backing = self.window.backingScaleFactor ?: 2;
     for (int k = 0; k < relayRidges; k++) {
+        CGFloat base = 250 + k * 108, top = base - 64;
+        // Extend 1pt past relayRidgeLoop along the identical periodic curve so
+        // adjacent opaque tiles overlap cleanly without an anti-aliased seam.
+        CGFloat tileEnd = relayRidgeLoop + 1;
+        CGFloat tileHeight = (relayRidgeHeight - top) + 2;
+        CGMutablePathRef path = CGPathCreateMutable();
+        CGPathMoveToPoint(path, NULL, 0, tileHeight);
+        for (CGFloat x = 0;; x = MIN(x + 4, tileEnd)) {
+            CGFloat y = base + relayWave(x, 210 - k * 14, k * 2) * (46 - k * 3) + relayWave(x, 67, k) * 13 + relayWave(x, 29, k * 5) * 4;
+            CGPathAddLineToPoint(path, NULL, x, y - top);
+            if (x >= tileEnd) {
+                break;
+            }
+        }
+        CGPathAddLineToPoint(path, NULL, tileEnd, tileHeight);
+        CGPathCloseSubpath(path);
+
         CAShapeLayer *ridge = [CAShapeLayer layer];
         ridge.anchorPoint = CGPointZero;
-        [self.sky addSublayer:ridge];
+        ridge.position = CGPointZero;
+        ridge.bounds = CGRectMake(0, 0, tileEnd, tileHeight);
+        ridge.contentsScale = backing;
+        ridge.path = path;
+        CGPathRelease(path);
+
+        CAReplicatorLayer *rep = [CAReplicatorLayer layer];
+        rep.anchorPoint = CGPointZero;
+        rep.position = CGPointMake(0, top);
+        rep.bounds = CGRectMake(0, 0, relayRidgeLoop, tileHeight);
+        rep.instanceCount = 2;
+        rep.instanceTransform = CATransform3DMakeTranslation(relayRidgeLoop, 0, 0);
+        [rep addSublayer:ridge];
+
+        // Nearer ridges pass faster. The animation runs in canonical space and
+        // never needs to be recreated during window live resize.
+        CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
+        slide.fromValue = @0;
+        slide.toValue = @(-relayRidgeLoop);
+        slide.duration = relayRidgeLoop / (6 + k * 9);
+        slide.repeatCount = HUGE_VALF;
+        slide.beginTime = self.epoch;
+        slide.removedOnCompletion = NO;
+        slide.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+        [rep addAnimation:slide forKey:@"slide"];
+
+        [self.ridgeStage addSublayer:rep];
         [self.ridges addObject:ridge];
+        [self.ridgeReplicators addObject:rep];
     }
-    self.epoch = CACurrentMediaTime();
 }
 
 // paint colours the ridges for a dark or a light theme.
@@ -164,13 +240,6 @@ static CGColorRef relayColor(uint32_t rgb) {
     for (NSUInteger k = 0; k < self.ridges.count; k++) {
         self.ridges[k].fillColor = relayColor(colors[2 + k]);
     }
-}
-
-// wave is a sine that fits a whole number of times in the loop, as close to
-// the wanted length as that allows.
-static CGFloat relayWave(CGFloat x, CGFloat length, CGFloat phase) {
-    CGFloat turns = MAX(1, round(relayRidgeLoop / (2 * M_PI * length)));
-    return sin(2 * M_PI * turns * x / relayRidgeLoop + phase);
 }
 
 - (void)arrangeRidges {
@@ -186,38 +255,19 @@ static CGFloat relayWave(CGFloat x, CGFloat length, CGFloat phase) {
     CGPathRef disc = CGPathCreateWithEllipseInRect(self.sun.bounds, NULL);
     self.sun.path = disc;
     CGPathRelease(disc);
-    for (int k = 0; k < relayRidges; k++) {
-        CAShapeLayer *ridge = self.ridges[k];
-        // The path is the loop and one window more, and starts above the
-        // ridge's highest point.
-        CGFloat base = 250 + k * 108, top = base - 64, end = relayRidgeLoop + size.width / scale;
-        CGMutablePathRef path = CGPathCreateMutable();
-        CGPathMoveToPoint(path, NULL, 0, size.height - top * scale);
-        for (CGFloat x = 0;; x = MIN(x + 4, end)) {
-            CGFloat y = base + relayWave(x, 210 - k * 14, k * 2) * (46 - k * 3) + relayWave(x, 67, k) * 13 + relayWave(x, 29, k * 5) * 4;
-            CGPathAddLineToPoint(path, NULL, x * scale, (y - top) * scale);
-            if (x >= end) {
-                break;
-            }
+
+    self.ridgeStage.transform = CATransform3DMakeScale(scale, scale, 1);
+    NSInteger copies = MAX(2, (NSInteger)ceil(size.width / (relayRidgeLoop * scale)) + 2);
+    CGFloat ridgeScale = backing * MAX((CGFloat)1.0, scale);
+    for (NSUInteger k = 0; k < self.ridgeReplicators.count; k++) {
+        CAReplicatorLayer *rep = self.ridgeReplicators[k];
+        if (rep.instanceCount != copies) {
+            rep.instanceCount = copies;
         }
-        CGPathAddLineToPoint(path, NULL, end * scale, size.height - top * scale);
-        CGPathCloseSubpath(path);
-        ridge.contentsScale = backing;
-        ridge.bounds = CGRectMake(0, 0, end * scale, MAX(0, size.height - top * scale));
-        ridge.position = CGPointMake(0, top * scale);
-        ridge.path = path;
-        CGPathRelease(path);
-        // Nearer ridges pass faster. The start is fixed, so a new size carries
-        // on from the same place.
-        CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"position.x"];
-        slide.fromValue = @0;
-        slide.toValue = @(-relayRidgeLoop * scale);
-        slide.duration = relayRidgeLoop / (6 + k * 9);
-        slide.repeatCount = HUGE_VALF;
-        slide.beginTime = self.epoch;
-        slide.removedOnCompletion = NO;
-        slide.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
-        [ridge addAnimation:slide forKey:@"slide"];
+        CAShapeLayer *ridge = self.ridges[k];
+        if (fabs(ridge.contentsScale - ridgeScale) > 0.01) {
+            ridge.contentsScale = ridgeScale;
+        }
     }
 }
 

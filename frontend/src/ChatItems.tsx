@@ -1,6 +1,6 @@
 // How each kind of item in a conversation is drawn: the person's message, the
 // provider's text, its thinking, a step it took, and a notice.
-import { memo, useContext, useState } from "react";
+import { memo, useContext, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { message } from "./state";
@@ -134,13 +134,20 @@ function cut(text: string, lines: number): { head: number; tail: number; total: 
 // what a command printed at the end, its verdict or its error, is what the person looks for.
 function Body({ tool, query }: { tool: Tool; query: string }) {
   const [all, setAll] = useState(false);
-  const output = tool.diff ? "" : tool.output.replace(colourCodes, "");
-  const text = tool.diff || output;
-  const { head, tail, total } = cut(text, SHORT);
-  const long = total > SHORT + 2;
-  const hidden = tool.diff ? text.slice(head) : text.slice(0, tail);
+  const { text, total, long, hidden, preview } = useMemo(() => {
+    const cleaned = tool.diff || tool.output.replace(colourCodes, "");
+    const sliced = cut(cleaned, SHORT);
+    const isLong = sliced.total > SHORT + 2;
+    return {
+      text: cleaned,
+      total: sliced.total,
+      long: isLong,
+      hidden: isLong ? (tool.diff ? cleaned.slice(sliced.head) : cleaned.slice(0, sliced.tail)) : "",
+      preview: isLong ? (tool.diff ? cleaned.slice(0, sliced.head) : "\u22ef\n" + cleaned.slice(sliced.tail)) : cleaned,
+    };
+  }, [tool.diff, tool.output]);
   const whole = all || !long || holds(query, hidden);
-  const shown = whole ? text : tool.diff ? text.slice(0, head) : "\u22ef\n" + text.slice(tail);
+  const shown = whole ? text : preview;
   return (
     <>
       {tool.diff ? <Diff text={shown} /> : <pre className="code out">{shown}</pre>}

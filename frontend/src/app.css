@@ -163,19 +163,25 @@ table.rows td.none{color:var(--muted)}
 .folder[aria-expanded=true] .icon:first-child{transform:rotate(90deg)}
 
 @media(prefers-reduced-motion:no-preference){
- .folder .icon:first-child,.pull summary .icon,.inspect .fold .icon{transition:transform 140ms var(--ease)}
+ .folder .icon:first-child,.archivedline .icon,.pull summary .icon,.inspect .fold .icon{transition:transform 140ms var(--ease)}
  .page,.welcome,.start,.plotwrap,.inspect>.card,.modal .packet,.preferences .credential,.crashBanner,#crashReport{
   animation:reveal 160ms var(--ease)
  }
  .rail,.pane,.group .session,.event,.file,.linked,.searchResult,.pull details[open] ul,.rows tbody tr{
   animation:appear 140ms var(--ease)
  }
+ .thememenu,.slash,.attachmenu,.contextuse,.find,.latest,.contextmenu{
+  animation:pop 120ms var(--ease)
+ }
+ .spotname{animation:popSide 110ms var(--ease)}
  dialog[open]{animation:present 160ms var(--ease)}
  dialog[open]::backdrop{animation:appear 140ms var(--ease)}
 }
 @keyframes appear{from{opacity:0}}
-@keyframes reveal{from{opacity:.55;translate:0 3px}}
-@keyframes present{from{opacity:0;transform:translateY(4px) scale(.988)}}
+@keyframes reveal{from{opacity:.55;transform:translate3d(0,3px,0)}}
+@keyframes pop{from{opacity:0;transform:translate3d(0,3px,0) scale(.985)}}
+@keyframes popSide{from{opacity:0;transform:translate3d(-3px,-50%,0)}}
+@keyframes present{from{opacity:0;transform:translate3d(0,4px,0) scale(.988)}}
 @media(max-height:650px){.inspect .quota{position:static;box-shadow:var(--card-glow)}}
 
 /* A comparison: the review spans both sides, and each pane opens on its side's
@@ -216,3 +222,18 @@ table.rows td.none{color:var(--muted)}
 .putin{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;font-size:13px;color:var(--fg)}
 .putin button{flex:none;height:30px}
 .rival{display:flex;align-items:center;gap:10px;margin:-6px 0 14px 25px;font-size:13px;color:var(--muted)}
+
+/* Right-click context menu for sessions, Focus strip spots, and workspace headers. */
+.rail,.strip,.toolbar,.contextmenu{-webkit-user-select:none;user-select:none}
+.group .session.menu-open:not(.on),.group button.folder.menu-open,.spot.menu-open:not(.on){background:var(--soft);color:var(--text)}
+.contextmenu{position:fixed;z-index:20;min-width:206px;max-width:260px;max-height:calc(100dvh - 16px);overflow:auto;padding:4px;border-radius:11px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 12px 32px rgba(0,0,0,.36);outline:0}
+body.light .contextmenu{box-shadow:0 10px 26px rgba(32,32,30,.16)}
+.contextmenu button{display:flex;align-items:center;justify-content:flex-start;gap:9px;width:100%;height:30px;padding:0 10px;border:0;border-radius:7px;font-size:13px;font-weight:450;color:var(--fg);text-align:left}
+.contextmenu button .icon{width:14px;height:14px;color:var(--muted)}
+.contextmenu button:enabled:hover,.contextmenu button:focus-visible{background:var(--soft);color:var(--text);outline:0}
+.contextmenu button:enabled:hover .icon,.contextmenu button:focus-visible .icon{color:var(--text)}
+.contextmenu button.deny,.contextmenu button.deny .icon{color:var(--red)}
+.contextmenu button.deny:enabled:hover,.contextmenu button.deny:focus-visible{background:color-mix(in srgb,var(--red) 14%,var(--soft));color:var(--red)}
+.contextmenu button.deny:enabled:hover .icon,.contextmenu button.deny:focus-visible .icon{color:var(--red)}
+.contextmenu hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.contextmenu .problem{margin:4px 8px 6px;font-size:12px;line-height:1.4;white-space:normal}

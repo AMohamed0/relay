@@ -1,7 +1,7 @@
 // The Usage page: every provider's allowance, how it has moved, and each
 // limit with its part in it. Go decides what each reading means and words
 // it. Nothing here weighs a number.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent } from "react";
 import { Usage as Backend } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import type { History, SessionSpending } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
@@ -87,13 +87,18 @@ function Chart({ history, period }: { history: History; period: number }) {
   const root = useRef<HTMLDivElement>(null);
   const plot = useRef<SVGSVGElement>(null);
   const tip = useRef<HTMLDivElement>(null);
+  const rootLeft = useRef(0);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const last = history.times.length - 1;
   const [picked, setPicked] = useState(last);
   const [shown, setShown] = useState(false);
 
   useLayoutEffect(() => {
-    const measure = () => setSize({ width: root.current!.clientWidth, height: plot.current!.clientHeight });
+    const measure = () => {
+      if (!root.current || !plot.current) return;
+      rootLeft.current = root.current.getBoundingClientRect().left;
+      setSize({ width: root.current.clientWidth, height: plot.current.clientHeight });
+    };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(root.current!);
@@ -107,16 +112,21 @@ function Chart({ history, period }: { history: History; period: number }) {
   const x = (i: number) => left + ((right - left) * i) / last;
   const y = (value: number) => 10 + (height - 38) * (1 - value / 100);
 
-  // The note sits beside the picked sample, on the side with more room.
+  // The note sits beside the picked sample, on the side with more room, moved via GPU transform.
   useLayoutEffect(() => {
-    if (shown && tip.current) tip.current.style.left = x(index) + (index > last / 2 ? -tip.current.offsetWidth - 14 : 14) + "px";
-  });
+    if (!shown || !tip.current) return;
+    const offset = x(index) + (index > last / 2 ? -tip.current.offsetWidth - 14 : 14);
+    tip.current.style.transform = `translate3d(${Math.round(offset)}px, 0, 0)`;
+  }, [shown, index, width, last]);
 
   const select = (i: number, show = true) => {
     setPicked(Math.max(0, Math.min(i, last)));
     setShown(show);
   };
-  const onMove = (event: PointerEvent) => select(Math.round(((event.clientX - root.current!.getBoundingClientRect().left - left) * last) / (right - left)));
+  const onEnter = () => {
+    if (root.current) rootLeft.current = root.current.getBoundingClientRect().left;
+  };
+  const onMove = (event: PointerEvent) => select(Math.round(((event.clientX - rootLeft.current - left) * last) / (right - left)));
   const onKey = (event: KeyboardEvent) => {
     const steps: Record<string, number | undefined> = { ArrowRight: index + 1, ArrowUp: index + 1, ArrowDown: index - 1, ArrowLeft: index - 1, Home: 0, End: last };
     const next = steps[event.key];
@@ -128,7 +138,7 @@ function Chart({ history, period }: { history: History; period: number }) {
   };
 
   const lines = history.lines;
-  const look = lookOf(lines);
+  const look = useMemo(() => lookOf(lines), [lines]);
   const amount = (n: number, i: number) => lines[n].points[i].left;
   const said = (n: number, i: number) => (amount(n, i) == null ? "no reading" : amount(n, i) + "%");
   const dots = (i: number) =>
@@ -136,6 +146,56 @@ function Chart({ history, period }: { history: History; period: number }) {
       const value = amount(n, i);
       return value == null ? null : <circle key={line.name} cx={x(i)} cy={y(value)} r="4" fill="var(--base)" stroke={look[n].color} strokeWidth="1.6" />;
     });
+
+  // Static backdrop, axes, and series paths only recompute when data or chart dimensions change.
+  const staticPlot = useMemo(() => {
+    if (width <= 0) return null;
+    const xAt = (i: number) => left + ((right - left) * i) / last;
+    const yAt = (value: number) => 10 + (height - 38) * (1 - value / 100);
+    return (
+      <>
+        <rect x={left} y={yAt(10)} width={right - left} height={yAt(0) - yAt(10)} fill="var(--orange)" opacity=".05" />
+        {[100, 75, 50, 25, 10, 0].map((n) => (
+          <g key={n}>
+            <text x="0" y={yAt(n) + 3.5} className={n === 10 ? "limit" : undefined}>
+              {n}%
+            </text>
+            <path d={`M${left} ${yAt(n)}H${right}`} stroke={n === 10 ? "var(--orange)" : "var(--line)"} strokeDasharray={n === 10 ? "4 5" : n ? "3 5" : undefined} opacity={n === 10 ? ".62" : undefined} />
+          </g>
+        ))}
+        {history.times.map((time, i) =>
+          !period && i % 4 ? null : (
+            <text key={i} x={xAt(i)} y={height - 6} textAnchor={i === 0 ? "start" : i === last ? "end" : "middle"}>
+              {time}
+            </text>
+          ),
+        )}
+        {lines.map((line, n) => {
+          // A line starts afresh after a gap in the readings and after a reset, and each fresh start is marked.
+          let path = "";
+          const starts: number[] = [];
+          line.points.forEach((point, i) => {
+            if (point.left == null) return;
+            const fresh = point.opens || i === 0 || line.points[i - 1].left == null;
+            if (fresh && i > 0) starts.push(i);
+            path += (fresh ? "M" : "L") + xAt(i) + " " + yAt(point.left) + " ";
+          });
+          return (
+            <g key={line.name}>
+              {starts.map((i) => (
+                <circle key={i} cx={xAt(i)} cy={yAt(line.points[i].left!)} r="3.2" stroke={look[n].color} fill="var(--base)" strokeWidth="1.6" />
+              ))}
+              <path d={path} fill="none" stroke={look[n].color} strokeWidth={n ? 1.7 : 2.1} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={look[n].dash || undefined} />
+            </g>
+          );
+        })}
+        {lines.map((line, n) => {
+          const value = line.points[last].left;
+          return value == null ? null : <circle key={line.name} cx={xAt(last)} cy={yAt(value)} r="4" fill="var(--base)" stroke={look[n].color} strokeWidth="1.6" />;
+        })}
+      </>
+    );
+  }, [history, lines, look, period, width, height, left, right, last]);
 
   return (
     <div
@@ -149,6 +209,7 @@ function Chart({ history, period }: { history: History; period: number }) {
       aria-valuemax={last}
       aria-valuenow={index}
       aria-valuetext={[history.times[index], ...lines.map((line, n) => line.name + " " + said(n, index))].join(", ")}
+      onPointerEnter={onEnter}
       onPointerMove={onMove}
       onPointerLeave={() => select(last, false)}
       onFocus={() => select(index)}
@@ -156,56 +217,19 @@ function Chart({ history, period }: { history: History; period: number }) {
       onKeyDown={onKey}
     >
       <svg className="plot" ref={plot} aria-hidden="true">
+        {staticPlot}
         {width > 0 && (
-          <>
-            <rect x={left} y={y(10)} width={right - left} height={y(0) - y(10)} fill="var(--orange)" opacity=".05" />
-            {[100, 75, 50, 25, 10, 0].map((n) => (
-              <g key={n}>
-                <text x="0" y={y(n) + 3.5} className={n === 10 ? "limit" : undefined}>
-                  {n}%
-                </text>
-                <path d={`M${left} ${y(n)}H${right}`} stroke={n === 10 ? "var(--orange)" : "var(--line)"} strokeDasharray={n === 10 ? "4 5" : n ? "3 5" : undefined} opacity={n === 10 ? ".62" : undefined} />
-              </g>
-            ))}
-            {history.times.map((time, i) =>
-              !period && i % 4 ? null : (
-                <text key={i} x={x(i)} y={height - 6} textAnchor={i === 0 ? "start" : i === last ? "end" : "middle"}>
-                  {time}
-                </text>
-              ),
+          <g id="cursor">
+            {shown && (
+              <>
+                <path d={`M${x(index)} 10V${y(0)}`} stroke="var(--line2)" />
+                {dots(index)}
+              </>
             )}
-            {lines.map((line, n) => {
-              // A line starts afresh after a gap in the readings and after a reset, and each fresh start is marked.
-              let path = "";
-              const starts: number[] = [];
-              line.points.forEach((point, i) => {
-                if (point.left == null) return;
-                const fresh = point.opens || i === 0 || line.points[i - 1].left == null;
-                if (fresh && i > 0) starts.push(i);
-                path += (fresh ? "M" : "L") + x(i) + " " + y(point.left) + " ";
-              });
-              return (
-                <g key={line.name}>
-                  {starts.map((i) => (
-                    <circle key={i} cx={x(i)} cy={y(line.points[i].left!)} r="3.2" stroke={look[n].color} fill="var(--base)" strokeWidth="1.6" />
-                  ))}
-                  <path d={path} fill="none" stroke={look[n].color} strokeWidth={n ? 1.7 : 2.1} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={look[n].dash || undefined} />
-                </g>
-              );
-            })}
-            {dots(last)}
-            <g id="cursor">
-              {shown && (
-                <>
-                  <path d={`M${x(index)} 10V${y(0)}`} stroke="var(--line2)" />
-                  {dots(index)}
-                </>
-              )}
-            </g>
-          </>
+          </g>
         )}
       </svg>
-      <div className="tip" ref={tip} hidden={!shown}>
+      <div className="tip" ref={tip} style={{ left: 0 }} hidden={!shown}>
         <b>{history.times[index]}</b>
         {lines.map((line, n) => (
           <div className="between" key={line.name}>

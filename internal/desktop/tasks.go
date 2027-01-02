@@ -3,7 +3,6 @@ package desktop
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/AMohamed0/relay/internal/session"
@@ -123,23 +122,19 @@ type Task struct {
 
 // Delegated returns the tasks a session delegated, oldest first.
 func (t *Tasks) Delegated(ctx context.Context, session string) ([]Task, error) {
-	stored, err := t.Backend.Store.Delegated(ctx, session)
+	stored, err := t.Backend.Store.DelegatedWithAttempts(ctx, session)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]Task, 0, len(stored))
 	for _, one := range stored {
-		attempt, err := t.Backend.Store.Attempt(ctx, one.Attempt)
-		if err != nil {
-			return nil, err
-		}
 		state := string(one.State)
-		if one.State == storage.TaskQueued && attempt.State == storage.AttemptNotStarted {
+		if one.State == storage.TaskQueued && one.AttemptState == storage.AttemptNotStarted {
 			state = string(storage.AttemptNotStarted)
 		}
 		out = append(out, Task{
 			ID: one.ID, Text: one.Text, Provider: one.Provider, Writes: one.Worktree != "", State: state,
-			Worker: attempt.Session, CreatedMs: one.Created.UnixMilli(),
+			Worker: one.Worker, CreatedMs: one.Created.UnixMilli(),
 		})
 	}
 	return out, nil
@@ -173,41 +168,18 @@ type InboxItem struct {
 // cleared failure its task can still be retried from stays listed. The window asks when it opens
 // and again whenever InboxChanged says something changed.
 func (t *Tasks) Inbox(ctx context.Context) ([]InboxItem, error) {
-	reports, err := t.Backend.Store.Inbox(ctx, "")
+	details, err := t.Backend.Store.InboxDetails(ctx)
 	if err != nil {
 		return nil, err
 	}
-	// Several reports can be about one task, and come from one attempt.
-	tasks, workers := map[string]storage.Task{}, map[string]string{}
-	out := make([]InboxItem, 0, len(reports))
-	for _, r := range reports {
-		about, known := tasks[r.Task]
-		if !known {
-			if about, err = t.Backend.Store.Task(ctx, r.Task); err != nil {
-				return nil, err
-			}
-			tasks[r.Task] = about
-		}
-		worker, known := workers[r.Attempt]
-		if !known {
-			attempt, err := t.Backend.Store.Attempt(ctx, r.Attempt)
-			if err != nil {
-				return nil, err
-			}
-			worker = attempt.Session
-			workers[r.Attempt] = worker
-		}
-		retry := r.Kind == storage.Failure && about.State == storage.TaskFailed && about.Attempt == r.Attempt
-		if !r.Cleared.IsZero() && !retry {
-			continue
-		}
+	out := make([]InboxItem, 0, len(details))
+	for _, d := range details {
 		out = append(out, InboxItem{
-			ID: r.ID, Kind: string(r.Kind), Text: r.Text, Task: about.ID, TaskText: about.Text,
-			Worker: worker, Provider: about.Provider, Parent: about.Parent,
-			Read: !r.Read.IsZero(), CreatedMs: r.Created.UnixMilli(), Retry: retry,
+			ID: d.ID, Kind: string(d.Kind), Text: d.Text, Task: d.Task, TaskText: d.TaskText,
+			Worker: d.Worker, Provider: d.Provider, Parent: d.Parent,
+			Read: !d.Read.IsZero(), CreatedMs: d.Created.UnixMilli(), Retry: d.Retry,
 		})
 	}
-	slices.Reverse(out)
 	return out, nil
 }
 

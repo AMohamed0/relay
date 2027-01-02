@@ -145,6 +145,12 @@ type Backend struct {
 
 	activeMu      sync.RWMutex
 	activeSession string
+
+	core                corePool
+	repoStatusFlight    flight[Repository]
+	sessionStatusFlight flight[Repository]
+	toldMu              sync.Mutex
+	lastTold            map[string]Session
 }
 
 // SetActiveSession records which session is currently shown in the window.

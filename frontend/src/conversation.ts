@@ -4,7 +4,7 @@
 // is kept by its ID and has its own listeners, so a change to one item draws
 // that item again and nothing else.
 import { createContext, useCallback, useSyncExternalStore } from "react";
-import type { Around, Item, Modes, Panel, State as Doing, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
+import type { Around, Ask, Card, Item, Modes, Panel, State as Doing, Task, Tool, Update, SlashCommand } from "../bindings/github.com/AMohamed0/relay/internal/chat";
 
 export type { Item, Doing };
 export type { Ask, Option, Question, Tool } from "../bindings/github.com/AMohamed0/relay/internal/chat";
@@ -21,11 +21,107 @@ const PANEL = "panel";
 const LIST = "\u0000list";
 const DOING = "\u0000doing";
 const NEWS = "\u0000news";
+const PENDING = "\u0000pending";
 const ANY = "\u0000any";
 const under = (id: string) => "\u0000under:" + id;
 
+let pendingSeq = 0;
+
+function sameStrings(a?: string[] | null, b?: string[] | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameTool(a?: Tool | null, b?: Tool | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.verb === b.verb &&
+    a.title === b.title &&
+    a.output === b.output &&
+    a.diff === b.diff &&
+    a.added === b.added &&
+    a.removed === b.removed &&
+    a.status === b.status &&
+    a.agentType === b.agentType &&
+    a.progress === b.progress &&
+    a.tokens === b.tokens &&
+    a.toolsUsed === b.toolsUsed &&
+    sameStrings(a.images, b.images)
+  );
+}
+
+function sameAsk(a?: Ask | null, b?: Ask | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (
+    a.kind !== b.kind ||
+    a.title !== b.title ||
+    a.detail !== b.detail ||
+    a.heading !== b.heading ||
+    a.note !== b.note ||
+    a.diff !== b.diff ||
+    a.prompt !== b.prompt ||
+    a.reason !== b.reason ||
+    a.answer !== b.answer
+  ) {
+    return false;
+  }
+  const ao = a.options ?? [];
+  const bo = b.options ?? [];
+  if (ao.length !== bo.length) return false;
+  for (let i = 0; i < ao.length; i++) {
+    if (ao[i].id !== bo[i].id || ao[i].label !== bo[i].label || ao[i].hint !== bo[i].hint || ao[i].style !== bo[i].style || ao[i].default !== bo[i].default || ao[i].key !== bo[i].key) {
+      return false;
+    }
+  }
+  const aq = a.questions ?? [];
+  const bq = b.questions ?? [];
+  if (aq.length !== bq.length) return false;
+  for (let i = 0; i < aq.length; i++) {
+    if (aq[i].id !== bq[i].id || aq[i].header !== bq[i].header || aq[i].text !== bq[i].text || aq[i].many !== bq[i].many) return false;
+    const aqo = aq[i].options ?? [];
+    const bqo = bq[i].options ?? [];
+    if (aqo.length !== bqo.length) return false;
+    for (let j = 0; j < aqo.length; j++) {
+      if (aqo[j].id !== bqo[j].id || aqo[j].label !== bqo[j].label || aqo[j].hint !== bqo[j].hint) return false;
+    }
+  }
+  return true;
+}
+
+function sameCard(a?: Card | null, b?: Card | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  if (a.title !== b.title || a.lead !== b.lead || a.body !== b.body) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function sameTasks(a?: Task[] | null, b?: Task[] | null): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].text !== b[i].text || a[i].state !== b[i].state) return false;
+  }
+  return true;
+}
+
 function same(a: Item, b: Item): boolean {
-  return a.kind === b.kind && a.text === b.text && a.done === b.done && a.parent === b.parent && a.atMs === b.atMs && a.tookMs === b.tookMs && JSON.stringify(a.tool) === JSON.stringify(b.tool) && JSON.stringify(a.ask) === JSON.stringify(b.ask) && JSON.stringify(a.card) === JSON.stringify(b.card) && JSON.stringify(a.tasks) === JSON.stringify(b.tasks);
+  return (
+    a.kind === b.kind &&
+    a.text === b.text &&
+    a.done === b.done &&
+    a.parent === b.parent &&
+    a.warn === b.warn &&
+    a.atMs === b.atMs &&
+    a.tookMs === b.tookMs &&
+    sameTool(a.tool, b.tool) &&
+    sameAsk(a.ask, b.ask) &&
+    sameCard(a.card, b.card) &&
+    sameTasks(a.tasks, b.tasks)
+  );
 }
 
 // A reply that has just been finished, a new ask and a new notice are worth reading out. Text that is
@@ -37,15 +133,35 @@ function newsworthy(item: Item, old: Item | undefined): boolean {
 }
 
 function sameOrder(a: string[], b: string[]): boolean {
-  return a.length === b.length && a.every((id, i) => id === b[i]);
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+type PendingMessage = {
+  id: string;
+  text: string;
+  hasAttachments: boolean;
+  baselineUsers: number;
+  item: Item;
+};
+
+function matchesPending(p: PendingMessage, incoming: Item): boolean {
+  const got = incoming.text.trim();
+  if (got === p.text) return true;
+  if (p.hasAttachments && (!p.text || got.includes(p.text))) return true;
+  return false;
 }
 
 export class Conversation {
   private items = new Map<string, Item>();
-  // Every item's ID in the order it first appeared.
+  // Every authoritative item's ID in the order it first appeared.
   private order: string[] = [];
+  // Optimistic local user messages awaiting provider echo, rendered at the end of top.
+  private pending: PendingMessage[] = [];
   private top: string[] = none;
   private nested = new Map<string, string[]>();
+  private openAskId = "";
   commands: SlashCommand[] = [];
   // modes is the provider's mode and the modes it offers, once it has said.
   modes: Modes | null = null;
@@ -90,15 +206,64 @@ export class Conversation {
   known(): boolean {
     return this.told;
   }
+  hasPending(): boolean {
+    return this.pending.length > 0;
+  }
   latestNews(): Item | null {
     return this.news;
   }
-  get size(): number {
-    return this.order.length;
+  openAsk(): Item | undefined {
+    if (!this.openAskId) return undefined;
+    const item = this.items.get(this.openAskId);
+    return item && item.kind === "ask" && item.ask && !item.ask.answer ? item : undefined;
   }
-  // all lists every item in order, for whoever reads the whole conversation.
+  get size(): number {
+    return this.order.length + this.pending.length;
+  }
+  // all lists every authoritative item in order, for whoever reads the whole conversation.
   all(): Item[] {
     return this.order.map((id) => this.items.get(id)!);
+  }
+
+  // addPending displays a sent user message immediately while waiting for the
+  // provider CLI to echo the authoritative KindUser item back.
+  addPending(text: string, hasAttachments = false): string {
+    const id = "\u0000pending:" + ++pendingSeq;
+    let baselineUsers = 0;
+    for (const itemId of this.order) {
+      if (this.items.get(itemId)?.kind === "user") baselineUsers++;
+    }
+    const item: Item = { id, kind: "user", text, done: true, atMs: Date.now() };
+    this.pending.push({ id, text: text.trim(), hasAttachments, baselineUsers, item });
+    this.items.set(id, item);
+    const dirty = new Set<string>([ANY, PENDING, id]);
+    this.arrange(dirty);
+    this.notify(dirty);
+    return id;
+  }
+
+  // removePending drops one optimistic user message (e.g. if sending failed).
+  removePending(id: string) {
+    const at = this.pending.findIndex((p) => p.id === id);
+    if (at < 0) return;
+    this.pending.splice(at, 1);
+    this.items.delete(id);
+    const dirty = new Set<string>([ANY, PENDING, id]);
+    this.arrange(dirty);
+    this.notify(dirty);
+  }
+
+  // clearPending drops all unacknowledged optimistic messages (e.g. after an async refusal).
+  clearPending() {
+    if (this.pending.length === 0) return;
+    const dirty = new Set<string>([ANY, PENDING]);
+    for (const p of this.pending) {
+      this.items.delete(p.id);
+      dirty.add(p.id);
+    }
+    this.pending = [];
+    this.arrange(dirty);
+    this.notify(dirty);
   }
 
   // apply takes one batch of changes and tells only the listeners of what changed.
@@ -129,6 +294,8 @@ export class Conversation {
         const before = this.items;
         this.items = new Map();
         this.order = [];
+        this.openAskId = "";
+        const incomingUsers: Item[] = [];
         for (const item of update.snapshot.items ?? []) {
           const old = before.get(item.id);
           // An item that did not change keeps its object, so nothing draws it again.
@@ -136,6 +303,30 @@ export class Conversation {
           if (kept !== old) dirty.add(item.id);
           if (!this.items.has(item.id)) this.order.push(item.id);
           this.items.set(item.id, kept);
+          if (kept.kind === "user") incomingUsers.push(kept);
+          if (kept.kind === "ask" && kept.ask && !kept.ask.answer) this.openAskId = kept.id;
+        }
+        if (this.pending.length > 0) {
+          const remaining: PendingMessage[] = [];
+          const matchedUserIndices = new Set<number>();
+          for (const p of this.pending) {
+            let matched = false;
+            for (let i = p.baselineUsers; i < incomingUsers.length; i++) {
+              if (!matchedUserIndices.has(i) && matchesPending(p, incomingUsers[i])) {
+                matchedUserIndices.add(i);
+                matched = true;
+                break;
+              }
+            }
+            if (matched) {
+              dirty.add(p.id);
+              dirty.add(PENDING);
+            } else {
+              remaining.push(p);
+              this.items.set(p.id, p.item);
+            }
+          }
+          this.pending = remaining;
         }
         moved = true;
         this.setState(update.snapshot.state, dirty);
@@ -145,10 +336,23 @@ export class Conversation {
         if (!old) {
           this.order.push(item.id);
           moved = true;
+          if (item.kind === "user" && this.pending.length > 0) {
+            const matchIdx = this.pending.findIndex((p) => matchesPending(p, item));
+            if (matchIdx >= 0) {
+              const [removed] = this.pending.splice(matchIdx, 1);
+              this.items.delete(removed.id);
+              dirty.add(removed.id);
+              dirty.add(PENDING);
+            }
+          }
         } else if (old.parent !== item.parent) {
           moved = true;
         }
         this.items.set(item.id, item);
+        if (item.kind === "ask") {
+          if (item.ask && !item.ask.answer) this.openAskId = item.id;
+          else if (this.openAskId === item.id) this.recomputeOpenAsk();
+        }
         dirty.add(item.id);
         if (newsworthy(item, old)) {
           this.news = item;
@@ -168,12 +372,31 @@ export class Conversation {
       }
     }
     if (moved) this.arrange(dirty);
-    for (const key of dirty) for (const listener of [...(this.listeners.get(key) ?? [])]) listener();
+    this.notify(dirty);
+  }
+
+  private recomputeOpenAsk() {
+    this.openAskId = "";
+    for (let i = this.order.length - 1; i >= 0; i--) {
+      const item = this.items.get(this.order[i]);
+      if (item && item.kind === "ask" && item.ask && !item.ask.answer) {
+        this.openAskId = item.id;
+        return;
+      }
+    }
+  }
+
+  private notify(dirty: Set<string>) {
+    for (const key of dirty) {
+      const set = this.listeners.get(key);
+      if (!set || set.size === 0) continue;
+      for (const listener of [...set]) listener();
+    }
   }
 
   private setState(next: Doing, dirty: Set<string>) {
     const now = this.doing;
-    if (now.status === next.status && now.kind === next.kind && now.message === next.message && now.sinceMs === next.sinceMs) return;
+    if (now.status === next.status && now.kind === next.kind && now.message === next.message && now.sinceMs === next.sinceMs && now.background === next.background) return;
     this.doing = next;
     dirty.add(DOING);
   }
@@ -194,6 +417,7 @@ export class Conversation {
         top.push(id);
       }
     }
+    for (const p of this.pending) top.push(p.id);
     if (!sameOrder(top, this.top)) {
       this.top = top;
       dirty.add(LIST);
@@ -245,6 +469,9 @@ export function useDoing(conversation: Conversation): Doing {
 // useKnown says whether Go has sent the conversation yet.
 export function useKnown(conversation: Conversation): boolean {
   return useKey(conversation, DOING, () => conversation.known());
+}
+export function usePending(conversation: Conversation): boolean {
+  return useKey(conversation, PENDING, () => conversation.hasPending());
 }
 export function useNews(conversation: Conversation): Item | null {
   return useKey(conversation, NEWS, () => conversation.latestNews());

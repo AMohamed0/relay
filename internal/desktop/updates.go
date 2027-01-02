@@ -161,8 +161,8 @@ func checkTools(ctx context.Context, b *Backend) error {
 		return errors.Join(models, err)
 	}
 	for _, one := range all {
-		if changed && b.Emit != nil && one.Live {
-			b.Emit(SessionChanged, one)
+		if changed && one.Live {
+			b.emitSession(one)
 		}
 		if one.Update != "" && atRest(one.Status) {
 			s.moveOn(ctx, one.ID)

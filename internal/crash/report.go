@@ -24,11 +24,11 @@ import (
 const source = `(?:cmd/relay-desktop/main|internal/(?:` +
 	`app/(?:alerts|app|drop_callback_darwin|drop_darwin|drop_other|frames_darwin|frames_other|menu|reopen_darwin|reopen_other|window)|autopilot/(?:deliver|engine|goal|recovery|returns|router|routing)|backstage/(?:backstage|menu)|` +
 	`chat/(?:chat|draft|earlier|form|host|panel|peer_darwin|run|setup|shell|typed)|crash/(?:monitor|report)|` +
-	`desktop/(?:appearance|arrange|attach|autopilot|capture|capture_darwin|capture_other|chat_files|chats|compare|copies|crashes|desktop|find|folders|goals|handoffs|incidents|models|providers|pull|pull_monitor|recap|repositories|reveal|reviews|reviews_darwin|sessions|settings|skills|sound|sound_darwin|spending|tasks|updates|usage|voice|voice_callback_darwin|voice_claude|voice_darwin|workspaces)|` +
+	`desktop/(?:appearance|arrange|attach|autopilot|capture|capture_darwin|capture_other|chat_files|chats|compare|copies|crashes|desktop|find|folders|goals|handoffs|incidents|models|pool|providers|pull|pull_monitor|recap|repositories|reveal|reviews|reviews_darwin|sessions|settings|skills|sound|sound_darwin|spending|tasks|updates|usage|voice|voice_callback_darwin|voice_claude|voice_darwin|workspaces)|` +
 	`document/(?:document|markdown|older|slides|word|workbook)|` +
 	`events/events|handoff/(?:checkpoint|handoff|local|text)|integration/(?:cli|helpers|http|keychain_darwin|preferences)|mcpserver/server|models/(?:models|prices)|` +
 	`notify/notify|prompts/prompts|providers/(?:antigravity/(?:antigravity|chat|commands|draft|earlier|form|models|modes|parity|rules|shell|terminal|usage)|claude/(?:ask|cards|chat|commands|controls|dictate|draft|earlier|elicit|extras|launch|limits|manage|models|modes|notices|rewind|said|settings|shell|spent|terminal)|codex/(?:ask|chat|codex|draft|earlier|gateway|models|modes|parity|protocol|said|shell|slash|spent|terminal|usage))|` +
-	`repo/repo|screen/(?:ansi|desk|read|screentest/program|spoken|term|vt)|session/(?:deliver|environment|launcher|tell|version)|storage/(?:autopilot|checkpoints|comparisons|goals|handoffs|incidents|menus|models|proposals|pulls|said|spent|store|tasks|usage|workspaces)|` +
+	`repo/repo|screen/(?:ansi|desk|read|screentest/program|spoken|term|vt)|session/(?:deliver|environment|launcher|tell|version)|storage/(?:autopilot|bulk|checkpoints|comparisons|goals|handoffs|incidents|menus|models|proposals|pulls|said|spent|store|tasks|usage|workspaces)|` +
 	`task/(?:copy|proposal|reconcile|task)|terminal/(?:client|core|events|types)|usage/(?:limits|return|usage)|wallpaper/(?:inspect_darwin|luminance|show_darwin|show_other|wallpaper)|workspace/workspace` +
 	`))\.go:[1-9][0-9]{0,5}`
 
