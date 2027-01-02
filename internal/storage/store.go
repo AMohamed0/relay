@@ -408,6 +408,12 @@ var migrations = []string{
 	`ALTER TABLE worktrees ADD COLUMN copied_from TEXT NOT NULL DEFAULT '';`,
 	// Whether the person chose to compare the two sides themselves.
 	`ALTER TABLE comparisons ADD COLUMN review_skipped INTEGER NOT NULL DEFAULT 0;`,
+	// Partial indexes for session listing, recaps, spending and worktree lookup.
+	`CREATE INDEX IF NOT EXISTS events_by_relay_result ON events (relay_session, id) WHERE result <> '';
+	CREATE INDEX IF NOT EXISTS events_spent_by_session ON events (relay_session, session, id) WHERE input_tokens > 0 OR output_tokens > 0 OR cost_usd > 0;
+	CREATE INDEX IF NOT EXISTS events_spent_by_time ON events (received_ms, relay_session) WHERE input_tokens > 0 OR output_tokens > 0 OR cost_usd > 0;
+	CREATE INDEX IF NOT EXISTS worktrees_by_made_for ON worktrees (made_for) WHERE made_for <> '';
+	CREATE INDEX IF NOT EXISTS tasks_by_worktree ON tasks (worktree) WHERE worktree <> '';`,
 }
 
 // Store is Relay's database. It is safe for use from several processes: the
@@ -444,10 +450,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, fmt.Errorf("storage: open: %w", err)
 	}
 	// Writers wait for each other for up to five seconds instead of failing.
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	// WAL with synchronous=NORMAL avoids an fsync on every commit while
+	// remaining safe against app crashes, and memory temp storage + cache
+	// avoid repeated page reloads during session and usage queries.
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)&_pragma=mmap_size(67108864)")
 	if err != nil {
 		return nil, fmt.Errorf("storage: open: %w", err)
 	}
+	db.SetMaxIdleConns(4)
 	store := &Store{db: db}
 	if err := store.migrate(ctx); err != nil {
 		db.Close()

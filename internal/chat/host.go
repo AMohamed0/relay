@@ -67,6 +67,7 @@ type Host struct {
 	setup     *setupState
 	termMu    sync.Mutex
 	items     []Item
+	builders  map[string]*strings.Builder
 	commands  []SlashCommand
 	modes     *Modes
 	around    *Around
@@ -120,6 +121,7 @@ func (h *Host) Put(item Item) {
 		if item.AtMs == 0 {
 			item.AtMs = h.items[at].AtMs
 		}
+		delete(h.builders, item.ID)
 		h.items[at] = item
 	} else {
 		if item.AtMs == 0 {
@@ -142,9 +144,23 @@ func (h *Host) Cut(id string) {
 	}
 	for _, gone := range h.items[at:] {
 		delete(h.index, gone.ID)
+		delete(h.builders, gone.ID)
 	}
 	h.items = h.items[:at]
 	h.tell(Update{Snapshot: h.snapshot()})
+}
+
+// flushText materializes any buffered streaming chunks into h.items[at].Text.
+// The lock is held.
+func (h *Host) flushText(id string) {
+	b, ok := h.builders[id]
+	if !ok {
+		return
+	}
+	if at, known := h.index[id]; known {
+		h.items[at].Text = b.String()
+	}
+	delete(h.builders, id)
 }
 
 // Append adds text to an item that is being written. Text for an item
@@ -156,7 +172,18 @@ func (h *Host) Append(id, text string) {
 	if !known || text == "" {
 		return
 	}
-	h.items[at].Text += text
+	if h.builders == nil {
+		h.builders = map[string]*strings.Builder{}
+	}
+	b := h.builders[id]
+	if b == nil {
+		b = &strings.Builder{}
+		if h.items[at].Text != "" {
+			b.WriteString(h.items[at].Text)
+		}
+		h.builders[id] = b
+	}
+	b.WriteString(text)
 	h.tell(Update{Append: &Append{ID: id, Text: text}})
 }
 
@@ -168,6 +195,7 @@ func (h *Host) Finish(id string) {
 	if !known || h.items[at].Done {
 		return
 	}
+	h.flushText(id)
 	h.items[at].Done = true
 	if h.items[at].Kind == KindThinking {
 		h.items[at].TookMs = max(h.now().UnixMilli()-h.items[at].AtMs, 1)
@@ -190,6 +218,7 @@ func (h *Host) Output(id, text string) {
 	h.items[at].Tool = &tool
 	if tool.Output != whole {
 		// The start was cut, so the listener's copy is replaced, not added to.
+		h.flushText(id)
 		item := h.items[at]
 		h.tell(Update{Item: &item})
 		return
@@ -365,7 +394,13 @@ func (h *Host) Commands(commands []SlashCommand) {
 
 // snapshot is the whole conversation as it is now. The lock is held.
 func (h *Host) snapshot() *Snapshot {
-	return &Snapshot{Commands: h.commands, Modes: h.modes, Around: h.around, Panel: h.panel, Items: append([]Item{}, h.items...), State: h.state}
+	items := append([]Item{}, h.items...)
+	for id, b := range h.builders {
+		if at, known := h.index[id]; known {
+			items[at].Text = b.String()
+		}
+	}
+	return &Snapshot{Commands: h.commands, Modes: h.modes, Around: h.around, Panel: h.panel, Items: items, State: h.state}
 }
 
 // Snapshot returns the whole conversation as it is now.

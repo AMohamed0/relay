@@ -17,6 +17,7 @@ import (
 	"github.com/AMohamed0/relay/internal/chat"
 	"github.com/AMohamed0/relay/internal/events"
 	"github.com/AMohamed0/relay/internal/storage"
+	"github.com/AMohamed0/relay/internal/terminal"
 )
 
 // ChatEvent carries the next changes to a conversation a view is following.
@@ -37,6 +38,7 @@ type Chats struct {
 	mu     sync.Mutex
 	closed bool
 	views  map[string]*conversation
+	bg     sync.WaitGroup
 }
 
 // conversation is one view's connection to a session's host.
@@ -54,9 +56,10 @@ type conversation struct {
 var ErrParked = errors.New("This session is parked: its work was handed to another session. Bring the work back before sending it a message.")
 
 // How often the window is told while a provider writes. A reply arrives a few
-// characters at a time, and one event for each would be more than a frame's worth.
+// characters at a time, so appends are coalesced at ~60Hz while discrete items
+// and state transitions flush immediately.
 const (
-	chatInterval = 30 * time.Millisecond
+	chatInterval = 16 * time.Millisecond
 	chatBatch    = 256
 	// hostWait is how long a session's host is given to start listening.
 	hostWait = 10 * time.Second
@@ -65,17 +68,26 @@ const (
 // Open starts a view of a session's conversation and returns the view's ID.
 // The first event for that ID carries the whole conversation as it is.
 func (c *Chats) Open(ctx context.Context, session string) (string, error) {
-	now, err := (&Sessions{Backend: c.Backend}).current(ctx, session)
-	if err != nil {
+	if _, err := c.Backend.Store.Session(ctx, session); err != nil {
 		return "", err
 	}
-	if !now.Live {
+	var live []terminal.Terminal
+	if err := c.Backend.withCore(ctx, func(client *terminal.Client) error {
+		var err error
+		live, err = client.List(ctx, map[string]string{terminal.LabelSession: session})
+		return err
+	}); err != nil {
+		return "", err
+	}
+	if len(live) == 0 {
 		return "", errors.New("this session's program is not running")
 	}
 	path := chat.Socket(c.Backend.Launcher.Chats(), session)
 	var conn net.Conn
 	// A session that has only just started may not be listening yet.
+	wait := 10 * time.Millisecond
 	for deadline := time.Now().Add(hostWait); ; {
+		var err error
 		conn, err = (&net.Dialer{}).DialContext(ctx, "unix", path)
 		if err == nil {
 			break
@@ -83,7 +95,14 @@ func (c *Chats) Open(ctx context.Context, session string) (string, error) {
 		if time.Now().After(deadline) || ctx.Err() != nil {
 			return "", errors.New("this session's conversation could not be reached")
 		}
-		time.Sleep(100 * time.Millisecond)
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", errors.New("this session's conversation could not be reached")
+		case <-timer.C:
+		}
+		wait = min(wait*2, 100*time.Millisecond)
 	}
 	// A successful dial alone does not mean this copy of Relay was
 	// accepted. Hosts close unauthorized connections before the snapshot.
@@ -145,9 +164,27 @@ func (c *Chats) follow(id string, one *conversation, in *bufio.Scanner) {
 		}
 	}()
 	var batch []chat.Update
+	var appendID string
+	var appendText, appendOutput strings.Builder
+	var appendCount int
 	var timer *time.Timer
 	var tick <-chan time.Time
+	sealAppend := func() {
+		if appendID == "" {
+			return
+		}
+		batch = append(batch, chat.Update{Append: &chat.Append{
+			ID:     appendID,
+			Text:   appendText.String(),
+			Output: appendOutput.String(),
+		}})
+		appendID = ""
+		appendText.Reset()
+		appendOutput.Reset()
+		appendCount = 0
+	}
 	flush := func() {
+		sealAppend()
 		if len(batch) > 0 {
 			c.Backend.Emit(ChatUpdated, ChatEvent{View: id, Updates: batch})
 			batch = nil
@@ -178,13 +215,26 @@ func (c *Chats) follow(id string, one *conversation, in *bufio.Scanner) {
 				}
 				continue
 			}
-			batch = append(batch, line.Update)
-			if len(batch) >= chatBatch {
-				flush()
-			} else if timer == nil {
-				timer = time.NewTimer(chatInterval)
-				tick = timer.C
+			if line.Update.Append != nil {
+				if appendID != "" && appendID != line.Update.Append.ID {
+					sealAppend()
+				}
+				appendID = line.Update.Append.ID
+				appendText.WriteString(line.Update.Append.Text)
+				appendOutput.WriteString(line.Update.Append.Output)
+				appendCount++
+				if len(batch)+appendCount >= chatBatch {
+					flush()
+				} else if timer == nil {
+					timer = time.NewTimer(chatInterval)
+					tick = timer.C
+				}
+				continue
 			}
+			// Discrete updates (new items, user echoes, state changes, asks) flush immediately.
+			sealAppend()
+			batch = append(batch, line.Update)
+			flush()
 		case <-tick:
 			flush()
 		}
@@ -271,14 +321,26 @@ func (c *Chats) remember(ctx context.Context, view, text string) {
 	}
 }
 
-// touch records recent interaction with a session and informs the window so
-// the sidebar moves it to the top immediately.
+// touch records recent interaction with a session and informs the window
+// asynchronously so message submission never waits on a session refresh.
 func (c *Chats) touch(ctx context.Context, session string) {
 	if session == "" {
 		return
 	}
 	_ = c.Backend.Store.TouchSession(ctx, session, time.Now())
-	_, _ = (&Sessions{Backend: c.Backend}).tell(ctx, session)
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	c.bg.Add(1)
+	c.mu.Unlock()
+	go func() {
+		defer c.bg.Done()
+		tctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_, _ = (&Sessions{Backend: c.Backend}).tell(tctx, session)
+	}()
 }
 
 func (c *Chats) touchView(ctx context.Context, view string) {
@@ -543,6 +605,7 @@ func (c *Chats) ServiceShutdown() error {
 		close(one.done)
 		one.conn.Close()
 	}
+	c.bg.Wait()
 	return nil
 }
 

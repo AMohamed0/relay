@@ -79,19 +79,21 @@ func (r *Repositories) reader() (repo.Reader, error) {
 
 // Status returns a workspace's branch and changed files.
 func (r *Repositories) Status(ctx context.Context, workspace string) (Repository, error) {
-	w, err := r.Backend.Store.Workspace(ctx, workspace)
-	if err != nil {
-		return Repository{}, err
-	}
-	reader, err := r.reader()
-	if err != nil {
-		return Repository{}, err
-	}
-	state, err := reader.Status(ctx, w.Path)
-	if err != nil {
-		return Repository{}, err
-	}
-	return repository(state), nil
+	return r.Backend.repoStatusFlight.Do(ctx, workspace, func(ctx context.Context) (Repository, error) {
+		w, err := r.Backend.Store.Workspace(ctx, workspace)
+		if err != nil {
+			return Repository{}, err
+		}
+		reader, err := r.reader()
+		if err != nil {
+			return Repository{}, err
+		}
+		state, err := reader.Status(ctx, w.Path)
+		if err != nil {
+			return Repository{}, err
+		}
+		return repository(state), nil
+	})
 }
 
 // Diff returns one changed file's lines against the last commit.
@@ -119,28 +121,36 @@ func (r *Repositories) Diff(ctx context.Context, workspace, path string) ([]Diff
 // own, and the commit that folder started from. A session without one
 // gets storage.ErrNotFound.
 func (r *Repositories) folder(ctx context.Context, reader repo.Reader, session string) (path, since string, err error) {
-	tree, err := r.Backend.Store.SessionWorktree(ctx, session)
+	tree, since, err := r.folderTree(ctx, reader, session)
 	if err != nil {
 		return "", "", err
 	}
+	return tree.Path, since, nil
+}
+
+func (r *Repositories) folderTree(ctx context.Context, reader repo.Reader, session string) (tree storage.Worktree, since string, err error) {
+	tree, err = r.Backend.Store.SessionWorktree(ctx, session)
+	if err != nil {
+		return storage.Worktree{}, "", err
+	}
 	if tree.Base != "" {
-		return tree.Path, tree.Base, nil
+		return tree, tree.Base, nil
 	}
 	// A folder made before Relay recorded starting points: the newest commit
 	// it shares with the workspace's checkout is the best stand-in.
 	w, err := r.Backend.Store.Workspace(ctx, tree.Workspace)
 	if err != nil {
-		return "", "", err
+		return storage.Worktree{}, "", err
 	}
 	head, err := reader.Head(ctx, w.Path)
 	if err != nil {
-		return tree.Path, "", nil //nolint:nilerr // no commit to compare with: the last commit is used
+		return tree, "", nil //nolint:nilerr // no commit to compare with: the last commit is used
 	}
 	since, err = reader.MergeBase(ctx, tree.Path, head)
 	if err != nil {
-		return tree.Path, "", nil //nolint:nilerr // unrelated histories: the last commit is used
+		return tree, "", nil //nolint:nilerr // unrelated histories: the last commit is used
 	}
-	return tree.Path, since, nil
+	return tree, since, nil
 }
 
 // SessionStatus returns the branch and changed files of a session that
@@ -148,32 +158,32 @@ func (r *Repositories) folder(ctx context.Context, reader repo.Reader, session s
 // started from. Its own commits are included, and nothing from the
 // workspace's checkout or any other session is.
 func (r *Repositories) SessionStatus(ctx context.Context, session string) (Repository, error) {
-	reader, err := r.reader()
-	if err != nil {
-		return Repository{}, err
-	}
-	path, since, err := r.folder(ctx, reader, session)
-	if errors.Is(err, storage.ErrNotFound) {
-		return Repository{}, errors.New("This session has no folder of its own.")
-	}
-	if err != nil {
-		return Repository{}, err
-	}
-	state, err := reader.StatusSince(ctx, path, since)
-	if err != nil {
-		return Repository{}, err
-	}
-	out := repository(state)
-	if pending, err := reader.Pending(ctx, path, since); err == nil {
-		out.Pending = append(out.Pending, pending...)
-	}
-	if behind, branch, ok := reader.Behind(ctx, path); ok {
-		out.Behind, out.Main = behind, branch
-	}
-	if at, err := reader.CommitTime(ctx, path, since); err == nil {
-		out.StartedMs = at.UnixMilli()
-	}
-	if tree, err := r.Backend.Store.SessionWorktree(ctx, session); err == nil {
+	return r.Backend.sessionStatusFlight.Do(ctx, session, func(ctx context.Context) (Repository, error) {
+		reader, err := r.reader()
+		if err != nil {
+			return Repository{}, err
+		}
+		tree, since, err := r.folderTree(ctx, reader, session)
+		if errors.Is(err, storage.ErrNotFound) {
+			return Repository{}, errors.New("This session has no folder of its own.")
+		}
+		if err != nil {
+			return Repository{}, err
+		}
+		inspected, err := reader.InspectSession(ctx, tree.Path, since)
+		if err != nil {
+			return Repository{}, err
+		}
+		out := repository(inspected.State)
+		if len(inspected.Pending) > 0 {
+			out.Pending = append(out.Pending, inspected.Pending...)
+		}
+		if inspected.BehindOK {
+			out.Behind, out.Main = inspected.Behind, inspected.Main
+		}
+		if inspected.StartedOK {
+			out.StartedMs = inspected.Started.UnixMilli()
+		}
 		if tree.Copy != "" && tree.Removed.IsZero() {
 			waiting, err := r.Backend.waiting(ctx, tree)
 			if err != nil {
@@ -182,15 +192,15 @@ func (r *Repositories) SessionStatus(ctx context.Context, session string) (Repos
 			out.Waiting = append(out.Waiting, waiting...)
 			return out, nil
 		}
-		if out.Behind > 0 && tree.Branch == state.Branch {
-			out.PullAhead = r.pullAhead(ctx, reader, tree, state.Revision, out.Main)
+		if out.Behind > 0 && tree.Branch == inspected.State.Branch {
+			out.PullAhead = r.pullAhead(ctx, reader, tree, inspected.State.Revision, out.Main)
 		}
 		if stale, err := r.Backend.Store.WorktreeStale(ctx, tree.Path); err == nil && stale {
 			fetched, ok := r.Backend.fetched.Load(tree.Workspace)
 			out.Stale = !ok || fetched.(time.Time).Before(tree.Reserved)
 		}
-	}
-	return out, nil
+		return out, nil
+	})
 }
 
 // GitHub's Update branch changes the PR head without changing the local

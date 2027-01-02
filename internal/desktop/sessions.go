@@ -163,17 +163,36 @@ type Sessions struct {
 // terminal is doing. The window asks once when it opens and follows
 // SessionChanged from then on.
 func (s *Sessions) List(ctx context.Context) ([]Session, error) {
-	client, err := terminal.Dial(ctx, s.Backend.Socket)
-	if err != nil {
-		return nil, err
-	}
-	defer client.Close()
-	terminals, err := client.ListAll(ctx, nil)
-	if err != nil {
+	var terminals []terminal.Terminal
+	if err := s.Backend.withCore(ctx, func(client *terminal.Client) error {
+		var err error
+		terminals, err = client.ListAll(ctx, nil)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	// Read after the core: see current.
 	stored, err := s.Backend.Store.Sessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	parked, err := s.Backend.Store.ParkedSessions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	allSpent, err := s.Backend.Store.AllSessionSpent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	latestEvents, err := s.Backend.Store.LatestEvents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	delegations, err := s.Backend.Store.AllSessionDelegations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	goals, err := s.Backend.Store.AllGoalChecks(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -187,8 +206,27 @@ func (s *Sessions) List(ctx context.Context) ([]Session, error) {
 	for _, n := range stored {
 		one := picture(n, newest(byLabel[n.ID]))
 		s.Backend.stampUpdate(&one)
-		if err := errors.Join(s.reported(ctx, &one), s.delegated(ctx, &one), s.goal(ctx, &one)); err != nil {
-			return nil, err
+		one.Parked = parked[one.ID]
+		spent := allSpent[one.ID]
+		spent.Session = one.ID
+		one.Spent = sessionSpending(spent, one.Provider, one.Model)
+		if latest, ok := latestEvents[one.ID]; ok {
+			one.ChangedMs = max(one.ChangedMs, latest.Received.UnixMilli())
+			one.Resumable = latest.Session != ""
+			if one.Status == "blocked" && latest.Kind == events.ApprovalRequested {
+				one.Asks = latest.Detail
+			}
+		}
+		if d, ok := delegations[one.ID]; ok {
+			one.Parent, one.Task, one.Worktree, one.Branch, one.Copied = d.Parent, d.Task, d.Worktree, d.Branch, d.Copied
+		}
+		if g, ok := goals[one.ID]; ok {
+			shown := GoalCheck{Goal: g.Goal, State: string(g.State), Checker: g.Checker, Model: g.Model, Report: g.Report, Told: g.Told}
+			if g.State.Due() {
+				shown.State = string(storage.GoalChecking)
+				one.Background = one.Background || (one.Live && atRest(one.Status))
+			}
+			one.Goal = &shown
 		}
 		sessions = append(sessions, one)
 	}
@@ -512,25 +550,25 @@ func (s *Sessions) Send(ctx context.Context, id, text string) error {
 	if strings.TrimSpace(text) == "" {
 		return errors.New("write a message first")
 	}
-	now, err := s.current(ctx, id)
-	if err != nil {
-		return err
-	}
-	if !now.Live {
-		return errors.New("this session's program is not running")
-	}
-	if now.Parked {
-		return ErrParked
-	}
-	client, err := terminal.Dial(ctx, s.Backend.Socket)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-	if err := client.Send(ctx, now.Terminal, text); err != nil {
-		if terminal.IsKind(err, terminal.KindBlocked) {
-			return errors.New("the provider is waiting for an answer of its own: answer it in the session first")
+	if err := s.Backend.withCore(ctx, func(client *terminal.Client) error {
+		now, err := s.currentWith(ctx, client, id)
+		if err != nil {
+			return err
 		}
+		if !now.Live {
+			return errors.New("this session's program is not running")
+		}
+		if now.Parked {
+			return ErrParked
+		}
+		if err := client.Send(ctx, now.Terminal, text); err != nil {
+			if terminal.IsKind(err, terminal.KindBlocked) {
+				return errors.New("the provider is waiting for an answer of its own: answer it in the session first")
+			}
+			return err
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	_ = s.Backend.Store.TouchSession(ctx, id, time.Now())
@@ -540,11 +578,16 @@ func (s *Sessions) Send(ctx context.Context, id, text string) error {
 
 // current returns one session's picture as it is now.
 func (s *Sessions) current(ctx context.Context, id string) (Session, error) {
-	client, err := terminal.Dial(ctx, s.Backend.Socket)
-	if err != nil {
-		return Session{}, err
-	}
-	defer client.Close()
+	var now Session
+	err := s.Backend.withCore(ctx, func(client *terminal.Client) error {
+		var err error
+		now, err = s.currentWith(ctx, client, id)
+		return err
+	})
+	return now, err
+}
+
+func (s *Sessions) currentWith(ctx context.Context, client *terminal.Client, id string) (Session, error) {
 	terminals, err := client.ListAll(ctx, map[string]string{terminal.LabelSession: id})
 	if err != nil {
 		return Session{}, err
@@ -631,19 +674,20 @@ func (s *Sessions) tell(ctx context.Context, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	s.Backend.Emit(SessionChanged, now)
+	s.Backend.emitSession(now)
 	return now, nil
 }
 
-// TellAll sends the window every session's picture as it is now, after
-// something Relay did itself that the core does not report, such as a handoff.
+// TellAll sends the window every session's picture that changed since it was
+// last told, after something Relay did itself that the core does not report,
+// such as a handoff or Autopilot settle.
 func TellAll(ctx context.Context, s *Sessions) error {
 	all, err := s.List(ctx)
 	if err != nil {
 		return err
 	}
 	for _, one := range all {
-		s.Backend.Emit(SessionChanged, one)
+		s.Backend.emitSessionIfChanged(one)
 	}
 	return nil
 }
@@ -695,7 +739,7 @@ func Watch(ctx context.Context, s *Sessions) error {
 				return fmt.Errorf("desktop: watch sessions: %w", err)
 			}
 			for _, session := range all {
-				s.Backend.Emit(SessionChanged, session)
+				s.Backend.emitSession(session)
 			}
 			if s.Backend.OnCoreExit != nil {
 				s.Backend.OnCoreExit()
@@ -719,28 +763,43 @@ func Watch(ctx context.Context, s *Sessions) error {
 // changed tells the window about the session a terminal belongs to, if it is
 // one of Relay's.
 func (s *Sessions) changed(ctx context.Context, address string) error {
-	client, err := terminal.Dial(ctx, s.Backend.Socket)
-	if err != nil {
-		return err
-	}
-	t, err := client.Get(ctx, address)
-	client.Close()
-	if terminal.IsKind(err, terminal.KindNotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	id := t.Labels[terminal.LabelSession]
-	if id == "" {
-		return nil
-	}
-	if _, err := s.tell(ctx, id); err != nil {
-		if errors.Is(err, storage.ErrNotFound) {
+	var (
+		t   terminal.Terminal
+		now Session
+		id  string
+		ok  bool
+	)
+	if err := s.Backend.withCore(ctx, func(client *terminal.Client) error {
+		got, err := client.Get(ctx, address)
+		if terminal.IsKind(err, terminal.KindNotFound) {
 			return nil
 		}
+		if err != nil {
+			return err
+		}
+		t = got
+		id = t.Labels[terminal.LabelSession]
+		if id == "" {
+			return nil
+		}
+		pic, err := s.currentWith(ctx, client, id)
+		if errors.Is(err, storage.ErrNotFound) {
+			id = ""
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		now = pic
+		ok = true
+		return nil
+	}); err != nil {
 		return err
 	}
+	if !ok || id == "" {
+		return nil
+	}
+	s.Backend.emitSession(now)
 	// A message that waits for the session is typed once its program is at
 	// rest: idle when it has just started, done when it has finished a turn.
 	// A comparison's review starts once both its sessions have finished.
