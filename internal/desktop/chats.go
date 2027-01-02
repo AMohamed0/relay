@@ -215,13 +215,13 @@ func (c *Chats) follow(id string, one *conversation, in *bufio.Scanner) {
 				}
 				continue
 			}
-			if line.Update.Append != nil {
-				if appendID != "" && appendID != line.Update.Append.ID {
+			if a := line.Append; a != nil {
+				if appendID != "" && appendID != a.ID {
 					sealAppend()
 				}
-				appendID = line.Update.Append.ID
-				appendText.WriteString(line.Update.Append.Text)
-				appendOutput.WriteString(line.Update.Append.Output)
+				appendID = a.ID
+				appendText.WriteString(a.Text)
+				appendOutput.WriteString(a.Output)
 				appendCount++
 				if len(batch)+appendCount >= chatBatch {
 					flush()
