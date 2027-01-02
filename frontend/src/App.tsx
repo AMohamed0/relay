@@ -1,6 +1,6 @@
 // The window: the sidebar of workspaces and sessions, the toolbar, and
 // whatever the selected workspace shows.
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Events } from "@wailsio/runtime";
 import { RelayFocusSession } from "../bindings/events";
@@ -14,7 +14,7 @@ import { ThemeMenu } from "./Appearance";
 import { colorsOf, dress } from "./look";
 import { Blank } from "./Blank";
 import { CrashBanner } from "./CrashBanner";
-import { Pane } from "./Pane";
+import { Pane, StartingPane } from "./Pane";
 import { Verdict, comparisonOf, partner } from "./Compare";
 import { Inspector } from "./Inspector";
 import { Facts, Strip } from "./Focus";
@@ -25,6 +25,8 @@ import type { Page } from "./pages";
 import { CheckpointDialog, HandoffDialog, HistoryDialog } from "./Checkpoint";
 import { DelegateDialog } from "./Delegate";
 import { delegatedBy, nested } from "./Delegations";
+import { ContextMenu, anchorFor } from "./SessionMenu";
+import type { ContextMenuTarget } from "./SessionMenu";
 
 // Which dialog is open, and for what.
 export type Dialog =
@@ -71,15 +73,56 @@ export function providerName(s: State, id: string): string {
   return s.providers.find((p) => p.id === id)?.name ?? id;
 }
 
-function SessionRow({ s, session, child, now }: { s: State; session: Session; child: boolean; now: number }) {
+// Isolates the 15s relative clock tick so Sidebar and SessionRow don't re-render on every tick.
+function RelativeTime({ ms }: { ms: number }) {
+  const now = useNow();
+  return <span>· {since(ms, now)}</span>;
+}
+
+const SessionRow = memo(function SessionRow({
+  session,
+  child,
+  on,
+  menuOpen,
+  branch,
+  providerLabel,
+  delegatedLabel,
+  onMenu,
+}: {
+  session: Session;
+  child: boolean;
+  on: boolean;
+  menuOpen: boolean;
+  branch: string;
+  providerLabel: string;
+  delegatedLabel: string;
+  onMenu: (target: ContextMenuTarget) => void;
+}) {
   const state = stateOf(session);
-  const on = s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id;
-  const branch = session.copied ? "Private copy" : session.branch || s.repos[session.workspace]?.branch || "No branch";
   const pinned = session.pinnedMs > 0;
   const update = session.update ? `Update to ${session.update} ready` : "";
-  const label = [session.title, providerName(s, session.provider), delegatedBy(s, session), states[state].name, pinned ? "Pinned" : "", update].filter(Boolean).join(" · ");
+  const label = [session.title, providerLabel, delegatedLabel, states[state].name, pinned ? "Pinned" : "", update].filter(Boolean).join(" · ");
   return (
-    <button type="button" className={"session" + (child ? " child" : "") + (pinned ? " pinned" : "") + (on ? " on" : "")} aria-label={label} title={label} aria-current={on || undefined} onClick={() => actions.pick(session)}>
+    <button
+      type="button"
+      className={"session" + (child ? " child" : "") + (pinned ? " pinned" : "") + (on ? " on" : "") + (menuOpen ? " menu-open" : "")}
+      aria-label={label}
+      title={label}
+      aria-current={on || undefined}
+      onClick={() => actions.pick(session)}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onMenu({ kind: "session", session, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+          event.preventDefault();
+          const at = anchorFor(event.currentTarget);
+          onMenu({ kind: "session", session, x: at.x, y: at.y, keyboard: true, trigger: event.currentTarget });
+        }
+      }}
+    >
       <Agent provider={session.provider} />
       <span className="st">
         <b>
@@ -87,17 +130,17 @@ function SessionRow({ s, session, child, now }: { s: State; session: Session; ch
           {session.title}
         </b>
         <small>
-          <span className="branch">{branch}</span> <span>· {since(session.changedMs, now)}</span>
+          <span className="branch">{branch}</span> <RelativeTime ms={session.changedMs} />
           {update && <span className="update">· update ready</span>}
         </small>
       </span>
       <StatusMark state={state} word />
     </button>
   );
-}
+});
 
 // Archived folds a workspace's archived sessions away at the end of its list.
-function Archived({ s, sessions, now }: { s: State; sessions: Session[]; now: number }) {
+function Archived({ s, sessions, menuSessionId, onMenu }: { s: State; sessions: Session[]; menuSessionId: string; onMenu: (target: ContextMenuTarget) => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -105,7 +148,20 @@ function Archived({ s, sessions, now }: { s: State; sessions: Session[]; now: nu
         <Icon name="right" />
         Archived · {sessions.length}
       </button>
-      {open && nested(sessions).map(({ session }) => <SessionRow key={session.id} s={s} session={session} child={false} now={now} />)}
+      {open &&
+        nested(sessions).map(({ session }) => (
+          <SessionRow
+            key={session.id}
+            session={session}
+            child={false}
+            on={s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id}
+            menuOpen={menuSessionId === session.id}
+            branch={session.copied ? "Private copy" : session.branch || s.repos[session.workspace]?.branch || "No branch"}
+            providerLabel={providerName(s, session.provider)}
+            delegatedLabel={delegatedBy(s, session)}
+            onMenu={onMenu}
+          />
+        ))}
     </>
   );
 }
@@ -123,8 +179,9 @@ function PageLink({ s, page }: { s: State; page: Page }) {
   );
 }
 
-function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
-  const now = useNow();
+function Sidebar({ s, open, menu, onMenu }: { s: State; open: (dialog: Dialog) => void; menu: ContextMenuTarget | null; onMenu: (target: ContextMenuTarget) => void }) {
+  const menuSessionId = menu?.kind === "session" ? menu.session.id : "";
+  const menuWorkspaceId = menu?.kind === "workspace" ? menu.workspace.id : "";
   return (
     <aside className="rail" aria-label="Sessions">
       <div className="wordmark">
@@ -156,7 +213,25 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
           return (
             <div className="group" key={workspace.id}>
               <div className="folderline">
-                <button type="button" className="folder" aria-expanded={expanded} title={workspace.path} onClick={() => actions.fold(workspace.id)}>
+                <button
+                  type="button"
+                  className={"folder" + (menuWorkspaceId === workspace.id ? " menu-open" : "")}
+                  aria-expanded={expanded}
+                  title={workspace.path}
+                  onClick={() => actions.fold(workspace.id)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    onMenu({ kind: "workspace", workspace, x: event.clientX, y: event.clientY, trigger: event.currentTarget });
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+                      event.preventDefault();
+                      const at = anchorFor(event.currentTarget);
+                      onMenu({ kind: "workspace", workspace, x: at.x, y: at.y, keyboard: true, trigger: event.currentTarget });
+                    }
+                  }}
+                >
                   <Icon name="right" />
                   <Icon name="folder" />
                   <span>{workspace.name}</span>
@@ -167,13 +242,25 @@ function Sidebar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
               </div>
               {expanded &&
                 (rows.length ? (
-                  nested(rows).map(({ session, child }) => <SessionRow key={session.id} s={s} session={session} child={child} now={now} />)
+                  nested(rows).map(({ session, child }) => (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      child={child}
+                      on={s.screen === "workspace" && s.workspace === session.workspace && placeOf(s, s.workspace).active === session.id}
+                      menuOpen={menuSessionId === session.id}
+                      branch={session.copied ? "Private copy" : session.branch || s.repos[session.workspace]?.branch || "No branch"}
+                      providerLabel={providerName(s, session.provider)}
+                      delegatedLabel={delegatedBy(s, session)}
+                      onMenu={onMenu}
+                    />
+                  ))
                 ) : (
                   <button type="button" className={"emptylink" + (s.screen === "workspace" && workspace.id === s.workspace ? " on" : "")} onClick={() => actions.openWorkspace(workspace.id)}>
                     Open workspace
                   </button>
                 ))}
-              {expanded && archived.length > 0 && <Archived s={s} sessions={archived} now={now} />}
+              {expanded && archived.length > 0 && <Archived s={s} sessions={archived} menuSessionId={menuSessionId} onMenu={onMenu} />}
             </div>
           );
         })}
@@ -212,7 +299,7 @@ function Toolbar({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
         <Icon name="folder" />
         <span title={page ? undefined : workspace?.path}>{page ? "Relay" : (workspace?.name ?? "Relay")}</span>
         <Icon name="right" />
-        <b>{page ? page.label : session ? session.title : workspace ? "New session" : "Welcome"}</b>
+        <b>{page ? page.label : session ? session.title : workspace && s.starting?.workspace === workspace.id ? s.starting.title : workspace ? "New session" : "Welcome"}</b>
       </div>
       {session && s.focus && !s.panel && !place.split && <Facts key={session.id} s={s} session={session} />}
       <span className="gap" />
@@ -318,12 +405,22 @@ function Workspace({ s, open }: { s: State; open: (dialog: Dialog) => void }) {
     );
   }
   const session = activeSession(s);
-  if (!session) return <Blank key={workspace.id} s={s} workspace={workspace} open={open} />;
+  if (!session) {
+    if (s.starting?.workspace === workspace.id) {
+      return (
+        <main className="panes">
+          <StartingPane s={s} starting={s.starting} />
+        </main>
+      );
+    }
+    return <Blank key={workspace.id} s={s} workspace={workspace} open={open} />;
+  }
   const place = placeOf(s, s.workspace);
   const others = sessionsIn(s, workspace.id).filter((one) => one.id !== session.id);
-  // A split pairs the two sides of a comparison, a worker with its parent, and a parent with its first delegation, when it has one.
+  // A split pairs an explicitly chosen peer, the two sides of a comparison, a worker with its parent, or a parent with its first delegation.
+  const pinnedPeer = place.peer ? others.find((one) => one.id === place.peer) : undefined;
   const compared = partner(s, session);
-  const peer = place.split ? (compared ?? others.find((one) => one.id === session.parent) ?? others.find((one) => one.parent === session.id) ?? others[0]) : undefined;
+  const peer = place.split ? (pinnedPeer ?? compared ?? others.find((one) => one.id === session.parent) ?? others.find((one) => one.parent === session.id) ?? others[0]) : undefined;
   const comparison = comparisonOf(s, session.id);
   const panes = (
     <main className="panes">
@@ -359,7 +456,16 @@ function sessionBeside(s: State, step: number): Session | undefined {
 export function App() {
   const s = useRelay();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [menu, setMenu] = useState<ContextMenuTarget | null>(null);
+  const menuRef = useRef<ContextMenuTarget | null>(null);
+  menuRef.current = menu;
   const close = () => setDialog(null);
+  const openMenu = useCallback((target: ContextMenuTarget) => setMenu(target), []);
+  const closeMenu = useCallback((restoreFocus = false) => {
+    const trigger = restoreFocus ? menuRef.current?.trigger : null;
+    setMenu(null);
+    if (trigger && trigger.isConnected) trigger.focus();
+  }, []);
   const latest = useRef(s);
   useEffect(() => {
     latest.current = s;
@@ -439,7 +545,7 @@ export function App() {
 
   return (
     <>
-      {s.focus ? <Strip s={s} open={setDialog} /> : s.rail && <Sidebar s={s} open={setDialog} />}
+      {s.focus ? <Strip s={s} open={setDialog} menu={menu} onMenu={openMenu} /> : s.rail && <Sidebar s={s} open={setDialog} menu={menu} onMenu={openMenu} />}
       <div className={s.focus ? "surface focused" : "surface"}>
         <Toolbar s={s} open={setDialog} />
         <CrashBanner />
@@ -448,6 +554,7 @@ export function App() {
           <Pages s={s} />
         </div>
       </div>
+      <ContextMenu menu={menu} s={s} open={setDialog} close={closeMenu} />
       {dialog?.kind === "workspace" && <WorkspaceDialog close={close} />}
       {dialog?.kind === "search" && <SearchDialog s={s} close={close} />}
       {dialog?.kind === "resume" && <ResumeDialog s={s} workspace={dialog.workspace} provider={dialog.provider} close={close} />}

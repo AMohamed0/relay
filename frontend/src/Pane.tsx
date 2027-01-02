@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Agent, Icon } from "./icons";
-import { actions, message, useOnScreen } from "./state";
-import type { Session, State } from "./state";
+import { actions, message, openingPrompts, useOnScreen } from "./state";
+import type { Session, StartingSession, State } from "./state";
 import { since, states, stateOf, useNow } from "./status";
 import { providerName } from "./App";
 import type { Dialog } from "./App";
@@ -192,11 +192,76 @@ function StaleNotice({ s, session }: { s: State; session: Session }) {
   );
 }
 
+// StartingPane renders the session shell and the person's first message on
+// frame 0 while Sessions.Start prepares the worktree and launches the host.
+export function StartingPane({ s, starting }: { s: State; starting: StartingSession }) {
+  const provider = providerName(s, starting.provider);
+  const workspace = s.workspaces.find((w) => w.id === starting.workspace);
+  const branch = s.repos[starting.workspace]?.branch;
+  return (
+    <section className="pane" aria-label={starting.title}>
+      <div className="panehead">
+        <Agent provider={starting.provider} />
+        <strong>{provider}</strong>
+        <span className="muted">Starting</span>
+        <span className="gap" />
+      </div>
+      <div className="chatbox">
+        <div className="chat" role="log" aria-live="off" aria-label={`Conversation with ${provider}`} tabIndex={0}>
+          <div className="col">
+            <article className="item user">
+              <div className="bubble">{starting.prompt}</div>
+            </article>
+            <div className="status" role="status">
+              <span className="mark running">
+                <i className="state running" aria-hidden="true" />
+              </span>
+              <span>Starting {provider}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="composer">
+        <div className="typed">
+          <textarea className="field" rows={1} disabled placeholder={`Message ${provider}`} aria-label={`Message ${provider} in ${starting.title}`} value="" readOnly />
+        </div>
+        <div className="between">
+          <span title={workspace?.path}>
+            <Icon name={branch ? "branch" : "folder"} />
+            {branch || workspace?.path}
+          </span>
+          <span>
+            <Agent provider={starting.provider} />
+            {provider}
+          </span>
+          <div className="right">
+            <button type="button" className="solid send" aria-label="Send" disabled>
+              <Icon name="up" width={2.2} />
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export function Pane({ s, session, split, focused, open }: { s: State; session: Session; split: boolean; focused: boolean; open: (dialog: Dialog) => void }) {
   useOnScreen(session.id);
   const state = stateOf(session);
   // view is the open conversation, which the message box sends through. sent counts the messages sent from here.
-  const [conversation] = useState(() => new Conversation());
+  const [conversation] = useState(() => {
+    const conv = new Conversation();
+    const opening = openingPrompts.get(session.id);
+    if (opening) {
+      openingPrompts.delete(session.id);
+      conv.addPending(opening.text, opening.hasAttachments);
+    }
+    return conv;
+  });
+  const unsent = s.unsent[session.id];
+  useEffect(() => {
+    if (unsent) conversation.clearPending();
+  }, [conversation, unsent]);
   // The side panel reads the same conversation.
   const [view, setView] = useState("");
   const [sent, setSent] = useState(0);

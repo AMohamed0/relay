@@ -6,7 +6,7 @@ import { Chats } from "../bindings/github.com/AMohamed0/relay/internal/desktop";
 import { Icon } from "./icons";
 import { message } from "./state";
 import type { Session } from "./state";
-import { Conversation, Finding, Viewing, useAround, useDoing, useKnown, useList, useNews } from "./conversation";
+import { Conversation, Finding, Viewing, useAround, useDoing, useKnown, useList, useNews, usePending } from "./conversation";
 import { Entry, span } from "./ChatItems";
 import { useFind } from "./ChatFind";
 import { useStick } from "./ChatScroll";
@@ -34,11 +34,11 @@ function Items({ conversation }: { conversation: Conversation }) {
   useEffect(() => {
     if (!known || skip === 0) return;
     if (skip < 0) return setSkip(Math.max(0, ids.length - FIRST));
-    const timer = window.setTimeout(() => {
+    const frame = requestAnimationFrame(() => {
       pace.current.asked = performance.now();
       setSkip((now) => Math.max(0, now - pace.current.step));
-    }, 0);
-    return () => clearTimeout(timer);
+    });
+    return () => cancelAnimationFrame(frame);
     // The count is read once, when the conversation arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [known, skip]);
@@ -60,6 +60,7 @@ function Status({ conversation, name, view }: { conversation: Conversation; name
   const around = useAround(conversation);
   const doing = useDoing(conversation);
   const known = useKnown(conversation);
+  const pending = usePending(conversation);
   const { refusals } = useContext(Viewing);
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState("");
@@ -122,10 +123,20 @@ function Status({ conversation, name, view }: { conversation: Conversation; name
   if (doing.status === "") {
     return (
       <div className="status">
-        <span className="mark">
-          <i className="state idle" aria-hidden="true" />
+        <span className={pending ? "mark running" : "mark"}>
+          <i className={pending ? "state running" : "state idle"} aria-hidden="true" />
         </span>
         <span>Starting {name}</span>
+      </div>
+    );
+  }
+  if (pending && (doing.status === "idle" || doing.status === "done")) {
+    return (
+      <div className="status" role="status">
+        <span className="mark running">
+          <i className="state running" aria-hidden="true" />
+        </span>
+        <span>Sending</span>
       </div>
     );
   }
@@ -137,7 +148,8 @@ function Empty({ conversation, name }: { conversation: Conversation; name: strin
   const none = useList(conversation).length === 0;
   const known = useKnown(conversation);
   const doing = useDoing(conversation);
-  if (!known || !none || doing.status === "working" || doing.status === "") return null;
+  const pending = usePending(conversation);
+  if (!known || !none || pending || doing.status === "working" || doing.status === "") return null;
   return (
     <div className="empty">
       <h3>No messages yet</h3>
@@ -197,7 +209,7 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
             <div className="col" ref={column}>
               <Items conversation={conversation} />
               {session.live && !session.legacy && <Empty conversation={conversation} name={name} />}
-              {session.live && !session.legacy && <Opening conversation={conversation} trouble={trouble} />}
+              {session.live && !session.legacy && <Opening conversation={conversation} name={name} trouble={trouble} />}
               {session.live && !session.legacy && <Status conversation={conversation} name={name} view={view} />}
               {session.live && refusal.text && (
                 <p className="problem" role="alert">
@@ -224,14 +236,25 @@ export function Chat({ conversation, session, name, focused, view, sent, onView,
 }
 
 // Opening is what shows until the conversation arrives, and why when it cannot.
-function Opening({ conversation, trouble }: { conversation: Conversation; trouble: string }) {
+function Opening({ conversation, name, trouble }: { conversation: Conversation; name: string; trouble: string }) {
   const known = useKnown(conversation);
+  const pending = usePending(conversation);
   if (known && !trouble) return null;
   if (trouble) {
     return (
       <p className="opening problem" role="alert">
         {trouble[0].toUpperCase() + trouble.slice(1)}. Relay is trying again.
       </p>
+    );
+  }
+  if (pending) {
+    return (
+      <div className="status" role="status">
+        <span className="mark running">
+          <i className="state running" aria-hidden="true" />
+        </span>
+        <span>Starting {name}</span>
+      </div>
     );
   }
   return (

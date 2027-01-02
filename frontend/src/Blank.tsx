@@ -8,7 +8,7 @@ import { combined, generalCommands, useSlash } from "./Slash";
 import { accept, accepted, Warning } from "./Modes";
 import type { Mode } from "./Modes";
 import type { Action } from "./Slash";
-import { useDraft } from "./Draft";
+import { recordSentDraft, useDraft } from "./Draft";
 import { Hearing, Spoken, useVoice } from "./Voice";
 import { useGoalTick } from "./Goal";
 import type { FirstCommand } from "./state";
@@ -25,6 +25,11 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
   const [skills, setSkills] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState("");
+  useEffect(() => {
+    if (s.startProblem?.workspace !== workspace.id) return;
+    const text = actions.takeStartProblem(workspace.id);
+    if (text) setProblem(text);
+  }, [s.startProblem, workspace.id]);
   const [disconnecting, setDisconnecting] = useState(false);
   const [trusting, setTrusting] = useState(false);
   // An empty model or effort means the provider's default, so it is the first choice.
@@ -149,6 +154,7 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
       const rich = !command && (sent.attachments.length > 0 || new TextEncoder().encode(full).length > 4000);
       await actions.start({ workspace: workspace.id, provider: provider.id, mode: mode.id, model, effort, prompt: full.trim() || sent.attachments[0].name, ownFolder: own },
         command, rich ? { ...sent, steer: false } : undefined);
+      recordSentDraft("workspace:" + workspace.id, sent, typed);
       draft.sent(sent, true, typed);
       setOnce(undefined);
     } catch (error) {
@@ -189,17 +195,37 @@ export function Blank({ s, workspace, open }: { s: State; workspace: Workspace; 
     commands: combined(commands, initialCommands(tool, skills), first),
   });
 
+  const heightState = useRef({ height: 0, base: 0, len: 0 });
   useLayoutEffect(() => {
     const input = field.current;
     if (!input) return;
+    const value = input.value;
+    const st = heightState.current;
+    if (!value) {
+      if (input.style.height) {
+        input.style.height = "";
+        st.height = input.scrollHeight;
+        st.base = st.height;
+      }
+      st.len = 0;
+      return;
+    }
+    if (value.length >= st.len && !value.includes("\n") && st.height > 0 && st.height <= st.base && input.scrollHeight <= st.height) {
+      st.len = value.length;
+      return;
+    }
     const box = composerRef.current;
     const keep = box ? box.offsetHeight : 0;
     const scroll = input.scrollTop;
     if (box && keep > 0) box.style.minHeight = `${keep}px`;
     input.style.height = "auto";
-    input.style.height = input.scrollHeight + "px";
+    const next = input.scrollHeight;
+    input.style.height = next + "px";
     if (scroll > 0) input.scrollTop = scroll;
     if (box) box.style.minHeight = "";
+    st.height = next;
+    if (!st.base || (!value.includes("\n") && next < st.base)) st.base = next;
+    st.len = value.length;
   }, [prompt]);
 
   const ask = provider ? `What should ${provider.name} work on?` : "Install a provider to start a session";

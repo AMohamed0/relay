@@ -189,10 +189,28 @@ export function themeName(look: Look): string {
   return relayThemes.find((one) => one.id === id)?.name ?? look.themes.find((one) => one.id === id)?.name ?? "";
 }
 
+const colorsCache = new Map<string, Colors>();
+const veilCache = new Map<string, Veil | null>();
+const cacheLimit = 32;
+
+function rememberCache<V>(cache: Map<string, V>, k: string, value: V): V {
+  if (cache.size >= cacheLimit) cache.delete(cache.keys().next().value!);
+  cache.set(k, value);
+  return value;
+}
+
 export function colorsOf(look: Look, id = themeOf(look)): Colors {
-  if (id === "match") return derive(matched(look));
+  if (id === "match") {
+    const tone = toneOf(look, false) ?? ridges.night;
+    const k = "match:" + tone.average.join(",");
+    return colorsCache.get(k) ?? rememberCache(colorsCache, k, derive(matched(look)));
+  }
   const own = look.themes.find((one) => one.id === id);
-  return own ? derive(own) : relayColors(id);
+  if (own) {
+    const k = `own:${own.base}|${own.side}|${own.text}|${own.accent}|${own.solid}`;
+    return colorsCache.get(k) ?? rememberCache(colorsCache, k, derive(own));
+  }
+  return relayColors(id);
 }
 
 // fiveOf is the five colours to start from when the person changes the theme shown.
@@ -222,6 +240,8 @@ export function veilOf(look: Look, colors: Colors): Veil | null {
   const tone = toneOf(look, colors.light);
   if (!tone) return null;
   const spot = colors.light ? tone.dark : tone.light;
+  const k = `${spot.join(",")}|${look.show}|${look.cards}|${colors.light ? 1 : 0}|${colors.side}|${colors.base}|${colors.tab}|${colors.soft}|${colors.text}|${colors.fg}|${colors.muted}|${colors.dim}|${colors.accent}|${colors.orange}|${colors.blue}|${colors.purple}|${colors.red}|${colors.green}|${colors.claude}`;
+  if (veilCache.has(k)) return veilCache.get(k)!;
   const card = 1 - look.cards / 100;
   // Every ground words can lie on: the sidebar, the page, a card, and a code block or a message.
   const grounds = (page: number) => {
@@ -239,7 +259,7 @@ export function veilOf(look: Look, colors: Colors): Veil | null {
   const under = grounds(page).map(hex);
   for (const token of quiet) moved[token] = under.reduce((color, ground) => fit(color, ground, leastQuiet), colors[token]);
   for (const token of meaningful) moved[token] = under.reduce((color, ground) => lift(color, ground, leastQuiet, leans[token]), colors[token]);
-  return { page, card, moved };
+  return rememberCache(veilCache, k, { page, card, moved });
 }
 
 // readable says whether the theme's own text stands out from its background.

@@ -23,6 +23,15 @@ export type Update = Awaited<ReturnType<typeof Settings.CheckUpdate>>;
 
 export type Unsent = { draft: Pick<Draft, "text" | "attachments">; problem: string };
 
+// StartingSession holds the optimistic session header and opening prompt shown
+// immediately while Sessions.Start creates the worktree and launches the host.
+export type StartingSession = {
+  workspace: string;
+  provider: string;
+  title: string;
+  prompt: string;
+};
+
 // Away is a break the person came back from.
 export type Away = {
   // sinceMs is when they left.
@@ -36,7 +45,7 @@ export type Away = {
 // Review is a page a session made for the person. made counts the versions of it that were opened.
 export type Review = { address: string; title: string; html: string; shown: boolean; made: number };
 
-type Place = { active: string | null; split: boolean };
+type Place = { active: string | null; split: boolean; peer?: string | null };
 
 type Layout = Look & {
   rail: boolean;
@@ -103,6 +112,10 @@ export type State = Layout & {
   reviews: Record<string, Review>;
   // update is the last check for a newer Relay, or why it could not be made.
   update: { checking: boolean; result: Update | null; problem: string };
+  // starting is an in-flight single session launch so the UI transitions on frame 0.
+  starting: StartingSession | null;
+  // startProblem carries an error from a failed optimistic start back to Blank.
+  startProblem: { workspace: string; text: string } | null;
 };
 
 const key = "relay.layout.v1";
@@ -144,17 +157,82 @@ function remembered(): Layout {
   }
 }
 
-let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, settled: [], vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], comparing: "", recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" } };
+let state: State = { ...remembered(), screen: "workspace", panel: false, loaded: false, problem: "", workspaces: [], sessions: [], providers: [], repos: {}, folders: {}, settled: [], vscode: false, inbox: [], incidents: [], proposals: [], reports: 0, usage: [], comparisons: [], comparing: "", recaps: {}, away: null, unsent: {}, reviews: {}, update: { checking: false, result: null, problem: "" }, starting: null, startProblem: null };
 let reportedActive = "";
 const listeners = new Set<() => void>();
 
+const layoutKeys: (keyof Layout)[] = ["theme", "themes", "wallpaper", "own", "show", "cards", "rail", "inspector", "focus", "changes", "still", "workspace", "closed", "places", "provider", "modes"];
+
+function equalGoal(a: Session["goal"], b: Session["goal"]): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.goal === b.goal && a.state === b.state && a.checker === b.checker && a.model === b.model && a.report === b.report && a.told === b.told;
+}
+
+function sameSession(a: Session, b: Session): boolean {
+  return (
+    a.id === b.id &&
+    a.workspace === b.workspace &&
+    a.provider === b.provider &&
+    a.title === b.title &&
+    a.model === b.model &&
+    a.group === b.group &&
+    a.effort === b.effort &&
+    a.mode === b.mode &&
+    a.createdMs === b.createdMs &&
+    a.ended === b.ended &&
+    a.terminal === b.terminal &&
+    a.live === b.live &&
+    a.legacy === b.legacy &&
+    a.status === b.status &&
+    a.kind === b.kind &&
+    a.message === b.message &&
+    a.background === b.background &&
+    a.asks === b.asks &&
+    a.reason === b.reason &&
+    a.exitCode === b.exitCode &&
+    a.signal === b.signal &&
+    a.changedMs === b.changedMs &&
+    a.usedMs === b.usedMs &&
+    a.resumable === b.resumable &&
+    a.parked === b.parked &&
+    a.parent === b.parent &&
+    a.task === b.task &&
+    a.worktree === b.worktree &&
+    a.branch === b.branch &&
+    a.copied === b.copied &&
+    a.version === b.version &&
+    a.update === b.update &&
+    a.pinnedMs === b.pinnedMs &&
+    a.archived === b.archived &&
+    a.spent.inputTokens === b.spent.inputTokens &&
+    a.spent.outputTokens === b.spent.outputTokens &&
+    a.spent.costUsd === b.spent.costUsd &&
+    a.spent.turns === b.spent.turns &&
+    a.spent.tokens === b.spent.tokens &&
+    a.spent.cost === b.spent.cost &&
+    equalGoal(a.goal, b.goal)
+  );
+}
+
 function set(change: Partial<State>) {
+  const prev = state;
   state = { ...state, ...change };
-  const { theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes } = state;
-  try {
-    localStorage.setItem(key, JSON.stringify({ theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes }));
-  } catch {
-    // Storage failures must never stop the window from updating.
+  // Only serialize and write layout preferences when a Layout key actually changed.
+  let layoutChanged = false;
+  for (const k of layoutKeys) {
+    if (k in change && prev[k] !== state[k]) {
+      layoutChanged = true;
+      break;
+    }
+  }
+  if (layoutChanged) {
+    const { theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes } = state;
+    try {
+      localStorage.setItem(key, JSON.stringify({ theme, themes, wallpaper, own, show, cards, rail, inspector, focus, changes, still, workspace, closed, places, provider, modes }));
+    } catch {
+      // Storage failures must never stop the window from updating.
+    }
   }
   const active = state.screen === "workspace" ? (activeSession(state)?.id ?? "") : "";
   if (active !== reportedActive) {
@@ -215,9 +293,25 @@ export function byRecent(a: Session, b: Session): number {
   return b.usedMs - a.usedMs || b.createdMs - a.createdMs || a.id.localeCompare(b.id);
 }
 
+const workspaceSessionsCache = new WeakMap<Session[], Map<string, Session[]>>();
+const emptySessions: Session[] = [];
+
 // Open sessions are the ones the person has not ended, most recently used first.
+// Cached per sessions array snapshot so repeated Sidebar/Toolbar/Workspace lookups are O(1).
 export function sessionsIn(s: State, workspace: string): Session[] {
-  return s.sessions.filter((one) => one.workspace === workspace && !one.ended).sort(byRecent);
+  let byWorkspace = workspaceSessionsCache.get(s.sessions);
+  if (!byWorkspace) {
+    byWorkspace = new Map();
+    for (const one of s.sessions) {
+      if (one.ended) continue;
+      let list = byWorkspace.get(one.workspace);
+      if (!list) byWorkspace.set(one.workspace, (list = []));
+      list.push(one);
+    }
+    for (const list of byWorkspace.values()) list.sort(byRecent);
+    workspaceSessionsCache.set(s.sessions, byWorkspace);
+  }
+  return byWorkspace.get(workspace) ?? emptySessions;
 }
 
 export function placeOf(s: State, workspace: string | null): Place {
@@ -250,6 +344,7 @@ function arrival(): (session: Session) => boolean {
 
 function merge(changed: Session) {
   const before = state.sessions.find((one) => one.id === changed.id);
+  if (before && sameSession(before, changed)) return;
   set({ sessions: before ? state.sessions.map((one) => (one.id === changed.id ? changed : one)) : [...state.sessions, changed] });
   // A turn that ends, or a program that stops, may have changed files.
   const wasBusy = !before || before.status === "working" || before.live !== changed.live;
@@ -361,8 +456,12 @@ export async function load() {
     // Files may have changed while the person was in another app.
     // Main may also have moved on, so each session's folder says again how far behind it is.
     document.addEventListener("visibilitychange", tellShowing);
+    let lastFocusRefresh = 0;
     window.addEventListener("focus", () => {
       if (!state.workspace) return;
+      const now = Date.now();
+      if (now - lastFocusRefresh < 5000) return;
+      lastFocusRefresh = now;
       void refreshRepo(state.workspace);
       void freshen(state.workspace);
       void lookForVSCode();
@@ -417,6 +516,9 @@ export async function load() {
 // the host advertises it. check means another model checks the goal it sets.
 export type FirstCommand = { name: string; args: string; check?: boolean };
 export const firstCommands = new Map<string, FirstCommand>();
+// openingPrompts hands a newly started session's opening message directly to
+// its Pane's Conversation so the user bubble stays visible without a blank gap.
+export const openingPrompts = new Map<string, { text: string; hasAttachments: boolean }>();
 
 // begin sends a new session's first message, one with attachments or a long text, as soon as its
 // provider is at rest, whatever is on screen by then. A message that could not be sent goes to the
@@ -588,11 +690,20 @@ export const actions = {
   pick(session: Session) {
     const moved = session.workspace !== state.workspace;
     set({ screen: "workspace", workspace: session.workspace, closed: state.closed.filter((id) => id !== session.workspace) });
-    place(session.workspace, { active: session.id });
+    place(session.workspace, { active: session.id, peer: null });
     if (moved) void freshen(session.workspace);
   },
+  openSplit(session: Session) {
+    const current = activeSession(state);
+    const other = current && current.workspace === session.workspace && current.id !== session.id ? current.id : null;
+    set({ screen: "workspace", workspace: session.workspace, closed: state.closed.filter((id) => id !== session.workspace) });
+    place(session.workspace, { active: session.id, split: true, peer: other });
+  },
   split() {
-    if (state.workspace) place(state.workspace, { split: !placeOf(state, state.workspace).split });
+    if (state.workspace) {
+      const next = !placeOf(state, state.workspace).split;
+      place(state.workspace, { split: next, peer: next ? placeOf(state, state.workspace).peer : null });
+    }
   },
   provider(id: string) {
     set({ provider: id });
@@ -649,11 +760,28 @@ export const actions = {
     const named = (request.title ?? prompt).trim();
     const title = named.length > 48 ? named.slice(0, 47).trimEnd() + "…" : named;
     const arrive = arrival();
-    const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", ownFolder: request.ownFolder ?? false, prompt: command || draft ? "" : prompt, title });
-    if (command) firstCommands.set(started.id, command);
-    merge(started);
-    if (draft) void begin(started.id, draft);
-    arrive(started);
+    const optimistic = !command && !request.conversation && prompt !== "";
+    const pendingStart: StartingSession | null = optimistic ? { workspace: request.workspace, provider: request.provider, title, prompt: draft?.text?.trim() || prompt } : null;
+    if (pendingStart) set({ starting: pendingStart, startProblem: null });
+    else if (state.startProblem?.workspace === request.workspace) set({ startProblem: null });
+    try {
+      const started = await Sessions.Start({ ...request, conversation: request.conversation ?? "", ownFolder: request.ownFolder ?? false, prompt: command || draft ? "" : prompt, title });
+      if (command) firstCommands.set(started.id, command);
+      if (pendingStart) openingPrompts.set(started.id, { text: pendingStart.prompt, hasAttachments: !!draft?.attachments?.length });
+      if (state.starting === pendingStart) set({ starting: null });
+      merge(started);
+      if (draft) void begin(started.id, draft);
+      arrive(started);
+    } catch (error) {
+      if (state.starting === pendingStart) set({ starting: null, startProblem: { workspace: request.workspace, text: message(error) } });
+      throw error;
+    }
+  },
+  takeStartProblem(workspace: string): string {
+    if (state.startProblem?.workspace !== workspace) return "";
+    const text = state.startProblem.text;
+    set({ startProblem: null });
+    return text;
   },
   // dropGoalCheck asks for no check of a session's goal after all, or takes its outcome off the screen.
   async dropGoalCheck(session: string) {
@@ -722,10 +850,13 @@ export const actions = {
     merge(ended);
     const remaining = sessionsIn(state, ended.workspace);
     // The window moves on to the most recently used open session, if the workspace has one.
-    if (placeOf(state, ended.workspace).active === id) {
-      place(ended.workspace, { active: remaining[0]?.id ?? null, split: false });
-    } else if (remaining.length < 2 && placeOf(state, ended.workspace).split) {
-      place(ended.workspace, { split: false });
+    const cur = placeOf(state, ended.workspace);
+    if (cur.active === id) {
+      place(ended.workspace, { active: remaining[0]?.id ?? null, split: false, peer: null });
+    } else if (remaining.length < 2 && cur.split) {
+      place(ended.workspace, { split: false, peer: null });
+    } else if (cur.peer === id) {
+      place(ended.workspace, { peer: null });
     }
   },
   async rename(id: string, title: string) {

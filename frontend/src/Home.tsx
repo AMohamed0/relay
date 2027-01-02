@@ -80,7 +80,7 @@ function useChanged(session: Session, sinceMs: number): Changed | null {
 
 // openAsk is the first thing a provider asked that has no answer yet.
 function openAsk(conversation: Conversation): Item | undefined {
-  return conversation.all().find((item) => item.kind === "ask" && item.ask && !item.ask.answer);
+  return conversation.openAsk();
 }
 
 // useRun does what a row's button asks for, and keeps what went wrong.
@@ -108,8 +108,9 @@ function once(act: () => void) {
 }
 
 // sentence is the first sentence of what a session said.
+const sentenceSegmenter = new Intl.Segmenter("en", { granularity: "sentence" });
 function sentence(text: string): string {
-  for (const { segment } of new Intl.Segmenter("en", { granularity: "sentence" }).segment(text)) return segment.trim();
+  for (const { segment } of sentenceSegmenter.segment(text)) return segment.trim();
   return "";
 }
 
@@ -374,10 +375,13 @@ export function Home({ s, open }: { s: State; open: (dialog: Dialog) => void }) 
   const sessions = listed(s);
   // Whoever has waited longest comes first.
   const waiting = sessions.filter(needsYou).sort((a, b) => a.changedMs - b.changedMs);
-  const busy = sessions.filter((one) => working.includes(stateOf(one))).sort((a, b) => b.usedMs - a.usedMs);
+  const waitingIds = new Set(waiting.map((one) => one.id));
+  const busy = sessions.filter((one) => !waitingIds.has(one.id) && working.includes(stateOf(one))).sort((a, b) => b.usedMs - a.usedMs);
+  const busyIds = new Set(busy.map((one) => one.id));
   const order = (a: Session, b: Session) => Number(ended(b)) - Number(ended(a)) || b.changedMs - a.changedMs;
-  const atRest = sessions.filter((one) => !waiting.includes(one) && !busy.includes(one)).sort(order);
-  const helpers = foldHelpers(sessions, (one) => atRest.includes(one));
+  const atRest = sessions.filter((one) => !waitingIds.has(one.id) && !busyIds.has(one.id)).sort(order);
+  const atRestIds = new Set(atRest.map((one) => one.id));
+  const helpers = foldHelpers(sessions, (one) => atRestIds.has(one.id));
   for (const list of helpers.values()) list.sort(order);
   const folded = new Set([...helpers.values()].flat());
   const resting = atRest.filter((one) => !folded.has(one));

@@ -109,45 +109,59 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
   const voice = useVoice({ disabled: !!held || busy || !view, session: session.id, field, read: draft.read, write: draft.write, problem: setProblem });
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
   const provider = s.providers.find((p) => p.id === session.provider);
-  const controls = remote.map((cmd) => {
-    if (cmd.choices?.length || cmd.name !== "model") return cmd;
-    return { ...cmd, choices: provider ? modelChoices(provider, false) : undefined };
-  });
-  const local: Action[] = [
-    { name: "new", description: "Start a session in this workspace", run: actions.newSession },
-    { name: "clear", description: "Start fresh and keep this session", run: actions.newSession },
-    { name: "find", description: "Find text in this session", run: () => { window.dispatchEvent(new Event("relay:find")); } },
-    { name: "inspector", description: "Show or hide the inspector", run: () => actions.inspector() },
-    { name: "diff", description: "Show changed files in the inspector", run: () => actions.inspector(true) },
-    { name: "rename", description: "Rename this session", argument: "[title]", run: (title) => title ? actions.rename(session.id, title) : open({ kind: "rename", session }) },
-    { name: "handoff", description: "Hand this work to another session", run: () => open({ kind: "handoff", session }) },
-    { name: "checkpoint", description: "Save a checkpoint of this session", run: () => open({ kind: "checkpoint", session }) },
-    { name: "delegate", description: "Delegate a task", run: () => open({ kind: "delegate", session }) },
-    { name: "history", description: "Show session checkpoints", run: () => open({ kind: "history", session }) },
-    { name: "copy", description: "Copy the last reply", run: async () => {
-      const last = conversation.all().reverse().find((item) => item.kind === "text" && !item.parent);
-      if (!last) throw new Error("There is no reply to copy yet.");
-      await navigator.clipboard.writeText(last.text);
-    } },
-    { name: "end", description: "End this session", run: () => open({ kind: "end", session }) },
-    ...(around?.rewind?.length ? [{ name: "rewind", description: "Go back to before one of your messages", run: () => { rewind.open(); } }, { name: "undo", description: "Go back to before one of your messages", run: () => { rewind.open(); } }] : []),
-    { name: "fork", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) },
-    ...(session.provider === "codex" ? [] : [{ name: "branch", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) }]),
-    { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
-    { name: "voice", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } },
-    ...(session.provider === "antigravity" ? [{ name: "record", description: "Start or stop voice dictation into the message box", run: () => { voice.toggle(); } }] : []),
-    ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !remote.some((c) => c.name === "usage"))),
-  ];
-  if (session.provider === "claude") local.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
-  if (session.status === "working") local.push({ name: session.provider === "codex" ? "interrupt" : "stop", description: "Stop the current turn", run: () => Chats.Stop(view) });
-  if (session.provider === "codex") {
-    for (const alias of ["quit", "exit"]) local.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
-  }
+  const controls = useMemo(
+    () =>
+      remote.map((cmd) => {
+        if (cmd.choices?.length || cmd.name !== "model") return cmd;
+        return { ...cmd, choices: provider ? modelChoices(provider, false) : undefined };
+      }),
+    [remote, provider],
+  );
 
   const mode = useModes({ conversation, view, provider: session.provider, providerName: name, field, disabled: !!held || busy || !view, problem: setProblem, placed: around?.placeholder });
 
   const rewind = useRewind({ conversation, view, field, offered: around?.rewind ?? [], setText, problem: setProblem, disabled: !!held || busy || !view });
+  const rewindRef = useRef(rewind);
+  rewindRef.current = rewind;
+
+  const hasRewind = !!around?.rewind?.length;
+  const hasRemoteUsage = useMemo(() => remote.some((c) => c.name === "usage"), [remote]);
+  const local = useMemo<Action[]>(() => {
+    const list: Action[] = [
+      { name: "new", description: "Start a session in this workspace", run: actions.newSession },
+      { name: "clear", description: "Start fresh and keep this session", run: actions.newSession },
+      { name: "find", description: "Find text in this session", run: () => { window.dispatchEvent(new Event("relay:find")); } },
+      { name: "inspector", description: "Show or hide the inspector", run: () => actions.inspector() },
+      { name: "diff", description: "Show changed files in the inspector", run: () => actions.inspector(true) },
+      { name: "rename", description: "Rename this session", argument: "[title]", run: (title) => title ? actions.rename(session.id, title) : open({ kind: "rename", session }) },
+      { name: "handoff", description: "Hand this work to another session", run: () => open({ kind: "handoff", session }) },
+      { name: "checkpoint", description: "Save a checkpoint of this session", run: () => open({ kind: "checkpoint", session }) },
+      { name: "delegate", description: "Delegate a task", run: () => open({ kind: "delegate", session }) },
+      { name: "history", description: "Show session checkpoints", run: () => open({ kind: "history", session }) },
+      { name: "copy", description: "Copy the last reply", run: async () => {
+        const last = conversation.all().reverse().find((item) => item.kind === "text" && !item.parent);
+        if (!last) throw new Error("There is no reply to copy yet.");
+        await navigator.clipboard.writeText(last.text);
+      } },
+      { name: "end", description: "End this session", run: () => open({ kind: "end", session }) },
+      ...(hasRewind ? [{ name: "rewind", description: "Go back to before one of your messages", run: () => { rewindRef.current.open(); } }, { name: "undo", description: "Go back to before one of your messages", run: () => { rewindRef.current.open(); } }] : []),
+      { name: "fork", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) },
+      ...(session.provider === "codex" ? [] : [{ name: "branch", description: "Carry this conversation on as a copy, in a new session", run: () => actions.fork(session.id) }]),
+      { name: "resume", description: "Carry on an earlier " + name + " conversation", run: () => open({ kind: "resume", workspace: session.workspace, provider: session.provider }) },
+      { name: "voice", description: "Start or stop voice dictation into the message box", run: () => { voiceRef.current.toggle(); } },
+      ...(session.provider === "antigravity" ? [{ name: "record", description: "Start or stop voice dictation into the message box", run: () => { voiceRef.current.toggle(); } }] : []),
+      ...generalCommands(open).filter((cmd) => cmd.name !== "resume" && (cmd.name !== "usage" || !hasRemoteUsage)),
+    ];
+    if (session.provider === "claude") list.push({ name: "reset", description: "Start fresh and keep this session", run: actions.newSession });
+    if (session.status === "working") list.push({ name: session.provider === "codex" ? "interrupt" : "stop", description: "Stop the current turn", run: () => Chats.Stop(view) });
+    if (session.provider === "codex") {
+      for (const alias of ["quit", "exit"]) list.push({ name: alias, description: "Review ending this session", run: () => open({ kind: "end", session }) });
+    }
+    return list;
+  }, [conversation, session, name, open, hasRewind, hasRemoteUsage, view]);
 
   const goalTick = useGoalTick({ s, provider: session.provider, text, offered: !session.parent && remote.some((cmd) => cmd.name === "goal") });
 
@@ -220,20 +234,46 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
   // briefly expand and clamp scrollTop upward (which would unpin the scroll).
   const onResizeRef = useRef(onResize);
   onResizeRef.current = onResize;
-  const fit = () => {
+  const heightState = useRef({ height: 0, base: 0, len: 0 });
+  const fit = (force = false) => {
     const el = field.current;
     if (!el) return;
+    const value = el.value;
+    const st = heightState.current;
+    if (!value) {
+      if (el.style.height) {
+        el.style.height = "";
+        const next = el.scrollHeight;
+        const changed = st.height !== next;
+        st.height = next;
+        st.base = next;
+        st.len = 0;
+        if (changed) onResizeRef.current?.();
+      } else {
+        st.len = 0;
+      }
+      return;
+    }
+    if (!force && value.length >= st.len && !value.includes("\n") && st.height > 0 && st.height <= st.base && el.scrollHeight <= st.height) {
+      st.len = value.length;
+      return;
+    }
     const form = composerRef.current;
     const keep = form ? form.offsetHeight : 0;
     const scroll = el.scrollTop;
     if (form && keep > 0) form.style.minHeight = `${keep}px`;
     el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
+    const next = el.scrollHeight;
+    el.style.height = `${next}px`;
     if (scroll > 0) el.scrollTop = scroll;
     if (form) form.style.minHeight = "";
-    if (form && form.offsetHeight !== keep) onResizeRef.current?.();
+    const changed = st.height !== next;
+    st.height = next;
+    if (!st.base || (!value.includes("\n") && next < st.base)) st.base = next;
+    st.len = value.length;
+    if (changed) onResizeRef.current?.();
   };
-  useLayoutEffect(fit, [text]);
+  useLayoutEffect(() => fit(false), [text]);
   useLayoutEffect(() => {
     onResizeRef.current?.();
   }, [attachments.length, around?.queue?.length, around?.tasks?.length, slash.hint, goalTick.shown, problem]);
@@ -244,7 +284,7 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     const observer = new ResizeObserver(() => {
       if (el.clientWidth === width) return;
       width = el.clientWidth;
-      fit();
+      fit(true);
     });
     observer.observe(el);
     return () => observer.disconnect();
@@ -303,8 +343,14 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
     const full = draft.whole(typed.text);
     const sent = { ...typed, text: full };
     const waits = session.provider === "codex" && doing.status === "working";
+    const canOptimistic = !shell && how === "send" && doing.status !== "working" && doing.status !== "blocked" && full.trim() !== "";
+    let pendingId = "";
     setBusy(true);
     setProblem("");
+    if (canOptimistic) {
+      pendingId = conversation.addPending(full, attachments.length > 0);
+      draft.sent(sent, true, typed);
+    }
     onSent();
     try {
       if (shell) {
@@ -321,8 +367,12 @@ export function Composer({ conversation, s, session, view, focused, open, onSent
       } else {
         await Chats.Send(view, full);
       }
-      draft.sent(sent, true, typed);
+      if (!canOptimistic) draft.sent(sent, true, typed);
     } catch (error) {
+      if (pendingId) {
+        conversation.removePending(pendingId);
+        draft.store(typed);
+      }
       setProblem(message(error));
     } finally {
       setBusy(false);
