@@ -224,6 +224,7 @@ table.rows td.none{color:var(--muted)}
 .rival{display:flex;align-items:center;gap:10px;margin:-6px 0 14px 25px;font-size:13px;color:var(--muted)}
 
 /* Right-click context menu for sessions, Focus strip spots, and workspace headers. */
+.rail,.strip,.toolbar,.contextmenu{-webkit-user-select:none;user-select:none}
 .group .session.menu-open:not(.on),.group button.folder.menu-open,.spot.menu-open:not(.on){background:var(--soft);color:var(--text)}
 .contextmenu{position:fixed;z-index:20;min-width:206px;max-width:260px;max-height:calc(100dvh - 16px);overflow:auto;padding:4px;border-radius:11px;background:var(--tab);border:1px solid var(--card-line);box-shadow:0 12px 32px rgba(0,0,0,.36);outline:0}
 body.light .contextmenu{box-shadow:0 10px 26px rgba(32,32,30,.16)}

@@ -119,6 +119,14 @@ func TestSidebarAndFolderContextMenus(t *testing.T) {
 			t.Errorf("session context menu = %s, missing %q", labels, want)
 		}
 	}
+	// Verify sidebar chrome disables WebKit right-click word selection and leaves selection empty.
+	if selectable := p.read(`(() => {
+		const row = ` + firstRow + `;
+		const cs = getComputedStyle(row);
+		return (cs.webkitUserSelect === "none" || cs.userSelect === "none") && (window.getSelection()?.toString() ?? "") === "";
+	})()`); selectable != "true" {
+		t.Error("sidebar row allowed text selection on right-click")
+	}
 	// Verify menu stays clamped inside viewport bounds.
 	if clamped := p.read(`(() => {
 		const r = document.querySelector(".contextmenu").getBoundingClientRect();
